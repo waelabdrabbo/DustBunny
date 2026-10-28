@@ -9,6 +9,7 @@ import {
   formatDate,
   formatPercent,
   percentOf,
+  shortName,
 } from "@/lib/format";
 import type { LayoutNode, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -53,7 +54,7 @@ export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: 
           <span className="focus-kicker">
             {focus.id === 0 ? t("inspector.allLocations") : t("inspector.focus")}
           </span>
-          <h2 dir="auto">{focus.name || t("inspector.allLocations")}</h2>
+          <h2 dir="auto">{shortName(focus.name) || t("inspector.allLocations")}</h2>
           {node.data?.path ? (
             <button
               type="button"

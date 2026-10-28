@@ -99,12 +99,6 @@ export function formatSpeed(filesPerSecond: number, locale = "en"): string {
   return ltr(`${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`);
 }
 
-export function folderName(path: string): string {
-  const clean = path.replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || path;
-}
-
 export function shortName(name: string): string {
   const clean = name.replace(/[\\/]+$/, "");
   const parts = clean.split(/[\\/]/).filter(Boolean);
