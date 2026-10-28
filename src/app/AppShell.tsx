@@ -35,11 +35,23 @@ export default function AppShell() {
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const dragging = useDragDrop();
+  const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
 
   return (
-    <div className="app-shell">
+    <div className={cn("app-shell", collapsed && "rail-collapsed")}>
       <WindowDragStrip />
-      <aside className={cn("rail", collapsed && "is-collapsed")}>
+      <button
+        type="button"
+        className="rail-toggle"
+        aria-expanded={!collapsed}
+        aria-controls="app-rail"
+        aria-label={railLabel}
+        title={railLabel}
+        onClick={() => setRailCollapsed(!collapsed)}
+      >
+        {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+      </button>
+      <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
           <img src="/app-icon.png" alt="" className="rail-mark" />
           <div className="rail-wordmark">
@@ -80,16 +92,6 @@ export default function AppShell() {
           >
             <span className="kbd">?</span>
             {t("help.shortcutsTitle")}
-          </button>
-          <button
-            type="button"
-            className="rail-collapse"
-            aria-expanded={!collapsed}
-            title={t(collapsed ? "nav.expandRail" : "nav.collapseRail")}
-            onClick={() => setRailCollapsed(!collapsed)}
-          >
-            {collapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-            <span>{t(collapsed ? "nav.expandRail" : "nav.collapseRail")}</span>
           </button>
         </div>
       </aside>

@@ -55,7 +55,6 @@ export default function ComparePage() {
             <button type="button" className="text-button" onClick={() => navigate("/history")}>
               <ArrowLeft size={14} className="rtl-flip" /> {t("history.title")}
             </button>
-            <p className="micro-label">{t("history.compare")}</p>
             <h1 className="display-title">{t("history.compare")}</h1>
             <p className="page-subtitle">
               {formatDate(data.base_created_at, locale)} → {formatDate(data.target_created_at, locale)}

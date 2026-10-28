@@ -118,7 +118,6 @@ export default function HelpPage() {
       header={
         <header className="page-head">
           <div>
-            <p className="micro-label">{t("nav.help")}</p>
             <h1 className="display-title">{t("help.title")}</h1>
             <p className="page-subtitle">{t("help.subtitle")}</p>
           </div>

@@ -64,7 +64,6 @@ export default function HistoryPage() {
       header={
         <header className="page-head">
           <div>
-            <p className="micro-label">{t("nav.history")}</p>
             <h1 className="display-title">{t("history.title")}</h1>
             <p className="page-subtitle">{t("history.subtitle")}</p>
           </div>

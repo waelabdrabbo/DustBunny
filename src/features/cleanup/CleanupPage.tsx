@@ -20,7 +20,6 @@ export default function CleanupPage() {
       header={
         <header className="page-head">
           <div>
-            <p className="micro-label">{t("nav.cleanup")}</p>
             <h1 className="display-title">{t("cleanup.title")}</h1>
             <p className="page-subtitle">{t("cleanup.subtitle")}</p>
           </div>
@@ -69,9 +68,6 @@ export default function CleanupPage() {
           <section className="cleanup-safety-note">
             <ShieldCheck size={18} />
             <p>{t("help.cleanupBody")}</p>
-            <button type="button" className="text-button" onClick={() => navigate("/help#cleanup")}>
-              {t("nav.help")}
-            </button>
           </section>
         </>
       ) : null}

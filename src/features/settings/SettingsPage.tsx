@@ -176,7 +176,6 @@ export default function SettingsPage() {
       header={
         <header className="page-head">
           <div>
-            <p className="micro-label">{t("nav.settings")}</p>
             <h1 className="display-title">{t("settings.title")}</h1>
             <p className="page-subtitle">{t("settings.subtitle")}</p>
           </div>

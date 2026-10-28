@@ -87,7 +87,6 @@ export default function HomePage() {
       header={
         <header className="page-head home-head">
           <div>
-            <p className="micro-label">{t("app.name")}</p>
             <h1 className="display-title">{t("home.title")}</h1>
             <p className="page-subtitle">{t("home.subtitle")}</p>
           </div>
