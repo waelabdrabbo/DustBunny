@@ -13,6 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { useAppStore } from "@/lib/store";
+import Page from "@/app/Page";
 import "./help.css";
 
 interface Topic {
@@ -112,19 +113,22 @@ export default function HelpPage() {
   ] as const;
 
   return (
-    <div className="page help-page">
-      <header className="page-head">
-        <div>
-          <p className="micro-label">{t("nav.help")}</p>
-          <h1 className="display-title">{t("help.title")}</h1>
-          <p className="page-subtitle">{t("help.subtitle")}</p>
-        </div>
-        <div className="help-version">
-          <span>{t("settings.version")}</span>
-          <strong>{info.data?.version ?? "0.1.0"}</strong>
-        </div>
-      </header>
-
+    <Page
+      className="help-page"
+      header={
+        <header className="page-head">
+          <div>
+            <p className="micro-label">{t("nav.help")}</p>
+            <h1 className="display-title">{t("help.title")}</h1>
+            <p className="page-subtitle">{t("help.subtitle")}</p>
+          </div>
+          <div className="help-version">
+            <span>{t("settings.version")}</span>
+            <strong>{info.data?.version ?? "0.1.0"}</strong>
+          </div>
+        </header>
+      }
+    >
       <div className="help-layout">
         <aside className="help-side">
           <label className="help-search">
@@ -229,6 +233,6 @@ export default function HelpPage() {
           </section>
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

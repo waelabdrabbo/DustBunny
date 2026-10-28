@@ -3,6 +3,7 @@ import { isEditableTarget, matchesModifier, type Os } from "./platform";
 export type CommandId =
   | "search"
   | "new-scan"
+  | "open-folder"
   | "settings"
   | "help"
   | "shortcuts"
@@ -53,7 +54,8 @@ export function resolveShortcut(
 
   if (mod && !event.altKey) {
     if (key === "k") return typing ? null : "search";
-    if (key === "o") return typing ? null : "new-scan";
+    if (key === "n") return typing ? null : "new-scan";
+    if (key === "o") return typing ? null : "open-folder";
     if (event.key === ",") return "settings";
     if (event.key === "/") return "shortcuts";
   }

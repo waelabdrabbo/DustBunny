@@ -29,14 +29,16 @@ const win = { platform: "windows" as const, modalOpen: false };
 describe("resolveShortcut", () => {
   it("maps Cmd shortcuts on macOS", () => {
     expect(resolveShortcut(event("k", { meta: true }), mac)).toBe("search");
-    expect(resolveShortcut(event("o", { meta: true }), mac)).toBe("new-scan");
+    expect(resolveShortcut(event("n", { meta: true }), mac)).toBe("new-scan");
+    expect(resolveShortcut(event("o", { meta: true }), mac)).toBe("open-folder");
     expect(resolveShortcut(event(",", { meta: true }), mac)).toBe("settings");
     expect(resolveShortcut(event("/", { meta: true }), mac)).toBe("shortcuts");
   });
 
   it("maps Ctrl shortcuts on Windows", () => {
     expect(resolveShortcut(event("k", { ctrl: true }), win)).toBe("search");
-    expect(resolveShortcut(event("o", { ctrl: true }), win)).toBe("new-scan");
+    expect(resolveShortcut(event("n", { ctrl: true }), win)).toBe("new-scan");
+    expect(resolveShortcut(event("o", { ctrl: true }), win)).toBe("open-folder");
   });
 
   it("does not treat Ctrl as the macOS app modifier", () => {

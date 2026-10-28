@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
+import Page from "@/app/Page";
 import type { SnapshotMeta } from "@/lib/types";
 import CleanupPanel from "./CleanupPanel";
 
@@ -14,15 +15,18 @@ export default function CleanupPage() {
   const latest: SnapshotMeta | undefined = history.data?.[0];
 
   return (
-    <div className="page cleanup-page">
-      <header className="page-head">
-        <div>
-          <p className="micro-label">{t("nav.cleanup")}</p>
-          <h1 className="display-title">{t("cleanup.title")}</h1>
-          <p className="page-subtitle">{t("cleanup.subtitle")}</p>
-        </div>
-      </header>
-
+    <Page
+      className="cleanup-page"
+      header={
+        <header className="page-head">
+          <div>
+            <p className="micro-label">{t("nav.cleanup")}</p>
+            <h1 className="display-title">{t("cleanup.title")}</h1>
+            <p className="page-subtitle">{t("cleanup.subtitle")}</p>
+          </div>
+        </header>
+      }
+    >
       {history.isLoading ? (
         <div className="inline-loading">
           <Loader2 size={18} className="spin" />
@@ -71,6 +75,6 @@ export default function CleanupPage() {
           </section>
         </>
       ) : null}
-    </div>
+    </Page>
   );
 }

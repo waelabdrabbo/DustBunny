@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatDate } from "@/lib/format";
+import Page from "@/app/Page";
 import type { DiffChange } from "@/lib/types";
 
 export default function ComparePage() {
@@ -46,27 +47,30 @@ export default function ComparePage() {
   const changedTotal = data.changed_files;
 
   return (
-    <div className="page compare-page">
-      <header className="page-head compare-head">
-        <div>
-          <button type="button" className="text-button" onClick={() => navigate("/history")}>
-            <ArrowLeft size={14} className="rtl-flip" /> {t("history.title")}
+    <Page
+      className="compare-page"
+      header={
+        <header className="page-head compare-head">
+          <div>
+            <button type="button" className="text-button" onClick={() => navigate("/history")}>
+              <ArrowLeft size={14} className="rtl-flip" /> {t("history.title")}
+            </button>
+            <p className="micro-label">{t("history.compare")}</p>
+            <h1 className="display-title">{t("history.compare")}</h1>
+            <p className="page-subtitle">
+              {formatDate(data.base_created_at, locale)} → {formatDate(data.target_created_at, locale)}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button ghost"
+            onClick={() => navigate(`/scan/${data.target_id}`)}
+          >
+            {t("history.open")} <ArrowUpRight size={15} className="rtl-flip" />
           </button>
-          <p className="micro-label">{t("history.compare")}</p>
-          <h1 className="display-title">{t("history.compare")}</h1>
-          <p className="page-subtitle">
-            {formatDate(data.base_created_at, locale)} → {formatDate(data.target_created_at, locale)}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="button ghost"
-          onClick={() => navigate(`/scan/${data.target_id}`)}
-        >
-          {t("history.open")} <ArrowUpRight size={15} className="rtl-flip" />
-        </button>
-      </header>
-
+        </header>
+      }
+    >
       <section className="compare-hero">
         <div className="compare-delta">
           <span>{t("history.trend")}</span>
@@ -141,7 +145,7 @@ export default function ComparePage() {
           </div>
         </section>
       </div>
-    </div>
+    </Page>
   );
 }
 

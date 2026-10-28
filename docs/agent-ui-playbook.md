@@ -50,7 +50,7 @@ pnpm ui:probe connect
 pnpm ui:probe styles --selectors body,.app-shell,.rail,.app-main,button
 pnpm ui:probe dom --selector "[data-tauri-drag-region]" --depth 0
 pnpm ui:probe aria --selector .app-shell
-pnpm ui:probe probe --suite shell,interactions,a11y,density,native
+pnpm ui:probe probe --suite shell,interactions,a11y,density,native,rtl
 
 # 4. capture evidence only after the structural checks
 pnpm ui:probe shot --route "#/" --theme dark --width 1440 --name home-dark
@@ -69,8 +69,8 @@ the native chrome checks. `pnpm ui:baseline` captures the current state into
 
 | Command | Purpose |
 |---|---|
-| `ui:fixture` | Recreate `/tmp/dustbunny-ui/fixture` with known files and cleanup artifacts |
-| `ui:seed` | Clear `/tmp/dustbunny-ui/data`, run two CLI scans and an index build, write `seed.json` |
+| `ui:fixture` | Recreate `/tmp/dustbunny-ui/fixture` with known files, a 40-row `bulk/` folder for list scrolling, and cleanup artifacts |
+| `ui:seed` | Clear `/tmp/dustbunny-ui/data`, run twenty CLI scans and an index build, write `seed.json` |
 | `ui:boot` | Spawn `pnpm tauri dev --features e2e-testing --config src-tauri/tauri.e2e.conf.json`, wait for the socket and a visible window |
 | `ui:stop` | Kill the app's process group and remove `.ui-session.json` + socket |
 | `ui:doctor` | Socket/app/fixture/seed, Screen Recording, Accessibility, macOS version |
@@ -86,7 +86,7 @@ the native chrome checks. `pnpm ui:baseline` captures the current state into
 
 `probe --phase N` enforces only checks at or below phase N. Phases: 0 basics, 1 interaction
 defaults, 2 keyboard/dialogs/context menus/a11y, 3 native chrome, 4 drag and drop,
-5 density/layout.
+5 density/layout and RTL.
 
 ## Suites
 
@@ -95,13 +95,18 @@ defaults, 2 keyboard/dialogs/context menus/a11y, 3 native chrome, 4 drag and dro
   tokens, home summary.
 - **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, context-menu
   suppression/model, native confirm wiring, list arrows, cleanup Cmd/Ctrl+Enter, drop overlay
-  and drop-to-wizard.
+  and drop-to-wizard, search footer reveal label, live theme apply, draft preservation, system
+  theme resolution, language option label.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
   nested interactive options, unnamed-focusable flags.
 - **density** — title/control sizes, radii, rail width, compact home, splitter presence and
-  keyboard resize, 980px rail/split behavior, manual rail collapse.
-- **native** — platform/material, drag strip, app-menu model, native theme sync, close-to-hide
-  and geometry restore.
+  keyboard resize, splitter grip, 980px rail/split behavior, manual rail collapse, fixed page
+  header (`.page-scroll`, hairline, scroll reset, 980×640 per-route header), pane layout for Scan
+  results/tabs and History, document pages that keep the body scroll, Help contents chips.
+- **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
+  Arabic menu localization, native theme sync, close-to-hide and geometry restore.
+- **rtl** — Arabic document direction, home used/free templates, LTR volume figures, search
+  meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale afterwards.
 
 ## Interpreting failures
 

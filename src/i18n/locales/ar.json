@@ -7,7 +7,6 @@
     "primary": "الرئيسي",
     "collapseRail": "طيّ الشريط الجانبي",
     "expandRail": "توسيع الشريط الجانبي",
-
     "scan": "فحص",
     "cleanup": "تنظيف",
     "history": "السجل",
@@ -55,9 +54,24 @@
     "help": "مساعدة",
     "settings": "الإعدادات…",
     "newScan": "فحص جديد",
-    "closeWindow": "إغلاق النافذة",
+    "openFolder": "فتح مجلد…",
+    "close": "إغلاق النافذة",
     "keyboardShortcuts": "اختصارات لوحة المفاتيح",
-    "appHelp": "مساعدة DustBunny"
+    "appHelp": "مساعدة DustBunny",
+    "about": "حول DustBunny",
+    "services": "الخدمات",
+    "hide": "إخفاء DustBunny",
+    "hideOthers": "إخفاء الآخرين",
+    "showAll": "إظهار الكل",
+    "quit": "إنهاء DustBunny",
+    "undo": "تراجع",
+    "redo": "إعادة",
+    "cut": "قص",
+    "copy": "نسخ",
+    "paste": "لصق",
+    "selectAll": "تحديد الكل",
+    "minimize": "تصغير",
+    "zoom": "تكبير"
   },
   "search": {
     "thisScan": "هذا الفحص",
@@ -66,7 +80,32 @@
     "placeholderScan": "ابحث في كل ملف في هذا الفحص…",
     "placeholderNoScan": "افتح فحصًا للبحث في ملفاته…",
     "placeholderIndex": "ابحث في كل ملف مفهرس على هذا الكمبيوتر…",
-    "placeholderNoIndex": "ابنِ Dust Index للبحث في هذا الكمبيوتر…"
+    "placeholderNoIndex": "ابنِ Dust Index للبحث في هذا الكمبيوتر…",
+    "description": "ابحث في الملفات والمجلدات بالاسم أو الامتداد أو النوع أو الحجم أو تاريخ التعديل.",
+    "manage": "إدارة",
+    "indexedCount": "{{files}} ملف مفهرس",
+    "builtAt": "بُني {{when}}",
+    "matchOne": "نتيجة واحدة",
+    "matches": "{{count}} نتيجة",
+    "showingFirst": "عرض أول {{shown}}",
+    "kindFile": "ملف",
+    "kindFolder": "مجلد",
+    "kindSymlink": "رابط رمزي",
+    "kindOther": "آخر",
+    "tryQuery": "جرّب استعلامًا",
+    "typeAtLeast": "اكتب حرفين على الأقل.",
+    "searching": "جارٍ البحث…",
+    "noResults": "لا توجد ملفات تطابق هذا الاستعلام.",
+    "noResultsBody": "جرّب كلمات أقل أو أزل أحد عوامل التصفية.",
+    "indexTitle": "ابحث خارج الفحص الحالي",
+    "indexBuildingTitle": "جارٍ بناء فهرس Dust",
+    "indexBody": "فهرس Dust فهرس محلي للأسماء والبيانات الوصفية للمواقع التي تختارها. لا يغادر هذا الكمبيوتر أبدًا.",
+    "buildIndex": "بناء الفهرس",
+    "indexing": "جارٍ الفهرسة…",
+    "indexProgress": "{{files}} ملف · {{size}}",
+    "noScanTitle": "لا يوجد فحص مفتوح",
+    "noScanBody": "افتح فحصًا محفوظًا أو ابدأ فحصًا جديدًا، ثم ابحث في كل ملفاته من هنا.",
+    "searchIndexInstead": "ابحث في فهرس Dust بدلًا من ذلك"
   },
   "home": {
     "title": "قرصك تحت السيطرة.",
@@ -77,8 +116,6 @@
     "recent": "عمليات الفحص الأخيرة",
     "noScans": "لم يتم فحص أي شيء بعد.",
     "noScansBody": "ابدأ بمجلد أو وحدة تخزين. تُحفظ النتائج تلقائيًا لتتمكن من مقارنتها لاحقًا.",
-    "used": "{{size}} مستخدمة",
-    "free": "{{size}} متاحة",
     "scanVolume": "فحص وحدة التخزين",
     "openScan": "فتح الفحص",
     "coverage": "التغطية",
@@ -87,7 +124,9 @@
     "networkVolume": "وحدة تخزين شبكية",
     "removable": "قابلة للإزالة",
     "home": "المنزل",
-    "totalAcrossAll": "الإجمالي عبر كل وحدات التخزين"
+    "totalAcrossAll": "الإجمالي عبر كل وحدات التخزين",
+    "usedLabel": "مستخدمة",
+    "freeOf": "{{free}} متاح من {{total}}"
   },
   "wizard": {
     "title": "فحص جديد",
@@ -166,7 +205,6 @@
   },
   "inspector": {
     "resize": "تغيير حجم لوحة التفاصيل",
-
     "children": "داخل هذا المجلد",
     "noChildren": "لا توجد عناصر قابلة للقراءة داخل هذا المجلد.",
     "showing": "{{count}} عنصرًا · {{size}}",
@@ -434,7 +472,6 @@
   },
   "shortcuts": {
     "search": "فتح البحث الشامل",
-    "scanFolder": "فحص مجلد",
     "rescan": "إعادة الفحص / التدارك",
     "settings": "فتح الإعدادات",
     "help": "فتح المساعدة",
@@ -450,7 +487,9 @@
     "filter": "تصفية قائمة المجلد",
     "navigateResults": "التنقل بين النتائج",
     "openResult": "فتح النتيجة المحددة",
-    "reviewCleanup": "مراجعة عناصر التنظيف المحددة"
+    "reviewCleanup": "مراجعة عناصر التنظيف المحددة",
+    "newScan": "فحص جديد",
+    "openFolder": "فتح مجلد"
   },
   "errors": {
     "generic": "حدث خطأ ما.",

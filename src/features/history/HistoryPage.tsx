@@ -10,6 +10,7 @@ import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import Page from "@/app/Page";
 
 export default function HistoryPage() {
   const { t, i18n } = useTranslation();
@@ -57,19 +58,23 @@ export default function HistoryPage() {
   }, [scans]);
 
   return (
-    <div className="page history-page">
-      <header className="page-head">
-        <div>
-          <p className="micro-label">{t("nav.history")}</p>
-          <h1 className="display-title">{t("history.title")}</h1>
-          <p className="page-subtitle">{t("history.subtitle")}</p>
-        </div>
-        <div className="history-summary-chip">
-          <span>{scans.length}</span>
-          <small>{t("settings.snapshots")}</small>
-        </div>
-      </header>
-
+    <Page
+      className="history-page"
+      mode="fill"
+      header={
+        <header className="page-head">
+          <div>
+            <p className="micro-label">{t("nav.history")}</p>
+            <h1 className="display-title">{t("history.title")}</h1>
+            <p className="page-subtitle">{t("history.subtitle")}</p>
+          </div>
+          <div className="history-summary-chip">
+            <span>{scans.length}</span>
+            <small>{t("settings.snapshots")}</small>
+          </div>
+        </header>
+      }
+    >
       {history.isLoading ? (
         <div className="inline-loading">
           <Loader2 size={18} className="spin" />
@@ -214,7 +219,7 @@ export default function HistoryPage() {
           );
         })}
       </div>
-    </div>
+    </Page>
   );
 }
 

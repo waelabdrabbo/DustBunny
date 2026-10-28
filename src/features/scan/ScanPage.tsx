@@ -36,6 +36,7 @@ import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
 import SplitResizer from "@/components/SplitResizer";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
+import Page from "@/app/Page";
 import "./scan.css";
 
 type Tab = "results" | "coverage" | "history" | "cleanup";
@@ -155,7 +156,7 @@ export default function ScanPage() {
 
   const data = summary.data;
   useEffect(() => {
-    document.querySelector(".app-main")?.scrollTo({ top: 0, left: 0 });
+    document.querySelector(".scan-page .page-scroll")?.scrollTo({ top: 0, left: 0 });
   }, [tab]);
 
   const scanning = data?.status === "scanning";
@@ -279,8 +280,11 @@ export default function ScanPage() {
   };
 
   return (
-    <div className="page scan-page">
-      <header className="scan-head">
+    <Page
+      mode="fill"
+      className="scan-page"
+      header={
+        <header className="scan-head">
         <div className="scan-head-main">
           <div className="scan-crumbs">
             <button type="button" className="icon-button" onClick={() => navigate("/")} aria-label={t("scan.backHome")}>
@@ -396,8 +400,9 @@ export default function ScanPage() {
             <span>{data.error}</span>
           </div>
         ) : null}
-      </header>
-
+        </header>
+      }
+    >
       <div className="scan-tabs" role="tablist" aria-label={t("scan.results")} onKeyDown={onTabKeyDown}>
         {tabValues.map((value) => (
           <button
@@ -581,6 +586,7 @@ export default function ScanPage() {
 
       {tab === "coverage" ? (
         <div
+          className="scan-tabpanel"
           id="scan-panel-coverage"
           role="tabpanel"
           aria-labelledby="scan-tab-coverage"
@@ -595,6 +601,7 @@ export default function ScanPage() {
 
       {tab === "history" ? (
         <div
+          className="scan-tabpanel"
           id="scan-panel-history"
           role="tabpanel"
           aria-labelledby="scan-tab-history"
@@ -609,6 +616,7 @@ export default function ScanPage() {
 
       {tab === "cleanup" ? (
         <div
+          className="scan-tabpanel"
           id="scan-panel-cleanup"
           role="tabpanel"
           aria-labelledby="scan-tab-cleanup"
@@ -617,7 +625,7 @@ export default function ScanPage() {
           <CleanupPanel scanId={scanId} embedded />
         </div>
       ) : null}
-    </div>
+    </Page>
   );
 }
 

@@ -44,6 +44,7 @@ screencapture -x -l <window-id> /tmp/shot.png
 ## Conventions
 
 - Every destructive path goes through `cleanup::validate_path_for_cleanup`; never send raw delete paths from the frontend.
+- Page layout goes through `src/app/Page.tsx`: a fixed header plus `.page-scroll`; use `mode="fill"` when a pane (explorer, History list) should own the scrollbar.
 - Commands use camelCase Tauri arguments; DTO fields are snake_case (serde).
 - CSS uses logical properties; `pnpm rtl:check` guards this. Keep chart/tooltip physical coordinates in TS, not CSS.
 - UI strings belong in `src/i18n/locales/*.json`; run `pnpm i18n:check`.

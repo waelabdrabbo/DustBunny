@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   CircleHelp,
@@ -32,16 +31,10 @@ const items = [
 
 export default function AppShell() {
   const { t } = useTranslation();
-  const location = useLocation();
   const platform = useAppStore((state) => state.platform);
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const dragging = useDragDrop();
-  const mainRef = useRef<HTMLElement>(null);
-
-  useLayoutEffect(() => {
-    mainRef.current?.scrollTo({ top: 0, left: 0 });
-  }, [location.pathname]);
 
   return (
     <div className="app-shell">
@@ -100,7 +93,7 @@ export default function AppShell() {
           </button>
         </div>
       </aside>
-      <main className="app-main" ref={mainRef}>
+      <main className="app-main">
         <Outlet />
       </main>
       <ScanWizard />

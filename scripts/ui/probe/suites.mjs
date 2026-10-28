@@ -1,13 +1,11 @@
 import { check, skipped } from "../lib/checks.mjs";
-import { appCommand, evaluate, goRoute, sleep, waitFor, windowInfo } from "../lib/client.mjs";
+import { appCommand, goRoute, sleep, windowInfo } from "../lib/client.mjs";
 import { readSeed } from "../lib/paths.mjs";
 import {
   activeElementScript,
   ariaTreeScript,
   contextMenuScript,
-  domTreeScript,
   scrollbarScript,
-  styleMapScript,
 } from "./injected.mjs";
 
 const CURRENT_PLATFORM = process.platform === "darwin" ? "macos" : process.platform;
@@ -31,6 +29,75 @@ async function ensureScan(page) {
   await goRoute(page, `#/scan/${scanId}?tab=results`, ".scan-tabs");
   await page.click("#scan-tab-results");
   await sleep(250);
+  return scanId;
+}
+
+async function setWindowSize(page, width, height) {
+  await appCommand(page, "dev_set_window_size", { width, height });
+  await sleep(650);
+}
+
+async function pageOverflowMetrics(page) {
+  return page.evaluate(`(function(){
+    var scroller = document.querySelector('.page-scroll');
+    var main = document.querySelector('.app-main');
+    return {
+      overflowY: scroller ? getComputedStyle(scroller).overflowY : null,
+      overflow: scroller ? scroller.scrollHeight - scroller.clientHeight : 0,
+      mainOverflow: main ? main.scrollHeight - main.clientHeight : 0
+    };
+  })()`);
+}
+
+async function scanPaneMetrics(page) {
+  return page.evaluate(`(function(){
+    var doc = document.documentElement;
+    var main = document.querySelector('.app-main');
+    var scroller = document.querySelector('.scan-page .page-scroll');
+    var list = document.querySelector('.child-list');
+    var host = document.querySelector('.chart-canvas-host');
+    var canvas = document.querySelector('.chart-canvas');
+    var inspector = document.querySelector('.inspector');
+    function box(el) {
+      if (!el) return null;
+      var r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+    }
+    return {
+      dir: doc.dir || '',
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      documentOverflow: doc.scrollHeight - doc.clientHeight,
+      mainOverflow: main ? main.scrollHeight - main.clientHeight : null,
+      pageOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
+      listScrolls: list ? list.scrollHeight > list.clientHeight : false,
+      listOverflow: list ? list.scrollHeight - list.clientHeight : null,
+      listBox: box(list),
+      hostBox: box(host),
+      canvasCss: box(canvas),
+      canvasBacking: canvas ? { width: canvas.width, height: canvas.height } : null,
+      inspectorBox: box(inspector)
+    };
+  })()`);
+}
+
+function scanFillPass(metrics) {
+  return !!metrics &&
+    metrics.documentOverflow <= 1 &&
+    metrics.mainOverflow <= 1 &&
+    metrics.pageOverflow <= 1 &&
+    metrics.listScrolls &&
+    !!metrics.hostBox && metrics.hostBox.height > 240 &&
+    !!metrics.inspectorBox && metrics.inspectorBox.bottom <= metrics.innerHeight + 1;
+}
+
+async function ensurePaneScan(page) {
+  const seed = readSeed();
+  const scanId = seed?.paneScanId ?? seed?.scanIds?.[seed.scanIds.length - 1] ?? null;
+  if (!scanId) return null;
+  await goRoute(page, `#/scan/${scanId}?tab=results`, ".scan-tabs");
+  await page.click("#scan-tab-results");
+  await sleep(400);
   return scanId;
 }
 
@@ -277,8 +344,10 @@ export async function interactionsSuite(page) {
     }),
   );
 
-  // Global shortcuts must not leak through an open modal.
-  await page.keyboard.press(`${mod}+o`);
+  // Global shortcuts must not leak through an open modal. Cmd/Ctrl+N opens
+  // the wizard; Cmd/Ctrl+O is the native Open Folder picker, which blocks
+  // automation and stays a manual check.
+  await page.keyboard.press(`${mod}+n`);
   await page.waitForSelector(".scan-wizard", 4000);
   await page.keyboard.press("?");
   await sleep(300);
@@ -490,6 +559,171 @@ export async function interactionsSuite(page) {
     ),
   );
 
+  // Search footer uses the same platform label as the native context menu.
+  await goRoute(page, "#/", ".app-shell");
+  await openSearch(page);
+  await page.fill(".search-bar input", "photo");
+  try {
+    await page.waitForSelector(".search-result", 6000);
+  } catch {
+    // an empty result list still renders the footer
+  }
+  await page.evaluate(`(function(){
+    window.__DUSTBUNNY_E2E__ = window.__DUSTBUNNY_E2E__ || {};
+    window.__DUSTBUNNY_E2E__.suppressNativeMenu = true;
+    window.__DUSTBUNNY_E2E__.lastContextMenu = null;
+    var first = document.querySelector('.search-result');
+    if (first) {
+      first.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+    }
+    return !!first;
+  })()`);
+  await sleep(300);
+  const searchReveal = await page.evaluate(`(function(){
+    var footer = document.querySelector('.search-footer');
+    var menu = window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.lastContextMenu : null;
+    var reveal = menu && Array.isArray(menu.items)
+      ? menu.items.find(function(item){ return item.id === 'reveal'; })
+      : null;
+    return { footer: footer ? footer.innerText : null, reveal: reveal ? reveal.label : null };
+  })()`);
+  await closeDialogs(page);
+  checks.push(
+    check(
+      "search.reveal-label",
+      !!searchReveal.reveal &&
+        !!searchReveal.footer &&
+        searchReveal.footer.includes(searchReveal.reveal),
+      {
+        phase: 2,
+        expected: "footer reveal label equals the native context-menu label",
+        actual: searchReveal,
+        selector: ".search-footer",
+        target: "src/features/search/SearchOverlay.tsx",
+      },
+    ),
+  );
+
+  // Theme and language apply immediately; other draft edits survive.
+  await goRoute(page, "#/settings", ".settings-page");
+  await sleep(600);
+  await page.click(".theme-options .theme-option:nth-child(2)");
+  await sleep(900);
+  const themeLive = await page.evaluate(`(function(){
+    var active = document.querySelector('.theme-options .theme-option.is-active');
+    return {
+      applied: document.documentElement.dataset.theme,
+      active: active ? active.textContent.trim() : null,
+      hasSave: !!document.querySelector('.page-head .button.primary')
+    };
+  })()`);
+  const nativeTheme = await windowInfo(page);
+  const persistedTheme = await appCommand(page, "settings_get").then(
+    (settings) => settings.theme,
+    () => null,
+  );
+  checks.push(
+    check(
+      "settings.theme-live",
+      themeLive.applied === "dark" &&
+        nativeTheme.theme === "dark" &&
+        persistedTheme === "dark" &&
+        themeLive.hasSave,
+      {
+        phase: 5,
+        expected: "Dark applies to the app and native frame without pressing Save",
+        actual: { themeLive, nativeTheme, persistedTheme },
+        selector: ".theme-options",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
+  await page.evaluate(`(function(){
+    var box = document.querySelector('.settings-page input[type=checkbox]');
+    if (box && !box.checked) box.click();
+    return box ? box.checked : null;
+  })()`);
+  await sleep(250);
+  const draftChecked = await page.evaluate(
+    `(function(){ var box = document.querySelector('.settings-page input[type=checkbox]'); return box ? box.checked : null; })()`,
+  );
+  await page.click(".theme-options .theme-option:nth-child(3)");
+  await sleep(700);
+  const draftAfter = await page.evaluate(`(function(){
+    var box = document.querySelector('.settings-page input[type=checkbox]');
+    return { checked: box ? box.checked : null, theme: document.documentElement.dataset.theme };
+  })()`);
+  await page.evaluate(`(function(){
+    var box = document.querySelector('.settings-page input[type=checkbox]');
+    if (box && box.checked) box.click();
+    return box ? box.checked : null;
+  })()`);
+  await page.click(".theme-options .theme-option:nth-child(2)");
+  await sleep(600);
+  checks.push(
+    check(
+      "settings.draft-preserved",
+      draftChecked === true && draftAfter.checked === true && draftAfter.theme === "light",
+      {
+        phase: 5,
+        expected: "an unsaved checkbox edit survives a live theme change",
+        actual: { draftChecked, draftAfter },
+        selector: ".settings-page input[type=checkbox]",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
+  // System must resolve to the same appearance as the native frame, even after
+  // an explicit theme.
+  await page.click(".theme-options .theme-option:nth-child(1)");
+  await sleep(600);
+  const systemTheme = await page.evaluate(`(function(){
+    return {
+      dataset: document.documentElement.dataset.theme,
+      prefers: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+    };
+  })()`);
+  const systemWindow = await windowInfo(page);
+  await page.click(".theme-options .theme-option:nth-child(2)");
+  await sleep(500);
+  checks.push(
+    check(
+      "settings.system-theme",
+      systemTheme.dataset === systemTheme.prefers && systemWindow.theme === systemTheme.prefers,
+      {
+        phase: 5,
+        expected: "System follows prefers-color-scheme and the native frame",
+        actual: { systemTheme, nativeTheme: systemWindow.theme },
+        selector: ".theme-options",
+        target: "src/app/App.tsx",
+      },
+    ),
+  );
+
+  const languageOptions = await page.evaluate(
+    `(function(){ return Array.from(document.querySelectorAll('.settings-page select option')).map(function(option){ return { value: option.value, label: (option.textContent || '').trim() }; }); })()`,
+  );
+  const englishOption = languageOptions.find((option) => option.value === "en");
+  const arabicOption = languageOptions.find((option) => option.value === "ar");
+  checks.push(
+    check(
+      "settings.language-label",
+      englishOption?.label === "English" &&
+        !!arabicOption &&
+        arabicOption.label.includes("العربية") &&
+        arabicOption.label !== "العربية — العربية",
+      {
+        phase: 5,
+        expected: "English is not duplicated; Arabic shows English — العربية",
+        actual: languageOptions,
+        selector: ".settings-page select",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
   return checks;
 }
 
@@ -638,13 +872,15 @@ export async function densitySuite(page) {
   const home = await page.evaluate(`(function(){
     var cs = getComputedStyle(document.documentElement);
     var title = document.querySelector('.display-title');
-    var page = document.querySelector('.page');
+    var head = document.querySelector('.home-page .page-head');
+    var main = document.querySelector('.app-main');
     var buttons = Array.from(document.querySelectorAll('.button')).filter(function(b){return b.offsetWidth>0;});
     var button = buttons[0];
     var field = document.querySelector('.field');
     return {
       titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
-      pagePaddingTop: page ? parseFloat(getComputedStyle(page).paddingBlockStart) : null,
+      headPaddingTop: head ? parseFloat(getComputedStyle(head).paddingBlockStart) : null,
+      mainPaddingTop: main ? parseFloat(getComputedStyle(main).paddingBlockStart) : null,
       buttonHeight: button ? button.getBoundingClientRect().height : null,
       buttonRadius: button ? getComputedStyle(button).borderRadius : null,
       fieldHeight: field ? field.getBoundingClientRect().height : null,
@@ -667,12 +903,18 @@ export async function densitySuite(page) {
     }),
     check(
       "density.page-padding",
-      home.pagePaddingTop != null && home.pagePaddingTop <= 36 + home.titlebarHeight,
+      home.headPaddingTop != null &&
+        home.headPaddingTop <= 36 &&
+        Math.abs(home.mainPaddingTop - home.titlebarHeight) <= 1,
       {
         phase: 5,
-        expected: "<= 36px plus the overlay title bar",
-        actual: home.pagePaddingTop,
-        selector: ".page",
+        expected: "header inset <= 36px, content frame below the overlay title bar",
+        actual: {
+          headPaddingTop: home.headPaddingTop,
+          mainPaddingTop: home.mainPaddingTop,
+          titlebarHeight: home.titlebarHeight,
+        },
+        selector: ".page-head",
         target: "src/styles/app.css",
       },
     ),
@@ -706,9 +948,196 @@ export async function densitySuite(page) {
     }),
   );
 
+  // ---------- Fixed page frame (scroll mode) ----------
+  await goRoute(page, "#/settings", ".settings-page");
+  await sleep(400);
+  const frame = await page.evaluate(`(function(){
+    var head = document.querySelector('.settings-page .page-head');
+    var save = document.querySelector('.settings-page .page-head .button.primary');
+    var scroller = document.querySelector('.settings-page .page-scroll');
+    var body = document.querySelector('.settings-page .page-body');
+    var card = document.querySelector('.settings-page .settings-section');
+    var main = document.querySelector('.app-main');
+    var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
+    function rect(el){ if(!el) return null; var r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
+    return {
+      titlebar: titlebar,
+      head: rect(head),
+      save: rect(save),
+      body: rect(body),
+      card: rect(card),
+      mainOverflowY: main ? getComputedStyle(main).overflowY : null,
+      scrollerOverflowY: scroller ? getComputedStyle(scroller).overflowY : null,
+      scrollerOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
+      borderBefore: head ? getComputedStyle(head).borderBottomColor : null
+    };
+  })()`);
+
+  checks.push(
+    check(
+      "density.page-scroll",
+      frame.mainOverflowY === "hidden" &&
+        (frame.scrollerOverflowY === "auto" || frame.scrollerOverflowY === "scroll") &&
+        frame.scrollerOverflow > 0,
+      {
+        phase: 5,
+        expected: ".app-main clipped, .page-scroll owns the scrollbar",
+        actual: frame,
+        selector: ".settings-page .page-scroll",
+        target: "src/app/Page.tsx",
+      },
+    ),
+    check(
+      "density.content-below-chrome",
+      frame.head != null &&
+        frame.body != null &&
+        frame.card != null &&
+        frame.head.top >= frame.titlebar - 1 &&
+        frame.body.top >= frame.titlebar - 1 &&
+        frame.card.top >= frame.head.bottom - 1,
+      {
+        phase: 5,
+        expected: "header and body start below the 38px title bar strip",
+        actual: { titlebar: frame.titlebar, head: frame.head, body: frame.body, card: frame.card },
+        selector: ".app-main",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  await page.evaluate(`(function(){
+    var scroller = document.querySelector('.settings-page .page-scroll');
+    if (scroller) scroller.scrollTop = 600;
+    return scroller ? scroller.scrollTop : null;
+  })()`);
+  await sleep(350);
+  const scrolledFrame = await page.evaluate(`(function(){
+    var head = document.querySelector('.settings-page .page-head');
+    var save = document.querySelector('.settings-page .page-head .button.primary');
+    var scroller = document.querySelector('.settings-page .page-scroll');
+    return {
+      scrollTop: scroller ? scroller.scrollTop : null,
+      headTop: head ? head.getBoundingClientRect().top : null,
+      saveTop: save ? save.getBoundingClientRect().top : null,
+      borderAfter: head ? getComputedStyle(head).borderBottomColor : null
+    };
+  })()`);
+
+  checks.push(
+    check(
+      "density.fixed-header",
+      scrolledFrame.scrollTop > 0 &&
+        frame.head != null &&
+        Math.abs(scrolledFrame.headTop - frame.head.top) <= 1 &&
+        frame.save != null &&
+        Math.abs(scrolledFrame.saveTop - frame.save.top) <= 1,
+      {
+        phase: 5,
+        expected: "header and Save button stay put while the body scrolls",
+        actual: { before: frame.head, after: scrolledFrame },
+        selector: ".settings-page .page-head",
+        target: "src/app/Page.tsx",
+      },
+    ),
+    check(
+      "density.head-hairline",
+      frame.borderBefore !== scrolledFrame.borderAfter &&
+        !/rgba\(0, 0, 0, 0\)/.test(String(scrolledFrame.borderAfter)),
+      {
+        phase: 5,
+        expected: "transparent hairline before scrolling, visible border after",
+        actual: { before: frame.borderBefore, after: scrolledFrame.borderAfter },
+        selector: ".page-head",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/", ".home-page");
+  await goRoute(page, "#/settings", ".settings-page");
+  await sleep(300);
+  const resetTop = await page.evaluate(`(function(){
+    var scroller = document.querySelector('.settings-page .page-scroll');
+    return scroller ? scroller.scrollTop : null;
+  })()`);
+  checks.push(
+    check("density.scroll-reset", resetTop === 0, {
+      phase: 5,
+      expected: 0,
+      actual: resetTop,
+      selector: ".settings-page .page-scroll",
+      target: "src/app/Page.tsx",
+    }),
+  );
+
+  // Search's Manage button deep-links to the Dust Index card in Settings.
+  await goRoute(page, "#/", ".home-page");
+  await openSearch(page);
+  await page.fill(".search-bar input", "photo");
+  try {
+    await page.waitForSelector(".search-result", 6000);
+  } catch {
+    // the note below may still render without hits
+  }
+  try {
+    await page.click(".search-index-note .text-button");
+  } catch {
+    // the check reports a missing index note
+  }
+  try {
+    await page.waitForSelector(".settings-page", 6000);
+  } catch {
+    // the check reports a missing settings page
+  }
+  await sleep(700);
+  const hashLink = await page.evaluate(`(function(){
+    var scroller = document.querySelector('.settings-page .page-scroll');
+    var card = document.getElementById('index');
+    var head = document.querySelector('.settings-page .page-head');
+    return {
+      hash: location.hash,
+      mounted: !!document.querySelector('.settings-page'),
+      scrollTop: scroller ? scroller.scrollTop : null,
+      cardTop: card ? card.getBoundingClientRect().top : null,
+      headBottom: head ? head.getBoundingClientRect().bottom : null
+    };
+  })()`);
+  await closeDialogs(page);
+  checks.push(
+    check(
+      "density.hash-link",
+      hashLink.mounted &&
+        hashLink.scrollTop > 0 &&
+        hashLink.cardTop != null &&
+        hashLink.headBottom != null &&
+        hashLink.cardTop >= hashLink.headBottom - 1 &&
+        hashLink.cardTop <= hashLink.headBottom + 40,
+      {
+        phase: 5,
+        expected: "Settings#index lands on the Dust Index card just below the fixed header",
+        actual: hashLink,
+        selector: ".index-settings",
+        target: "src/app/Page.tsx",
+      },
+    ),
+  );
+
+  // ---------- Explorer pane (fill mode) ----------
   const scanId = await ensureScan(page);
   if (scanId) {
+    try {
+      await page.waitForSelector(".chart-canvas-host", 8000);
+    } catch {
+      // the chart may still be loading; the measurements below report it
+    }
+
     const separator = await page.evaluate(`document.querySelectorAll('[role="separator"]').length`);
+    const grip = await page.evaluate(`(function(){
+      var grip = document.querySelector('.split-grip');
+      if (!grip) return null;
+      var r = grip.getBoundingClientRect();
+      return { width: r.width, height: r.height, background: getComputedStyle(grip).backgroundColor };
+    })()`);
     checks.push(
       check("density.splitter", separator >= 1, {
         phase: 5,
@@ -717,6 +1146,17 @@ export async function densitySuite(page) {
         selector: '[role="separator"]',
         target: "src/components/SplitResizer.tsx",
       }),
+      check(
+        "density.splitter-grip",
+        !!grip && grip.width > 0 && grip.height > 0 && grip.background !== "rgba(0, 0, 0, 0)",
+        {
+          phase: 5,
+          expected: "visible 1px grip in the 7px split handle",
+          actual: grip,
+          selector: ".split-grip",
+          target: "src/components/SplitResizer.tsx",
+        },
+      ),
     );
     if (separator >= 1) {
       try {
@@ -724,7 +1164,7 @@ export async function densitySuite(page) {
           `parseInt(document.querySelector('[role="separator"]').getAttribute('aria-valuenow'), 10)`,
         );
         await page.focus('[role="separator"]');
-        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.press(before <= 280 ? "ArrowRight" : "ArrowLeft");
         await sleep(200);
         const after = await page.evaluate(
           `parseInt(document.querySelector('[role="separator"]').getAttribute('aria-valuenow'), 10)`,
@@ -735,7 +1175,7 @@ export async function densitySuite(page) {
         checks.push(
           check("density.splitter-keyboard", after !== before && stored === after, {
             phase: 5,
-            expected: "ArrowLeft narrows the inspector and persists the width",
+            expected: "arrow key narrows the inspector and persists the width",
             actual: { before, after, stored },
             selector: '[role="separator"]',
             target: "src/components/SplitResizer.tsx",
@@ -749,10 +1189,288 @@ export async function densitySuite(page) {
     }
   }
 
-  // 980px minimum width must not collapse the sidebar into a mobile rail.
-  try {
-    await appCommand(page, "dev_set_window_size", { width: 980, height: 640 });
-    await sleep(700);
+  const paneScanId = await ensurePaneScan(page);
+  if (paneScanId) {
+    try {
+      await page.waitForSelector(".chart-canvas-host", 8000);
+    } catch {
+      // the chart may still be loading; the measurements below report it
+    }
+
+    await setWindowSize(page, 1440, 900);
+    const scanWide = await scanPaneMetrics(page);
+    await setWindowSize(page, 980, 640);
+    const scanNarrow = await scanPaneMetrics(page);
+    checks.push(
+      check("density.scan-fill", scanFillPass(scanWide) && scanFillPass(scanNarrow), {
+        phase: 5,
+        expected: "page fixed; inspector list scrolls; chart fills its pane at 1440 and 980",
+        actual: { wide: scanWide, narrow: scanNarrow },
+        selector: ".explorer-body",
+        target: "src/styles/app.css",
+      }),
+    );
+
+    await setWindowSize(page, 1440, 900);
+    const chartStages = [];
+    for (const [label, index] of [
+      ["treemap", 1],
+      ["sunburst", 0],
+    ]) {
+      await page.evaluate(`(function(index){
+        var buttons = document.querySelectorAll('.explorer-controls .segmented button');
+        if (buttons[index]) buttons[index].click();
+        return buttons.length;
+      })(${index})`);
+      await sleep(700);
+      chartStages.push({ label, metrics: await scanPaneMetrics(page) });
+    }
+    try {
+      await page.selectOption(".explorer-controls select", "6");
+      await sleep(900);
+      chartStages.push({ label: "depth-6", metrics: await scanPaneMetrics(page) });
+    } catch (error) {
+      chartStages.push({ label: "depth-6", error: String(error) });
+    }
+    const chartPass = chartStages.every(
+      (stage) =>
+        !stage.error &&
+        stage.metrics &&
+        stage.metrics.canvasCss &&
+        stage.metrics.hostBox &&
+        Math.abs(stage.metrics.canvasCss.width - stage.metrics.hostBox.width) <= 2 &&
+        Math.abs(stage.metrics.canvasCss.height - stage.metrics.hostBox.height) <= 2 &&
+        stage.metrics.canvasBacking &&
+        stage.metrics.canvasBacking.width > 0 &&
+        stage.metrics.canvasBacking.height > 0,
+    );
+    checks.push(
+      check("density.scan-chart-resizes", chartPass, {
+        phase: 5,
+        expected: "canvas matches its host and keeps a non-zero backing store for both charts and depth",
+        actual: chartStages,
+        selector: ".chart-canvas",
+        target: "src/charts/SunburstCanvas.tsx",
+      }),
+    );
+
+    const tabResults = [];
+    for (const tab of ["coverage", "history", "cleanup"]) {
+      await page.click(`#scan-tab-${tab}`);
+      await page.waitForSelector(`#scan-panel-${tab}`, 6000);
+      try {
+        await page.waitForSelector(
+          `#scan-panel-${tab} .coverage-panel, #scan-panel-${tab} .history-panel, #scan-panel-${tab} .cleanup-workspace`,
+          8000,
+        );
+      } catch {
+        // the measurement below reports a missing pane body
+      }
+      await sleep(500);
+      const metrics = await page.evaluate(`(function(tab){
+        var panel = document.getElementById('scan-panel-' + tab);
+        var scroller = document.querySelector('.scan-page .page-scroll');
+        var main = document.querySelector('.app-main');
+        var inner = panel ? panel.querySelector('.coverage-panel, .history-list, .cleanup-items') : null;
+        return {
+          hasPanel: !!panel,
+          pageOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
+          mainOverflow: main ? main.scrollHeight - main.clientHeight : null,
+          innerOverflowY: inner ? getComputedStyle(inner).overflowY : null,
+          innerClass: inner ? inner.className : null
+        };
+      })(${JSON.stringify(tab)})`);
+      tabResults.push({ tab, ...metrics });
+    }
+    await page.click("#scan-tab-results");
+    await sleep(400);
+    checks.push(
+      check(
+        "density.scan-tabs-fill",
+        tabResults.length === 3 &&
+          tabResults.every(
+            (tab) =>
+              tab.hasPanel &&
+              tab.pageOverflow <= 1 &&
+              tab.mainOverflow <= 1 &&
+              (tab.innerOverflowY === "auto" || tab.innerOverflowY === "scroll"),
+          ),
+        {
+          phase: 5,
+          expected: "coverage, history, and cleanup keep the page fixed and scroll their own pane",
+          actual: tabResults,
+          selector: ".scan-tabpanel",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+  }
+
+  // ---------- 980x640 layout pass ----------
+  await setWindowSize(page, 980, 640);
+
+  const routes = [
+    { hash: "#/", selector: ".home-page", head: ".home-page .page-head" },
+    { hash: "#/cleanup", selector: ".cleanup-page", head: ".cleanup-page .page-head" },
+    { hash: "#/history", selector: ".history-page", head: ".history-page .page-head" },
+    { hash: "#/help", selector: ".help-page", head: ".help-page .page-head" },
+    { hash: "#/settings", selector: ".settings-page", head: ".settings-page .page-head" },
+  ];
+  if (scanId) {
+    routes.push({
+      hash: `#/scan/${scanId}?tab=results`,
+      selector: ".scan-page",
+      head: ".scan-page .scan-head",
+    });
+  }
+  const routeResults = [];
+  for (const route of routes) {
+    await goRoute(page, route.hash, route.selector);
+    await sleep(300);
+    const measured = await page.evaluate(`(function(headSelector){
+      var head = document.querySelector(headSelector);
+      var scroller = document.querySelector('.page-scroll');
+      var top = head ? head.getBoundingClientRect().top : null;
+      var overflow = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+      if (scroller && overflow > 0) scroller.scrollTop = Math.min(400, overflow);
+      return { headTop: top, overflow: overflow, scrolled: scroller ? scroller.scrollTop : 0 };
+    }(${JSON.stringify(route.head)}))`);
+    await sleep(250);
+    const afterTop = await page.evaluate(
+      `(function(headSelector){ var head = document.querySelector(headSelector); return head ? head.getBoundingClientRect().top : null; }(${JSON.stringify(route.head)}))`,
+    );
+    routeResults.push({
+      route: route.hash,
+      headTop: measured.headTop,
+      afterTop,
+      overflow: measured.overflow,
+    });
+  }
+  checks.push(
+    check(
+      "density.fixed-header-routes",
+      routeResults.length > 0 &&
+        routeResults.every(
+          (route) =>
+            route.headTop != null &&
+            route.afterTop != null &&
+            Math.abs(route.afterTop - route.headTop) <= 1.5,
+        ),
+      {
+        phase: 5,
+        expected: "every route keeps its header top at 980x640",
+        actual: routeResults,
+        selector: ".page-head",
+        target: "src/app/Page.tsx",
+      },
+    ),
+  );
+
+  const documentPages = [];
+  for (const route of [
+    { hash: "#/settings", selector: ".settings-page" },
+    { hash: "#/help", selector: ".help-page" },
+    { hash: "#/", selector: ".home-page" },
+    { hash: "#/cleanup", selector: ".cleanup-page" },
+  ]) {
+    await goRoute(page, route.hash, route.selector);
+    await sleep(300);
+    const metrics = await pageOverflowMetrics(page);
+    documentPages.push({ route: route.hash, ...metrics });
+  }
+  checks.push(
+    check(
+      "density.document-pages-scroll",
+      documentPages.every((pageInfo) => pageInfo.overflowY === "auto" || pageInfo.overflowY === "scroll") &&
+        documentPages.slice(0, 2).every((pageInfo) => pageInfo.overflow > 0),
+      {
+        phase: 5,
+        expected: "Settings and Help keep the body scroller; Home and Cleanup stay scroll pages",
+        actual: documentPages,
+        selector: ".page-scroll",
+        target: "src/app/Page.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/help", ".help-page");
+  await sleep(300);
+  const helpIndex = await page.evaluate(`(function(){
+    var nav = document.querySelector('.help-side nav');
+    var links = Array.from(document.querySelectorAll('.help-side nav a')).filter(function(link){
+      return link.getBoundingClientRect().width > 0;
+    });
+    var button = document.querySelector('.help-side .button');
+    return {
+      navDisplay: nav ? getComputedStyle(nav).display : null,
+      navWidth: nav ? nav.getBoundingClientRect().width : 0,
+      links: links.length,
+      buttonVisible: button ? button.getBoundingClientRect().width > 0 : false,
+      captionVisible: Array.from(document.querySelectorAll('.help-nav-group > span')).some(function(caption){
+        return getComputedStyle(caption).display !== 'none';
+      })
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.help-index",
+      helpIndex.navDisplay !== "none" &&
+        helpIndex.navWidth > 0 &&
+        helpIndex.links >= 5 &&
+        helpIndex.buttonVisible &&
+        !helpIndex.captionVisible,
+      {
+        phase: 5,
+        expected: "wrapped contents chips plus the Shortcuts button at 980px",
+        actual: helpIndex,
+        selector: ".help-side nav",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/history", ".history-page");
+  await sleep(400);
+  const historyBefore = await page.evaluate(`(function(){
+    var pageScroll = document.querySelector('.history-page .page-scroll');
+    var list = document.querySelector('.history-page-list');
+    var head = document.querySelector('.history-page .page-head');
+    var overflow = list ? list.scrollHeight - list.clientHeight : null;
+    if (list && overflow > 0) list.scrollTop = Math.min(200, overflow);
+    return {
+      pageOverflowY: pageScroll ? getComputedStyle(pageScroll).overflowY : null,
+      listOverflowY: list ? getComputedStyle(list).overflowY : null,
+      listOverflow: overflow,
+      headTop: head ? head.getBoundingClientRect().top : null
+    };
+  })()`);
+  await sleep(250);
+  const historyAfter = await page.evaluate(`(function(){
+    var list = document.querySelector('.history-page-list');
+    var head = document.querySelector('.history-page .page-head');
+    return { scrollTop: list ? list.scrollTop : null, headTop: head ? head.getBoundingClientRect().top : null };
+  })()`);
+  checks.push(
+    check(
+      "density.history-fill",
+      historyBefore.pageOverflowY === "hidden" &&
+        (historyBefore.listOverflowY === "auto" || historyBefore.listOverflowY === "scroll") &&
+        historyBefore.listOverflow > 0 &&
+        historyAfter.scrollTop > 0 &&
+        Math.abs(historyAfter.headTop - historyBefore.headTop) <= 1,
+      {
+        phase: 5,
+        expected: "History list owns the scrollbar; header and compare bar stay put",
+        actual: { before: historyBefore, after: historyAfter },
+        selector: ".history-page-list",
+        target: "src/features/history/HistoryPage.tsx",
+      },
+    ),
+  );
+
+  if (scanId) {
+    await ensureScan(page);
+    await sleep(500);
     const narrow = await page.evaluate(`(function(){
       var labels = Array.from(document.querySelectorAll('.rail-link span'));
       var mark = document.querySelector('.rail-wordmark');
@@ -788,14 +1506,9 @@ export async function densitySuite(page) {
         },
       ),
     );
-  } finally {
-    try {
-      await appCommand(page, "dev_set_window_size", { width: 1440, height: 900 });
-      await sleep(500);
-    } catch {
-      // app may be gone; nothing to restore
-    }
   }
+
+  await setWindowSize(page, 1440, 900);
 
   // Manual rail collapse must be available and reversible.
   await goRoute(page, "#/", ".home-page");
@@ -894,6 +1607,50 @@ export async function nativeSuite(page) {
     }),
   );
 
+  const menu = attrs.menu;
+  const menuSections = menu && Array.isArray(menu.sections) ? menu.sections : [];
+  const byId = (items) => Object.fromEntries((items || []).map((item) => [item.id, item]));
+  const appSection = menuSections.find(
+    (section) => (section.items || []).some((item) => item.id === "about"),
+  );
+  const fileSection = menuSections.find(
+    (section) => (section.items || []).some((item) => item.id === "open-folder"),
+  );
+  const appItems = byId(appSection?.items);
+  const fileItems = byId(fileSection?.items);
+  const menuJson = JSON.stringify(menu || {});
+  checks.push(
+    check(
+      "native.menu-labels",
+      !!appSection &&
+        /^About DustBunny$/.test(appItems.about?.label ?? "") &&
+        /^Hide DustBunny$/.test(appItems.hide?.label ?? "") &&
+        /^Quit DustBunny$/.test(appItems.quit?.label ?? "") &&
+        !menuJson.includes("dustbunny"),
+      {
+        phase: 3,
+        expected: "About/Hide/Quit use DustBunny, no lowercase package name",
+        actual: { appItems },
+        selector: "native",
+        target: "src/lib/native-menu.ts",
+      },
+    ),
+    check(
+      "native.menu-file",
+      fileItems["new-scan"]?.accelerator === "CmdOrCtrl+N" &&
+        fileItems["open-folder"]?.accelerator === "CmdOrCtrl+O" &&
+        /^Open Folder/.test(fileItems["open-folder"]?.label ?? "") &&
+        fileItems["close-window"]?.label === "Close Window",
+      {
+        phase: 3,
+        expected: "New Scan CmdOrCtrl+N, Open Folder CmdOrCtrl+O, Close Window",
+        actual: { fileItems },
+        selector: "native",
+        target: "src/lib/native-menu.ts",
+      },
+    ),
+  );
+
   // Theme sync: app theme must reach the native window.
   try {
     const settings = await appCommand(page, "settings_get");
@@ -953,6 +1710,261 @@ export async function nativeSuite(page) {
     checks.push(skipped("native.reopen", { phase: 3 }));
   }
 
+  // The whole menu must be localized in Arabic, and accelerators must survive
+  // the custom labels.
+  try {
+    const settings = await appCommand(page, "settings_get");
+    settings.locale = "ar";
+    await appCommand(page, "settings_set", { settings });
+    await page.reload();
+    await page.waitForSelector(".app-shell", 8000);
+    // The menu installs twice: once with the boot locale, then again when the
+    // saved locale hydrates. Poll until the Arabic model lands.
+    let arabicMenu = null;
+    const menuDeadline = Date.now() + 8000;
+    while (Date.now() < menuDeadline) {
+      arabicMenu = await page.evaluate(
+        `(function(){ return window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.menu : null; })()`,
+      );
+      const candidate = arabicMenu && Array.isArray(arabicMenu.sections) ? arabicMenu.sections : [];
+      const openFolder = candidate
+        .flatMap((section) => section.items || [])
+        .find((item) => item.id === "open-folder");
+      if (openFolder && /[\u0600-\u06FF]/.test(openFolder.label || "")) break;
+      await sleep(250);
+    }
+    const arabicSections = arabicMenu && Array.isArray(arabicMenu.sections) ? arabicMenu.sections : [];
+    const englishTitles = ["File", "Edit", "View", "Window", "Help"];
+    const englishItems = [
+      "Services",
+      "Hide Others",
+      "Show All",
+      "Settings…",
+      "New Scan",
+      "Open Folder…",
+      "Close Window",
+      "Keyboard Shortcuts",
+      "DustBunny Help",
+      "Undo",
+      "Redo",
+      "Cut",
+      "Copy",
+      "Paste",
+      "Select All",
+      "Minimize",
+      "Zoom",
+    ];
+    const offenders = [];
+    for (const section of arabicSections) {
+      if (englishTitles.includes(section.title)) offenders.push(section.title);
+      for (const item of section.items || []) {
+        if (englishItems.includes(item.label)) offenders.push(item.label);
+        if (/dustbunny/.test(item.label)) offenders.push(item.label);
+      }
+    }
+    const arabicFile = arabicSections.find(
+      (section) => (section.items || []).some((item) => item.id === "open-folder"),
+    );
+    const arabicFileItems = byId(arabicFile?.items);
+    checks.push(
+      check(
+        "native.menu-language",
+        arabicSections.length >= 6 &&
+          offenders.length === 0 &&
+          arabicFileItems["new-scan"]?.accelerator === "CmdOrCtrl+N" &&
+          arabicFileItems["open-folder"]?.accelerator === "CmdOrCtrl+O",
+        {
+          phase: 3,
+          expected: "Arabic labels across app/File/Edit/View/Window/Help, accelerators intact",
+          actual: { offenders, sections: arabicSections },
+          selector: "native",
+          target: "src/lib/native-menu.ts",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      skipped("native.menu-language", { phase: 3, detail: String(error), target: "src/lib/native-menu.ts" }),
+    );
+  } finally {
+    try {
+      const settings = await appCommand(page, "settings_get");
+      settings.locale = "en";
+      await appCommand(page, "settings_set", { settings });
+      await page.reload();
+      await page.waitForSelector(".app-shell", 8000);
+      await sleep(600);
+    } catch {
+      // leave the app running; rtl restores its own locale
+    }
+  }
+
+  return checks;
+}
+
+export async function rtlSuite(page) {
+  const checks = [];
+  let originalLocale = "en";
+  try {
+    const settings = await appCommand(page, "settings_get");
+    originalLocale = settings.locale || "en";
+    settings.locale = "ar";
+    await appCommand(page, "settings_set", { settings });
+    await page.reload();
+    await page.waitForSelector(".app-shell", 8000);
+    await sleep(900);
+
+    await goRoute(page, "#/", ".home-page");
+    await sleep(500);
+    const home = await page.evaluate(`(function(){
+      var core = document.querySelector('.hero-core-sub');
+      var detail = document.querySelector('.hero-detail');
+      var figures = document.querySelector('.volume-figures');
+      return {
+        dir: document.documentElement.dir,
+        lang: document.documentElement.lang,
+        used: core ? core.textContent.trim() : null,
+        detail: detail ? detail.textContent.trim() : null,
+        figuresDir: figures ? figures.getAttribute('dir') : null
+      };
+    })()`);
+    checks.push(
+      check("rtl.document", home.dir === "rtl", {
+        phase: 5,
+        expected: "rtl",
+        actual: { dir: home.dir, lang: home.lang },
+        selector: "html[dir]",
+        target: "src/lib/store.ts",
+      }),
+      check(
+        "rtl.home-labels",
+        !!home.used &&
+          home.used !== "used" &&
+          /[\u0600-\u06FF]/.test(home.used) &&
+          !!home.detail &&
+          !/free\s+of/.test(home.detail) &&
+          /متاح من/.test(home.detail),
+        {
+          phase: 5,
+          expected: "used/free of translated; summary uses the Arabic template",
+          actual: { used: home.used, detail: home.detail },
+          selector: ".hero-core-sub",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
+      check("rtl.volume-figures", home.figuresDir === "ltr", {
+        phase: 5,
+        expected: "ltr",
+        actual: home.figuresDir,
+        selector: ".volume-figures",
+        target: "src/features/home/HomePage.tsx",
+      }),
+    );
+
+    await openSearch(page);
+    await page.fill(".search-bar input", "photo");
+    try {
+      await page.waitForSelector(".search-result", 6000);
+    } catch {
+      // the localized shell still renders without hits
+    }
+    await sleep(500);
+    const search = await page.evaluate(`(function(){
+      var meta = document.querySelector('.search-result-meta');
+      var kind = document.querySelector('.search-result-figures small');
+      var manage = document.querySelector('.search-index-note .text-button');
+      var footer = document.querySelector('.search-footer');
+      var sources = Array.from(document.querySelectorAll('.search-source')).map(function(el){ return el.textContent.trim(); });
+      var input = document.querySelector('.search-bar input');
+      return {
+        meta: meta ? meta.innerText : null,
+        kind: kind ? kind.textContent.trim() : null,
+        manage: manage ? manage.textContent.trim() : null,
+        footer: footer ? footer.innerText : null,
+        sources: sources,
+        placeholder: input ? input.getAttribute('placeholder') : null
+      };
+    })()`);
+    await closeDialogs(page);
+
+    const asciiOnly = /^[\x00-\x7F\s]+$/;
+    const englishKinds = ["file", "folder", "symlink", "other"];
+    checks.push(
+      check(
+        "rtl.search-localized",
+        !!search.meta &&
+          !/matches|match/i.test(search.meta) &&
+          /[\u0600-\u06FF]/.test(search.meta) &&
+          !!search.kind &&
+          !englishKinds.includes(search.kind) &&
+          /[\u0600-\u06FF]/.test(search.kind) &&
+          search.manage === "إدارة" &&
+          !search.sources.some((source) => /this scan|all indexed/i.test(source)) &&
+          !!search.placeholder &&
+          !asciiOnly.test(search.placeholder),
+        {
+          phase: 5,
+          expected: "search meta, kind, Manage, sources, and placeholder are Arabic",
+          actual: search,
+          selector: ".search-results",
+          target: "src/features/search/SearchOverlay.tsx",
+        },
+      ),
+      check(
+        "rtl.search-footer",
+        !!search.footer && search.footer.includes("إظهار في Finder"),
+        {
+          phase: 5,
+          expected: "footer reveals with the localized Finder label",
+          actual: search.footer,
+          selector: ".search-footer",
+          target: "src/features/search/SearchOverlay.tsx",
+        },
+      ),
+    );
+
+    const paneScanId = await ensurePaneScan(page);
+    if (paneScanId) {
+      try {
+        await page.waitForSelector(".chart-canvas-host", 8000);
+      } catch {
+        // measurements below report the chart state
+      }
+      await sleep(400);
+      const metrics = await scanPaneMetrics(page);
+      checks.push(
+        check(
+          "rtl.scan-panes",
+          metrics.dir === "rtl" &&
+            metrics.pageOverflow <= 1 &&
+            metrics.mainOverflow <= 1 &&
+            metrics.listScrolls &&
+            !!metrics.inspectorBox &&
+            metrics.inspectorBox.bottom <= metrics.innerHeight + 1,
+          {
+            phase: 5,
+            expected: "Arabic keeps the fixed page and the scrolling inspector list",
+            actual: metrics,
+            selector: ".explorer-body",
+            target: "src/styles/app.css",
+          },
+        ),
+      );
+    } else {
+      checks.push(skipped("rtl.scan-panes", { phase: 5, target: "src/styles/app.css" }));
+    }
+  } finally {
+    try {
+      const settings = await appCommand(page, "settings_get");
+      settings.locale = originalLocale;
+      await appCommand(page, "settings_set", { settings });
+      await page.reload();
+      await page.waitForSelector(".app-shell", 8000);
+      await sleep(700);
+    } catch {
+      // the app may be gone; nothing to restore
+    }
+  }
   return checks;
 }
 
@@ -962,4 +1974,5 @@ export const SUITES = {
   a11y: a11ySuite,
   density: densitySuite,
   native: nativeSuite,
+  rtl: rtlSuite,
 };

@@ -35,8 +35,9 @@ if (!existsSync(fixtureDir)) {
 rmSync(dataDir, { recursive: true, force: true });
 mkdirSync(dataDir, { recursive: true });
 
-run(["scan", fixtureDir, "--no-progress"]);
-run(["scan", fixtureDir, "--no-progress"]);
+for (let index = 0; index < 20; index += 1) {
+  run(["scan", fixtureDir, "--no-progress"]);
+}
 run(["index", "build", fixtureDir, "--no-progress"]);
 
 const scansDir = join(dataDir, "scans");
@@ -58,8 +59,8 @@ const scans = existsSync(scansDir)
       .map((scan) => scan.id)
   : [];
 
-if (scans.length < 2) {
-  throw new Error(`expected at least two seeded scans, found ${scans.length}`);
+if (scans.length < 6) {
+  throw new Error(`expected at least six seeded scans, found ${scans.length}`);
 }
 
 mkdirSync(resultsRoot, { recursive: true });
@@ -73,6 +74,7 @@ writeFileSync(
       fixtureDir,
       scanIds: scans,
       scanId: scans[scans.length - 1],
+      paneScanId: scans[scans.length - 1],
       compareBaseId: scans[0],
       compareTargetId: scans[scans.length - 1],
     },

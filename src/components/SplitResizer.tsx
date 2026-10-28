@@ -66,6 +66,8 @@ export default function SplitResizer({
         event.preventDefault();
         onChange(clamp(next));
       }}
-    />
+    >
+      <span className="split-grip" aria-hidden="true" />
+    </div>
   );
 }

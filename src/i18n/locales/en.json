@@ -7,7 +7,6 @@
     "primary": "Primary",
     "collapseRail": "Collapse sidebar",
     "expandRail": "Expand sidebar",
-
     "scan": "Scan",
     "cleanup": "Cleanup",
     "history": "History",
@@ -55,9 +54,24 @@
     "help": "Help",
     "settings": "Settings…",
     "newScan": "New Scan",
-    "closeWindow": "Close Window",
+    "openFolder": "Open Folder…",
+    "close": "Close Window",
     "keyboardShortcuts": "Keyboard Shortcuts",
-    "appHelp": "DustBunny Help"
+    "appHelp": "DustBunny Help",
+    "about": "About DustBunny",
+    "services": "Services",
+    "hide": "Hide DustBunny",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit DustBunny",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "minimize": "Minimize",
+    "zoom": "Zoom"
   },
   "search": {
     "thisScan": "This scan",
@@ -66,7 +80,32 @@
     "placeholderScan": "Search every file in this scan…",
     "placeholderNoScan": "Open a scan to search its files…",
     "placeholderIndex": "Search every indexed file on this computer…",
-    "placeholderNoIndex": "Build the Dust Index to search this computer…"
+    "placeholderNoIndex": "Build the Dust Index to search this computer…",
+    "description": "Search files and folders by name, extension, type, size, or modified date.",
+    "manage": "Manage",
+    "indexedCount": "{{files}} files indexed",
+    "builtAt": "built {{when}}",
+    "matchOne": "1 match",
+    "matches": "{{count}} matches",
+    "showingFirst": "showing the first {{shown}}",
+    "kindFile": "file",
+    "kindFolder": "folder",
+    "kindSymlink": "symlink",
+    "kindOther": "other",
+    "tryQuery": "Try a query",
+    "typeAtLeast": "Type at least two characters.",
+    "searching": "Searching…",
+    "noResults": "No files match that query.",
+    "noResultsBody": "Try fewer words or remove a filter.",
+    "indexTitle": "Search beyond the current scan",
+    "indexBuildingTitle": "Building the Dust Index",
+    "indexBody": "The Dust Index is a local name-and-metadata index of the locations you choose. It never leaves this computer.",
+    "buildIndex": "Build index",
+    "indexing": "Indexing…",
+    "indexProgress": "{{files}} files · {{size}}",
+    "noScanTitle": "No scan is open",
+    "noScanBody": "Open a saved scan or start a new one, then search every file in it from here.",
+    "searchIndexInstead": "Search the Dust Index instead"
   },
   "home": {
     "title": "Your disk, in focus.",
@@ -77,8 +116,6 @@
     "recent": "Recent scans",
     "noScans": "Nothing scanned yet.",
     "noScansBody": "Start with a folder or volume. Results are saved automatically so you can compare them later.",
-    "used": "{{size}} used",
-    "free": "{{size}} free",
     "scanVolume": "Scan this volume",
     "openScan": "Open scan",
     "coverage": "Coverage",
@@ -87,7 +124,9 @@
     "networkVolume": "Network volume",
     "removable": "Removable",
     "home": "Home",
-    "totalAcrossAll": "total across all volumes"
+    "totalAcrossAll": "total across all volumes",
+    "usedLabel": "used",
+    "freeOf": "{{free}} free of {{total}}"
   },
   "wizard": {
     "title": "New scan",
@@ -166,7 +205,6 @@
   },
   "inspector": {
     "resize": "Resize details panel",
-
     "children": "Inside this folder",
     "noChildren": "This folder has no readable children.",
     "showing": "{{count}} items · {{size}}",
@@ -434,7 +472,6 @@
   },
   "shortcuts": {
     "search": "Open global search",
-    "scanFolder": "Scan a folder",
     "rescan": "Scan again / catch up",
     "settings": "Open settings",
     "help": "Open help",
@@ -450,7 +487,9 @@
     "filter": "Filter the folder list",
     "navigateResults": "Move through results",
     "openResult": "Open the highlighted result",
-    "reviewCleanup": "Review selected cleanup items"
+    "reviewCleanup": "Review selected cleanup items",
+    "newScan": "New scan",
+    "openFolder": "Open folder"
   },
   "errors": {
     "generic": "Something went wrong.",

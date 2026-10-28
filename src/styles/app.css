@@ -234,6 +234,7 @@ pre {
 
 :root {
   --titlebar-height: 0px;
+  --page-pad: clamp(20px, 2.4vw, 32px);
 }
 
 html[data-platform="macos"] {
@@ -250,10 +251,6 @@ html[data-platform="macos"] {
 
 html[data-platform="macos"] .rail {
   padding-block-start: calc(var(--titlebar-height) + 22px);
-}
-
-html[data-platform="macos"] .page {
-  padding-block-start: calc(var(--titlebar-height) + 24px);
 }
 
 html[data-material="vibrancy"] body {
@@ -450,9 +447,13 @@ html[data-material="vibrancy"] .app-main {
 .app-main {
   flex: 1;
   min-width: 0;
-  overflow: auto;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   position: relative;
   overscroll-behavior: contain;
+  padding-block-start: var(--titlebar-height);
 }
 
 .dialog-content,
@@ -465,9 +466,41 @@ html[data-material="vibrancy"] .app-main {
 }
 
 .page {
-  width: min(100%, var(--content-max));
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  max-inline-size: none;
+}
+
+.page-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.page-mode-fill .page-scroll {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-body {
+  inline-size: min(100%, var(--content-max));
   margin-inline: auto;
-  padding: 24px clamp(20px, 2.4vw, 32px) 40px;
+  padding: 0 var(--page-pad) 40px;
+}
+
+.page-mode-fill .page-body {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-block-end: 16px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -481,12 +514,23 @@ html[data-material="vibrancy"] .app-main {
   }
 }
 
+.page-head,
+.scan-head {
+  flex: none;
+  padding-block: 24px 18px;
+  padding-inline: max(var(--page-pad), calc((100% - var(--content-max)) / 2 + var(--page-pad)));
+  border-block-end: 1px solid transparent;
+}
+
+.page[data-scrolled="true"] :is(.page-head, .scan-head) {
+  border-block-end-color: var(--border);
+}
+
 .page-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-block-end: 20px;
 }
 
 .head-actions {
@@ -1493,14 +1537,6 @@ html[data-material="vibrancy"] .app-main {
 
 /* ---------- Scan workspace ---------- */
 
-.scan-page {
-  padding-block-start: 26px;
-}
-
-.scan-head {
-  margin-block-end: 20px;
-}
-
 .scan-crumbs {
   display: flex;
   align-items: center;
@@ -1746,6 +1782,7 @@ html[data-material="vibrancy"] .app-main {
 
 .scan-tabs {
   display: flex;
+  flex: none;
   gap: 2px;
   border-block-end: 1px solid var(--border);
   margin-block-end: 18px;
@@ -1787,8 +1824,24 @@ html[data-material="vibrancy"] .app-main {
   padding-inline: 4px;
 }
 
+.results-tab {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scan-tabpanel {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .explorer-toolbar {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -1852,6 +1905,8 @@ html[data-material="vibrancy"] .app-main {
 
 .explorer-body {
   display: grid;
+  flex: 1;
+  min-block-size: 0;
   grid-template-columns: minmax(0, 1fr) 7px var(--inspector-width, 340px);
   gap: 10px;
   align-items: stretch;
@@ -1859,6 +1914,8 @@ html[data-material="vibrancy"] .app-main {
 
 .split-resizer {
   align-self: stretch;
+  display: grid;
+  place-items: center;
   border-radius: 999px;
   background: transparent;
   cursor: col-resize;
@@ -1868,11 +1925,25 @@ html[data-material="vibrancy"] .app-main {
 
 .split-resizer:hover,
 .split-resizer:focus-visible {
-  background: var(--border-strong);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.split-grip {
+  inline-size: 1px;
+  block-size: 100%;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background 140ms ease;
+}
+
+.split-resizer:hover .split-grip,
+.split-resizer:focus-visible .split-grip {
+  background: var(--accent);
 }
 
 .chart-stage {
   min-width: 0;
+  min-block-size: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background:
@@ -1924,13 +1995,13 @@ html[data-material="vibrancy"] .app-main {
 .chart-stage-canvas {
   position: relative;
   flex: 1;
-  min-height: clamp(430px, 55vh, 700px);
+  min-block-size: 0;
 }
 
 .chart-canvas-host {
   position: relative;
   width: 100%;
-  height: clamp(430px, 55vh, 700px);
+  block-size: 100%;
 }
 
 .chart-canvas {
@@ -2025,7 +2096,8 @@ html[data-material="vibrancy"] .app-main {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  min-height: 0;
+  min-block-size: 0;
+  block-size: 100%;
 }
 
 .inspector-head {
@@ -2108,6 +2180,7 @@ html[data-material="vibrancy"] .app-main {
   overflow: auto;
   flex: 1;
   padding-block-end: 8px;
+  scroll-padding-block: 8px;
 }
 
 .child-row {
@@ -2246,7 +2319,14 @@ html[data-material="vibrancy"] .app-main {
 .coverage-panel {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
   gap: 16px;
+  overflow: auto;
+}
+
+.coverage-panel > * {
+  flex: 0 0 auto;
 }
 
 .coverage-top {
@@ -2553,9 +2633,21 @@ html[data-material="vibrancy"] .app-main {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  scroll-padding-block: 8px;
+}
+
+.history-page .compare-bar,
+.history-page .history-summary-chip,
+.history-page .inline-loading,
+.history-page .empty-panel {
+  flex: none;
 }
 
 .history-card {
+  flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   border: 1px solid var(--border);
@@ -2668,6 +2760,10 @@ html[data-material="vibrancy"] .app-main {
   border-radius: var(--radius-md);
   background: var(--surface);
   padding: 20px;
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .history-head {
@@ -2693,9 +2789,14 @@ html[data-material="vibrancy"] .app-main {
 .history-list {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  scroll-padding-block: 8px;
 }
 
 .history-row {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2958,7 +3059,7 @@ html[data-material="vibrancy"] .app-main {
 
 .help-side {
   position: sticky;
-  inset-block-start: 24px;
+  inset-block-start: 16px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -3174,6 +3275,47 @@ html[data-material="vibrancy"] .app-main {
 
 /* ---------- Responsive ---------- */
 
+/* Short windows: keep the fixed scan header from crowding the explorer. The
+   totals move to the Coverage tab and inspector rather than consuming the
+   explorer's height. */
+@media (max-height: 720px) {
+  .scan-head {
+    padding-block: 12px 10px;
+  }
+
+  .scan-crumbs {
+    min-height: 28px;
+  }
+
+  .scan-title-row {
+    margin-block-start: 6px;
+  }
+
+  .scan-title-row h1 {
+    font-size: clamp(22px, 2.8vw, 28px);
+  }
+
+  .scan-totals {
+    display: none;
+  }
+
+  .scan-tabs {
+    margin-block-end: 10px;
+  }
+
+  .explorer-toolbar {
+    margin-block-end: 8px;
+  }
+
+  .chart-stage-head {
+    padding: 10px 14px 0;
+  }
+
+  .chart-stage-head .micro-label {
+    display: none;
+  }
+}
+
 @media (max-width: 1380px) {
   .scan-totals {
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -3198,17 +3340,58 @@ html[data-material="vibrancy"] .app-main {
 
   .help-side {
     position: static;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .help-search {
+    flex: 1 1 220px;
+  }
+
+  .help-side .button {
+    order: 1;
+    flex: 0 0 auto;
   }
 
   .help-side nav {
+    order: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1 1 100%;
+  }
+
+  .help-nav-group {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-block-end: 0;
+  }
+
+  .help-nav-group > span {
     display: none;
+  }
+
+  .help-nav-group a {
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    background: var(--surface);
+    padding: 3px 9px;
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .help-nav-group a:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-raised);
   }
 }
 
 @media (max-width: 860px) {
-  .page {
-    padding: 24px 18px 50px;
+  :root {
+    --page-pad: 18px;
   }
 
   .page-head {
@@ -3255,12 +3438,6 @@ html[data-material="vibrancy"] .app-main {
 
   .coverage-facts {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .chart-stage-canvas,
-  .chart-canvas-host {
-    min-height: 400px;
-    height: 52vh;
   }
 
   .cleanup-overview {
@@ -3760,6 +3937,7 @@ html[data-material="vibrancy"] .app-main {
 
 .index-settings {
   grid-column: 1 / -1;
+  scroll-margin-block-start: 12px;
 }
 
 /* ---------- Cleanup workspace ---------- */
@@ -3772,6 +3950,29 @@ html[data-material="vibrancy"] .app-main {
 
 .cleanup-workspace.is-embedded {
   margin-block-start: 4px;
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.is-embedded .cleanup-layout {
+  flex: 1;
+  min-block-size: 0;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.is-embedded .cleanup-ledger {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.is-embedded .cleanup-items {
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none;
 }
 
 .cleanup-loading,
@@ -3955,8 +4156,9 @@ html[data-material="vibrancy"] .app-main {
 }
 
 .cleanup-items {
-  max-height: 560px;
+  max-block-size: clamp(280px, 46dvh, 560px);
   overflow: auto;
+  scroll-padding-block: 8px;
 }
 
 .cleanup-item {
@@ -4310,6 +4512,10 @@ html[data-material="vibrancy"] .app-main {
 @media (max-width: 1100px) {
   .cleanup-layout {
     grid-template-columns: 1fr;
+  }
+
+  .is-embedded .cleanup-layout {
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .cleanup-rail {

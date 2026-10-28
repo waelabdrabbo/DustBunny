@@ -11,7 +11,8 @@ function buildGroups(mod: string) {
     titleKey: "help.shortcutGlobal",
     items: [
       { keys: [mod, "K"], key: "shortcuts.search" },
-      { keys: [mod, "O"], key: "shortcuts.scanFolder" },
+      { keys: [mod, "N"], key: "shortcuts.newScan" },
+      { keys: [mod, "O"], key: "shortcuts.openFolder" },
       { keys: [mod, ","], key: "shortcuts.settings" },
       { keys: ["F1"], key: "shortcuts.help" },
       { keys: ["?"], key: "shortcuts.shortcutSheet" },

@@ -16,6 +16,7 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import Page from "@/app/Page";
 import type { SnapshotMeta, VolumeInfo } from "@/lib/types";
 
 export default function HomePage() {
@@ -81,25 +82,28 @@ export default function HomePage() {
   };
 
   return (
-    <div className="page home-page">
-      <header className="page-head home-head">
-        <div>
-          <p className="micro-label">{t("app.name")}</p>
-          <h1 className="display-title">{t("home.title")}</h1>
-          <p className="page-subtitle">{t("home.subtitle")}</p>
-        </div>
-        <div className="head-actions">
-          <button type="button" className="button ghost" onClick={scanHome}>
-            <FolderSearch size={16} />
-            {t("home.scanFolder")}
-          </button>
-          <button type="button" className="button primary" onClick={() => openWizard()}>
-            <ScanLine size={16} />
-            {t("wizard.start")}
-          </button>
-        </div>
-      </header>
-
+    <Page
+      className="home-page"
+      header={
+        <header className="page-head home-head">
+          <div>
+            <p className="micro-label">{t("app.name")}</p>
+            <h1 className="display-title">{t("home.title")}</h1>
+            <p className="page-subtitle">{t("home.subtitle")}</p>
+          </div>
+          <div className="head-actions">
+            <button type="button" className="button ghost" onClick={scanHome}>
+              <FolderSearch size={16} />
+              {t("home.scanFolder")}
+            </button>
+            <button type="button" className="button primary" onClick={() => openWizard()}>
+              <ScanLine size={16} />
+              {t("wizard.start")}
+            </button>
+          </div>
+        </header>
+      }
+    >
       {!isTauri() ? (
         <section className="panel unavailable-panel">
           <HardDrive size={22} />
@@ -121,7 +125,7 @@ export default function HomePage() {
           >
             <div className="hero-core">
               <span className="hero-core-label">{formatPercent(usedFraction, locale)}</span>
-              <span className="hero-core-sub">used</span>
+              <span className="hero-core-sub">{t("home.usedLabel")}</span>
             </div>
           </div>
         </div>
@@ -129,8 +133,10 @@ export default function HomePage() {
           <span className="micro-label">{t("home.totalAcrossAll")}</span>
           <strong className="hero-number">{formatBytes(used, locale)}</strong>
           <span className="hero-detail">
-            {formatBytes(Math.max(0, total - used), locale)} free of{" "}
-            {formatBytes(total, locale)}
+            {t("home.freeOf", {
+              free: formatBytes(Math.max(0, total - used), locale),
+              total: formatBytes(total, locale),
+            })}
           </span>
         </div>
       </section>
@@ -223,7 +229,7 @@ export default function HomePage() {
           </div>
         </section>
       </div>
-    </div>
+    </Page>
   );
 }
 
@@ -255,7 +261,7 @@ function VolumeRow({
         </div>
         <div className="volume-meta">
           <span>{volume.mount}</span>
-          <span className="volume-figures">
+          <span className="volume-figures" dir="ltr">
             {formatBytes(volume.used_bytes, locale)} / {formatBytes(volume.total_bytes, locale)}
           </span>
         </div>

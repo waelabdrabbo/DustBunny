@@ -11,13 +11,14 @@ on macOS.
 |---|---|
 | Title bar | macOS `titleBarStyle: "Overlay"` + `hiddenTitle: true`; native traffic lights stay top-left at `(20, 18)` |
 | Drag region | `src/components/WindowDragStrip.tsx`: a 38px empty strip with `data-tauri-drag-region`; Tauri handles drag and double-click zoom. Capability: `core:window:allow-start-dragging` |
-| Content inset | `--titlebar-height: 38px` on `[data-platform="macos"]`; rail and page get matching top padding |
+| Content inset | `--titlebar-height: 38px` on `[data-platform="macos"]`; `.app-main` is clipped and padded by it, so the rail, the fixed page header, and the scrolled body all start below the traffic lights |
 | Material | `src-tauri/src/window_chrome.rs`: macOS `UnderWindowBackground` vibrancy; `app_info.window_material` drives `data-material="vibrancy"`; the rail is transparent, `.app-main` stays opaque |
-| Theme | `set_window_theme` follows the app theme (`system`/`dark`/`light`) so the native frame never mismatches the content |
+| Theme | `set_window_theme` follows the app theme (`system`/`dark`/`light`) so the native frame never mismatches the content; `system` re-resolves once the native appearance lands, because WKWebView can keep the previous `prefers-color-scheme` for a beat |
 | Lifecycle | `visible: false` until the frontend calls `app_ready`; a 3s Rust fail-safe shows the window if the frontend fails. macOS close hides the window and `RunEvent::Reopen` shows it again; `Cmd+Q` still quits |
 | Geometry | `window-state.json` v1 in the app data dir, saved on close/exit, restored at startup, clamped to a connected monitor |
 | Caption buttons | Never custom. Windows keeps native caption buttons/Snap Layouts; Linux keeps its GTK frame |
-| App menu | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu` |
+| App menu | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu`; predefined items take localized labels (`About DustBunny`, `Zoom`, …) and keep their native behavior |
+| File menu | New Scan `Cmd+N`, Open Folder… `Cmd+O` (opens the picker prefilled into the scan wizard), Close Window `Cmd+W` |
 
 ## Input and chrome defaults
 
@@ -46,15 +47,45 @@ on macOS.
 - The cleanup review shortcut advertised in the sheet (`Cmd/Ctrl+Enter`) is implemented.
 - The shortcut sheet and search hint read the platform modifier from `app_info.platform`, not
   the deprecated `navigator.platform`.
+- Settings apply the theme and language immediately (the native frame follows) without discarding
+  other unsaved draft edits. Save still applies the rest of the form.
+- Arabic home/search are fully localized: the used/free figures use translated templates, and LTR
+  figures such as `407 GB / 460 GB` opt into `dir="ltr"` so they do not reverse in RTL.
+
+## Page frame and scrolling
+
+`src/app/Page.tsx` gives every route one desktop frame:
+
+```html
+<div class="page page-mode-scroll|page-mode-fill">
+  <header class="page-head">…</header>
+  <div class="page-scroll"><div class="page-body">…</div></div>
+</div>
+```
+
+- `.app-main` is the clipped frame (`overflow: hidden`, `padding-block-start: var(--titlebar-height)`).
+  The page header stays on screen; only the body moves, so content can never slide under the
+  traffic lights.
+- `.page-scroll` is the scroller in `mode="scroll"` (Settings, Help, Home, Compare, Cleanup).
+  `Page` resets it on route changes and adds the header hairline once it is scrolled.
+- `mode="fill"` removes the body scroller and lets the page's own panes scroll (Scan results,
+  Scan tabs, History). The explorer and History lists own their scrollbars, and the chart canvas
+  fills its pane instead of using a fixed viewport-height band.
+- Hash deep links (for example `#/settings#index` from search) scroll inside `.page-scroll` with
+  a 12px scroll margin.
+- Sticky inner rails (Help contents, Cleanup categories) pin inside `.page-scroll`.
 
 ## Density
 
 - 13px base type, 30–32px controls, 4/6/10px radii, 208px rail, 24–32px page padding.
 - The marketing hero was replaced with a compact summary (104px ring, 28px total).
-- Explorer is a real split view: a keyboard-accessible 7px separator, 280–520px inspector width,
-  persisted as `dustbunny.inspectorWidth`; no single-column stacking at 1080px.
+- Explorer is a real split view: a keyboard-accessible 7px separator with a visible 1px grip,
+  280–520px inspector width, persisted as `dustbunny.inspectorWidth`; no single-column stacking
+  at 1080px.
 - The rail collapses manually (64px) and remembers `dustbunny.railCollapsed`; the automatic
   viewport collapse was removed. The 980px minimum window keeps its labels.
+- Help keeps a wrapped contents index at ≤1080px instead of hiding it, and the Shortcuts button
+  stays in the same row.
 - The page entry animation and full-window dialog blur were removed.
 
 ## Windows and Linux (deferred)
@@ -76,8 +107,9 @@ on macOS.
    stays opaque and readable.
 4. The menu bar shows DustBunny, File, Edit, View, Window, Help; Settings… opens the settings page
    with `Cmd+,`; every menu item routes correctly.
-5. `Cmd+K`, `Cmd+O`, `Cmd+,`, `Cmd+/`, `F1`, `?`, `Esc` behave; they do nothing while a modal is
-   open or a select is focused.
+5. `Cmd+K`, `Cmd+N`, `Cmd+O`, `Cmd+,`, `Cmd+/`, `F1`, `?`, `Esc` behave; they do nothing while a
+   modal is open or a select is focused. `Cmd+O` opens the folder picker and prefills the scan
+   wizard.
 6. Right-click a history card, inspector row, cleanup item, search result, or recent scan: a
    native menu appears with Finder/copy/delete actions.
 7. Delete a scan: a native alert appears; Cancel leaves it, Delete removes it.
@@ -86,10 +118,16 @@ on macOS.
 9. Drag a folder from Finder: the drop overlay appears; dropping opens the scan wizard prefilled.
 10. Text cannot be selected in the rail/headers; paths remain selectable; inputs work.
 11. Trackpad scroll at the end of a list does not bounce the whole page.
-12. Resize the inspector with the separator and arrow keys; reload and confirm the width persists.
+12. Resize the inspector with the separator and arrow keys; the 1px grip is visible at rest,
+    reload and confirm the width persists.
 13. Collapse/expand the rail; reload and confirm the state persists.
-14. Check Arabic at 1440 and 1024: all new chrome uses logical properties, menus/accelerators stay
-    physical, paths remain LTR.
+14. Check Arabic at 1440 and 980: the menu is fully Arabic, the home figures read
+    `53.9 GB متاح من 460 GB`, the volume pair stays `used / total`, search meta/kind/Manage are
+    Arabic, and the footer says `إظهار في Finder`.
+15. Scroll Settings, Help, and Scan: the header (title, subtitle, primary action) stays on screen
+    and no content enters the 38px title-bar strip.
+16. Scan results fills the window at 1440×900 and 980×640; the inspector list scrolls inside its
+    card and both charts resize with the pane. History's list scrolls under a fixed header.
 
 ## Known limits
 
@@ -100,5 +138,3 @@ on macOS.
   double-click; those are manual checks.
 - Native screenshots require Screen Recording permission; CI runners generally lack it.
 - Mica/Acrylic and the Windows/Linux menu bar are deferred.
-- Secondary search-overlay copy (index CTA/empty states) is still English; the primary labels,
-  placeholders, and footer are localized.

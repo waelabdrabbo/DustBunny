@@ -21,13 +21,17 @@ import { api, onUpdateProgress } from "@/lib/api";
 import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
-import type { Settings } from "@/lib/types";
+import { setWindowTheme } from "@/lib/window";
+import Page from "@/app/Page";
+import type { Settings, Theme } from "@/lib/types";
 
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
+  const setTheme = useAppStore((state) => state.setTheme);
+  const setLocale = useAppStore((state) => state.setLocale);
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settingsGet });
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
   const indexStatus = useQuery({ queryKey: ["indexStatus"], queryFn: api.indexStatus });
@@ -114,8 +118,8 @@ export default function SettingsPage() {
   });
 
   useEffect(() => {
-    if (query.data) setDraft(query.data);
-  }, [query.data]);
+    if (query.data && draft == null) setDraft(query.data);
+  }, [query.data, draft]);
 
   const save = useMutation({
     mutationFn: (settings: Settings) => api.settingsSet(settings),
@@ -140,25 +144,54 @@ export default function SettingsPage() {
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) =>
     setDraft((current) => (current ? { ...current, [key]: value } : current));
 
-  return (
-    <div className="page settings-page">
-      <header className="page-head">
-        <div>
-          <p className="micro-label">{t("nav.settings")}</p>
-          <h1 className="display-title">{t("settings.title")}</h1>
-          <p className="page-subtitle">{t("settings.subtitle")}</p>
-        </div>
-        <button
-          type="button"
-          className="button primary"
-          onClick={() => save.mutate(draft)}
-          disabled={save.isPending}
-        >
-          {save.isPending ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
-          {t("common.save")}
-        </button>
-      </header>
+  // Theme and language preview immediately and persist on their own. The rest
+  // of the form still waits for Save, so its draft must not be reset here.
+  const persistLive = (patch: Partial<Settings>) => {
+    const base = query.data ?? draft;
+    const next = { ...base, ...patch };
+    queryClient.setQueryData(["settings"], next);
+    void api
+      .settingsSet(next)
+      .catch((error) =>
+        toast({ title: t("settings.saveError"), message: String(error), tone: "danger" }),
+      );
+  };
 
+  const chooseTheme = (value: Theme) => {
+    update("theme", value);
+    setTheme(value);
+    void setWindowTheme(value);
+    persistLive({ theme: value });
+  };
+
+  const chooseLocale = (value: string) => {
+    update("locale", value);
+    setLocale(value);
+    persistLive({ locale: value });
+  };
+
+  return (
+    <Page
+      className="settings-page"
+      header={
+        <header className="page-head">
+          <div>
+            <p className="micro-label">{t("nav.settings")}</p>
+            <h1 className="display-title">{t("settings.title")}</h1>
+            <p className="page-subtitle">{t("settings.subtitle")}</p>
+          </div>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => save.mutate(draft)}
+            disabled={save.isPending}
+          >
+            {save.isPending ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
+            {t("common.save")}
+          </button>
+        </header>
+      }
+    >
       <div className="settings-grid">
         <section className="settings-section">
           <div className="settings-section-head">
@@ -179,7 +212,7 @@ export default function SettingsPage() {
                   key={value}
                   type="button"
                   className={cn("theme-option", draft.theme === value && "is-active")}
-                  onClick={() => update("theme", value)}
+                  onClick={() => chooseTheme(value)}
                 >
                   <Icon size={17} />
                   {t(`settings.${value}`)}
@@ -193,11 +226,13 @@ export default function SettingsPage() {
             <select
               className="field select"
               value={draft.locale ?? "en"}
-              onChange={(event) => update("locale", event.target.value)}
+              onChange={(event) => chooseLocale(event.target.value)}
             >
               {locales.map((locale) => (
                 <option key={locale.code} value={locale.code}>
-                  {locale.nativeLabel} — {locale.label}
+                  {locale.nativeLabel === locale.label
+                    ? locale.label
+                    : `${locale.label} — ${locale.nativeLabel}`}
                 </option>
               ))}
             </select>
@@ -509,6 +544,6 @@ export default function SettingsPage() {
           <p className="about-copy">{t("settings.privacy")}</p>
         </section>
       </div>
-    </div>
+    </Page>
   );
 }

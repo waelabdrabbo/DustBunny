@@ -23,6 +23,13 @@ import type { SearchHit } from "@/lib/types";
 
 type Source = "scan" | "index";
 
+function kindKey(hit: SearchHit): string {
+  if (hit.is_dir || hit.kind === "dir") return "search.kindFolder";
+  if (hit.kind === "symlink") return "search.kindSymlink";
+  if (hit.kind === "file") return "search.kindFile";
+  return "search.kindOther";
+}
+
 function useDebounced<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -233,7 +240,7 @@ export default function SearchOverlay() {
           </div>
 
           <Dialog.Description id="search-desc" className="sr-only">
-            Search files and folders by name, extension, type, size, or modified date.
+            {t("search.description")}
           </Dialog.Description>
 
           {source === "index" && !indexReady ? (
@@ -242,17 +249,16 @@ export default function SearchOverlay() {
                 <Database size={21} />
               </div>
               <div>
-                <h3>{indexBuilding ? "Building the Dust Index" : "Search beyond the current scan"}</h3>
-                <p>
-                  The Dust Index is a local name-and-metadata index of the locations you choose.
-                  It never leaves this computer.
-                </p>
+                <h3>{t(indexBuilding ? "search.indexBuildingTitle" : "search.indexTitle")}</h3>
+                <p>{t("search.indexBody")}</p>
                 {indexBuilding && index.data?.progress ? (
                   <div className="index-build-progress">
                     <div className="progress-sweep" />
                     <span>
-                      {formatCount(index.data.progress.total_files, i18n.language)} files ·{" "}
-                      {formatBytes(index.data.progress.allocated, i18n.language)}
+                      {t("search.indexProgress", {
+                        files: formatCount(index.data.progress.total_files, i18n.language),
+                        size: formatBytes(index.data.progress.allocated, i18n.language),
+                      })}
                     </span>
                   </div>
                 ) : null}
@@ -267,7 +273,7 @@ export default function SearchOverlay() {
                 disabled={indexBuilding || buildIndex.isPending}
               >
                 {indexBuilding || buildIndex.isPending ? <Loader2 size={14} className="spin" /> : <Database size={14} />}
-                {indexBuilding ? "Indexing…" : "Build index"}
+                {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
               </button>
             </div>
           ) : null}
@@ -276,9 +282,13 @@ export default function SearchOverlay() {
             <div className="search-index-note">
               <Database size={12} />
               <span>
-                {formatCount(index.data?.totals?.files ?? 0, i18n.language)} files indexed
+                {t("search.indexedCount", {
+                  files: formatCount(index.data?.totals?.files ?? 0, i18n.language),
+                })}
                 {index.data?.built_at
-                  ? ` · built ${formatRelative(index.data.built_at, i18n.language)}`
+                  ? ` · ${t("search.builtAt", {
+                      when: formatRelative(index.data.built_at, i18n.language),
+                    })}`
                   : ""}
               </span>
               <button
@@ -289,7 +299,7 @@ export default function SearchOverlay() {
                   navigate("/settings#index");
                 }}
               >
-                Manage
+                {t("search.manage")}
               </button>
             </div>
           ) : null}
@@ -297,8 +307,8 @@ export default function SearchOverlay() {
           {source === "scan" && !activeScanId ? (
             <div className="search-empty">
               <Search size={22} />
-              <h3>No scan is open</h3>
-              <p>Open a saved scan or start a new one, then search every file in it from here.</p>
+              <h3>{t("search.noScanTitle")}</h3>
+              <p>{t("search.noScanBody")}</p>
               <button
                 type="button"
                 className="button subtle small"
@@ -306,14 +316,14 @@ export default function SearchOverlay() {
                   setSource("index");
                 }}
               >
-                Search the Dust Index instead
+                {t("search.searchIndexInstead")}
               </button>
             </div>
           ) : null}
 
           {debounced.length === 0 && (source === "scan" ? activeScanId : indexReady) ? (
             <div className="search-examples">
-              <span className="micro-label">Try a query</span>
+              <span className="micro-label">{t("search.tryQuery")}</span>
               <div>
                 {examples.map((example) => (
                   <button
@@ -331,12 +341,12 @@ export default function SearchOverlay() {
           ) : null}
 
           {debounced.length > 0 && debounced.length < 2 ? (
-            <div className="search-hint">Type at least two characters.</div>
+            <div className="search-hint">{t("search.typeAtLeast")}</div>
           ) : null}
 
           {enabled && search.isLoading ? (
             <div className="search-loading">
-              <Loader2 size={16} className="spin" /> Searching…
+              <Loader2 size={16} className="spin" /> {t("search.searching")}
             </div>
           ) : null}
 
@@ -344,10 +354,16 @@ export default function SearchOverlay() {
             <div id="search-results" className="search-results" role="listbox" aria-label={t("common.search")}>
               <div className="search-result-meta">
                 <span>
-                  {formatCount(search.data.total_matched, i18n.language)}{" "}
-                  {search.data.total_matched === 1 ? "match" : "matches"} · {search.data.took_ms} ms
+                  {search.data.total_matched === 1
+                    ? t("search.matchOne")
+                    : t("search.matches", {
+                        count: formatCount(search.data.total_matched, i18n.language),
+                      })}{" "}
+                  · {search.data.took_ms} ms
                 </span>
-                {search.data.truncated ? <span>showing the first {hits.length}</span> : null}
+                {search.data.truncated ? (
+                  <span>{t("search.showingFirst", { shown: hits.length })}</span>
+                ) : null}
               </div>
               {hits.map((hit, index) => {
                 const Icon = hit.is_dir ? Folder : hit.kind === "symlink" ? Link2 : File;
@@ -384,21 +400,21 @@ export default function SearchOverlay() {
                     </span>
                     <span className="search-result-figures">
                       <strong>{formatBytes(hit.allocated, i18n.language)}</strong>
-                      <small>{hit.kind}</small>
+                      <small>{t(kindKey(hit))}</small>
                     </span>
                   </div>
                 );
               })}
               {hits.length === 0 && !search.isLoading ? (
                 <div className="search-empty compact">
-                  <p>No files match that query.</p>
-                  <span className="muted">Try fewer words or remove a filter.</span>
+                  <p>{t("search.noResults")}</p>
+                  <span className="muted">{t("search.noResultsBody")}</span>
                 </div>
               ) : null}
               <div className="search-footer">
                 <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}</span>
                 <span><kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}</span>
-                <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {t("common.reveal")}</span>
+                <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {revealLabel}</span>
                 <span><kbd className="kbd">esc</kbd> {t("common.close")}</span>
               </div>
             </div>

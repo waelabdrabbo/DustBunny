@@ -9,7 +9,7 @@ import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
 import { installApplicationMenu } from "@/lib/native-menu";
 import { appReady, setWindowTheme } from "@/lib/window";
-import { useAppStore } from "@/lib/store";
+import { applyTheme, useAppStore } from "@/lib/store";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import ScanPage from "@/features/scan/ScanPage";
@@ -56,13 +56,40 @@ export default function App() {
   }, [appInfo.data]);
 
   useEffect(() => {
-    void setWindowTheme(theme).catch(() => {});
+    let cancelled = false;
+    void setWindowTheme(theme)
+      .then(() => {
+        if (cancelled || theme !== "system") return;
+        // The webview can keep the previous media query until the native
+        // appearance lands; re-resolve once it has.
+        window.setTimeout(() => {
+          if (!cancelled) applyTheme("system");
+        }, 60);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [theme]);
 
   useEffect(() => {
     installCommands({
       search: () => useAppStore.getState().setSearchOpen(true),
       "new-scan": () => useAppStore.getState().openWizard(),
+      "open-folder": () => {
+        void api
+          .pickFolder(t("menu.openFolder"))
+          .then((folder) => {
+            if (folder) useAppStore.getState().openWizard([folder]);
+          })
+          .catch((error) =>
+            useAppStore.getState().toast({
+              title: t("errors.generic"),
+              message: String(error),
+              tone: "danger",
+            }),
+          );
+      },
       settings: () => navigate("/settings"),
       help: () => navigate("/help"),
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
@@ -70,7 +97,7 @@ export default function App() {
       cleanup: () => navigate("/cleanup"),
       history: () => navigate("/history"),
     });
-  }, [navigate]);
+  }, [navigate, t]);
 
   useEffect(() => {
     if (!appInfo.data || !settingsQuery.isFetched) return;

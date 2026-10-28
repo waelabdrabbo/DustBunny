@@ -5,7 +5,9 @@ import { readSession, repoRoot, socketPath } from "./lib/paths.mjs";
 const native = process.argv.includes("--native");
 const phaseArg = process.argv.find((arg) => arg.startsWith("--phase="));
 const phase = phaseArg ? phaseArg.split("=")[1] : "99";
-const suites = native ? "shell,interactions,a11y,density,native" : "shell,interactions,a11y,density";
+const suites = native
+  ? "shell,interactions,a11y,density,native,rtl"
+  : "shell,interactions,a11y,density,rtl";
 
 function run(script, args) {
   const result = spawnSync(process.execPath, [script, ...args], {

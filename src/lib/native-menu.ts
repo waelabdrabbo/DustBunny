@@ -10,6 +10,22 @@ interface InstallOptions {
   run: (id: CommandId) => void;
 }
 
+type PredefinedKind =
+  | "Services"
+  | "Hide"
+  | "HideOthers"
+  | "ShowAll"
+  | "Quit"
+  | "Undo"
+  | "Redo"
+  | "Cut"
+  | "Copy"
+  | "Paste"
+  | "SelectAll"
+  | "Minimize"
+  | "Maximize"
+  | "CloseWindow";
+
 let currentMenu: Menu | null = null;
 
 async function commandItem(
@@ -31,6 +47,14 @@ async function commandItem(
   }
 }
 
+/**
+ * Predefined items keep their native behavior (hide, quit, standard clipboard)
+ * while taking a localized label, because macOS otherwise renders English.
+ */
+function predefined(item: PredefinedKind, text: string): Promise<PredefinedMenuItem> {
+  return PredefinedMenuItem.new({ item, text });
+}
+
 function separator(): Promise<PredefinedMenuItem> {
   return PredefinedMenuItem.new({ item: "Separator" });
 }
@@ -46,23 +70,44 @@ export async function installApplicationMenu({
 }: InstallOptions): Promise<void> {
   if (platform !== "macos" || !isTauri()) return;
 
-  const [about, services, hide, hideOthers, showAll, quit, undo, redo, cut, copy, paste, selectAll, minimize, maximize] =
-    await Promise.all([
-      PredefinedMenuItem.new({ item: { About: { name: t("app.name"), version: "0.1.0" } } }),
-      PredefinedMenuItem.new({ item: "Services" }),
-      PredefinedMenuItem.new({ item: "Hide" }),
-      PredefinedMenuItem.new({ item: "HideOthers" }),
-      PredefinedMenuItem.new({ item: "ShowAll" }),
-      PredefinedMenuItem.new({ item: "Quit" }),
-      PredefinedMenuItem.new({ item: "Undo" }),
-      PredefinedMenuItem.new({ item: "Redo" }),
-      PredefinedMenuItem.new({ item: "Cut" }),
-      PredefinedMenuItem.new({ item: "Copy" }),
-      PredefinedMenuItem.new({ item: "Paste" }),
-      PredefinedMenuItem.new({ item: "SelectAll" }),
-      PredefinedMenuItem.new({ item: "Minimize" }),
-      PredefinedMenuItem.new({ item: "Maximize" }),
-    ]);
+  const [
+    about,
+    services,
+    hide,
+    hideOthers,
+    showAll,
+    quit,
+    undo,
+    redo,
+    cut,
+    copy,
+    paste,
+    selectAll,
+    minimize,
+    zoom,
+    closeFile,
+    closeWindow,
+  ] = await Promise.all([
+    PredefinedMenuItem.new({
+      item: { About: { name: t("app.name"), version: "0.1.0" } },
+      text: t("menu.about"),
+    }),
+    predefined("Services", t("menu.services")),
+    predefined("Hide", t("menu.hide")),
+    predefined("HideOthers", t("menu.hideOthers")),
+    predefined("ShowAll", t("menu.showAll")),
+    predefined("Quit", t("menu.quit")),
+    predefined("Undo", t("menu.undo")),
+    predefined("Redo", t("menu.redo")),
+    predefined("Cut", t("menu.cut")),
+    predefined("Copy", t("menu.copy")),
+    predefined("Paste", t("menu.paste")),
+    predefined("SelectAll", t("menu.selectAll")),
+    predefined("Minimize", t("menu.minimize")),
+    predefined("Maximize", t("menu.zoom")),
+    predefined("CloseWindow", t("menu.close")),
+    predefined("CloseWindow", t("menu.close")),
+  ]);
 
   const appMenu = await Submenu.new({
     text: t("app.name"),
@@ -84,9 +129,10 @@ export async function installApplicationMenu({
   const fileMenu = await Submenu.new({
     text: t("menu.file"),
     items: [
-      await commandItem("new-scan", t("menu.newScan"), run, "CmdOrCtrl+O"),
+      await commandItem("new-scan", t("menu.newScan"), run, "CmdOrCtrl+N"),
+      await commandItem("open-folder", t("menu.openFolder"), run, "CmdOrCtrl+O"),
       await separator(),
-      await PredefinedMenuItem.new({ item: "CloseWindow" }),
+      closeFile,
     ],
   });
 
@@ -117,12 +163,7 @@ export async function installApplicationMenu({
 
   const windowMenu = await Submenu.new({
     text: t("menu.window"),
-    items: [
-      minimize,
-      maximize,
-      await separator(),
-      await PredefinedMenuItem.new({ item: "CloseWindow" }),
-    ],
+    items: [minimize, zoom, await separator(), closeWindow],
   });
 
   const helpMenu = await Submenu.new({
@@ -152,14 +193,32 @@ export async function installApplicationMenu({
         {
           title: t("app.name"),
           items: [
+            { id: "about", label: t("menu.about") },
             { id: "settings", label: t("menu.settings"), accelerator: "CmdOrCtrl+," },
+            { id: "services", label: t("menu.services") },
+            { id: "hide", label: t("menu.hide") },
+            { id: "hide-others", label: t("menu.hideOthers") },
+            { id: "show-all", label: t("menu.showAll") },
+            { id: "quit", label: t("menu.quit") },
           ],
         },
         {
           title: t("menu.file"),
           items: [
-            { id: "new-scan", label: t("menu.newScan"), accelerator: "CmdOrCtrl+O" },
-            { id: "close-window", label: t("menu.closeWindow") },
+            { id: "new-scan", label: t("menu.newScan"), accelerator: "CmdOrCtrl+N" },
+            { id: "open-folder", label: t("menu.openFolder"), accelerator: "CmdOrCtrl+O" },
+            { id: "close-window", label: t("menu.close") },
+          ],
+        },
+        {
+          title: t("menu.edit"),
+          items: [
+            { id: "undo", label: t("menu.undo") },
+            { id: "redo", label: t("menu.redo") },
+            { id: "cut", label: t("menu.cut") },
+            { id: "copy", label: t("menu.copy") },
+            { id: "paste", label: t("menu.paste") },
+            { id: "select-all", label: t("menu.selectAll") },
           ],
         },
         {
@@ -170,6 +229,14 @@ export async function installApplicationMenu({
             { id: "history", label: t("nav.history") },
             { id: "search", label: t("common.search"), accelerator: "CmdOrCtrl+K" },
             { id: "shortcuts", label: t("menu.keyboardShortcuts"), accelerator: "CmdOrCtrl+/" },
+          ],
+        },
+        {
+          title: t("menu.window"),
+          items: [
+            { id: "minimize", label: t("menu.minimize") },
+            { id: "zoom", label: t("menu.zoom") },
+            { id: "close-window", label: t("menu.close") },
           ],
         },
         {
