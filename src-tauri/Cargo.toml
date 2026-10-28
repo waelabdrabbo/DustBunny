@@ -1,0 +1,32 @@
+[package]
+name = "dustbunny-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "DustBunny desktop application and command-line entry point"
+
+[[bin]]
+name = "dustbunny"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+dustbunny-core = { path = "../crates/dustbunny-core" }
+dustbunny-cli = { path = "../crates/dustbunny-cli" }
+tauri = { version = "2.12", features = [] }
+tauri-plugin-dialog = "2.8"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-updater = "2.14"
+notify = "8"
+globset = "0.4"
+crossbeam-channel = "0.5"
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+time.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,711 @@
+//! The mutable scan tree.
+//!
+//! Node IDs are stable for the lifetime of a session, including while the live
+//! watcher inserts and removes entries. Directories keep their children in
+//! separate vectors so live updates do not require renumbering the arena.
+
+use crate::paths::OsBytes;
+use crate::platform::{EntryKind, FLAG_DENIED, FLAG_PARTIAL, FLAG_SCAN_ROOT};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub type NodeId = u32;
+pub const NO_NODE: NodeId = u32::MAX;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Node {
+    pub parent: NodeId,
+    pub name_off: u32,
+    pub name_len: u32,
+    pub kind: EntryKind,
+    pub flags: u16,
+    /// For files: logical size. For directories: rolled-up logical size.
+    pub size: u64,
+    /// For files: allocated bytes. For directories: rolled-up allocated bytes.
+    pub allocated: u64,
+    /// Files and directories in this subtree, including this directory.
+    pub file_count: u32,
+    pub dir_count: u32,
+    pub mtime: i64,
+    /// Index into `Tree::dirs` when this is a directory, else `NO_NODE`.
+    pub dir_index: u32,
+    /// ASCII letter/digit mask used by search prefiltering.
+    pub mask: u64,
+    pub dead: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DirData {
+    pub children: Vec<NodeId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    #[serde(with = "serde_bytes")]
+    pub names: Vec<u8>,
+    pub dirs: Vec<DirData>,
+    pub root_id: NodeId,
+    pub dead_count: u32,
+    pub total_logical: u64,
+    pub total_allocated: u64,
+    pub total_files: u32,
+    pub total_dirs: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewEntry {
+    pub name: Vec<u8>,
+    pub kind: EntryKind,
+    pub flags: u16,
+    pub size: u64,
+    pub allocated: u64,
+    pub mtime: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ChildSort {
+    #[default]
+    AllocatedDesc,
+    SizeDesc,
+    MtimeDesc,
+    NameAsc,
+}
+
+impl Tree {
+    pub fn new() -> Self {
+        let mut tree = Self {
+            nodes: Vec::new(),
+            names: Vec::new(),
+            dirs: Vec::new(),
+            root_id: 0,
+            dead_count: 0,
+            total_logical: 0,
+            total_allocated: 0,
+            total_files: 0,
+            total_dirs: 0,
+        };
+        let root = tree.push_node(Node {
+            parent: 0,
+            name_off: 0,
+            name_len: 0,
+            kind: EntryKind::Directory,
+            flags: 0,
+            size: 0,
+            allocated: 0,
+            file_count: 0,
+            dir_count: 1,
+            mtime: 0,
+            dir_index: 0,
+            mask: 0,
+            dead: false,
+        });
+        debug_assert_eq!(root, 0);
+        tree.dirs.push(DirData::default());
+        tree
+    }
+
+    fn push_node(&mut self, node: Node) -> NodeId {
+        let id = self.nodes.len() as NodeId;
+        self.nodes.push(node);
+        id
+    }
+
+    fn intern_name(&mut self, name: &[u8]) -> (u32, u32) {
+        let offset = self.names.len() as u32;
+        self.names.extend_from_slice(name);
+        (offset, name.len() as u32)
+    }
+
+    pub fn name_bytes(&self, id: NodeId) -> &[u8] {
+        let node = &self.nodes[id as usize];
+        let start = node.name_off as usize;
+        let end = start + node.name_len as usize;
+        &self.names[start..end]
+    }
+
+    pub fn name(&self, id: NodeId) -> String {
+        OsBytes::from(self.name_bytes(id).to_vec()).display()
+    }
+
+    pub fn kind(&self, id: NodeId) -> EntryKind {
+        self.nodes[id as usize].kind
+    }
+
+    pub fn is_dir(&self, id: NodeId) -> bool {
+        self.nodes[id as usize].kind == EntryKind::Directory
+    }
+
+    pub fn is_root(&self, id: NodeId) -> bool {
+        self.nodes[id as usize].flags & FLAG_SCAN_ROOT != 0
+    }
+
+    pub fn is_virtual_root(&self, id: NodeId) -> bool {
+        id == self.root_id
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(id as usize).filter(|n| !n.dead)
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.nodes.get_mut(id as usize).filter(|n| !n.dead)
+    }
+
+    pub fn children(&self, id: NodeId) -> &[NodeId] {
+        if !self.is_dir(id) {
+            return &[];
+        }
+        let node = &self.nodes[id as usize];
+        match self.dirs.get(node.dir_index as usize) {
+            Some(dir) => &dir.children,
+            None => &[],
+        }
+    }
+
+    pub fn child_count(&self, id: NodeId) -> usize {
+        self.children(id)
+            .iter()
+            .filter(|&&child| !self.nodes[child as usize].dead)
+            .count()
+    }
+
+    pub fn add_scan_root(&mut self, path: &Path, size: u64, allocated: u64, mtime: i64) -> NodeId {
+        let name = OsBytes::from_path(path).0;
+
+        self.insert_entry(
+            self.root_id,
+            NewEntry {
+                name,
+                kind: EntryKind::Directory,
+                flags: FLAG_SCAN_ROOT,
+                size,
+                allocated,
+                mtime,
+            },
+        )
+        .expect("virtual root must exist and accept children")
+    }
+
+    /// Insert a new child. Directory entries start with their own roll-up
+    /// counts; file entries contribute their logical and allocated sizes to
+    /// every ancestor immediately.
+    pub fn insert_entry(&mut self, parent: NodeId, entry: NewEntry) -> Option<NodeId> {
+        if !self.is_dir(parent) || self.nodes.get(parent as usize)?.dead {
+            return None;
+        }
+        let (name_off, name_len) = self.intern_name(&entry.name);
+        let mask = ascii_mask(&entry.name);
+        let is_dir = entry.kind == EntryKind::Directory;
+        let dir_index = if is_dir {
+            let index = self.dirs.len() as u32;
+            self.dirs.push(DirData::default());
+            index
+        } else {
+            NO_NODE
+        };
+        let (file_delta, dir_delta) = match entry.kind {
+            EntryKind::Directory => (0, 1),
+            _ => (1, 0),
+        };
+        let id = self.push_node(Node {
+            parent,
+            name_off,
+            name_len,
+            kind: entry.kind,
+            flags: entry.flags,
+            size: if is_dir { 0 } else { entry.size },
+            allocated: if is_dir { 0 } else { entry.allocated },
+            file_count: file_delta,
+            dir_count: dir_delta,
+            mtime: entry.mtime,
+            dir_index,
+            mask,
+            dead: false,
+        });
+        let parent_node = &mut self.nodes[parent as usize];
+        let parent_dir = parent_node.dir_index as usize;
+        self.dirs[parent_dir].children.push(id);
+        self.propagate(parent, entry.size, entry.allocated, file_delta, dir_delta);
+        self.nodes[parent as usize].flags |= entry.flags & FLAG_PARTIAL;
+        self.sync_bottom();
+        Some(id)
+    }
+
+    fn propagate(
+        &mut self,
+        parent: NodeId,
+        size_delta: u64,
+        alloc_delta: u64,
+        file_delta: u32,
+        dir_delta: u32,
+    ) {
+        let mut current = parent;
+        loop {
+            let node = &mut self.nodes[current as usize];
+            if size_delta > 0 {
+                node.size = node.size.saturating_add(size_delta);
+            }
+            if alloc_delta > 0 {
+                node.allocated = node.allocated.saturating_add(alloc_delta);
+            }
+            if file_delta > 0 {
+                node.file_count = node.file_count.saturating_add(file_delta);
+            }
+            if dir_delta > 0 {
+                node.dir_count = node.dir_count.saturating_add(dir_delta);
+            }
+            if current == self.root_id {
+                break;
+            }
+            current = self.nodes[current as usize].parent;
+        }
+    }
+
+    fn sync_bottom(&mut self) {
+        let root = &self.nodes[self.root_id as usize];
+        self.total_logical = root.size;
+        self.total_allocated = root.allocated;
+        self.total_files = root.file_count;
+        self.total_dirs = root.dir_count.saturating_sub(1);
+    }
+
+    pub fn update_file_metadata(
+        &mut self,
+        id: NodeId,
+        size: u64,
+        allocated: u64,
+        mtime: i64,
+    ) -> bool {
+        let Some(node) = self.nodes.get(id as usize) else {
+            return false;
+        };
+        if node.dead || node.kind == EntryKind::Directory {
+            return false;
+        }
+        let parent = node.parent;
+        let old_size = node.size;
+        let old_alloc = node.allocated;
+        {
+            let node = &mut self.nodes[id as usize];
+            node.size = size;
+            node.allocated = allocated;
+            node.mtime = mtime;
+        }
+        if size >= old_size {
+            self.propagate(parent, size - old_size, 0, 0, 0);
+        } else {
+            self.shrink_ancestors(parent, old_size - size, 0);
+        }
+        if allocated >= old_alloc {
+            self.propagate(parent, 0, allocated - old_alloc, 0, 0);
+        } else {
+            self.shrink_ancestors(parent, 0, old_alloc - allocated);
+        }
+        self.sync_bottom();
+        true
+    }
+
+    fn shrink_ancestors(&mut self, parent: NodeId, size_delta: u64, alloc_delta: u64) {
+        let mut current = parent;
+        loop {
+            let node = &mut self.nodes[current as usize];
+            node.size = node.size.saturating_sub(size_delta);
+            node.allocated = node.allocated.saturating_sub(alloc_delta);
+            if current == self.root_id {
+                break;
+            }
+            current = self.nodes[current as usize].parent;
+        }
+    }
+
+    /// Mark a node and all descendants dead and detach the subtree. Returns the
+    /// number of nodes removed. The scan root and virtual root cannot be
+    /// removed through this method.
+    pub fn remove_subtree(&mut self, id: NodeId) -> Option<u32> {
+        let node = self.nodes.get(id as usize)?.clone();
+        if node.dead || id == self.root_id || self.is_root(id) {
+            return None;
+        }
+        let removed_nodes = node.dir_count.saturating_add(node.file_count);
+        let parent = node.parent;
+        let mut stack = vec![id];
+        let mut dead = 0u32;
+        while let Some(current) = stack.pop() {
+            let n = &mut self.nodes[current as usize];
+            if n.dead {
+                continue;
+            }
+            n.dead = true;
+            dead += 1;
+            if n.kind == EntryKind::Directory {
+                let dir_index = n.dir_index as usize;
+                if let Some(dir) = self.dirs.get_mut(dir_index) {
+                    stack.extend(dir.children.iter().copied());
+                    dir.children.clear();
+                }
+            }
+        }
+        if let Some(parent_node) = self.nodes.get_mut(parent as usize)
+            && parent_node.kind == EntryKind::Directory
+            && let Some(dir) = self.dirs.get_mut(parent_node.dir_index as usize)
+        {
+            dir.children.retain(|child| *child != id);
+        }
+        self.shrink_ancestors(parent, node.size, node.allocated);
+        {
+            let mut current = parent;
+            loop {
+                let n = &mut self.nodes[current as usize];
+                n.file_count = n.file_count.saturating_sub(node.file_count);
+                n.dir_count = n.dir_count.saturating_sub(node.dir_count);
+                if current == self.root_id {
+                    break;
+                }
+                current = self.nodes[current as usize].parent;
+            }
+        }
+        self.dead_count = self.dead_count.saturating_add(dead.max(removed_nodes));
+        self.sync_bottom();
+        Some(dead)
+    }
+
+    pub fn mark_flag(&mut self, id: NodeId, flag: u16) {
+        if let Some(node) = self.nodes.get_mut(id as usize) {
+            node.flags |= flag;
+        }
+    }
+
+    pub fn mark_partial_up(&mut self, id: NodeId) {
+        let mut current = id;
+        loop {
+            let node = &mut self.nodes[current as usize];
+            node.flags |= FLAG_PARTIAL;
+            if current == self.root_id {
+                break;
+            }
+            current = node.parent;
+        }
+    }
+
+    pub fn set_denied(&mut self, id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(id as usize) {
+            node.flags |= FLAG_DENIED;
+        }
+        self.mark_partial_up(id);
+    }
+
+    pub fn children_sorted(&self, id: NodeId, sort: ChildSort) -> Vec<NodeId> {
+        let mut out: Vec<NodeId> = self
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|&child| !self.nodes[child as usize].dead)
+            .collect();
+        match sort {
+            ChildSort::AllocatedDesc => out.sort_unstable_by(|a, b| {
+                self.nodes[*b as usize]
+                    .allocated
+                    .cmp(&self.nodes[*a as usize].allocated)
+                    .then_with(|| self.name(*a).cmp(&self.name(*b)))
+            }),
+            ChildSort::SizeDesc => out.sort_unstable_by(|a, b| {
+                self.nodes[*b as usize]
+                    .size
+                    .cmp(&self.nodes[*a as usize].size)
+                    .then_with(|| self.name(*a).cmp(&self.name(*b)))
+            }),
+            ChildSort::MtimeDesc => out.sort_unstable_by(|a, b| {
+                self.nodes[*b as usize]
+                    .mtime
+                    .cmp(&self.nodes[*a as usize].mtime)
+            }),
+            ChildSort::NameAsc => out.sort_unstable_by(|a, b| {
+                self.name(*a)
+                    .to_lowercase()
+                    .cmp(&self.name(*b).to_lowercase())
+            }),
+        }
+        out
+    }
+
+    pub fn top_children(&self, id: NodeId, limit: usize) -> Vec<NodeId> {
+        let mut children: Vec<NodeId> = self
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|&child| !self.nodes[child as usize].dead)
+            .collect();
+        if children.len() > limit {
+            children.select_nth_unstable_by(limit, |a, b| {
+                self.nodes[*b as usize]
+                    .allocated
+                    .cmp(&self.nodes[*a as usize].allocated)
+            });
+            children.truncate(limit);
+        }
+        children.sort_unstable_by(|a, b| {
+            self.nodes[*b as usize]
+                .allocated
+                .cmp(&self.nodes[*a as usize].allocated)
+        });
+        children
+    }
+
+    /// Full path of a node as platform-native bytes.
+    pub fn path_bytes(&self, id: NodeId) -> Vec<u8> {
+        if id == self.root_id {
+            return Vec::new();
+        }
+        let mut chain = Vec::new();
+        let mut current = id;
+        loop {
+            chain.push(current);
+            let node = &self.nodes[current as usize];
+            if node.flags & FLAG_SCAN_ROOT != 0 || current == self.root_id {
+                break;
+            }
+            current = node.parent;
+        }
+        chain.reverse();
+        let Some(&first) = chain.first() else {
+            return Vec::new();
+        };
+        let first_bytes = self.name_bytes(first);
+        let mut path = PathBuf::from(OsBytes::from(first_bytes.to_vec()).as_os_str());
+        for &node_id in &chain[1..] {
+            path.push(OsBytes::from(self.name_bytes(node_id).to_vec()).as_os_str());
+        }
+        OsBytes::from_path(&path).0
+    }
+
+    pub fn path(&self, id: NodeId) -> PathBuf {
+        PathBuf::from(OsBytes::from(self.path_bytes(id)).as_os_str())
+    }
+
+    pub fn display_path(&self, id: NodeId) -> String {
+        OsBytes::from(self.path_bytes(id)).display()
+    }
+
+    pub fn find_child(&self, parent: NodeId, name: &[u8]) -> Option<NodeId> {
+        self.children(parent)
+            .iter()
+            .copied()
+            .find(|&child| !self.nodes[child as usize].dead && self.name_bytes(child) == name)
+    }
+
+    /// Resolve an absolute path to a node by walking scan roots by component.
+    /// Used by the live watcher, where events are few compared to a full scan.
+    pub fn find_by_path(&self, path: &Path) -> Option<NodeId> {
+        for root in self.scan_roots() {
+            let root_path = self.path(root);
+            let Ok(rest) = path.strip_prefix(&root_path) else {
+                continue;
+            };
+            let mut current = root;
+            for component in rest.components() {
+                let name = OsBytes::from_os(component.as_os_str());
+                current = self.find_child(current, &name.0)?;
+            }
+            return Some(current);
+        }
+        None
+    }
+
+    /// Nearest existing ancestor for a path, starting with the path itself.
+    pub fn nearest_existing(&self, path: &Path) -> Option<NodeId> {
+        let mut current = path;
+        loop {
+            if let Some(node) = self.find_by_path(current) {
+                return Some(node);
+            }
+            current = current.parent()?;
+        }
+    }
+
+    /// Depth-first count of nodes, useful for diagnostics/tests.
+    pub fn live_node_count(&self) -> usize {
+        self.nodes.iter().filter(|n| !n.dead).count()
+    }
+
+    pub fn scan_roots(&self) -> Vec<NodeId> {
+        self.children(self.root_id)
+            .iter()
+            .copied()
+            .filter(|&id| self.is_root(id) && !self.nodes[id as usize].dead)
+            .collect()
+    }
+
+    /// A node that is a good default focus for charts.
+    pub fn default_focus(&self) -> NodeId {
+        let roots = self.scan_roots();
+        if roots.len() == 1 {
+            roots[0]
+        } else {
+            self.root_id
+        }
+    }
+
+    pub fn fit_to_root(&self, node: Option<NodeId>) -> NodeId {
+        let Some(node) = node else {
+            return self.default_focus();
+        };
+        if node as usize >= self.nodes.len() || self.nodes[node as usize].dead {
+            return self.default_focus();
+        }
+        node
+    }
+
+    pub fn ensure_consistent(&self) -> bool {
+        let mut sum_size = 0u64;
+        let mut sum_alloc = 0u64;
+        let mut sum_files = 0u32;
+        let mut sum_dirs = 0u32;
+        for (id, node) in self.nodes.iter().enumerate() {
+            if node.dead {
+                continue;
+            }
+            if id != self.root_id as usize && (node.parent as usize) >= id {
+                return false;
+            }
+            if node.kind == EntryKind::Directory {
+                sum_dirs += 1;
+                if self.dirs.get(node.dir_index as usize).is_none() {
+                    return false;
+                }
+            } else {
+                sum_files += 1;
+                sum_size += node.size;
+                sum_alloc += node.allocated;
+            }
+        }
+        let root = &self.nodes[self.root_id as usize];
+        root.size == sum_size
+            && root.allocated == sum_alloc
+            && root.file_count == sum_files
+            && root.dir_count == sum_dirs
+    }
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Build a 64-bit ASCII letter/digit mask. Non-ASCII names deliberately return
+/// zero so the search engine does not incorrectly prefilter them out.
+pub fn ascii_mask(name: &[u8]) -> u64 {
+    let mut mask = 0u64;
+    for byte in name {
+        let b = byte.to_ascii_lowercase();
+        if b.is_ascii_lowercase() {
+            mask |= 1u64 << (b - b'a');
+        } else if b.is_ascii_digit() {
+            mask |= 1u64 << (26 + (b - b'0'));
+        }
+    }
+    mask
+}
+
+/// Mask used for query prefiltering; returns None when the query contains
+/// non-ASCII characters that the mask cannot represent.
+pub fn query_mask(query: &str) -> Option<u64> {
+    let mut mask = 0u64;
+    let mut has_ascii = false;
+    for byte in query.bytes() {
+        let b = byte.to_ascii_lowercase();
+        if b.is_ascii_lowercase() {
+            mask |= 1u64 << (b - b'a');
+            has_ascii = true;
+        } else if b.is_ascii_digit() {
+            mask |= 1u64 << (26 + (b - b'0'));
+            has_ascii = true;
+        }
+    }
+    if !has_ascii || !query.is_ascii() {
+        None
+    } else {
+        Some(mask)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::{FLAG_DENIED, FLAG_SCAN_ROOT};
+
+    fn file(name: &str, size: u64, alloc: u64) -> NewEntry {
+        NewEntry {
+            name: name.as_bytes().to_vec(),
+            kind: EntryKind::File,
+            flags: 0,
+            size,
+            allocated: alloc,
+            mtime: 1,
+        }
+    }
+
+    fn dir(name: &str) -> NewEntry {
+        NewEntry {
+            name: name.as_bytes().to_vec(),
+            kind: EntryKind::Directory,
+            flags: 0,
+            size: 0,
+            allocated: 0,
+            mtime: 1,
+        }
+    }
+
+    #[test]
+    fn inserts_and_aggregates() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        assert!(tree.nodes[root as usize].flags & FLAG_SCAN_ROOT != 0);
+        let docs = tree.insert_entry(root, dir("docs")).unwrap();
+        let a = tree.insert_entry(docs, file("a.txt", 100, 4096)).unwrap();
+        tree.insert_entry(docs, file("b.txt", 200, 4096)).unwrap();
+        tree.insert_entry(root, file("top.bin", 50, 8192)).unwrap();
+        assert_eq!(tree.nodes[docs as usize].size, 300);
+        assert_eq!(tree.nodes[docs as usize].allocated, 8192);
+        assert_eq!(tree.total_logical, 350);
+        assert_eq!(tree.total_allocated, 16384);
+        assert_eq!(tree.total_files, 3);
+        assert_eq!(tree.total_dirs, 2); // scan root + docs
+        assert_eq!(tree.path(a), PathBuf::from("/tmp/example/docs/a.txt"));
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn updates_and_removes() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        let docs = tree.insert_entry(root, dir("docs")).unwrap();
+        let a = tree.insert_entry(docs, file("a.txt", 100, 4096)).unwrap();
+        tree.update_file_metadata(a, 300, 8192, 2);
+        assert_eq!(tree.nodes[root as usize].size, 300);
+        tree.remove_subtree(docs).unwrap();
+        assert_eq!(tree.total_logical, 0);
+        assert_eq!(tree.total_files, 0);
+        assert_eq!(tree.children(root).len(), 0);
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn scopes_mask() {
+        let mask = ascii_mask(b"Report-2026.pdf");
+        let query = query_mask("rep").unwrap();
+        assert_eq!(mask & query, query);
+        assert!(query_mask("تقرير").is_none());
+    }
+
+    #[test]
+    fn marks_denied_paths() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        let protected = tree.insert_entry(root, dir("protected")).unwrap();
+        tree.set_denied(protected);
+        assert!(tree.nodes[protected as usize].flags & FLAG_DENIED != 0);
+        assert!(tree.nodes[root as usize].flags & FLAG_PARTIAL != 0);
+    }
+}

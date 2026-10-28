@@ -1,0 +1,460 @@
+export type Theme = "system" | "dark" | "light";
+export type ChartKind = "sunburst" | "treemap";
+export type ChartMetric = "allocated" | "logical";
+export type DeleteMode = "trash" | "permanent";
+export type ScanStatus = "scanning" | "complete" | "canceled" | "failed";
+export type Confidence = "high" | "medium" | "low" | "unknown";
+export type SortKey = "allocated" | "size" | "name" | "mtime";
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  data_dir: string;
+  home_dir: string | null;
+  startup_scan: string | null;
+  startup_path: string | null;
+  startup_tab: string | null;
+  startup_search: boolean;
+  startup_search_query: string | null;
+  startup_route: string | null;
+  snapshot_count: number;
+  snapshot_bytes: number;
+  platform: string;
+  arch: string;
+  debug: boolean;
+}
+
+export interface VolumeInfo {
+  id: string;
+  name: string;
+  mount: string;
+  file_system: string;
+  total_bytes: number;
+  available_bytes: number;
+  used_bytes: number;
+  removable: boolean;
+  network: boolean;
+  kind: string;
+  is_home: boolean;
+}
+
+export interface ScanProgress {
+  status: ScanStatus;
+  dirs_visited: number;
+  dirs_denied: number;
+  dirs_errored: number;
+  files: number;
+  symlinks: number;
+  special: number;
+  hardlinks: number;
+  placeholders: number;
+  excluded_entries: number;
+  skipped_mounts: number;
+  errors: number;
+  current_path: string;
+  elapsed_ms: number;
+  files_per_sec: number;
+  logical: number;
+  allocated: number;
+  total_files: number;
+  total_dirs: number;
+}
+
+export interface RootCoverage {
+  display_path: string;
+  path_b64: string;
+  volume_id: string | null;
+  is_volume_root: boolean;
+}
+
+export interface ScanOptions {
+  include_hidden: boolean;
+  cross_filesystems: boolean;
+  follow_symlinks: boolean;
+  exclude_patterns: string[];
+  exclude_app_data: boolean;
+  workers: number;
+  live_updates: boolean;
+}
+
+export interface LiveStateMeta {
+  enabled: boolean;
+  state: string;
+  added: number;
+  removed: number;
+  modified: number;
+  net_allocated: number;
+  updated_at: string | null;
+}
+
+export interface SnapshotTotals {
+  logical: number;
+  allocated: number;
+  files: number;
+  dirs: number;
+}
+
+export interface CoverageSummary {
+  scope_completeness: number;
+  volume_coverage: number | null;
+  confidence: Confidence;
+  issue_count: number;
+  canceled: boolean;
+}
+
+export interface SnapshotMeta {
+  format: number;
+  tree_format: number;
+  id: string;
+  app_version: string;
+  created_at: string;
+  finished_at: string | null;
+  updated_at: string | null;
+  status: ScanStatus;
+  roots: RootCoverage[];
+  scope: {
+    roots: RootCoverage[];
+    exclude_patterns: string[];
+    include_hidden: boolean;
+    cross_filesystems: boolean;
+    follow_symlinks: boolean;
+  };
+  options: ScanOptions;
+  totals: SnapshotTotals;
+  coverage: CoverageSummary;
+  duration_ms: number;
+  pinned: boolean;
+  live: LiveStateMeta;
+}
+
+export interface ScanSummary {
+  id: string;
+  status: ScanStatus;
+  roots: RootCoverage[];
+  progress: ScanProgress | null;
+  totals: SnapshotTotals;
+  meta: SnapshotMeta | null;
+  coverage_summary: CoverageSummary | null;
+  error: string | null;
+  live: LiveStateMeta;
+  saved: boolean;
+  created_at: string | null;
+}
+
+export interface NodeSummary {
+  id: number;
+  parent_id: number;
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "other";
+  size: number;
+  allocated: number;
+  mtime: number;
+  child_count: number;
+  file_count: number;
+  dir_count: number;
+  flags: number;
+  is_dir: boolean;
+  is_root: boolean;
+}
+
+export interface LayoutNode {
+  id: number;
+  name: string;
+  kind: "dir" | "file" | "symlink" | "other";
+  size: number;
+  allocated: number;
+  mtime: number;
+  child_count: number;
+  file_count: number;
+  dir_count: number;
+  flags: number;
+  is_dir: boolean;
+  is_other: boolean;
+  other_count: number;
+  children: LayoutNode[];
+}
+
+export interface LayoutResponse {
+  scan_id: string;
+  revision: number;
+  status: ScanStatus;
+  focus: LayoutNode;
+  ancestors: NodeSummary[];
+  totals: SnapshotTotals;
+  truncated: boolean;
+  metric: ChartMetric;
+}
+
+export interface NodeRow {
+  id: number;
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "other";
+  size: number;
+  allocated: number;
+  mtime: number;
+  child_count: number;
+  file_count: number;
+  flags: number;
+  is_dir: boolean;
+}
+
+export interface SearchHit {
+  node_id: number;
+  parent_id: number;
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "other";
+  size: number;
+  allocated: number;
+  mtime: number;
+  is_dir: boolean;
+  score: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  hits: SearchHit[];
+  total_matched: number;
+  took_ms: number;
+  truncated: boolean;
+}
+
+export interface ChildrenPage {
+  scan_id: string;
+  node_id: number;
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  rows: NodeRow[];
+}
+
+export type IssueKind =
+  | "permission_denied"
+  | "io_error"
+  | "mount_skipped"
+  | "special_file"
+  | "placeholder"
+  | "excluded"
+  | "other";
+
+export interface CoverageIssue {
+  path_b64: string;
+  display_path: string;
+  kind: IssueKind;
+  message: string | null;
+}
+
+export interface CoverageCounts {
+  dirs_visited: number;
+  dirs_denied: number;
+  dirs_errored: number;
+  files: number;
+  symlinks: number;
+  special: number;
+  hardlinks: number;
+  placeholders: number;
+  excluded_entries: number;
+  skipped_mounts: number;
+  errors: number;
+}
+
+export interface CoverageReport {
+  format: number;
+  scope: {
+    roots: RootCoverage[];
+    exclude_patterns: string[];
+    include_hidden: boolean;
+    cross_filesystems: boolean;
+    follow_symlinks: boolean;
+  };
+  volumes: Array<{
+    volume_id: string;
+    name: string;
+    mount: string;
+    file_system: string;
+    total_bytes: number;
+    available_bytes: number;
+    used_bytes: number;
+  }>;
+  counts: CoverageCounts;
+  bytes: { logical: number; allocated: number };
+  scope_completeness: number;
+  volume_coverage: number | null;
+  confidence: Confidence;
+  issues: CoverageIssue[];
+  issue_count: number;
+  duration_ms: number;
+  finished_at: string;
+  canceled: boolean;
+  live: {
+    enabled: boolean;
+    state: string;
+    added: number;
+    removed: number;
+    modified: number;
+    net_allocated: number;
+    updated_at: string | null;
+  };
+}
+
+export interface Settings {
+  format: number;
+  theme: Theme;
+  locale: string | null;
+  chart: ChartKind;
+  chart_depth: number;
+  chart_max_children: number;
+  chart_metric: ChartMetric;
+  include_hidden: boolean;
+  cross_filesystems: boolean;
+  exclude_patterns: string[];
+  live_updates: boolean;
+  auto_update_check: boolean;
+  delete_mode: DeleteMode;
+  protect_user_paths: string[];
+  index_enabled: boolean;
+  index_roots: string[];
+  index_content: boolean;
+  index_exclude_patterns: string[];
+  last_scan_root: string | null;
+  max_snapshots: number;
+  max_snapshot_age_days: number;
+}
+
+export type CleanupCategory =
+  | "developer_artifacts"
+  | "caches"
+  | "logs"
+  | "temp"
+  | "old_downloads"
+  | "large_files"
+  | "trash";
+
+export type SafetyLevel = "safe" | "review" | "risky";
+
+export interface CleanupItem {
+  node_id: number;
+  scan_id: string;
+  category: CleanupCategory;
+  safety: SafetyLevel;
+  name: string;
+  path: string;
+  path_b64: string;
+  size: number;
+  allocated: number;
+  mtime: number;
+  is_dir: boolean;
+  reason: string;
+}
+
+export interface CategorySummary {
+  category: CleanupCategory;
+  label: string;
+  count: number;
+  bytes: number;
+  safe_bytes: number;
+}
+
+export interface CleanupScan {
+  scan_id: string;
+  categories: CategorySummary[];
+  items: CleanupItem[];
+  truncated: boolean;
+}
+
+export interface CleanupPlanItem {
+  node_id: number;
+  path: string;
+  path_b64: string;
+  category: CleanupCategory;
+  safety: SafetyLevel;
+  allocated: number;
+  is_dir: boolean;
+}
+
+export interface CleanupPlan {
+  token: string;
+  scan_id: string;
+  items: CleanupPlanItem[];
+  total_allocated: number;
+  warnings: string[];
+}
+
+export interface CleanupResult {
+  token: string;
+  removed: number;
+  failed: number;
+  bytes: number;
+  errors: Array<{ path: string; message: string }>;
+  finished_at: string;
+}
+
+export type DiffChangeKind = "added" | "removed" | "changed";
+
+export interface DiffChange {
+  path: string;
+  name: string;
+  kind: string;
+  is_dir: boolean;
+  change: DiffChangeKind;
+  base_allocated: number;
+  target_allocated: number;
+  delta: number;
+  base_size: number;
+  target_size: number;
+}
+
+export interface DiffSummary {
+  base_id: string;
+  target_id: string;
+  base_created_at: string;
+  target_created_at: string;
+  base_roots: string[];
+  target_roots: string[];
+  base_totals: SnapshotTotals;
+  target_totals: SnapshotTotals;
+  net_bytes: number;
+  added_bytes: number;
+  removed_bytes: number;
+  added_files: number;
+  removed_files: number;
+  changed_files: number;
+  added_dirs: number;
+  removed_dirs: number;
+  matched_roots: number;
+  added_roots: string[];
+  removed_roots: string[];
+  scope_mismatch: boolean;
+  coverage_mismatch: boolean;
+  changes: DiffChange[];
+  truncated: boolean;
+}
+
+export interface IndexStatus {
+  state: "empty" | "building" | "ready" | "error" | "canceled" | string;
+  enabled: boolean;
+  built_at: string | null;
+  roots: RootCoverage[];
+  totals: SnapshotTotals | null;
+  progress: ScanProgress | null;
+  error: string | null;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  version: string;
+  date: string | null;
+  body: string | null;
+}
+
+export interface StartScanRequest {
+  roots: string[];
+  include_hidden?: boolean;
+  cross_filesystems?: boolean;
+  exclude_patterns?: string[];
+  live_updates?: boolean;
+  save?: boolean;
+}

@@ -1,0 +1,135 @@
+import { create } from "zustand";
+import { setLanguage } from "@/i18n";
+import type { ChartKind, ChartMetric, Settings, Theme } from "./types";
+
+export type ToastTone = "neutral" | "success" | "danger";
+export interface Toast {
+  id: number;
+  title: string;
+  message?: string;
+  tone: ToastTone;
+}
+
+interface AppUiState {
+  theme: Theme;
+  locale: string;
+  chart: ChartKind;
+  chartDepth: number;
+  chartMaxChildren: number;
+  chartMetric: ChartMetric;
+  liveUpdates: boolean;
+  wizardOpen: boolean;
+  wizardRoots: string[];
+  shortcutsOpen: boolean;
+  searchOpen: boolean;
+  searchSeed: string;
+  activeScanId: string | null;
+  toasts: Toast[];
+  setTheme: (theme: Theme) => void;
+  setLocale: (locale: string) => void;
+  setChart: (chart: ChartKind) => void;
+  setChartDepth: (depth: number) => void;
+  setChartMaxChildren: (count: number) => void;
+  setChartMetric: (metric: ChartMetric) => void;
+  setLiveUpdates: (enabled: boolean) => void;
+  openWizard: (roots?: string[]) => void;
+  closeWizard: () => void;
+  setShortcutsOpen: (open: boolean) => void;
+  setSearchOpen: (open: boolean) => void;
+  setSearchSeed: (seed: string) => void;
+  setActiveScanId: (scanId: string | null) => void;
+  hydrateFromSettings: (settings: Settings) => void;
+  toast: (toast: Omit<Toast, "id">) => void;
+  dismissToast: (id: number) => void;
+}
+
+const storedTheme = (localStorage.getItem("dustbunny.theme") as Theme | null) ?? "system";
+const storedLocale = localStorage.getItem("dustbunny.locale") ?? "";
+const storedChart = (localStorage.getItem("dustbunny.chart") as ChartKind | null) ?? "sunburst";
+
+export function resolveTheme(theme: Theme): "dark" | "light" {
+  if (theme === "dark") return "dark";
+  if (theme === "light") return "light";
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+export function applyTheme(theme: Theme): void {
+  const resolved = resolveTheme(theme);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  localStorage.setItem("dustbunny.theme", theme);
+}
+
+let toastId = 0;
+
+export const useAppStore = create<AppUiState>((set, get) => ({
+  theme: storedTheme,
+  locale: storedLocale || "en",
+  chart: storedChart,
+  chartDepth: 4,
+  chartMaxChildren: 12,
+  chartMetric: "allocated",
+  liveUpdates: true,
+  wizardOpen: false,
+  wizardRoots: [],
+  shortcutsOpen: false,
+  searchOpen: false,
+  searchSeed: "",
+  activeScanId: null,
+  toasts: [],
+  setTheme: (theme) => {
+    applyTheme(theme);
+    set({ theme });
+  },
+  setLocale: (locale) => {
+    localStorage.setItem("dustbunny.locale", locale);
+    void setLanguage(locale);
+    set({ locale });
+  },
+  setChart: (chart) => {
+    localStorage.setItem("dustbunny.chart", chart);
+    set({ chart });
+  },
+  setChartDepth: (chartDepth) => set({ chartDepth }),
+  setChartMaxChildren: (chartMaxChildren) => set({ chartMaxChildren }),
+  setChartMetric: (chartMetric) => set({ chartMetric }),
+  setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
+  openWizard: (roots = []) => set({ wizardOpen: true, wizardRoots: roots }),
+  closeWizard: () => set({ wizardOpen: false }),
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  setSearchOpen: (searchOpen) => set({ searchOpen }),
+  setSearchSeed: (searchSeed) => set({ searchSeed }),
+  setActiveScanId: (activeScanId) => set({ activeScanId }),
+  hydrateFromSettings: (settings) => {
+    const locale = settings.locale ?? get().locale;
+    applyTheme(settings.theme);
+    void setLanguage(locale);
+    set({
+      theme: settings.theme,
+      locale,
+      chart: settings.chart,
+      chartDepth: settings.chart_depth,
+      chartMaxChildren: settings.chart_max_children,
+      chartMetric: settings.chart_metric,
+      liveUpdates: settings.live_updates,
+    });
+  },
+  toast: (toast) => {
+    const id = ++toastId;
+    set((state) => ({ toasts: [...state.toasts, { ...toast, id }].slice(-4) }));
+    window.setTimeout(() => {
+      set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
+    }, 5000);
+  },
+  dismissToast: (id) =>
+    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
+}));
+
+applyTheme(storedTheme);
+if (typeof window !== "undefined") {
+  window.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("change", () => {
+    if (useAppStore.getState().theme === "system") {
+      applyTheme("system");
+    }
+  });
+}

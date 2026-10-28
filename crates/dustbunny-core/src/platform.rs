@@ -1,0 +1,169 @@
+//! Platform-specific file metadata.
+//!
+//! Everything that needs OS details lives here so the rest of the scanner is
+//! portable. Linux/macOS use `stat`-style metadata; Windows currently falls
+//! back to logical sizes and reports hardlink identities when available.
+
+use std::fs::{FileType, Metadata};
+use std::path::Path;
+
+pub const FLAG_HIDDEN: u16 = 1 << 0;
+pub const FLAG_DENIED: u16 = 1 << 1;
+pub const FLAG_ERROR: u16 = 1 << 2;
+pub const FLAG_PARTIAL: u16 = 1 << 3;
+pub const FLAG_SYMLINK: u16 = 1 << 4;
+pub const FLAG_HARDLINK_DUP: u16 = 1 << 5;
+pub const FLAG_PLACEHOLDER: u16 = 1 << 6;
+pub const FLAG_MOUNT_SKIPPED: u16 = 1 << 7;
+pub const FLAG_SPECIAL: u16 = 1 << 8;
+pub const FLAG_SCAN_ROOT: u16 = 1 << 9;
+pub const FLAG_EXCLUDED: u16 = 1 << 10;
+
+/// File identity used to deduplicate hard links without opening every file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileIdentity {
+    pub device: u64,
+    pub inode: u64,
+}
+
+/// A file-kind classification that is stable across platforms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Directory,
+    File,
+    Symlink,
+    Other,
+}
+
+pub fn entry_kind(file_type: FileType) -> EntryKind {
+    if file_type.is_dir() {
+        EntryKind::Directory
+    } else if file_type.is_symlink() {
+        EntryKind::Symlink
+    } else if file_type.is_file() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
+}
+
+/// Logical and allocated bytes, plus the platform identity.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SizedMeta {
+    pub size: u64,
+    pub allocated: u64,
+    pub identity: Option<FileIdentity>,
+    pub nlink: u64,
+    pub flags: u16,
+}
+
+#[cfg(unix)]
+pub fn sized_meta(metadata: &Metadata, _path: &Path) -> SizedMeta {
+    use std::os::unix::fs::MetadataExt;
+
+    let blocks = metadata.blocks().saturating_mul(512);
+    let nlink = metadata.nlink();
+    SizedMeta {
+        size: metadata.size(),
+        allocated: blocks,
+        identity: (nlink > 1).then_some(FileIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }),
+        nlink,
+        flags: 0,
+    }
+}
+
+#[cfg(windows)]
+pub fn sized_meta(metadata: &Metadata, path: &Path) -> SizedMeta {
+    use std::os::windows::fs::MetadataExt;
+
+    let _ = path;
+    SizedMeta {
+        size: metadata.file_size(),
+        allocated: metadata.file_size(),
+        identity: None,
+        nlink: 1,
+        flags: 0,
+    }
+}
+
+pub fn hidden_flag(name: &str, metadata: &Metadata) -> u16 {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x2 != 0 {
+            return FLAG_HIDDEN;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = metadata;
+    if name.starts_with('.') {
+        FLAG_HIDDEN
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_cloud_placeholder(metadata: &Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    // SF_DATALESS is the macOS flag for a file that only exists in the cloud.
+    const SF_DATALESS: u32 = 0x8000_0000;
+    metadata.st_flags() & SF_DATALESS != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_cloud_placeholder(_metadata: &Metadata) -> bool {
+    false
+}
+
+/// Device identity for mount-boundary detection. Returns 0 when unavailable.
+#[cfg(unix)]
+pub fn device_id(metadata: &Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    metadata.dev()
+}
+
+#[cfg(windows)]
+pub fn device_id(_metadata: &Metadata) -> u64 {
+    0
+}
+
+/// Whether a mount/device should be treated as a separate filesystem.
+pub fn crosses_filesystem(root_device: u64, metadata: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        root_device != 0 && device_id(metadata) != root_device
+    }
+    #[cfg(windows)]
+    {
+        let _ = (root_device, metadata);
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn classifies_files() {
+        let dir = tempdir();
+        let file = dir.join("a.txt");
+        fs::write(&file, b"hello").unwrap();
+        let meta = fs::symlink_metadata(&file).unwrap();
+        let sized = sized_meta(&meta, &file);
+        assert_eq!(sized.size, 5);
+        assert_eq!(entry_kind(meta.file_type()), EntryKind::File);
+    }
+
+    fn tempdir() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("dustbunny-test-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+}

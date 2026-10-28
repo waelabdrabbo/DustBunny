@@ -1,0 +1,148 @@
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]): string {
+  return twMerge(clsx(inputs));
+}
+
+const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
+
+/** Keep a numeric/technical string LTR inside RTL sentences. */
+export function ltr(text: string): string {
+  return `\u2066${text}\u2069`;
+}
+
+export function formatBytes(
+  bytes: number,
+  locale = "en",
+  options: { digits?: number; compact?: boolean } = {},
+): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return ltr(`0 ${UNITS[0]}`);
+  }
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits =
+    options.digits ??
+    (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
+  const nf = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 0,
+  });
+  return ltr(`${nf.format(value)} ${UNITS[unit]}`);
+}
+
+export function formatPercent(fraction: number, locale = "en", digits = 1): string {
+  if (!Number.isFinite(fraction)) return "0%";
+  return ltr(
+    new Intl.NumberFormat(locale, {
+      style: "percent",
+      maximumFractionDigits: digits,
+      minimumFractionDigits: 0,
+    }).format(fraction),
+  );
+}
+
+export function formatCount(value: number, locale = "en"): string {
+  return ltr(
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value),
+  );
+}
+
+export function formatDate(
+  iso: string | null | undefined,
+  locale = "en",
+  options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  },
+): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale, options).format(date);
+}
+
+export function formatRelative(iso: string | null | undefined, locale = "en"): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const abs = Math.abs(diffSeconds);
+  if (abs < 60) return rtf.format(diffSeconds, "second");
+  if (abs < 3600) return rtf.format(Math.round(diffSeconds / 60), "minute");
+  if (abs < 86400) return rtf.format(Math.round(diffSeconds / 3600), "hour");
+  if (abs < 86400 * 30) return rtf.format(Math.round(diffSeconds / 86400), "day");
+  if (abs < 86400 * 365) return rtf.format(Math.round(diffSeconds / (86400 * 30)), "month");
+  return rtf.format(Math.round(diffSeconds / (86400 * 365)), "year");
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return ltr(`${Math.round(ms)} ms`);
+  const seconds = ms / 1000;
+  if (seconds < 60) return ltr(`${seconds.toFixed(1)} s`);
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return ltr(`${minutes}m ${rest.toString().padStart(2, "0")}s`);
+}
+
+export function formatSpeed(filesPerSecond: number, locale = "en"): string {
+  return ltr(`${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`);
+}
+
+export function folderName(path: string): string {
+  const clean = path.replace(/[\\/]+$/, "");
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+export function shortName(name: string): string {
+  const clean = name.replace(/[\\/]+$/, "");
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || name;
+}
+
+export function compactPath(path: string, max = 56): string {
+  if (path.length <= max) return path;
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (parts.length <= 2) return path;
+  const first = parts[0] ?? "";
+  const last = parts.slice(-2).join("/");
+  return `${first}/…/${last}`;
+}
+
+export function percentOf(value: number, total: number): number {
+  if (!total) return 0;
+  return Math.min(1, Math.max(0, value / total));
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function dirForLocale(locale: string): "rtl" | "ltr" {
+  return ["ar", "he", "fa", "ur"].some((prefix) => locale.toLowerCase().startsWith(prefix))
+    ? "rtl"
+    : "ltr";
+}
+
+export function modifierKey(platform = "macos"): string {
+  return platform === "macos" ? "⌘" : "Ctrl";
+}
+
+export function pluralize(
+  count: number,
+  one: string,
+  other: string,
+): string {
+  return count === 1 ? one : other;
+}

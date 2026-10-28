@@ -1,0 +1,29 @@
+import { X } from "lucide-react";
+import { useAppStore } from "@/lib/store";
+import { cn } from "@/lib/format";
+
+export default function ToastViewport() {
+  const toasts = useAppStore((state) => state.toasts);
+  const dismiss = useAppStore((state) => state.dismissToast);
+  if (toasts.length === 0) return null;
+  return (
+    <div className="toast-viewport" role="region" aria-live="polite">
+      {toasts.map((toast) => (
+        <div key={toast.id} className={cn("toast", `toast-${toast.tone}`)}>
+          <div className="toast-copy">
+            <strong>{toast.title}</strong>
+            {toast.message ? <span>{toast.message}</span> : null}
+          </div>
+          <button
+            type="button"
+            className="icon-button tiny"
+            onClick={() => dismiss(toast.id)}
+            aria-label="Dismiss"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

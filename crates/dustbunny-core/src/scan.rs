@@ -1,0 +1,1015 @@
+//! Parallel directory scanning into a shared, live-mutable tree.
+
+use crate::coverage::{
+    CoverageBytes, CoverageCounts, CoverageIssue, CoverageReport, IssueKind, LiveCoverage,
+    RootCoverage, ScanScope, compute_confidence, scope_completeness,
+};
+use crate::paths::{OsBytes, path_key};
+use crate::platform::{
+    EntryKind, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK,
+    SizedMeta, crosses_filesystem, device_id, entry_kind, hidden_flag, is_cloud_placeholder,
+    sized_meta,
+};
+use crate::tree::{NewEntry, NodeId, Tree};
+use crate::volumes::{
+    VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, refresh_volume,
+    snapshot_volumes,
+};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScanOptions {
+    pub include_hidden: bool,
+    pub cross_filesystems: bool,
+    pub follow_symlinks: bool,
+    pub exclude_patterns: Vec<String>,
+    pub exclude_app_data: bool,
+    pub workers: usize,
+    pub live_updates: bool,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            include_hidden: true,
+            cross_filesystems: false,
+            follow_symlinks: false,
+            exclude_patterns: Vec::new(),
+            exclude_app_data: true,
+            workers: default_workers(),
+            live_updates: true,
+        }
+    }
+}
+
+pub fn default_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|value| value.get().clamp(2, 8))
+        .unwrap_or(4)
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanRequest {
+    pub roots: Vec<PathBuf>,
+    pub options: ScanOptions,
+}
+
+impl ScanRequest {
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self {
+            roots,
+            options: ScanOptions::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStatus {
+    Scanning,
+    Complete,
+    Canceled,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub status: ScanStatus,
+    pub dirs_visited: u64,
+    pub dirs_denied: u64,
+    pub dirs_errored: u64,
+    pub files: u64,
+    pub symlinks: u64,
+    pub special: u64,
+    pub hardlinks: u64,
+    pub placeholders: u64,
+    pub excluded_entries: u64,
+    pub skipped_mounts: u64,
+    pub errors: u64,
+    pub current_path: String,
+    pub elapsed_ms: u64,
+    pub files_per_sec: f64,
+    pub logical: u64,
+    pub allocated: u64,
+    pub total_files: u32,
+    pub total_dirs: u32,
+}
+
+impl Default for ScanProgress {
+    fn default() -> Self {
+        Self {
+            status: ScanStatus::Scanning,
+            dirs_visited: 0,
+            dirs_denied: 0,
+            dirs_errored: 0,
+            files: 0,
+            symlinks: 0,
+            special: 0,
+            hardlinks: 0,
+            placeholders: 0,
+            excluded_entries: 0,
+            skipped_mounts: 0,
+            errors: 0,
+            current_path: String::new(),
+            elapsed_ms: 0,
+            files_per_sec: 0.0,
+            logical: 0,
+            allocated: 0,
+            total_files: 0,
+            total_dirs: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PreparedRoot {
+    pub node_id: NodeId,
+    pub path: PathBuf,
+    pub volume_id: Option<String>,
+    pub is_volume_root: bool,
+    pub device: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PreparedScan {
+    pub id: Uuid,
+    pub roots: Vec<PreparedRoot>,
+    pub options: ScanOptions,
+    pub tree: Arc<RwLock<Tree>>,
+    pub progress: Arc<Mutex<ScanProgress>>,
+    pub cancel: Arc<AtomicBool>,
+    pub volumes: Vec<VolumeInfo>,
+    pub scope: ScanScope,
+    pub started_at: OffsetDateTime,
+}
+
+impl PreparedScan {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_canceled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn progress_snapshot(&self) -> ScanProgress {
+        self.progress
+            .lock()
+            .map(|progress| progress.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScanOutcome {
+    pub scan_id: String,
+    pub status: ScanStatus,
+    pub progress: ScanProgress,
+    pub coverage: CoverageReport,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct WorkerEntry {
+    name: Vec<u8>,
+    kind: EntryKind,
+    flags: u16,
+    size: u64,
+    allocated: u64,
+    mtime: i64,
+    identity: Option<(u64, u64)>,
+    nlink: u64,
+    child_path: Option<PathBuf>,
+    child_device: u64,
+}
+
+#[derive(Clone, Debug)]
+struct WorkerIssue {
+    path: PathBuf,
+    kind: IssueKind,
+    message: Option<String>,
+    is_dir_denied: bool,
+}
+
+#[derive(Debug)]
+struct WorkerResult {
+    parent_id: NodeId,
+    entries: Vec<WorkerEntry>,
+    issues: Vec<WorkerIssue>,
+    read_error: bool,
+    excluded_entries: u64,
+    current_path: String,
+}
+
+#[derive(Clone, Debug)]
+struct Job {
+    node_id: NodeId,
+    path: PathBuf,
+    device: u64,
+}
+
+struct ScanAccumulator {
+    progress: ScanProgress,
+    hardlinks_seen: HashSet<(u64, u64)>,
+    issues: Vec<CoverageIssue>,
+    issue_count: u64,
+    started: Instant,
+    last_emit: Instant,
+}
+
+impl ScanAccumulator {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            progress: ScanProgress::default(),
+            hardlinks_seen: HashSet::new(),
+            issues: Vec::new(),
+            issue_count: 0,
+            started: now,
+            last_emit: now - Duration::from_secs(1),
+        }
+    }
+
+    fn add_issue(&mut self, issue: CoverageIssue) {
+        self.issue_count += 1;
+        if self.issues.len() < 500 {
+            self.issues.push(issue);
+        }
+    }
+}
+
+/// Validate and prepare a scan. This is cheap enough to call before spawning a
+/// worker thread and gives the UI an immediate tree/roots to display.
+pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
+    if request.roots.is_empty() {
+        return Err(crate::Error::InvalidPath("no scan root selected".into()));
+    }
+    let mut canonical = Vec::new();
+    for root in &request.roots {
+        let path = fs::canonicalize(root).map_err(|err| {
+            crate::Error::Io(std::io::Error::new(
+                err.kind(),
+                format!("cannot open scan root {}: {err}", root.display()),
+            ))
+        })?;
+        let metadata = fs::symlink_metadata(&path)?;
+        if !metadata.is_dir() {
+            return Err(crate::Error::InvalidPath(format!(
+                "{} is not a directory",
+                path.display()
+            )));
+        }
+        canonical.push(path);
+    }
+    canonical.sort_by_key(|path| (path.components().count(), path.clone()));
+    canonical.dedup();
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for path in canonical {
+        if roots.iter().any(|existing| path.starts_with(existing)) {
+            continue;
+        }
+        roots.push(path);
+    }
+
+    let mut options = request.options;
+    options.workers = options.workers.clamp(1, 32);
+    let volumes = list_volumes();
+    let mut tree = Tree::new();
+    let mut prepared_roots = Vec::new();
+    let mut root_coverages = Vec::new();
+    let mut volume_snapshots = Vec::new();
+    let mut seen_volumes = HashSet::new();
+
+    for path in roots {
+        let metadata = fs::symlink_metadata(&path)?;
+        let volume = containing_volume(&path, &volumes).cloned();
+        let whole_volume = volume
+            .as_ref()
+            .is_some_and(|volume| is_volume_root(&path, volume));
+        if let Some(volume) = &volume
+            && seen_volumes.insert(volume.id.clone())
+        {
+            volume_snapshots.push(VolumeSnapshot {
+                volume_id: volume.id.clone(),
+                name: volume.name.clone(),
+                mount: volume.mount.clone(),
+                file_system: volume.file_system.clone(),
+                total_bytes: volume.total_bytes,
+                available_bytes: volume.available_bytes,
+                used_bytes: volume.used_bytes,
+            });
+        }
+        let node_id = tree.add_scan_root(
+            &path,
+            0,
+            0,
+            metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(0),
+        );
+        prepared_roots.push(PreparedRoot {
+            node_id,
+            path: path.clone(),
+            volume_id: volume.as_ref().map(|v| v.id.clone()),
+            is_volume_root: whole_volume,
+            device: device_id(&metadata),
+        });
+        root_coverages.push(RootCoverage {
+            display_path: path.display().to_string(),
+            path_b64: BASE64.encode(OsBytes::from_path(&path).0),
+            volume_id: volume.as_ref().map(|v| v.id.clone()),
+            is_volume_root: whole_volume,
+        });
+    }
+
+    let scope = ScanScope {
+        roots: root_coverages,
+        exclude_patterns: options.exclude_patterns.clone(),
+        include_hidden: options.include_hidden,
+        cross_filesystems: options.cross_filesystems,
+        follow_symlinks: options.follow_symlinks,
+    };
+
+    let root_count = prepared_roots.len() as u32;
+    let progress = Arc::new(Mutex::new(ScanProgress {
+        total_dirs: root_count,
+        ..ScanProgress::default()
+    }));
+    let tree = Arc::new(RwLock::new(tree));
+    let prepared = PreparedScan {
+        id: Uuid::now_v7(),
+        roots: prepared_roots,
+        options,
+        tree,
+        progress,
+        cancel: Arc::new(AtomicBool::new(false)),
+        volumes,
+        scope,
+        started_at: OffsetDateTime::now_utc(),
+    };
+    Ok(prepared)
+}
+
+pub fn run_scan<F>(prepared: &PreparedScan, mut on_progress: F) -> crate::Result<ScanOutcome>
+where
+    F: FnMut(&ScanProgress),
+{
+    let started = Instant::now();
+    let mut accumulator = ScanAccumulator::new();
+    let mut glob_builder = GlobSetBuilder::new();
+    for pattern in default_excludes(&prepared.roots) {
+        if let Ok(glob) = Glob::new(&pattern) {
+            glob_builder.add(glob);
+        }
+    }
+    for pattern in &prepared.options.exclude_patterns {
+        match Glob::new(pattern) {
+            Ok(glob) => {
+                glob_builder.add(glob);
+            }
+            Err(err) => {
+                return Err(crate::Error::InvalidPath(format!(
+                    "invalid exclude pattern {pattern:?}: {err}"
+                )));
+            }
+        }
+    }
+    let globs = Arc::new(
+        glob_builder
+            .build()
+            .map_err(|err| crate::Error::InvalidPath(format!("invalid excludes: {err}")))?,
+    );
+    let app_data = if prepared.options.exclude_app_data {
+        Some(crate::default_data_dir())
+    } else {
+        None
+    };
+
+    let workers = prepared.options.workers.clamp(1, 32);
+    let (job_tx, job_rx): (Sender<Job>, Receiver<Job>) = unbounded();
+    let (result_tx, result_rx): (Sender<WorkerResult>, Receiver<WorkerResult>) = unbounded();
+
+    let mut worker_handles = Vec::with_capacity(workers);
+    for index in 0..workers {
+        let job_rx = job_rx.clone();
+        let result_tx = result_tx.clone();
+        let cancel = Arc::clone(&prepared.cancel);
+        let globs = Arc::clone(&globs);
+        let app_data = app_data.clone();
+        let include_hidden = prepared.options.include_hidden;
+        let cross_filesystems = prepared.options.cross_filesystems;
+        let handle = thread::Builder::new()
+            .name(format!("dustbunny-scan-{index}"))
+            .spawn(move || {
+                scan_worker(
+                    job_rx,
+                    result_tx,
+                    cancel,
+                    globs,
+                    app_data,
+                    include_hidden,
+                    cross_filesystems,
+                );
+            })
+            .map_err(crate::Error::Io)?;
+        worker_handles.push(handle);
+    }
+
+    let mut pending: u64 = prepared.roots.len() as u64;
+    for root in &prepared.roots {
+        job_tx
+            .send(Job {
+                node_id: root.node_id,
+                path: root.path.clone(),
+                device: root.device,
+            })
+            .map_err(|_| crate::Error::internal("scan workers stopped early"))?;
+    }
+
+    let mut canceled = false;
+    while pending > 0 {
+        if prepared.is_canceled() {
+            canceled = true;
+            break;
+        }
+        let result = match result_rx.recv_timeout(Duration::from_millis(150)) {
+            Ok(result) => result,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                let progress = current_progress(prepared, &accumulator);
+                {
+                    if let Ok(mut slot) = prepared.progress.lock() {
+                        *slot = progress.clone();
+                    }
+                }
+                on_progress(&progress);
+                continue;
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
+        pending = pending.saturating_sub(1);
+        if prepared.is_canceled() {
+            canceled = true;
+            break;
+        }
+
+        accumulator.progress.excluded_entries += result.excluded_entries;
+        for issue in &result.issues {
+            if issue.kind == IssueKind::MountSkipped {
+                accumulator.progress.skipped_mounts += 1;
+            } else {
+                accumulator.progress.errors += 1;
+            }
+            accumulator.add_issue(CoverageIssue {
+                path_b64: BASE64.encode(OsBytes::from_path(&issue.path).0),
+                display_path: issue.path.display().to_string(),
+                kind: issue.kind,
+                message: issue.message.clone(),
+            });
+        }
+        if result.read_error {
+            let denied = result
+                .issues
+                .iter()
+                .any(|issue| issue.is_dir_denied && issue.kind == IssueKind::PermissionDenied);
+            if denied {
+                accumulator.progress.dirs_denied += 1;
+            } else {
+                accumulator.progress.dirs_errored += 1;
+            }
+            if let Ok(mut tree) = prepared.tree.write() {
+                tree.set_denied(result.parent_id);
+            }
+        } else {
+            accumulator.progress.dirs_visited += 1;
+        }
+
+        let mut tree = prepared
+            .tree
+            .write()
+            .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+        for entry in result.entries {
+            let mut allocated = entry.allocated;
+            let mut flags = entry.flags;
+            if entry.kind != EntryKind::Directory
+                && entry.nlink > 1
+                && let Some(identity) = entry.identity
+                && !accumulator.hardlinks_seen.insert(identity)
+            {
+                allocated = 0;
+                flags |= FLAG_HARDLINK_DUP;
+                accumulator.progress.hardlinks += 1;
+            }
+
+            let new_entry = NewEntry {
+                name: entry.name.clone(),
+                kind: entry.kind,
+                flags,
+                size: entry.size,
+                allocated,
+                mtime: entry.mtime,
+            };
+            let new_id = match tree.insert_entry(result.parent_id, new_entry) {
+                Some(id) => id,
+                None => continue,
+            };
+
+            match entry.kind {
+                EntryKind::Directory => {
+                    accumulator.progress.total_dirs = tree.total_dirs;
+                    if let Some(child_path) = entry.child_path {
+                        pending += 1;
+                        if job_tx
+                            .send(Job {
+                                node_id: new_id,
+                                path: child_path,
+                                device: entry.child_device,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                EntryKind::File => {
+                    accumulator.progress.files += 1;
+                    if flags & FLAG_PLACEHOLDER != 0 {
+                        accumulator.progress.placeholders += 1;
+                    }
+                }
+                EntryKind::Symlink => accumulator.progress.symlinks += 1,
+                EntryKind::Other => accumulator.progress.special += 1,
+            }
+            if flags & FLAG_PLACEHOLDER != 0 && entry.kind != EntryKind::File {
+                // Placeholders are still worth surfacing even if not regular.
+            }
+        }
+        accumulator.progress.total_files = tree.total_files;
+        accumulator.progress.total_dirs = tree.total_dirs;
+        accumulator.progress.logical = tree.total_logical;
+        accumulator.progress.allocated = tree.total_allocated;
+        accumulator.progress.current_path = result.current_path;
+        drop(tree);
+
+        let now = Instant::now();
+        if now.duration_since(accumulator.last_emit) >= Duration::from_millis(250) {
+            let progress = current_progress(prepared, &accumulator);
+            if let Ok(mut slot) = prepared.progress.lock() {
+                *slot = progress.clone();
+            }
+            on_progress(&progress);
+            accumulator.last_emit = now;
+        }
+    }
+
+    drop(job_tx);
+    for handle in worker_handles {
+        let _ = handle.join();
+    }
+    drop(result_tx);
+    while result_rx.try_recv().is_ok() {}
+
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let status = if canceled {
+        ScanStatus::Canceled
+    } else {
+        ScanStatus::Complete
+    };
+    accumulator.progress.status = status;
+    accumulator.progress.elapsed_ms = duration_ms;
+    accumulator.progress.current_path.clear();
+    if let Ok(mut slot) = prepared.progress.lock() {
+        *slot = accumulator.progress.clone();
+    }
+    let tree = prepared
+        .tree
+        .read()
+        .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+    let tree_allocated = tree.total_allocated;
+    let tree_logical = tree.total_logical;
+    let mut root_allocations: Vec<(usize, u64)> = Vec::new();
+    for (index, root) in prepared.roots.iter().enumerate() {
+        let allocated = tree
+            .nodes
+            .get(root.node_id as usize)
+            .map(|node| node.allocated)
+            .unwrap_or(0);
+        root_allocations.push((index, allocated));
+    }
+    drop(tree);
+
+    let mut volume_coverage_numerators: Vec<(String, u64)> = Vec::new();
+    for (index, allocated) in root_allocations {
+        if let Some(root) = prepared.roots.get(index)
+            && root.is_volume_root
+            && let Some(volume_id) = root.volume_id.clone()
+        {
+            if let Some(entry) = volume_coverage_numerators
+                .iter_mut()
+                .find(|(id, _)| *id == volume_id)
+            {
+                entry.1 = entry.1.saturating_add(allocated);
+            } else {
+                volume_coverage_numerators.push((volume_id, allocated));
+            }
+        }
+    }
+    let volume_coverage = if volume_coverage_numerators.is_empty() {
+        None
+    } else {
+        let mut used_sum = 0u64;
+        let mut scanned_sum = 0u64;
+        for (volume_id, allocated) in &volume_coverage_numerators {
+            if let Some(volume) = prepared
+                .volumes
+                .iter()
+                .find(|volume| &volume.id == volume_id)
+            {
+                let used = refresh_volume(&volume.mount)
+                    .map(|volume| volume.used_bytes)
+                    .unwrap_or(volume.used_bytes);
+                used_sum = used_sum.saturating_add(used);
+                scanned_sum = scanned_sum.saturating_add(*allocated);
+            }
+        }
+        if used_sum == 0 {
+            None
+        } else {
+            Some((scanned_sum as f64 / used_sum as f64).min(1.0))
+        }
+    };
+    let completeness = scope_completeness(
+        accumulator.progress.dirs_visited,
+        accumulator.progress.dirs_denied,
+        accumulator.progress.dirs_errored,
+    );
+    let confidence = compute_confidence(
+        completeness,
+        volume_coverage,
+        canceled,
+        accumulator.progress.dirs_visited,
+    );
+
+    let mut volumes = snapshot_volumes(&prepared.volumes);
+    for volume in &mut volumes {
+        if let Some(refreshed) = refresh_volume(&volume.mount) {
+            volume.total_bytes = refreshed.total_bytes;
+            volume.available_bytes = refreshed.available_bytes;
+            volume.used_bytes = refreshed.used_bytes;
+        }
+    }
+
+    let coverage = CoverageReport {
+        format: crate::SNAPSHOT_FORMAT_VERSION,
+        scope: prepared.scope.clone(),
+        volumes,
+        counts: CoverageCounts {
+            dirs_visited: accumulator.progress.dirs_visited,
+            dirs_denied: accumulator.progress.dirs_denied,
+            dirs_errored: accumulator.progress.dirs_errored,
+            files: accumulator.progress.files,
+            symlinks: accumulator.progress.symlinks,
+            special: accumulator.progress.special,
+            hardlinks: accumulator.progress.hardlinks,
+            placeholders: accumulator.progress.placeholders,
+            excluded_entries: accumulator.progress.excluded_entries,
+            skipped_mounts: accumulator.progress.skipped_mounts,
+            errors: accumulator.progress.errors,
+        },
+        bytes: CoverageBytes {
+            logical: tree_logical,
+            allocated: tree_allocated,
+        },
+        scope_completeness: completeness,
+        volume_coverage,
+        confidence,
+        issues: accumulator.issues,
+        issue_count: accumulator.issue_count,
+        duration_ms,
+        finished_at: crate::now_rfc3339(),
+        canceled,
+        live: LiveCoverage::default(),
+    };
+    accumulator.progress.elapsed_ms = duration_ms;
+    accumulator.progress.files_per_sec = if duration_ms > 0 {
+        accumulator.progress.files as f64 / (duration_ms as f64 / 1000.0)
+    } else {
+        0.0
+    };
+    if let Ok(mut slot) = prepared.progress.lock() {
+        *slot = accumulator.progress.clone();
+    }
+    on_progress(&accumulator.progress);
+
+    Ok(ScanOutcome {
+        scan_id: prepared.id.to_string(),
+        status,
+        progress: accumulator.progress,
+        coverage,
+        duration_ms,
+    })
+}
+
+fn current_progress(prepared: &PreparedScan, accumulator: &ScanAccumulator) -> ScanProgress {
+    let mut progress = accumulator.progress.clone();
+    progress.elapsed_ms = accumulator.started.elapsed().as_millis() as u64;
+    if progress.elapsed_ms > 0 {
+        progress.files_per_sec = progress.files as f64 / (progress.elapsed_ms as f64 / 1000.0);
+    }
+    if let Ok(tree) = prepared.tree.read() {
+        progress.total_files = tree.total_files;
+        progress.total_dirs = tree.total_dirs;
+        progress.logical = tree.total_logical;
+        progress.allocated = tree.total_allocated;
+    }
+    progress
+}
+
+fn scan_worker(
+    job_rx: Receiver<Job>,
+    result_tx: Sender<WorkerResult>,
+    cancel: Arc<AtomicBool>,
+    globs: Arc<GlobSet>,
+    app_data: Option<PathBuf>,
+    include_hidden: bool,
+    cross_filesystems: bool,
+) {
+    while let Ok(job) = job_rx.recv() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let parent = job.path.clone();
+        let mut entries = Vec::new();
+        let mut issues = Vec::new();
+        let mut read_error = false;
+        let mut excluded_entries = 0u64;
+        let mut current_path = parent.display().to_string();
+        match fs::read_dir(&parent) {
+            Ok(reader) => {
+                for entry in reader {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(err) => {
+                            read_error = true;
+                            issues.push(WorkerIssue {
+                                path: parent.clone(),
+                                kind: classify_io_error(&err),
+                                message: Some(err.to_string()),
+                                is_dir_denied: false,
+                            });
+                            continue;
+                        }
+                    };
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    let name_bytes = OsBytes::from_os(&name).0;
+                    current_path = path.display().to_string();
+                    if let Some(app_data) = &app_data {
+                        let app_key = path_key(app_data);
+                        let path_key = path_key(&path);
+                        if path_key.starts_with(&app_key) {
+                            excluded_entries += 1;
+                            continue;
+                        }
+                    }
+                    if globs.is_match(&path) {
+                        excluded_entries += 1;
+                        continue;
+                    }
+                    if !include_hidden {
+                        let name_display = name.to_string_lossy();
+                        if name_display.starts_with('.') {
+                            excluded_entries += 1;
+                            continue;
+                        }
+                    }
+                    let metadata = match entry.metadata() {
+                        Ok(metadata) => metadata,
+                        Err(err) => {
+                            issues.push(WorkerIssue {
+                                path: path.clone(),
+                                kind: classify_io_error(&err),
+                                message: Some(err.to_string()),
+                                is_dir_denied: false,
+                            });
+                            continue;
+                        }
+                    };
+                    let kind = entry_kind(metadata.file_type());
+                    let mut flags = hidden_flag(&name.to_string_lossy(), &metadata);
+                    let sized: SizedMeta = sized_meta(&metadata, &path);
+                    let mut allocated = sized.allocated;
+                    let mut size = sized.size;
+                    let mut child_path = None;
+                    let mut child_device = 0;
+                    match kind {
+                        EntryKind::Directory => {
+                            if crosses_filesystem(job.device, &metadata) && !cross_filesystems {
+                                issues.push(WorkerIssue {
+                                    path: path.clone(),
+                                    kind: IssueKind::MountSkipped,
+                                    message: Some(
+                                        "different filesystem, skipped by scan policy".to_owned(),
+                                    ),
+                                    is_dir_denied: false,
+                                });
+                                continue;
+                            }
+                            child_path = Some(path.clone());
+                            child_device = device_id(&metadata);
+                            allocated = 0;
+                            size = 0;
+                        }
+                        EntryKind::Symlink => {
+                            flags |= FLAG_SYMLINK;
+                            allocated = 0;
+                        }
+                        EntryKind::Other => {
+                            flags |= FLAG_SPECIAL;
+                            allocated = 0;
+                        }
+                        EntryKind::File => {
+                            if is_cloud_placeholder(&metadata) {
+                                flags |= FLAG_PLACEHOLDER;
+                                allocated = 0;
+                            }
+                            if sized.identity.is_some() {
+                                // Identity is used by the coordinator for hardlink dedupe.
+                            }
+                        }
+                    }
+                    if flags & FLAG_ERROR != 0 {
+                        size = 0;
+                        allocated = 0;
+                    }
+                    let mtime = metadata
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_secs() as i64)
+                        .unwrap_or(0);
+                    entries.push(WorkerEntry {
+                        name: name_bytes,
+                        kind,
+                        flags,
+                        size,
+                        allocated,
+                        mtime,
+                        identity: sized.identity.map(|id| (id.device, id.inode)),
+                        nlink: sized.nlink,
+                        child_path,
+                        child_device,
+                    });
+                }
+            }
+            Err(err) => {
+                read_error = true;
+                issues.push(WorkerIssue {
+                    path: parent.clone(),
+                    kind: classify_io_error(&err),
+                    message: Some(err.to_string()),
+                    is_dir_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
+                });
+            }
+        }
+        if result_tx
+            .send(WorkerResult {
+                parent_id: job.node_id,
+                entries,
+                issues,
+                read_error,
+                excluded_entries,
+                current_path,
+            })
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+fn classify_io_error(err: &std::io::Error) -> IssueKind {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::PermissionDenied => IssueKind::PermissionDenied,
+        ErrorKind::NotFound => IssueKind::Other,
+        _ => IssueKind::IoError,
+    }
+}
+
+fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
+    let mut excludes = Vec::new();
+    #[cfg(not(target_os = "windows"))]
+    {
+        if roots.iter().any(|root| root.path == Path::new("/")) {
+            excludes.extend(
+                [
+                    "/proc/**",
+                    "/sys/**",
+                    "/dev/**",
+                    "/run/**",
+                    "/private/var/vm/**",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = roots;
+    }
+    excludes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coverage::Confidence;
+    use std::io::Write;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "dustbunny-scan-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn scans_nested_files() {
+        let root = temp_root("nested");
+        let docs = root.join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        let mut file = fs::File::create(docs.join("a.txt")).unwrap();
+        file.write_all(b"hello").unwrap();
+        fs::write(root.join("top.bin"), vec![0u8; 2048]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert!(outcome.progress.files >= 2);
+        assert!(outcome.progress.dirs_visited >= 2);
+        assert_eq!(outcome.coverage.scope_completeness, 1.0);
+        assert!(outcome.progress.logical >= 2053);
+        let tree = prepared.tree.read().unwrap();
+        assert!(tree.ensure_consistent());
+        assert!(!tree.scan_roots().is_empty());
+        drop(tree);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("denied");
+        let hidden = root.join("private");
+        fs::create_dir_all(&hidden).unwrap();
+        fs::write(hidden.join("secret.txt"), b"x").unwrap();
+        let mut permissions = fs::metadata(&hidden).unwrap().permissions();
+        permissions.set_mode(0o000);
+        fs::set_permissions(&hidden, permissions).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert!(outcome.progress.dirs_denied >= 1);
+        assert!(outcome.coverage.scope_completeness < 1.0);
+        assert!(outcome.coverage.confidence != Confidence::High);
+        let mut permissions = fs::metadata(&hidden).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&hidden, permissions).unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deduplicates_nested_roots() {
+        let root = temp_root("overlap");
+        let child = root.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone(), child.clone()])).unwrap();
+        assert_eq!(prepared.roots.len(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
+}

@@ -1,0 +1,43 @@
+# Data formats
+
+All formats carry an explicit version and are written atomically.
+
+## Snapshot
+
+`data/scans/<uuidv7>/meta.json`:
+
+- `format`, `tree_format`, `id`, `app_version`
+- `created_at`, `finished_at`, `updated_at`
+- `status` (`scanning|complete|canceled|failed`)
+- roots and full scan scope/options
+- totals (logical, allocated, files, dirs)
+- coverage summary and confidence
+- pinned flag and live state
+
+`tree.bin`:
+
+```
+8 bytes   magic "DUSTTREE"
+u32       tree format
+u32       CRC-32 of compressed bytes
+u64       uncompressed length
+...       zstd(postcard(Tree))
+```
+
+`coverage.json`: full report with counts, scope/volume coverage, confidence, issues, and live delta. Paths are stored both as display strings and base64 raw platform bytes (`path_b64`).
+
+## Dust Index
+
+`data/search/index/meta.json` + `tree.bin` (same tree encoding). Index format is separate from snapshot format; incompatible versions trigger a rebuild.
+
+## Settings
+
+`data/settings.json` with a format version and defaults for missing fields.
+
+## Cleanup journal
+
+`data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, removed/failed counts, reclaimed bytes, and failures. No file contents are stored.
+
+## Live updates
+
+The current build persists the live tree back into `tree.bin` and updates snapshot metadata on a debounce. Future versions can add an append-only live journal for crash replay without changing the public command surface.

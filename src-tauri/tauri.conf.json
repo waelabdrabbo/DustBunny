@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DustBunny",
+  "version": "0.1.0",
+  "identifier": "app.dustbunny.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DustBunny",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 980,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Utility",
+    "shortDescription": "See what is using your disk, and clean it up safely.",
+    "longDescription": "DustBunny is a fast, cross-platform disk analyzer and cleaner with live sunburst and treemap views, history comparison, coverage reporting, global search, and a command-line interface.",
+    "copyright": "Copyright \u00a9 2026 DustBunny contributors",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGRDMyNzIzMDZEQzA0MTcKUldRWEJOd0dJeWZUMzlVNysrb05May9tY0ladGpKdldseFFzTWg2ZXlwZmNwbjRPZFA2WEp5RXUK",
+      "endpoints": [
+        "https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
