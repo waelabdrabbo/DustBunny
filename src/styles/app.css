@@ -1673,45 +1673,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   justify-content: flex-end;
 }
 
-.scan-totals {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-block: 1px solid var(--border);
-  margin-block-start: 22px;
-}
-
-.scan-total {
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  border-inline-end: 1px solid var(--border);
-}
-
-.scan-total:last-child {
-  border-inline-end: 0;
-}
-
-.scan-total span {
-  color: var(--faint);
-  font-size: 10px;
-  font-family: var(--font-mono);
-}
-
-.scan-total strong {
-  font-family: var(--font-display);
-  font-size: 21px;
-  letter-spacing: -0.03em;
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scan-total.tone-warn strong {
-  color: var(--warning);
-}
-
 .scan-progress {
   margin-block-start: 16px;
   padding: 12px 14px;
@@ -2076,6 +2037,42 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding: 7px 18px 12px;
   color: var(--faint);
   font-size: 10.5px;
+}
+
+.chart-stage-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 24px;
+  padding: 11px 18px 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+.chart-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.chart-total span {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.chart-total strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-total.tone-warn strong {
+  color: var(--warning);
 }
 
 .chart-loading,
@@ -3292,9 +3289,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 /* ---------- Responsive ---------- */
 
-/* Short windows: keep the fixed scan header from crowding the explorer. The
-   totals move to the Coverage tab and inspector rather than consuming the
-   explorer's height. */
+/* Short windows: keep the fixed scan header from crowding the explorer. */
 @media (max-height: 720px) {
   .scan-head {
     padding-block: 12px 10px;
@@ -3312,10 +3307,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
     font-size: clamp(22px, 2.8vw, 28px);
   }
 
-  .scan-totals {
-    display: none;
-  }
-
   .scan-tabs {
     margin-block-end: 10px;
   }
@@ -3330,12 +3321,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
   .chart-stage-head .micro-label {
     display: none;
-  }
-}
-
-@media (max-width: 1380px) {
-  .scan-totals {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -3418,18 +3403,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
   .head-actions {
     justify-content: flex-start;
-  }
-
-  .scan-totals {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .scan-total:nth-child(2n) {
-    border-inline-end: 0;
-  }
-
-  .scan-total {
-    border-block-end: 1px solid var(--border);
   }
 
   .scan-title-row {

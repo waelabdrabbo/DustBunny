@@ -364,18 +364,6 @@ export default function ScanPage() {
           </div>
         </div>
 
-        <div className="scan-totals">
-          <Total label={t("inspector.allocated")} value={formatBytes(data.totals.allocated, locale)} />
-          <Total label={t("inspector.logical")} value={formatBytes(data.totals.logical, locale)} />
-          <Total label={t("common.files")} value={formatCount(data.totals.files, locale)} />
-          <Total label={t("common.folders")} value={formatCount(data.totals.dirs, locale)} />
-          <Total
-            label={t("coverage.scopeCompleteness")}
-            value={data.coverage_summary ? formatPercent(coverageFraction, locale) : "—"}
-            tone={data.coverage_summary && coverageFraction < 0.95 ? "warn" : "ok"}
-          />
-        </div>
-
         {scanning && progress ? (
           <div className="scan-progress">
             <div className="scan-progress-top">
@@ -558,6 +546,17 @@ export default function ScanPage() {
                 ) : null}
               </div>
               {layout.data?.truncated ? <p className="chart-note">{t("chart.truncated")}</p> : null}
+              <footer className="chart-stage-totals">
+                <Total label={t("inspector.allocated")} value={formatBytes(data.totals.allocated, locale)} />
+                <Total label={t("inspector.logical")} value={formatBytes(data.totals.logical, locale)} />
+                <Total label={t("inspector.files")} value={formatCount(data.totals.files, locale)} />
+                <Total label={t("inspector.folders")} value={formatCount(data.totals.dirs, locale)} />
+                <Total
+                  label={t("coverage.scopeCompleteness")}
+                  value={data.coverage_summary ? formatPercent(coverageFraction, locale) : "—"}
+                  tone={data.coverage_summary && coverageFraction < 0.95 ? "warn" : "ok"}
+                />
+              </footer>
             </section>
             {focus ? (
               <>
@@ -631,7 +630,7 @@ export default function ScanPage() {
 
 function Total({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {
   return (
-    <div className={cn("scan-total", tone && `tone-${tone}`)}>
+    <div className={cn("chart-total", tone && `tone-${tone}`)}>
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
