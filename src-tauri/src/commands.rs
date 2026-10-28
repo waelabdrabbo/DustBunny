@@ -1,5 +1,6 @@
 use crate::open;
 use crate::state::{AppState, IndexData, IndexStatus, ScanView};
+use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
     CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, SafetyLevel,
@@ -75,6 +76,7 @@ pub struct AppInfo {
     pub platform: String,
     pub arch: String,
     pub debug: bool,
+    pub window_material: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -328,6 +330,7 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
         platform: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
         debug: cfg!(debug_assertions),
+        window_material: window_chrome::material().to_owned(),
     }
 }
 
@@ -568,12 +571,12 @@ pub fn volumes_list() -> Vec<VolumeInfo> {
 }
 
 #[tauri::command]
-pub async fn pick_folder(app: AppHandle) -> Option<String> {
+pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
         app.dialog()
             .file()
-            .set_title("Choose a folder or volume to scan")
+            .set_title(title.unwrap_or_else(|| "Choose a folder or volume to scan".to_owned()))
             .blocking_pick_folder()
             .and_then(|path| path.into_path().ok())
             .map(|path| path.display().to_string())
@@ -1345,5 +1348,134 @@ fn append_cleanup_journal(
         .append(true)
         .open(path)?;
     writeln!(file, "{entry}")?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct DevWindowInfo {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+    pub visible: bool,
+    pub theme: Option<String>,
+    pub scale_factor: f64,
+}
+
+fn require_e2e() -> ApiResult<()> {
+    if cfg!(feature = "e2e-testing") {
+        Ok(())
+    } else {
+        Err(ApiError {
+            code: "e2e".to_owned(),
+            message: "this command is only available with the e2e-testing feature".to_owned(),
+        })
+    }
+}
+
+#[tauri::command]
+pub fn dev_set_window_size(window: tauri::WebviewWindow, width: f64, height: f64) -> ApiResult<()> {
+    require_e2e()?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|err| ApiError {
+            code: "window".to_owned(),
+            message: err.to_string(),
+        })
+}
+
+#[tauri::command]
+pub fn dev_window_info(window: tauri::WebviewWindow) -> ApiResult<DevWindowInfo> {
+    require_e2e()?;
+    let position = window.outer_position().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })?;
+    let size = window.outer_size().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })?;
+    Ok(DevWindowInfo {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized: window.is_maximized().unwrap_or(false),
+        visible: window.is_visible().unwrap_or(false),
+        theme: window.theme().ok().map(|theme| match theme {
+            tauri::Theme::Dark => "dark".to_owned(),
+            tauri::Theme::Light => "light".to_owned(),
+            _ => "system".to_owned(),
+        }),
+        scale_factor: window.scale_factor().unwrap_or(1.0),
+    })
+}
+
+#[tauri::command]
+pub fn dev_request_close(window: tauri::WebviewWindow) -> ApiResult<()> {
+    require_e2e()?;
+    window.close().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn dev_show_window(window: tauri::WebviewWindow) -> ApiResult<()> {
+    require_e2e()?;
+    window.show().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })?;
+    window.set_focus().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn confirm_action(
+    app: AppHandle,
+    title: String,
+    message: String,
+    ok_label: String,
+    cancel_label: String,
+) -> ApiResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        app.dialog()
+            .message(message)
+            .title(title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(ok_label, cancel_label))
+            .blocking_show()
+    })
+    .await
+    .map_err(|err| ApiError {
+        code: "dialog".to_owned(),
+        message: err.to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn set_window_theme(window: tauri::WebviewWindow, theme: String) -> ApiResult<()> {
+    use dustbunny_core::settings::Theme;
+    let theme = match theme.as_str() {
+        "dark" => Theme::Dark,
+        "light" => Theme::Light,
+        _ => Theme::System,
+    };
+    window_chrome::apply_theme(&window, theme);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn app_ready(window: tauri::WebviewWindow) -> ApiResult<()> {
+    window.show().map_err(|err| ApiError {
+        code: "window".to_owned(),
+        message: err.to_string(),
+    })?;
+    let _ = window.set_focus();
     Ok(())
 }

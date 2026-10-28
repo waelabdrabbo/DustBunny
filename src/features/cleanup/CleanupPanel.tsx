@@ -17,6 +17,11 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatDate, formatPercent } from "@/lib/format";
+import { useListNavigation } from "@/hooks/useListNavigation";
+import { copyPath, createContextMenuHandler, type ContextMenuItem } from "@/lib/native-context-menu";
+import { useRevealLabel } from "@/lib/useNativeLabels";
+import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
+import { useAppStore } from "@/lib/store";
 import type {
   CategorySummary,
   CleanupCategory,
@@ -64,6 +69,8 @@ const categoryIcon: Record<CleanupCategory, typeof Folder> = {
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
+  const revealLabel = useRevealLabel();
+  const platform = useAppStore((state) => state.platform);
   const queryClient = useQueryClient();
   const [category, setCategory] = useState<CleanupCategory | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -100,6 +107,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   }, [cleanup.data]);
 
   const visible = items.filter((item) => !category || item.category === category);
+  const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
+    itemSelector: ".cleanup-item-main",
+  });
   const selectedItems = items.filter((item) => selected.has(item.node_id));
   const selectedBytes = selectedItems.reduce((sum, item) => sum + item.allocated, 0);
   const totalBytes = items.reduce((sum, item) => sum + item.allocated, 0);
@@ -116,6 +126,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const fail = (err: unknown) => {
     const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
     setError(message);
+  };
+
+  const reveal = (path: string) => {
+    void api.revealPath(path).catch(fail);
   };
 
   const preview = useMutation({
@@ -137,6 +151,19 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     },
     onError: fail,
   });
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isModalOpen()) return;
+      if (!matchesModifier(event, platform) || event.key !== "Enter") return;
+      if (isEditableTarget(event.target)) return;
+      if (selectedItems.length === 0 || preview.isPending) return;
+      event.preventDefault();
+      preview.mutate();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [platform, preview, selectedItems.length]);
 
   const execute = useMutation({
     mutationFn: () =>
@@ -268,16 +295,39 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
           </div>
 
-          <div className="cleanup-items" role="list">
-            {visible.map((item) => (
-              <CleanupRow
-                key={item.node_id}
-                item={item}
-                checked={selected.has(item.node_id)}
-                locale={locale}
-                onToggle={() => toggle(item.node_id)}
-              />
-            ))}
+          <div className="cleanup-items" role="list" ref={containerRef} onKeyDown={onKeyDown}>
+            {visible.map((item, index) => {
+              const checked = selected.has(item.node_id);
+              const menuItems: ContextMenuItem[] = [
+                {
+                  id: "reveal",
+                  label: revealLabel,
+                  action: () => reveal(item.path),
+                },
+                {
+                  id: "copy-path",
+                  label: t("shortcuts.copyPath"),
+                  action: () => void copyPath(item.path),
+                },
+                { separator: true },
+                {
+                  id: "toggle",
+                  label: checked ? t("cleanup.deselect") : t("cleanup.select"),
+                  action: () => toggle(item.node_id),
+                },
+              ];
+              return (
+                <CleanupRow
+                  key={item.node_id}
+                  item={item}
+                  checked={checked}
+                  locale={locale}
+                  onToggle={() => toggle(item.node_id)}
+                  itemProps={getItemProps(index)}
+                  contextMenu={createContextMenuHandler("cleanup-item", menuItems)}
+                />
+              );
+            })}
             {visible.length === 0 ? <div className="empty-inline">{t("cleanup.noItems")}</div> : null}
             {cleanup.data?.truncated ? (
               <div className="empty-inline">{t("chart.truncated")}</div>
@@ -452,21 +502,34 @@ function CleanupRow({
   checked,
   locale,
   onToggle,
+  itemProps,
+  contextMenu,
 }: {
   item: CleanupItem;
   checked: boolean;
   locale: string;
   onToggle: () => void;
+  itemProps?: { tabIndex?: number; onFocus?: () => void };
+  contextMenu?: (event: React.MouseEvent) => void;
 }) {
   const { t } = useTranslation();
   const Icon = item.is_dir ? Folder : FileWarning;
   const date = item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
   return (
-    <div className={cn("cleanup-item", checked && "is-selected")} role="listitem">
+    <div
+      className={cn("cleanup-item", checked && "is-selected")}
+      role="listitem"
+      onContextMenu={contextMenu}
+    >
       <label className="cleanup-check">
-        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          aria-label={`${t("cleanup.select")} ${item.name}`}
+        />
       </label>
-      <button type="button" className="cleanup-item-main" onClick={onToggle}>
+      <button type="button" className="cleanup-item-main" onClick={onToggle} {...itemProps}>
         <span className={cn("cleanup-item-icon", item.is_dir && "folder")}>
           <Icon size={15} />
         </span>

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { setLanguage } from "@/i18n";
+import { detectOs, type Os } from "./platform";
 import type { ChartKind, ChartMetric, Settings, Theme } from "./types";
 
 export type ToastTone = "neutral" | "success" | "danger";
@@ -13,6 +14,8 @@ export interface Toast {
 interface AppUiState {
   theme: Theme;
   locale: string;
+  platform: Os;
+  railCollapsed: boolean;
   chart: ChartKind;
   chartDepth: number;
   chartMaxChildren: number;
@@ -27,6 +30,8 @@ interface AppUiState {
   toasts: Toast[];
   setTheme: (theme: Theme) => void;
   setLocale: (locale: string) => void;
+  setPlatform: (platform: Os) => void;
+  setRailCollapsed: (collapsed: boolean) => void;
   setChart: (chart: ChartKind) => void;
   setChartDepth: (depth: number) => void;
   setChartMaxChildren: (count: number) => void;
@@ -45,6 +50,7 @@ interface AppUiState {
 
 const storedTheme = (localStorage.getItem("dustbunny.theme") as Theme | null) ?? "system";
 const storedLocale = localStorage.getItem("dustbunny.locale") ?? "";
+const storedRailCollapsed = localStorage.getItem("dustbunny.railCollapsed") === "true";
 const storedChart = (localStorage.getItem("dustbunny.chart") as ChartKind | null) ?? "sunburst";
 
 export function resolveTheme(theme: Theme): "dark" | "light" {
@@ -65,6 +71,8 @@ let toastId = 0;
 export const useAppStore = create<AppUiState>((set, get) => ({
   theme: storedTheme,
   locale: storedLocale || "en",
+  platform: detectOs(),
+  railCollapsed: storedRailCollapsed,
   chart: storedChart,
   chartDepth: 4,
   chartMaxChildren: 12,
@@ -85,6 +93,14 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     localStorage.setItem("dustbunny.locale", locale);
     void setLanguage(locale);
     set({ locale });
+  },
+  setPlatform: (platform) => {
+    document.documentElement.dataset.platform = platform;
+    set({ platform });
+  },
+  setRailCollapsed: (railCollapsed) => {
+    localStorage.setItem("dustbunny.railCollapsed", String(railCollapsed));
+    set({ railCollapsed });
   },
   setChart: (chart) => {
     localStorage.setItem("dustbunny.chart", chart);

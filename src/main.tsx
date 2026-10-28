@@ -16,9 +16,27 @@ import { HashRouter } from "react-router-dom";
 import App from "./app/App";
 import "./i18n";
 
-if (typeof history !== "undefined" && "scrollRestoration" in history) {
-  history.scrollRestoration = "manual";
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], [role="textbox"], .selectable',
+      ),
+    )
+  );
 }
+
+// The webview's default page menu is not an app menu. Text fields and copyable
+// data keep the native edit menu; everything else is handled by the app.
+document.addEventListener("contextmenu", (event) => {
+  if (!isEditableTarget(event.target)) event.preventDefault();
+});
+
+// File drops are intercepted by Tauri and handled by onDragDropEvent. These
+// guards stop text, links, and images from being inserted or navigating.
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => event.preventDefault());
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -53,7 +53,7 @@ export default function ScanWizard() {
 
   const addFolder = async () => {
     try {
-      const folder = await api.pickFolder();
+      const folder = await api.pickFolder(t("wizard.addFolder"));
       if (folder && !roots.includes(folder)) {
         setRoots((current) => [...current, folder]);
       }

@@ -5,6 +5,10 @@ import { useTranslation } from "react-i18next";
 import { Routes, Route, useNavigate } from "react-router-dom";
 import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, onScanLiveChanged, onScanProgress, onScanSaving } from "@/lib/api";
 import { dirForLocale } from "@/lib/format";
+import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
+import { isModalOpen, normalizeOs } from "@/lib/platform";
+import { installApplicationMenu } from "@/lib/native-menu";
+import { appReady, setWindowTheme } from "@/lib/window";
 import { useAppStore } from "@/lib/store";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
@@ -18,6 +22,7 @@ import type { ScanSummary } from "@/lib/types";
 
 export default function App() {
   const locale = useAppStore((state) => state.locale);
+  const theme = useAppStore((state) => state.theme);
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
@@ -43,6 +48,49 @@ export default function App() {
     document.documentElement.dir = dirForLocale(locale);
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    if (!appInfo.data) return;
+    useAppStore.getState().setPlatform(normalizeOs(appInfo.data.platform));
+    document.documentElement.dataset.material = appInfo.data.window_material || "none";
+  }, [appInfo.data]);
+
+  useEffect(() => {
+    void setWindowTheme(theme).catch(() => {});
+  }, [theme]);
+
+  useEffect(() => {
+    installCommands({
+      search: () => useAppStore.getState().setSearchOpen(true),
+      "new-scan": () => useAppStore.getState().openWizard(),
+      settings: () => navigate("/settings"),
+      help: () => navigate("/help"),
+      shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
+      scan: () => navigate("/"),
+      cleanup: () => navigate("/cleanup"),
+      history: () => navigate("/history"),
+    });
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!appInfo.data || !settingsQuery.isFetched) return;
+    let cancelled = false;
+    void installApplicationMenu({
+      platform: normalizeOs(appInfo.data.platform),
+      t,
+      run: runCommand,
+    })
+      .catch((error) => console.warn("native menu unavailable", error))
+      .finally(() => {
+        if (cancelled) return;
+        window.setTimeout(() => {
+          if (!cancelled) void appReady();
+        }, 30);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appInfo.data, settingsQuery.isFetched, t]);
 
   useEffect(() => {
     const settings = settingsQuery.data;
@@ -170,45 +218,17 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable;
-      if (meta && !typing && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        useAppStore.getState().setSearchOpen(true);
-        return;
-      }
-      if (meta && !typing && event.key.toLowerCase() === "o") {
-        event.preventDefault();
-        useAppStore.getState().openWizard();
-        return;
-      }
-      if (meta && event.key === ",") {
-        event.preventDefault();
-        navigate("/settings");
-        return;
-      }
-      if (meta && event.key === "/") {
-        event.preventDefault();
-        useAppStore.getState().setShortcutsOpen(true);
-        return;
-      }
-      if (event.key === "F1") {
-        event.preventDefault();
-        navigate("/help");
-        return;
-      }
-      if (!typing && !meta && event.key === "?") {
-        event.preventDefault();
-        useAppStore.getState().setShortcutsOpen(true);
-      }
+      const command = resolveShortcut(event, {
+        platform: useAppStore.getState().platform,
+        modalOpen: isModalOpen(),
+      });
+      if (!command) return;
+      event.preventDefault();
+      runCommand(command);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [navigate]);
+  }, []);
 
   return (
     <DirectionProvider dir={dirForLocale(locale)}>

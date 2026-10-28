@@ -135,10 +135,6 @@ export function dirForLocale(locale: string): "rtl" | "ltr" {
     : "ltr";
 }
 
-export function modifierKey(platform = "macos"): string {
-  return platform === "macos" ? "⌘" : "Ctrl";
-}
-
 export function pluralize(
   count: number,
   one: string,

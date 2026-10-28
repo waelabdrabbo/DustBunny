@@ -30,7 +30,7 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   volumes: () => invoke<VolumeInfo[]>("volumes_list"),
-  pickFolder: () => invoke<string | null>("pick_folder"),
+  pickFolder: (title?: string) => invoke<string | null>("pick_folder", { title }),
   startScan: (request: StartScanRequest) =>
     invoke<ScanSummary>("scan_start", { request }),
   scanGet: (scanId: string) => invoke<ScanSummary>("scan_get", { scanId }),
@@ -107,6 +107,12 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) =>
     invoke<Settings>("settings_set", { settings }),
+  confirmAction: (request: {
+    title: string;
+    message: string;
+    okLabel: string;
+    cancelLabel: string;
+  }) => invoke<boolean>("confirm_action", request),
   updateCheck: () => invoke<import("./types").UpdateInfo | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   updateRestart: () => invoke<void>("update_restart"),

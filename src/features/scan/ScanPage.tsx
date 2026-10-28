@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -29,10 +29,12 @@ import {
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import type { ChartMetric } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
+import SplitResizer from "@/components/SplitResizer";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import "./scan.css";
 
@@ -52,10 +54,19 @@ export default function ScanPage() {
   const chartMetric = useAppStore((state) => state.chartMetric);
   const setChartMetric = useAppStore((state) => state.setChartMetric);
   const toast = useAppStore((state) => state.toast);
+  const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
   const [focusId, setFocusId] = useState<number | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    const stored = Number(localStorage.getItem("dustbunny.inspectorWidth"));
+    return Number.isFinite(stored) && stored >= 280 ? Math.min(520, stored) : 340;
+  });
+
+  useEffect(() => {
+    localStorage.setItem("dustbunny.inspectorWidth", String(inspectorWidth));
+  }, [inspectorWidth]);
 
   useEffect(() => {
     setActiveScanId(scanId ?? null);
@@ -155,13 +166,10 @@ export default function ScanPage() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable;
+      if (isModalOpen()) return;
+      const typing = isEditableTarget(event.target);
       if (
-        (event.metaKey || event.ctrlKey) &&
+        matchesModifier(event, platform) &&
         event.shiftKey &&
         event.key.toLowerCase() === "c" &&
         !typing &&
@@ -197,7 +205,7 @@ export default function ScanPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focus, parentId, scanId, scanning, setChart, summary.data, t, toast, toggleLive]);
+  }, [focus, parentId, platform, scanId, scanning, setChart, summary.data, t, toast, toggleLive]);
 
   const statusLabel = scanning
     ? t("scan.scanning")
@@ -249,6 +257,26 @@ export default function ScanPage() {
   const rootPath = data.roots.map((root) => root.display_path).join(" · ");
   const coverageFraction = data.coverage_summary?.scope_completeness ?? 1;
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
+  const tabValues = ["results", "coverage", "history", "cleanup"] as const;
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const rtl = document.documentElement.dir === "rtl";
+    const current = tabValues.indexOf(tab);
+    let next = current;
+    if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
+      next = (current + 1) % tabValues.length;
+    } else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+      next = (current - 1 + tabValues.length) % tabValues.length;
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = tabValues.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    setTab(tabValues[next]!);
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  };
 
   return (
     <div className="page scan-page">
@@ -370,12 +398,15 @@ export default function ScanPage() {
         ) : null}
       </header>
 
-      <div className="scan-tabs" role="tablist" aria-label={t("scan.results")}>
-        {(["results", "coverage", "history", "cleanup"] as const).map((value) => (
+      <div className="scan-tabs" role="tablist" aria-label={t("scan.results")} onKeyDown={onTabKeyDown}>
+        {tabValues.map((value) => (
           <button
             key={value}
+            id={`scan-tab-${value}`}
             role="tab"
             aria-selected={tab === value}
+            aria-controls={`scan-panel-${value}`}
+            tabIndex={tab === value ? 0 : -1}
             className={cn("scan-tab", tab === value && "is-active")}
             onClick={() => setTab(value)}
           >
@@ -387,8 +418,18 @@ export default function ScanPage() {
         ))}
       </div>
 
+      {tab !== "results" ? (
+        <div id="scan-panel-results" role="tabpanel" aria-labelledby="scan-tab-results" hidden />
+      ) : null}
+
       {tab === "results" ? (
-        <div className="results-tab">
+        <div
+          className="results-tab"
+          id="scan-panel-results"
+          role="tabpanel"
+          aria-labelledby="scan-tab-results"
+          tabIndex={0}
+        >
           <div className="explorer-toolbar">
             <nav className="breadcrumb" aria-label={t("scan.scope")}>
               {ancestors.map((ancestor) => (
@@ -454,7 +495,10 @@ export default function ScanPage() {
             </div>
           </div>
 
-          <div className="explorer-body">
+          <div
+            className="explorer-body"
+            style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+          >
             <section className="chart-stage">
               <div className="chart-stage-head">
                 <div>
@@ -511,23 +555,68 @@ export default function ScanPage() {
               {layout.data?.truncated ? <p className="chart-note">{t("chart.truncated")}</p> : null}
             </section>
             {focus ? (
-              <Inspector
-                scanId={scanId}
-                focus={focus}
-                locale={locale}
-                onFocus={setFocusId}
-                onReveal={reveal}
-              />
+              <>
+                <SplitResizer
+                  width={inspectorWidth}
+                  label={t("inspector.resize")}
+                  onChange={setInspectorWidth}
+                  onReset={() => setInspectorWidth(340)}
+                />
+                <Inspector
+                  scanId={scanId}
+                  focus={focus}
+                  locale={locale}
+                  onFocus={setFocusId}
+                  onReveal={reveal}
+                />
+              </>
             ) : null}
           </div>
         </div>
       ) : null}
 
-      {tab === "coverage" ? (
-        <CoveragePanel scanId={scanId} locale={locale} scanning={Boolean(scanning)} />
+      {tab !== "coverage" ? (
+        <div id="scan-panel-coverage" role="tabpanel" aria-labelledby="scan-tab-coverage" hidden />
       ) : null}
-      {tab === "history" ? <HistoryPanel currentId={scanId} locale={locale} /> : null}
-      {tab === "cleanup" ? <CleanupPanel scanId={scanId} embedded /> : null}
+
+      {tab === "coverage" ? (
+        <div
+          id="scan-panel-coverage"
+          role="tabpanel"
+          aria-labelledby="scan-tab-coverage"
+          tabIndex={0}
+        >
+          <CoveragePanel scanId={scanId} locale={locale} scanning={Boolean(scanning)} />
+        </div>
+      ) : null}
+      {tab !== "history" ? (
+        <div id="scan-panel-history" role="tabpanel" aria-labelledby="scan-tab-history" hidden />
+      ) : null}
+
+      {tab === "history" ? (
+        <div
+          id="scan-panel-history"
+          role="tabpanel"
+          aria-labelledby="scan-tab-history"
+          tabIndex={0}
+        >
+          <HistoryPanel currentId={scanId} locale={locale} />
+        </div>
+      ) : null}
+      {tab !== "cleanup" ? (
+        <div id="scan-panel-cleanup" role="tabpanel" aria-labelledby="scan-tab-cleanup" hidden />
+      ) : null}
+
+      {tab === "cleanup" ? (
+        <div
+          id="scan-panel-cleanup"
+          role="tabpanel"
+          aria-labelledby="scan-tab-cleanup"
+          tabIndex={0}
+        >
+          <CleanupPanel scanId={scanId} embedded />
+        </div>
+      ) : null}
     </div>
   );
 }

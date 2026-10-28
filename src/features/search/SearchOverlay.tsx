@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
   Database,
   File,
   Folder,
@@ -16,6 +15,9 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import { matchesModifier } from "@/lib/platform";
+import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
+import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useAppStore } from "@/lib/store";
 import type { SearchHit } from "@/lib/types";
 
@@ -44,6 +46,9 @@ export default function SearchOverlay() {
   const [active, setActive] = useState(0);
   const [source, setSource] = useState<Source>("scan");
   const inputRef = useRef<HTMLInputElement>(null);
+  const mod = useModifierLabel();
+  const revealLabel = useRevealLabel();
+  const platform = useAppStore((state) => state.platform);
   const debounced = useDebounced(query.trim(), 180);
 
   const index = useQuery({
@@ -94,8 +99,14 @@ export default function SearchOverlay() {
 
   const hits = search.data?.hits ?? [];
   const activeHit = hits[Math.min(active, hits.length - 1)];
+  const activeHitId = activeHit ? `search-hit-${activeHit.node_id}` : undefined;
 
   useEffect(() => setActive(0), [debounced, source]);
+
+  useEffect(() => {
+    if (!open || !activeHitId) return;
+    document.getElementById(activeHitId)?.scrollIntoView({ block: "nearest" });
+  }, [activeHitId, open]);
 
   const openHit = async (hit: SearchHit) => {
     if (source === "scan" && activeScanId) {
@@ -125,9 +136,22 @@ export default function SearchOverlay() {
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActive((value) => Math.max(0, value - 1));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActive(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActive(Math.max(0, hits.length - 1));
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      setActive((value) => Math.min(hits.length - 1, value + 5));
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      setActive((value) => Math.max(0, value - 5));
     } else if (event.key === "Enter" && activeHit) {
       event.preventDefault();
-      void openHit(activeHit);
+      if (matchesModifier(event, platform)) void reveal(activeHit);
+      else void openHit(activeHit);
     } else if (event.key === "Escape") {
       setOpen(false);
     }
@@ -156,13 +180,18 @@ export default function SearchOverlay() {
               placeholder={
                 source === "scan"
                   ? activeScanId
-                    ? "Search every file in this scan…"
-                    : "Open a scan to search its files…"
+                    ? t("search.placeholderScan")
+                    : t("search.placeholderNoScan")
                   : indexReady
-                    ? "Search every indexed file on this computer…"
-                    : "Build the Dust Index to search this computer…"
+                    ? t("search.placeholderIndex")
+                    : t("search.placeholderNoIndex")
               }
               aria-label={t("common.search")}
+              role="combobox"
+              aria-expanded={hits.length > 0}
+              aria-controls="search-results"
+              aria-autocomplete="list"
+              aria-activedescendant={activeHitId}
               autoComplete="off"
               spellCheck={false}
             />
@@ -181,7 +210,7 @@ export default function SearchOverlay() {
                 inputRef.current?.focus();
               }}
             >
-              <Sparkles size={13} /> This scan
+              <Sparkles size={13} /> {t("search.thisScan")}
             </button>
             <button
               type="button"
@@ -191,10 +220,10 @@ export default function SearchOverlay() {
                 inputRef.current?.focus();
               }}
             >
-              <Database size={13} /> All indexed files
+              <Database size={13} /> {t("search.allIndexed")}
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
-            <span className="search-source is-disabled">Contents</span>
+            <span className="search-source is-disabled">{t("search.contents")}</span>
             <span className="search-syntax-hint">
               <kbd className="kbd">ext:</kbd>
               <kbd className="kbd">type:</kbd>
@@ -312,7 +341,7 @@ export default function SearchOverlay() {
           ) : null}
 
           {enabled && search.data ? (
-            <div className="search-results" role="listbox" aria-label="Search results">
+            <div id="search-results" className="search-results" role="listbox" aria-label={t("common.search")}>
               <div className="search-result-meta">
                 <span>
                   {formatCount(search.data.total_matched, i18n.language)}{" "}
@@ -322,14 +351,25 @@ export default function SearchOverlay() {
               </div>
               {hits.map((hit, index) => {
                 const Icon = hit.is_dir ? Folder : hit.kind === "symlink" ? Link2 : File;
+                const contextMenu = createContextMenuHandler("search-result", [
+                  { id: "open", label: t("common.open"), action: () => void openHit(hit) },
+                  { id: "reveal", label: revealLabel, action: () => void reveal(hit) },
+                  {
+                    id: "copy-path",
+                    label: t("shortcuts.copyPath"),
+                    action: () => void copyPath(hit.path),
+                  },
+                ]);
                 return (
                   <div
                     key={hit.node_id}
+                    id={`search-hit-${hit.node_id}`}
                     className={cn("search-result", index === active && "is-active")}
                     role="option"
                     aria-selected={index === active}
                     onMouseEnter={() => setActive(index)}
                     onClick={() => void openHit(hit)}
+                    onContextMenu={contextMenu}
                   >
                     <span className={cn("search-result-icon", hit.is_dir && "folder")}>
                       <Icon size={15} />
@@ -346,18 +386,6 @@ export default function SearchOverlay() {
                       <strong>{formatBytes(hit.allocated, i18n.language)}</strong>
                       <small>{hit.kind}</small>
                     </span>
-                    <button
-                      type="button"
-                      className="icon-button tiny search-reveal"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void reveal(hit);
-                      }}
-                      aria-label={t("common.reveal")}
-                      title={t("common.reveal")}
-                    >
-                      <ArrowUpRight size={13} />
-                    </button>
                   </div>
                 );
               })}
@@ -368,9 +396,10 @@ export default function SearchOverlay() {
                 </div>
               ) : null}
               <div className="search-footer">
-                <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> navigate</span>
-                <span><kbd className="kbd">↵</kbd> {source === "scan" ? "open in chart" : "open file"}</span>
-                <span><kbd className="kbd">esc</kbd> close</span>
+                <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}</span>
+                <span><kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}</span>
+                <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {t("common.reveal")}</span>
+                <span><kbd className="kbd">esc</kbd> {t("common.close")}</span>
               </div>
             </div>
           ) : null}

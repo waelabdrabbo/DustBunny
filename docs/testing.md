@@ -16,6 +16,27 @@ pnpm build
 
 Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink dedupe, snapshot round-trip, search parsing/filtering/fuzzy, diff totals, cleanup detection/safety, and index persistence. Frontend tests cover formatting, RTL direction mapping, and path presentation.
 
+## Native UI audit harness (macOS)
+
+The native shell is checked with a real-WKWebView Playwright bridge, not browser mocks:
+
+```bash
+pnpm ui:fixture && pnpm ui:seed
+pnpm ui:boot
+pnpm ui:doctor
+pnpm ui:loop --native
+pnpm ui:report
+pnpm ui:stop
+```
+
+`pnpm ui:probe` also exposes `styles`, `dom`, `aria`, `highlight`, `shot`, `press`, `fill`, and
+`click` for targeted investigation. See [`docs/agent-ui-playbook.md`](agent-ui-playbook.md) for
+the full loop, phases, permissions, and troubleshooting.
+
+The harness is not part of `pnpm test`; it needs the `e2e-testing` Cargo feature, a visible
+window, and macOS Screen Recording permission for native screenshots. It is intentionally not
+wired into release builds. Windows/Linux native interaction remains manual.
+
 ## Manual macOS checklist
 
 1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-app -- --path /tmp/fixture`.
@@ -31,7 +52,7 @@ Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink
 
 ## Known untested in this session
 
-- Windows and Linux GUI interaction (CI builds only).
+- Windows and Linux GUI interaction (CI builds only; the native UI harness is macOS-only).
 - Production signed/notarized self-update feed and install.
 - Gatekeeper behavior for unsigned bundles.
 - Additional locales beyond English and Arabic.

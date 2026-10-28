@@ -6,7 +6,6 @@ import {
   HardDrive,
   Loader2,
   ScanLine,
-  Sparkles,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CSSProperties } from "react";
@@ -14,6 +13,9 @@ import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { cn, formatBytes, formatDate, formatPercent } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { useListNavigation } from "@/hooks/useListNavigation";
+import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
+import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { SnapshotMeta, VolumeInfo } from "@/lib/types";
 
 export default function HomePage() {
@@ -60,7 +62,10 @@ export default function HomePage() {
     };
   }, [info.data?.startup_path, navigate, t]);
 
-  const localVolumes = (volumes.data ?? []).filter((volume) => !volume.network);
+  const revealLabel = useRevealLabel();
+  const { containerRef: recentRef, onKeyDown: onRecentKeyDown } =
+    useListNavigation<HTMLDivElement>({ itemSelector: ".recent-row" });
+
   const allVolumes = volumes.data ?? [];
   const total = allVolumes.reduce((sum, volume) => sum + volume.total_bytes, 0);
   const used = allVolumes.reduce((sum, volume) => sum + volume.used_bytes, 0);
@@ -108,56 +113,25 @@ export default function HomePage() {
         </section>
       ) : null}
 
-      <section className="home-hero">
-        <div className="hero-copy">
-          <div className="hero-orbit" aria-hidden="true">
-            <div
-              className="hero-ring"
-              style={{ "--used": `${Math.max(3, usedFraction * 100)}%` } as CSSProperties}
-            >
-              <div className="hero-core">
-                <span className="hero-core-label">{formatPercent(usedFraction, locale)}</span>
-                <span className="hero-core-sub">used</span>
-              </div>
+      <section className="home-summary">
+        <div className="hero-orbit" aria-hidden="true">
+          <div
+            className="hero-ring"
+            style={{ "--used": `${Math.max(3, usedFraction * 100)}%` } as CSSProperties}
+          >
+            <div className="hero-core">
+              <span className="hero-core-label">{formatPercent(usedFraction, locale)}</span>
+              <span className="hero-core-sub">used</span>
             </div>
-            <span className="hero-mote mote-a" />
-            <span className="hero-mote mote-b" />
-            <span className="hero-mote mote-c" />
-          </div>
-          <div className="hero-stat">
-            <span className="micro-label">{t("home.totalAcrossAll")}</span>
-            <strong className="hero-number">{formatBytes(used, locale)}</strong>
-            <span className="hero-detail">
-              {formatBytes(Math.max(0, total - used), locale)} free of {formatBytes(total, locale)}
-            </span>
           </div>
         </div>
-        <div className="hero-actions">
-          <button type="button" className="hero-action" onClick={scanHome}>
-            <span className="hero-action-icon">
-              <Sparkles size={18} />
-            </span>
-            <span>
-              <strong>{t("home.scanHome")}</strong>
-              <small>{info.data?.home_dir ?? "—"}</small>
-            </span>
-            <ArrowUpRight size={16} className="rtl-flip" />
-          </button>
-          <button
-            type="button"
-            className="hero-action"
-            onClick={() => localVolumes[0] && scanVolume(localVolumes[0])}
-            disabled={!localVolumes[0]}
-          >
-            <span className="hero-action-icon">
-              <HardDrive size={18} />
-            </span>
-            <span>
-              <strong>{t("home.scanVolume")}</strong>
-              <small>{localVolumes[0]?.mount ?? "No local volume found"}</small>
-            </span>
-            <ArrowUpRight size={16} className="rtl-flip" />
-          </button>
+        <div className="hero-stat">
+          <span className="micro-label">{t("home.totalAcrossAll")}</span>
+          <strong className="hero-number">{formatBytes(used, locale)}</strong>
+          <span className="hero-detail">
+            {formatBytes(Math.max(0, total - used), locale)} free of{" "}
+            {formatBytes(total, locale)}
+          </span>
         </div>
       </section>
 
@@ -214,15 +188,38 @@ export default function HomePage() {
               </button>
             </div>
           ) : null}
-          <div className="recent-list">
-            {(history.data ?? []).slice(0, 5).map((scan) => (
-              <RecentScan
-                key={scan.id}
-                scan={scan}
-                locale={locale}
-                onOpen={() => navigate(`/scan/${scan.id}`)}
-              />
-            ))}
+          <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
+            {(history.data ?? []).slice(0, 5).map((scan) => {
+              const path = scan.roots[0]?.display_path ?? "";
+              const contextMenu = createContextMenuHandler("recent-scan", [
+                {
+                  id: "open",
+                  label: t("common.open"),
+                  action: () => navigate(`/scan/${scan.id}`),
+                },
+                {
+                  id: "reveal",
+                  label: revealLabel,
+                  enabled: Boolean(path),
+                  action: () => void api.revealPath(path),
+                },
+                {
+                  id: "copy-path",
+                  label: t("shortcuts.copyPath"),
+                  enabled: Boolean(path),
+                  action: () => void copyPath(path),
+                },
+              ]);
+              return (
+                <RecentScan
+                  key={scan.id}
+                  scan={scan}
+                  locale={locale}
+                  onOpen={() => navigate(`/scan/${scan.id}`)}
+                  contextMenu={contextMenu}
+                />
+              );
+            })}
           </div>
         </section>
       </div>
@@ -278,14 +275,21 @@ function RecentScan({
   scan,
   locale,
   onOpen,
+  contextMenu,
 }: {
   scan: SnapshotMeta;
   locale: string;
   onOpen: () => void;
+  contextMenu?: (event: React.MouseEvent) => void;
 }) {
   const { t } = useTranslation();
   return (
-    <button type="button" className="recent-row" onClick={onOpen}>
+    <button
+      type="button"
+      className="recent-row"
+      onClick={onOpen}
+      onContextMenu={contextMenu}
+    >
       <div className="recent-copy">
         <span className="recent-root" dir="auto">
           {scan.roots.map((root) => root.display_path).join(", ")}

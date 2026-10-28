@@ -12,6 +12,7 @@
 - Frontend: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm i18n:check`, `pnpm rtl:check`.
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - Desktop: `pnpm tauri:dev` (needs Vite on 127.0.0.1:1420), or build the frontend then `cargo run -p dustbunny-app`.
+- Native UI audit (macOS): `pnpm ui:fixture && pnpm ui:seed && pnpm ui:boot`; probe with `pnpm ui:probe …`; finish with `pnpm ui:stop`. It needs the `e2e-testing` feature and `src-tauri/tauri.e2e.conf.json`; see `docs/agent-ui-playbook.md`.
 - CLI: `cargo run -p dustbunny-cli --bin dustbunny-cli -- <args>`.
 
 ## Environment trap
@@ -47,4 +48,5 @@ screencapture -x -l <window-id> /tmp/shot.png
 - CSS uses logical properties; `pnpm rtl:check` guards this. Keep chart/tooltip physical coordinates in TS, not CSS.
 - UI strings belong in `src/i18n/locales/*.json`; run `pnpm i18n:check`.
 - Snapshot/index formats are versioned; bump the format and document migrations.
+- macOS window chrome is real native chrome: keep traffic lights/caption buttons native, use `data-tauri-drag-region` only on the dedicated strip, and gate the Playwright bridge behind `e2e-testing` + the e2e config. `window-state.json` and `dustbunny.inspectorWidth`/`railCollapsed` are per-machine UI state.
 - Update signing key is outside the repo (`~/.tauri/dustbunny-updater.key`); never commit it.

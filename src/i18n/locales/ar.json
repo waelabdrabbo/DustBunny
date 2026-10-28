@@ -4,6 +4,10 @@
     "tagline": "اعرف ما يستهلك مساحة قرصك، ونظّفه دون تخمين."
   },
   "nav": {
+    "primary": "الرئيسي",
+    "collapseRail": "طيّ الشريط الجانبي",
+    "expandRail": "توسيع الشريط الجانبي",
+
     "scan": "فحص",
     "cleanup": "تنظيف",
     "history": "السجل",
@@ -18,6 +22,10 @@
     "back": "رجوع",
     "open": "فتح",
     "reveal": "إظهار في المجلد",
+    "revealFinder": "إظهار في Finder",
+    "revealExplorer": "إظهار في Explorer",
+    "delete": "حذف",
+    "chooseFolder": "اختيار مجلد",
     "save": "حفظ التغييرات",
     "saved": "تم الحفظ",
     "search": "بحث",
@@ -34,6 +42,31 @@
     "off": "متوقف",
     "comingSoon": "قريبًا",
     "pathCopied": "تم نسخ المسار"
+  },
+  "drop": {
+    "title": "أفلت للفحص",
+    "body": "تُفتح المجلدات في معالج الفحص. لا يُحذف أي شيء."
+  },
+  "menu": {
+    "file": "ملف",
+    "edit": "تحرير",
+    "view": "عرض",
+    "window": "نافذة",
+    "help": "مساعدة",
+    "settings": "الإعدادات…",
+    "newScan": "فحص جديد",
+    "closeWindow": "إغلاق النافذة",
+    "keyboardShortcuts": "اختصارات لوحة المفاتيح",
+    "appHelp": "مساعدة DustBunny"
+  },
+  "search": {
+    "thisScan": "هذا الفحص",
+    "allIndexed": "كل الملفات المفهرسة",
+    "contents": "المحتويات",
+    "placeholderScan": "ابحث في كل ملف في هذا الفحص…",
+    "placeholderNoScan": "افتح فحصًا للبحث في ملفاته…",
+    "placeholderIndex": "ابحث في كل ملف مفهرس على هذا الكمبيوتر…",
+    "placeholderNoIndex": "ابنِ Dust Index للبحث في هذا الكمبيوتر…"
   },
   "home": {
     "title": "قرصك تحت السيطرة.",
@@ -132,6 +165,8 @@
     "legend": "ألوان المخطط"
   },
   "inspector": {
+    "resize": "تغيير حجم لوحة التفاصيل",
+
     "children": "داخل هذا المجلد",
     "noChildren": "لا توجد عناصر قابلة للقراءة داخل هذا المجلد.",
     "showing": "{{count}} عنصرًا · {{size}}",
@@ -274,6 +309,8 @@
     "catTrash": "سلة المهملات",
     "items": "عناصر قابلة للاستعادة",
     "selectSafe": "تحديد العناصر الآمنة",
+    "select": "تحديد للتنظيف",
+    "deselect": "إلغاء التحديد",
     "selectedCount": "{{count}} محددة",
     "reviewTitle": "مراجعة التنظيف",
     "reviewSubtitle": "سيعيد DustBunny التحقق من كل مسار قبل لمسه.",

@@ -22,6 +22,7 @@ export interface AppInfo {
   platform: string;
   arch: string;
   debug: boolean;
+  window_material: string;
 }
 
 export interface VolumeInfo {

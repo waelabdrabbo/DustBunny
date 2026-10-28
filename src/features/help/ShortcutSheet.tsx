@@ -1,13 +1,12 @@
+import { useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
+import { useModifierLabel } from "@/lib/useNativeLabels";
 
-const isMac =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-const mod = isMac ? "⌘" : "Ctrl";
-
-const groups = [
+function buildGroups(mod: string) {
+  return [
   {
     titleKey: "help.shortcutGlobal",
     items: [
@@ -40,14 +39,17 @@ const groups = [
   },
   {
     titleKey: "help.shortcutCleanup",
-    items: [{ keys: ["⌘", "Enter"], key: "shortcuts.reviewCleanup" }],
+    items: [{ keys: [mod, "Enter"], key: "shortcuts.reviewCleanup" }],
   },
-];
+  ];
+}
 
 export default function ShortcutSheet() {
   const { t } = useTranslation();
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
+  const mod = useModifierLabel();
+  const groups = useMemo(() => buildGroups(mod), [mod]);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>

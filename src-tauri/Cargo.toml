@@ -11,6 +11,9 @@ description = "DustBunny desktop application and command-line entry point"
 name = "dustbunny"
 path = "src/main.rs"
 
+[features]
+e2e-testing = ["dep:tauri-plugin-playwright"]
+
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 
@@ -19,6 +22,7 @@ dustbunny-core = { path = "../crates/dustbunny-core" }
 dustbunny-cli = { path = "../crates/dustbunny-cli" }
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"
+tauri-plugin-playwright = { version = "=0.4.1", optional = true }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = "2.14"
 notify = "8"

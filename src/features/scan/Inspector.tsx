@@ -11,6 +11,10 @@ import {
   percentOf,
 } from "@/lib/format";
 import type { LayoutNode, SortKey } from "@/lib/types";
+import { useListNavigation } from "@/hooks/useListNavigation";
+import { copyPath, createContextMenuHandler, type ContextMenuItem } from "@/lib/native-context-menu";
+import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useAppStore } from "@/lib/store";
 
 interface Props {
   scanId: string;
@@ -35,6 +39,12 @@ export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: 
     staleTime: 3_000,
   });
   const total = focus.allocated || 1;
+  const revealLabel = useRevealLabel();
+  const openWizard = useAppStore((state) => state.openWizard);
+  const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
+    itemSelector: ".child-main",
+    roving: true,
+  });
 
   return (
     <aside className="inspector" aria-label={t("inspector.children")}>
@@ -92,7 +102,7 @@ export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: 
         </div>
       </div>
 
-      <div className="child-list" role="list">
+      <div className="child-list" role="list" ref={containerRef} onKeyDown={onKeyDown}>
         {children.isLoading ? (
           <div className="inline-loading">
             <Loader2 size={16} className="spin" />
@@ -100,19 +110,50 @@ export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: 
           </div>
         ) : null}
         {children.isError ? <p className="form-error">{String(children.error)}</p> : null}
-        {(children.data?.rows ?? []).map((row) => {
+        {(children.data?.rows ?? []).map((row, index) => {
           const Icon = row.is_dir
             ? Folder
             : row.kind === "symlink"
               ? Link2
               : File;
           const fraction = percentOf(row.allocated, total);
+          const menuItems: ContextMenuItem[] = [
+            {
+              id: "open",
+              label: t("common.open"),
+              action: () => (row.is_dir ? onFocus(row.id) : onReveal(row.path)),
+            },
+            {
+              id: "reveal",
+              label: revealLabel,
+              action: () => onReveal(row.path),
+            },
+            {
+              id: "copy-path",
+              label: t("shortcuts.copyPath"),
+              action: () => void copyPath(row.path),
+            },
+          ];
+          if (row.is_dir) {
+            menuItems.push({
+              id: "scan-folder",
+              label: t("home.scanFolder"),
+              action: () => openWizard([row.path]),
+            });
+          }
+          const contextMenu = createContextMenuHandler("child-row", menuItems);
           return (
-            <div className="child-row" role="listitem" key={row.id}>
+            <div
+              className="child-row"
+              role="listitem"
+              key={row.id}
+              onContextMenu={contextMenu}
+            >
               <button
                 type="button"
                 className={cn("child-main", row.is_dir && "is-folder")}
                 onClick={() => (row.is_dir ? onFocus(row.id) : onReveal(row.path))}
+                {...getItemProps(index)}
               >
                 <span className="child-icon">
                   <Icon size={15} />

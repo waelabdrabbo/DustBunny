@@ -6,6 +6,10 @@ import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatDate, formatDuration, formatPercent } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { useListNavigation } from "@/hooks/useListNavigation";
+import { confirmDestructive } from "@/lib/confirm";
+import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
+import { useRevealLabel } from "@/lib/useNativeLabels";
 
 export default function HistoryPage() {
   const { t, i18n } = useTranslation();
@@ -13,6 +17,7 @@ export default function HistoryPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
+  const revealLabel = useRevealLabel();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
 
   const pin = useMutation({
@@ -26,6 +31,21 @@ export default function HistoryPage() {
   });
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
+
+  const deleteScan = (scanId: string) => {
+    void confirmDestructive({
+      title: t("history.delete"),
+      message: t("history.deleteConfirm"),
+      okLabel: t("common.delete"),
+      cancelLabel: t("common.cancel"),
+    }).then((confirmed) => {
+      if (confirmed) remove.mutate(scanId);
+    });
+  };
+
+  const { containerRef, onKeyDown } = useListNavigation<HTMLDivElement>({
+    itemSelector: ".history-card-main",
+  });
   const [baseId, setBaseId] = useState("");
   const [targetId, setTargetId] = useState("");
 
@@ -103,11 +123,42 @@ export default function HistoryPage() {
         </section>
       ) : null}
 
-      <div className="history-page-list">
+      <div className="history-page-list" ref={containerRef} onKeyDown={onKeyDown}>
         {scans.map((scan, index) => {
           const previous = scans[index + 1];
+          const rootPath = scan.roots[0]?.display_path ?? "";
+          const contextMenu = createContextMenuHandler("history-card", [
+            {
+              id: "open",
+              label: t("common.open"),
+              action: () => navigate(`/scan/${scan.id}`),
+            },
+            {
+              id: "reveal",
+              label: revealLabel,
+              enabled: Boolean(rootPath),
+              action: () => void api.revealPath(rootPath),
+            },
+            {
+              id: "copy-path",
+              label: t("shortcuts.copyPath"),
+              enabled: Boolean(rootPath),
+              action: () => void copyPath(rootPath),
+            },
+            { separator: true },
+            {
+              id: "pin",
+              label: scan.pinned ? t("history.unpin") : t("history.pin"),
+              action: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
+            },
+            {
+              id: "delete",
+              label: t("history.delete"),
+              action: () => deleteScan(scan.id),
+            },
+          ]);
           return (
-            <article className="history-card" key={scan.id}>
+            <article className="history-card" key={scan.id} onContextMenu={contextMenu}>
               <button type="button" className="history-card-main" onClick={() => navigate(`/scan/${scan.id}`)}>
                 <div className="history-card-index">{String(index + 1).padStart(2, "0")}</div>
                 <div className="history-card-copy">
@@ -152,9 +203,7 @@ export default function HistoryPage() {
                 <button
                   type="button"
                   className="icon-button tiny danger"
-                  onClick={() => {
-                    if (window.confirm(t("history.deleteConfirm"))) remove.mutate(scan.id);
-                  }}
+                  onClick={() => deleteScan(scan.id)}
                   aria-label={t("history.delete")}
                   title={t("history.delete")}
                 >

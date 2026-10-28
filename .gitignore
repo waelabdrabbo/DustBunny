@@ -11,3 +11,9 @@ playwright-report/
 coverage/
 *.snap
 .cargo-home/
+
+# macOS UI audit harness
+.ui-session.json
+
+# Local planning documents (not committed)
+plans/

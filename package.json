@@ -19,6 +19,15 @@
     "test:watch": "vitest",
     "i18n:check": "node scripts/check-i18n.mjs",
     "rtl:check": "node scripts/check-rtl.mjs",
+    "ui:fixture": "node scripts/ui/fixture.mjs",
+    "ui:seed": "node scripts/ui/seed.mjs",
+    "ui:boot": "node scripts/ui/boot.mjs",
+    "ui:stop": "node scripts/ui/stop.mjs",
+    "ui:doctor": "node scripts/ui/doctor.mjs",
+    "ui:probe": "node scripts/ui/probe/cli.mjs",
+    "ui:report": "node scripts/ui/probe/cli.mjs report",
+    "ui:loop": "node scripts/ui/loop.mjs",
+    "ui:baseline": "node scripts/ui/baseline.mjs",
     "icons": "tauri icon assets/icon-source.png"
   },
   "dependencies": {
@@ -51,6 +60,8 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "@playwright/test": "1.64.1",
+    "@srsholmes/tauri-playwright": "0.4.1",
     "@tailwindcss/vite": "4.3.3",
     "@tauri-apps/cli": "2.12.4",
     "@testing-library/jest-dom": "7.0.1",

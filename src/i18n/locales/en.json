@@ -4,6 +4,10 @@
     "tagline": "See what is using your disk. Clean it up without guesswork."
   },
   "nav": {
+    "primary": "Primary",
+    "collapseRail": "Collapse sidebar",
+    "expandRail": "Expand sidebar",
+
     "scan": "Scan",
     "cleanup": "Cleanup",
     "history": "History",
@@ -18,6 +22,10 @@
     "back": "Back",
     "open": "Open",
     "reveal": "Show in folder",
+    "revealFinder": "Show in Finder",
+    "revealExplorer": "Show in Explorer",
+    "delete": "Delete",
+    "chooseFolder": "Choose a folder",
     "save": "Save changes",
     "saved": "Saved",
     "search": "Search",
@@ -34,6 +42,31 @@
     "off": "Off",
     "comingSoon": "Coming soon",
     "pathCopied": "Path copied"
+  },
+  "drop": {
+    "title": "Drop to scan",
+    "body": "Folders open in the scan wizard. Nothing is deleted."
+  },
+  "menu": {
+    "file": "File",
+    "edit": "Edit",
+    "view": "View",
+    "window": "Window",
+    "help": "Help",
+    "settings": "Settings…",
+    "newScan": "New Scan",
+    "closeWindow": "Close Window",
+    "keyboardShortcuts": "Keyboard Shortcuts",
+    "appHelp": "DustBunny Help"
+  },
+  "search": {
+    "thisScan": "This scan",
+    "allIndexed": "All indexed files",
+    "contents": "Contents",
+    "placeholderScan": "Search every file in this scan…",
+    "placeholderNoScan": "Open a scan to search its files…",
+    "placeholderIndex": "Search every indexed file on this computer…",
+    "placeholderNoIndex": "Build the Dust Index to search this computer…"
   },
   "home": {
     "title": "Your disk, in focus.",
@@ -132,6 +165,8 @@
     "legend": "Chart colors"
   },
   "inspector": {
+    "resize": "Resize details panel",
+
     "children": "Inside this folder",
     "noChildren": "This folder has no readable children.",
     "showing": "{{count}} items · {{size}}",
@@ -274,6 +309,8 @@
     "catTrash": "Trash",
     "items": "Reclaimable items",
     "selectSafe": "Select safe items",
+    "select": "Select for cleanup",
+    "deselect": "Deselect",
     "selectedCount": "{{count}} selected",
     "reviewTitle": "Review cleanup",
     "reviewSubtitle": "DustBunny will re-check every path before touching it.",

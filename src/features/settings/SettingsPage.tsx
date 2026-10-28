@@ -352,7 +352,7 @@ export default function SettingsPage() {
               type="button"
               className="button ghost small"
               onClick={async () => {
-                const folder = await api.pickFolder();
+                const folder = await api.pickFolder(t("settings.addRoot"));
                 if (folder && !indexRoots.includes(folder)) setIndexRoots((current) => [...current, folder]);
               }}
             >

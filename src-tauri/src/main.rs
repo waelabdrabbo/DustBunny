@@ -4,10 +4,15 @@ mod commands;
 mod live;
 mod open;
 mod state;
+mod window_chrome;
 
 use state::AppState;
 use std::io::Write as _;
-use tauri::{Emitter, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -24,7 +29,19 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
 
-    tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(feature = "e2e-testing")]
+    {
+        let socket = std::env::var("DUSTBUNNY_E2E_SOCKET")
+            .unwrap_or_else(|_| "/tmp/tauri-playwright.sock".to_owned());
+        builder = builder.plugin(tauri_plugin_playwright::init_with_config(
+            tauri_plugin_playwright::PluginConfig::new().socket_path(socket),
+        ));
+    }
+
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -51,8 +68,35 @@ fn main() {
                 std::io::Error::other(format!("cannot initialize DustBunny data: {err}"))
             })?;
             app.manage(state);
+            window_chrome::init(app.handle());
+
+            // Fail-safe: never leave the app invisible if the frontend cannot
+            // reach app_ready (for example during a broken dev-server reload).
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                if let Some(window) = handle.get_webview_window("main")
+                    && !window.is_visible().unwrap_or(true)
+                {
+                    let _ = window.show();
+                }
+            });
+
             let _ = std::io::stderr().flush();
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                window_chrome::save_window(window);
+                #[cfg(target_os = "macos")]
+                if !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
@@ -87,7 +131,30 @@ fn main() {
             commands::update_check,
             commands::update_install,
             commands::update_restart,
+            commands::dev_set_window_size,
+            commands::dev_window_info,
+            commands::dev_request_close,
+            commands::dev_show_window,
+            commands::confirm_action,
+            commands::set_window_theme,
+            commands::app_ready,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running DustBunny");
+        .build(tauri::generate_context!())
+        .expect("error while building DustBunny")
+        .run(|app_handle, event| match event {
+            RunEvent::ExitRequested { .. } => {
+                QUITTING.store(true, Ordering::SeqCst);
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    window_chrome::save_webview(&window);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            _ => {}
+        });
 }

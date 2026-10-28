@@ -215,7 +215,6 @@ export default function SunburstCanvas({
           if (hover.node.data.is_other) return;
           onFocus(hover.node.data.id);
         }}
-        style={{ cursor: hover && !hover.node.data.is_other ? "pointer" : "default" }}
       />
       {hover ? (
         <div

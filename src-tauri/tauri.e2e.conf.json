@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        {
+          "identifier": "e2e-playwright",
+          "description": "Local Playwright bridge used only by the macOS UI audit harness.",
+          "windows": ["main"],
+          "permissions": ["playwright:default"]
+        }
+      ]
+    }
+  }
+}

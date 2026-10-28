@@ -19,11 +19,22 @@
         "minWidth": 980,
         "minHeight": 640,
         "resizable": true,
-        "center": true
+        "center": true,
+        "visible": false,
+        "dragDropEnabled": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 18
+        }
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
@@ -39,7 +50,7 @@
     "category": "Utility",
     "shortDescription": "See what is using your disk, and clean it up safely.",
     "longDescription": "DustBunny is a fast, cross-platform disk analyzer and cleaner with live sunburst and treemap views, history comparison, coverage reporting, global search, and a command-line interface.",
-    "copyright": "Copyright \u00a9 2026 DustBunny contributors",
+    "copyright": "Copyright © 2026 DustBunny contributors",
     "macOS": {
       "minimumSystemVersion": "12.0"
     },
