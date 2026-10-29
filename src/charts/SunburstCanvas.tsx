@@ -18,6 +18,8 @@ interface Props {
   onFocus: (id: number) => void;
   /** Reveal the entries a remainder stands for, starting at this list row. */
   onGroup?: (from: number) => void;
+  /** Leave the focused folder for its parent; absent at the top of the tree. */
+  onUp?: () => void;
   className?: string;
 }
 
@@ -34,6 +36,7 @@ export default function SunburstCanvas({
   theme,
   onFocus,
   onGroup,
+  onUp,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -109,7 +112,7 @@ export default function SunburstCanvas({
         : node.depth === 1
           ? 0.98
           : 0.88;
-      const alpha = isHovered ? 0.55 : settled;
+      const alpha = isHovered ? 0.32 : settled;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
       // arc the long way round — one hairline becomes a huge accidental wedge.
@@ -129,17 +132,12 @@ export default function SunburstCanvas({
       ctx.closePath();
       ctx.fillStyle = rgb(base, alpha);
       ctx.fill();
-      if (isHovered) {
-        // The dimmed fill needs an edge that reads against it in both themes.
-        ctx.lineWidth = 2;
-        ctx.strokeStyle =
-          theme === "light" ? "rgba(16,19,25,0.8)" : "rgba(255,255,255,0.9)";
-        ctx.stroke();
-      } else {
-        ctx.lineWidth = 0.8;
-        ctx.strokeStyle = "rgba(16,19,25,0.32)";
-        ctx.stroke();
-      }
+      // The slices are separated by the angular gap above, so every slice keeps
+      // the same hairline edge. Hovering is signalled by the dimmed fill alone;
+      // an outline heavier than the hairline reads as a border on the slice.
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = "rgba(16,19,25,0.32)";
+      ctx.stroke();
       drawn.push({ node, x0, x1, y0: r0, y1: r1 });
     }
     nodesRef.current = drawn;
@@ -259,6 +257,22 @@ export default function SunburstCanvas({
           onFocus(hit.node.data.id);
         }}
       />
+      {onUp && layout ? (
+        // The centre disc is drawn on the canvas, so the way up needs a real
+        // element to be clickable, focusable and named. It sits exactly over
+        // the disc and lets the drawing show through.
+        <button
+          type="button"
+          className="chart-center-button"
+          onClick={onUp}
+          aria-label={t("chart.backToParent")}
+          title={t("chart.backToParent")}
+          style={{
+            width: layout.innerRadius * 2,
+            height: layout.innerRadius * 2,
+          }}
+        />
+      ) : null}
       {hover ? (
         <div
           className="chart-tooltip"

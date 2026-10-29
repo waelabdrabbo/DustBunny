@@ -541,6 +541,9 @@ export default function ScanPage() {
                     locale={locale}
                     theme={theme}
                     onFocus={setFocusId}
+                    onUp={
+                      parentId === null ? undefined : () => setFocusId(parentId)
+                    }
                     onGroup={(from) =>
                       setGroupReveal({
                         from,

@@ -454,7 +454,7 @@
     "gettingStarted": "Getting started",
     "gettingStartedBody": "Choose a folder or volume from Scan. The chart builds while the scan runs, and the scan is saved to History when it finishes.",
     "readingCharts": "Reading the charts",
-    "readingChartsBody": "Sunburst rings and treemap boxes are sized by the selected metric. Click a slice or box to zoom in; use the breadcrumb or Backspace to go up. The list beside the chart is the full, accessible view.",
+    "readingChartsBody": "Sunburst rings and treemap boxes are sized by the selected metric. Click a slice or box to zoom in; click the sunburst's centre disc, use the breadcrumb or press Backspace to go up. The list beside the chart is the full, accessible view.",
     "liveUpdates": "Live updates",
     "liveUpdatesBody": "After a scan finishes, DustBunny watches the scanned locations. New, removed, renamed, and resized items update the chart and lists. Pause monitoring from the Live chip. If the watcher falls behind, use Catch up now.",
     "search": "Global search",
