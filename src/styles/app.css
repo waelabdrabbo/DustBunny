@@ -130,14 +130,34 @@ button {
   color: inherit;
 }
 
-a,
-button,
-[role="button"],
+/* Everything the pointer can activate shows a pointing hand. Disabled
+   controls fall back to the arrow, and resizers keep their own cursor. */
+a[href],
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"]:not([aria-disabled="true"]),
+[role="option"]:not([aria-disabled="true"]),
+[role="menuitem"]:not([aria-disabled="true"]),
+[role="menuitemcheckbox"]:not([aria-disabled="true"]),
+[role="menuitemradio"]:not([aria-disabled="true"]),
+[role="checkbox"]:not([aria-disabled="true"]),
+[role="radio"]:not([aria-disabled="true"]),
+[role="switch"]:not([aria-disabled="true"]),
+summary,
+select:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="range"]:not(:disabled),
+input[type="file"]:not(:disabled),
+input[type="color"]:not(:disabled),
+input[type="button"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="reset"]:not(:disabled),
 .check-row,
-.live-chip,
+.cleanup-check,
 .search-result,
-.search-source {
-  cursor: default;
+.search-source:not(.is-disabled) {
+  cursor: pointer;
 }
 
 a {

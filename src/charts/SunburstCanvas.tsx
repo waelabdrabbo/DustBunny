@@ -225,12 +225,19 @@ export default function SunburstCanvas({
     return hit ? { node: hit.node, x, y } : null;
   };
 
+  // Only slices the click handler would actually act on read as clickable.
+  const clickable = Boolean(
+    hover &&
+      (!hover.node.data.is_other || (hover.node.depth === 1 && onGroup)),
+  );
+
   return (
     <div ref={hostRef} className={cn("chart-canvas-host", className)}>
       <canvas
         ref={canvasRef}
         className="chart-canvas"
         role="img"
+        style={{ cursor: clickable ? "pointer" : "default" }}
         aria-label={`${t("chart.sunburst")}: ${focus.name || t("inspector.allLocations")}, ${formatBytes(
           metric === "logical" ? focus.size : focus.allocated,
           locale,
