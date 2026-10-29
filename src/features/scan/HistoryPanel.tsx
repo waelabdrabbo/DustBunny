@@ -1,128 +1,169 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ArrowUpRight, Clock3, GitCompareArrows, Loader2 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Clock3, GitCompareArrows, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate, formatPercent } from "@/lib/format";
-import type { SnapshotMeta } from "@/lib/types";
+import { locationKey, runsByLocation } from "@/lib/history";
+import CompareDetail from "@/features/history/CompareDetail";
+import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
 export default function HistoryPanel({
   currentId,
+  roots,
   locale,
 }: {
   currentId: string;
+  /** The current run's roots; empty when only its recorded history is available. */
+  roots: ReadonlyArray<RootCoverage>;
   locale: string;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
-  const scans = (history.data ?? []).filter((scan) => scan.scope.roots.length > 0);
-  const baselines = scans.filter((scan) => scan.id !== currentId);
-  const [baseline, setBaseline] = useState("");
+  const scans = useMemo(() => history.data ?? [], [history.data]);
+
+  // Only this run's location: other places have their own history.
+  const runs = useMemo(() => {
+    const recordedRoots = scans.find((scan) => scan.id === currentId)?.roots ?? [];
+    const key = locationKey({ id: currentId, roots: roots.length ? roots : recordedRoots });
+    return runsByLocation(scans).get(key) ?? [];
+  }, [scans, currentId, roots]);
+
+  const currentIndex = runs.findIndex((run) => run.id === currentId);
+  const currentRun = currentIndex >= 0 ? runs[currentIndex] : undefined;
+  const others = runs.filter((run) => run.id !== currentId);
+  // Default to the run right before the current one; when this is the oldest
+  // run, the nearest newer one is still worth comparing against.
+  const defaultRun = currentIndex >= 0 ? (runs[currentIndex + 1] ?? others[0]) : others[0];
+  const [picked, setPicked] = useState("");
+  const selectedRun = others.find((run) => run.id === picked) ?? defaultRun ?? null;
+
+  // The comparison always reads older → newer, matching the compare view's
+  // "Earlier" and "Later" columns.
+  const ordered = useMemo(() => {
+    if (!selectedRun || !currentRun) return null;
+    return selectedRun.created_at <= currentRun.created_at
+      ? { baseline: selectedRun, target: currentRun }
+      : { baseline: currentRun, target: selectedRun };
+  }, [selectedRun, currentRun]);
+
+  const comparison = useQuery({
+    queryKey: ["compare", ordered?.baseline.id, ordered?.target.id],
+    queryFn: () => api.historyCompare(ordered!.baseline.id, ordered!.target.id),
+    enabled: Boolean(ordered),
+  });
+
   return (
     <div className="history-panel">
       <div className="history-head">
         <div>
           <h2>{t("history.title")}</h2>
-          <p>{t("history.subtitle")}</p>
-        </div>
-        <div className="history-compare-control">
-          {baselines.length > 0 ? (
-            <>
-              <select
-                className="select compact"
-                value={baseline}
-                onChange={(event) => setBaseline(event.target.value)}
-                aria-label={t("history.compareSelect")}
-              >
-                <option value="">{t("history.compareSelect")}</option>
-                {baselines.map((scan) => (
-                  <option key={scan.id} value={scan.id}>
-                    {formatDate(scan.created_at, locale)} · {formatBytes(scan.totals.allocated, locale)}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="button subtle small"
-                disabled={!baseline}
-                onClick={() => navigate(`/compare/${baseline}/${currentId}`)}
-              >
-                <GitCompareArrows size={14} />
-                {t("history.compare")}
-              </button>
-            </>
-          ) : (
-            <span className="muted">{t("history.noCompare")}</span>
-          )}
+          <p>{t("history.panelSubtitle")}</p>
         </div>
       </div>
-      {history.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={16} className="spin" />
-          {t("common.loading")}
-        </div>
-      ) : null}
-      <div className="history-list">
-        {scans.map((scan) => (
-          <ScanHistoryRow
-            key={scan.id}
-            scan={scan}
-            active={scan.id === currentId}
-            locale={locale}
-            onOpen={() => navigate(`/scan/${scan.id}`)}
-          />
-        ))}
-        {!history.isLoading && scans.length === 0 ? (
-          <div className="empty-panel">
-            <Clock3 size={20} />
-            <h3>{t("history.empty")}</h3>
-            <p>{t("history.emptyBody")}</p>
+
+      <div className="history-panel-body">
+        <section className="history-panel-list" aria-label={t("history.title")}>
+          <div className="history-list">
+            {runs.map((scan) =>
+              scan.id === currentId ? (
+                <div key={scan.id} className="history-row is-active history-row-current" aria-current="true">
+                  <RowBody scan={scan} locale={locale} />
+                </div>
+              ) : (
+                <button
+                  key={scan.id}
+                  type="button"
+                  className="history-row history-row-select"
+                  aria-pressed={scan.id === selectedRun?.id}
+                  onClick={() => setPicked(scan.id)}
+                >
+                  <RowBody scan={scan} locale={locale} />
+                </button>
+              ),
+            )}
+            {history.isLoading ? (
+              <div className="inline-loading">
+                <Loader2 size={16} className="spin" />
+                {t("common.loading")}
+              </div>
+            ) : null}
+            {!history.isLoading && !history.isError && runs.length === 0 ? (
+              <div className="empty-panel">
+                <Clock3 size={20} />
+                <h3>{t("history.empty")}</h3>
+                <p>{t("history.emptyBody")}</p>
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </section>
+
+        <section className="history-compare-pane" aria-label={t("history.compare")}>
+          {history.isLoading ? (
+            <div className="inline-loading">
+              <Loader2 size={16} className="spin" />
+              {t("common.loading")}
+            </div>
+          ) : history.isError ? (
+            <p className="form-error">{String(history.error)}</p>
+          ) : !currentRun ? (
+            <PaneMessage icon={<GitCompareArrows size={20} />} text={t("history.currentNotRecorded")} />
+          ) : others.length === 0 ? (
+            <PaneMessage icon={<GitCompareArrows size={20} />} text={t("history.noOtherRuns")} />
+          ) : selectedRun && ordered ? (
+            <>
+              <header className="history-compare-head">
+                <strong>
+                  {formatDate(ordered.baseline.created_at, locale)} →{" "}
+                  {formatDate(ordered.target.created_at, locale)}
+                </strong>
+              </header>
+              {comparison.isLoading ? (
+                <div className="inline-loading">
+                  <Loader2 size={16} className="spin" />
+                  {t("common.loading")}
+                </div>
+              ) : null}
+              {comparison.isError ? (
+                <p className="form-error">{String(comparison.error)}</p>
+              ) : comparison.data ? (
+                <CompareDetail data={comparison.data} locale={locale} />
+              ) : null}
+            </>
+          ) : null}
+        </section>
       </div>
     </div>
   );
 }
 
-function ScanHistoryRow({
-  scan,
-  active,
-  locale,
-  onOpen,
-}: {
-  scan: SnapshotMeta;
-  active: boolean;
-  locale: string;
-  onOpen: () => void;
-}) {
+function RowBody({ scan, locale }: { scan: HistoryEntry; locale: string }) {
   const { t } = useTranslation();
   return (
-    <button
-      type="button"
-      className={`history-row ${active ? "is-active" : ""}`}
-      onClick={onOpen}
-    >
+    <>
       <span className="history-date">
         <strong>{formatDate(scan.created_at, locale, { month: "short", day: "numeric" })}</strong>
         <small>{formatDate(scan.created_at, locale, { hour: "2-digit", minute: "2-digit" })}</small>
       </span>
-      <span className="history-root" dir="auto">
-        {scan.roots.map((root) => root.display_path).join(", ") || t("common.unknown")}
-        <span className="history-tags">
-          {scan.pinned ? <span className="tag">{t("history.pinned")}</span> : null}
-          {scan.live.enabled ? <span className="tag live">{t("history.live")}</span> : null}
-          {scan.coverage.confidence !== "high" ? (
-            <span className="tag warning">{t(`coverage.${scan.coverage.confidence}`)}</span>
-          ) : null}
-        </span>
+      <span className="history-tags history-tags-cell">
+        {scan.pinned ? <span className="tag">{t("history.pinned")}</span> : null}
+        {scan.coverage.confidence !== "high" ? (
+          <span className="tag warning">{t(`coverage.${scan.coverage.confidence}`)}</span>
+        ) : null}
       </span>
       <span className="history-figures">
         <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
         <small>{formatPercent(scan.coverage.scope_completeness, locale)}</small>
       </span>
-      <ArrowUpRight size={15} className="rtl-flip history-arrow" />
-    </button>
+    </>
+  );
+}
+
+function PaneMessage({ icon, text }: { icon: ReactNode; text: string }) {
+  return (
+    <div className="empty-panel pane-empty">
+      {icon}
+      <h3>{text}</h3>
+    </div>
   );
 }

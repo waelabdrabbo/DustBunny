@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -17,9 +17,13 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { latestPerLocation } from "@/lib/history";
 import { useRescan } from "@/features/history/useRescan";
 import Page from "@/app/Page";
 import type { HistoryEntry, VolumeInfo } from "@/lib/types";
+
+/** The home panel is a glance: a handful of places, each with its latest run. */
+const RECENT_LOCATIONS = 5;
 
 export default function HomePage() {
   const { t, i18n } = useTranslation();
@@ -30,6 +34,10 @@ export default function HomePage() {
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
   const locale = i18n.language;
   const rescan = useRescan();
+  const recent = useMemo(
+    () => latestPerLocation(history.data ?? [], RECENT_LOCATIONS),
+    [history.data],
+  );
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
     else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
@@ -201,7 +209,7 @@ export default function HomePage() {
             </div>
           ) : null}
           <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
-            {(history.data ?? []).slice(0, 5).map((scan) => {
+            {recent.map((scan) => {
               const path = scan.roots[0]?.display_path ?? "";
               const contextMenu = createContextMenuHandler("recent-scan", [
                 {

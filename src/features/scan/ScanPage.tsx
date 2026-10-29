@@ -597,7 +597,7 @@ export default function ScanPage() {
       </TabPanel>
 
       <TabPanel value="history" active={tab === "history"} className="scan-tabpanel">
-        <HistoryPanel currentId={scanId} locale={locale} />
+        <HistoryPanel currentId={scanId} roots={data?.roots ?? []} locale={locale} />
       </TabPanel>
 
       <TabPanel value="cleanup" active={tab === "cleanup"} className="scan-tabpanel">

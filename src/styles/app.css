@@ -2665,7 +2665,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   scroll-padding-block: 8px;
 }
 
-.history-page .compare-bar,
 .history-page .history-summary-chip,
 .history-page .inline-loading,
 .history-page .empty-panel {
@@ -2812,6 +2811,85 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   margin-block-start: 4px;
 }
 
+.history-panel-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.history-panel-list {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.history-compare-pane {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  scroll-padding-block: 16px;
+}
+
+.history-compare-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 12px;
+}
+
+.history-compare-head strong {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.pane-empty {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-block-size: 180px;
+}
+
+/* The compare view is designed for a page; in the panel's pane it stacks. */
+.history-compare-pane .compare-hero {
+  grid-template-columns: 1fr;
+  gap: 16px;
+  padding: 18px;
+  border-radius: var(--radius-md);
+}
+
+.history-compare-pane .compare-delta strong {
+  font-size: clamp(30px, 3vw, 42px);
+}
+
+.history-compare-pane .compare-changes {
+  margin-block-start: 18px;
+}
+
+.history-compare-pane .compare-changes h2 {
+  font-size: 18px;
+}
+
+@media (max-width: 1000px) {
+  .history-panel-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(160px, 0.9fr) minmax(0, 1.1fr);
+  }
+}
+
 .history-list {
   display: flex;
   flex-direction: column;
@@ -2826,9 +2904,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 11px 6px;
+  padding: 11px 12px;
   border: 0;
   border-block-end: 1px solid var(--border);
+  border-inline-start: 2px solid transparent;
   background: none;
   color: inherit;
   text-align: start;
@@ -2839,6 +2918,19 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .history-row.is-active {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.history-row-select[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-inline-start-color: var(--accent);
+}
+
+.history-row-current {
+  cursor: default;
+}
+
+.history-row-current:hover {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
@@ -2861,21 +2953,16 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: 9px;
 }
 
-.history-root {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .history-tags {
   display: flex;
   gap: 4px;
+}
+
+.history-tags-cell {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .history-figures {
@@ -2895,11 +2982,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--faint);
   font-family: var(--font-mono);
   font-size: 9px;
-}
-
-.history-arrow {
-  color: var(--faint);
-  flex: 0 0 auto;
 }
 
 /* ---------- Settings ---------- */
@@ -4542,10 +4624,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 /* ---------- Compare ---------- */
 
-.compare-head .text-button {
-  margin-block-end: 10px;
-}
-
 .compare-hero {
   display: grid;
   grid-template-columns: minmax(220px, 0.9fr) minmax(280px, 1.2fr) minmax(260px, 1fr);
@@ -4692,36 +4770,15 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   margin-block-start: 2px;
 }
 
-.compare-columns {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.7fr) minmax(0, 1.3fr);
-  gap: 32px;
+.compare-changes {
   margin-block-start: 28px;
-  align-items: start;
 }
 
-.compare-roots h2,
 .compare-changes h2 {
   font-family: var(--font-display);
   font-size: 24px;
   letter-spacing: -0.035em;
   margin-block-end: 12px;
-}
-
-.compare-root-row {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 9px 0;
-  border-block-end: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--muted);
-  word-break: break-word;
-}
-
-[dir="ltr"] .compare-root-row > span:last-child {
-  direction: ltr;
 }
 
 .compare-counts {
@@ -4764,13 +4821,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .compare-delta-value {
   margin-inline-start: 6px;
   font-style: normal;
-}
-
-.compare-note {
-  margin-block-start: 14px;
-  color: var(--faint);
-  font-size: 10.5px;
-  line-height: 1.55;
 }
 
 .compare-confidence {
@@ -4869,63 +4919,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   text-align: end;
 }
 
-.compare-bar {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  margin-block-end: 16px;
-  flex-wrap: wrap;
-}
-
-.compare-bar-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 180px;
-}
-
-.compare-bar-title > div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.compare-bar-title strong {
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.compare-bar-title span {
-  color: var(--faint);
-  font-size: 9.5px;
-  font-family: var(--font-mono);
-}
-
-.compare-arrow {
-  color: var(--faint);
-}
-
-.history-compare-control {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
 @media (max-width: 1100px) {
   .compare-hero {
     grid-template-columns: 1fr;
     gap: 20px;
-  }
-
-  .compare-columns {
-    grid-template-columns: 1fr;
   }
 }
 

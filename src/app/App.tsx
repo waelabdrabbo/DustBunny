@@ -14,7 +14,6 @@ import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import ScanPage from "@/features/scan/ScanPage";
 import HistoryPage from "@/features/history/HistoryPage";
-import ComparePage from "@/features/history/ComparePage";
 import SettingsPage from "@/features/settings/SettingsPage";
 import HelpPage from "@/features/help/HelpPage";
 import CleanupPage from "@/features/cleanup/CleanupPage";
@@ -266,7 +265,6 @@ export default function App() {
           <Route path="scan/:scanId" element={<ScanPage />} />
           <Route path="cleanup" element={<CleanupPage />} />
           <Route path="history" element={<HistoryPage />} />
-          <Route path="compare/:baseId/:targetId" element={<ComparePage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="help" element={<HelpPage />} />
         </Route>

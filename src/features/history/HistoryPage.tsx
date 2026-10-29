@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, GitCompareArrows, Loader2, Pin, RefreshCw, Trash2 } from "lucide-react";
+import { useMemo } from "react";
+import { ArrowUpRight, Loader2, Pin, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatDate, formatDuration, formatPercent } from "@/lib/format";
+import { runsByLocation } from "@/lib/history";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
@@ -33,6 +34,8 @@ export default function HistoryPage() {
   });
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
+  // One card per location: its latest run, with the run before it as the delta.
+  const locations = useMemo(() => [...runsByLocation(scans).values()], [scans]);
   const rescan = useRescan();
   const openScan = (scan: (typeof scans)[number]) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
@@ -53,15 +56,6 @@ export default function HistoryPage() {
   const { containerRef, onKeyDown } = useListNavigation<HTMLDivElement>({
     itemSelector: ".history-card-main",
   });
-  const [baseId, setBaseId] = useState("");
-  const [targetId, setTargetId] = useState("");
-
-  useEffect(() => {
-    if (scans.length >= 2) {
-      setTargetId((current) => current || scans[0]!.id);
-      setBaseId((current) => current || scans[1]!.id);
-    }
-  }, [scans]);
 
   return (
     <Page
@@ -74,8 +68,8 @@ export default function HistoryPage() {
             <p className="page-subtitle">{t("history.subtitle")}</p>
           </div>
           <div className="history-summary-chip">
-            <span>{scans.length}</span>
-            <small>{t("settings.snapshots")}</small>
+            <span>{locations.length}</span>
+            <small>{t("history.locations")}</small>
           </div>
         </header>
       }
@@ -87,7 +81,7 @@ export default function HistoryPage() {
         </div>
       ) : null}
 
-      {!history.isLoading && scans.length === 0 ? (
+      {!history.isLoading && locations.length === 0 ? (
         <div className="empty-panel large">
           <ClockIcon />
           <h2>{t("history.empty")}</h2>
@@ -98,44 +92,10 @@ export default function HistoryPage() {
         </div>
       ) : null}
 
-      {scans.length >= 2 ? (
-        <section className="compare-bar">
-          <div className="compare-bar-title">
-            <GitCompareArrows size={17} />
-            <div>
-              <strong>{t("history.compare")}</strong>
-              <span>{t("history.compareSelect")}</span>
-            </div>
-          </div>
-          <select className="select compact" value={baseId} onChange={(event) => setBaseId(event.target.value)} aria-label={t("history.compareSelect")}>
-            {scans.map((scan) => (
-              <option key={scan.id} value={scan.id}>
-                {formatDate(scan.created_at, locale)} · {scan.roots[0]?.display_path ?? scan.id}
-              </option>
-            ))}
-          </select>
-          <span className="compare-arrow">→</span>
-          <select className="select compact" value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label={t("history.compareSelect")}>
-            {scans.map((scan) => (
-              <option key={scan.id} value={scan.id}>
-                {formatDate(scan.created_at, locale)} · {scan.roots[0]?.display_path ?? scan.id}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="button primary small"
-            disabled={!baseId || !targetId || baseId === targetId}
-            onClick={() => navigate(`/compare/${baseId}/${targetId}`)}
-          >
-            {t("history.compare")}
-          </button>
-        </section>
-      ) : null}
-
       <div className="history-page-list" ref={containerRef} onKeyDown={onKeyDown}>
-        {scans.map((scan, index) => {
-          const previous = scans[index + 1];
+        {locations.map((runs, index) => {
+          const scan = runs[0]!;
+          const previous = runs[1];
           const rootPath = scan.roots[0]?.display_path ?? "";
           const contextMenu = createContextMenuHandler("history-card", [
             {
