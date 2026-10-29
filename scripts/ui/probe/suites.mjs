@@ -173,16 +173,16 @@ export async function shellSuite(page) {
       selector: "body",
       target: "src/styles/app.css",
     }),
-    check("button.cursor", data.buttonCursor === "default", {
+    check("button.cursor", data.buttonCursor === "pointer", {
       phase: 1,
-      expected: "default",
+      expected: "pointer",
       actual: data.buttonCursor,
       selector: "button",
       target: "src/styles/app.css",
     }),
-    check("rail-link.cursor", data.linkCursor === "default", {
+    check("rail-link.cursor", data.linkCursor === "pointer", {
       phase: 1,
-      expected: "default",
+      expected: "pointer",
       actual: data.linkCursor,
       selector: ".rail-link",
       target: "src/styles/app.css",
@@ -265,13 +265,22 @@ export async function shellSuite(page) {
       selector: "[data-tauri-drag-region]",
       target: "src/styles/app.css",
     }),
-    check("rail.titlebar-inset", data.railPaddingTop != null && data.railPaddingTop >= 56, {
-      phase: 3,
-      expected: ">= 56px",
-      actual: data.railPaddingTop,
-      selector: ".rail",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "rail.titlebar-inset",
+      data.railPaddingTop != null &&
+        data.dragRect != null &&
+        data.railPaddingTop >= data.dragRect.height,
+      {
+        phase: 3,
+        expected: "rail content starts below the drag strip",
+        actual: {
+          railPaddingTop: data.railPaddingTop,
+          dragStripHeight: data.dragRect?.height ?? null,
+        },
+        selector: ".rail",
+        target: "src/styles/app.css",
+      },
+    ),
     check("caption.custom-buttons", data.captionButtons === 0, {
       phase: 0,
       expected: 0,
@@ -1170,16 +1179,20 @@ export async function densitySuite(page) {
           `parseInt(document.querySelector('[role="separator"]').getAttribute('aria-valuenow'), 10)`,
         );
         const stored = await page.evaluate(
-          `Number(localStorage.getItem('dustbunny.inspectorWidth'))`,
+          `(function(){ var v = localStorage.getItem('dustbunny.inspectorWidth'); return v == null ? null : Number(v); })()`,
         );
         checks.push(
-          check("density.splitter-keyboard", after !== before && stored === after, {
-            phase: 5,
-            expected: "arrow key narrows the inspector and persists the width",
-            actual: { before, after, stored },
-            selector: '[role="separator"]',
-            target: "src/components/SplitResizer.tsx",
-          }),
+          check(
+            "density.splitter-keyboard",
+            after !== before && Number.isFinite(stored) && Math.round(stored) === after,
+            {
+              phase: 5,
+              expected: "arrow key narrows the inspector and persists the width",
+              actual: { before, after, stored },
+              selector: '[role="separator"]',
+              target: "src/components/SplitResizer.tsx",
+            },
+          ),
         );
       } catch (error) {
         checks.push(
@@ -1252,6 +1265,79 @@ export async function densitySuite(page) {
         selector: ".chart-canvas",
         target: "src/charts/SunburstCanvas.tsx",
       }),
+    );
+
+    const scanResultsLayout = await page.evaluate(`(function(){
+      var stage = document.querySelector('.chart-stage');
+      var footer = document.querySelector('.chart-stage-totals');
+      var share = document.querySelector('.chart-stage-figures');
+      var totals = footer ? footer.querySelectorAll('.chart-total') : [];
+      var lastTotal = totals.length ? totals[totals.length - 1] : null;
+      var nav = document.querySelector('.explorer-toolbar .breadcrumb');
+      var crumbs = nav ? nav.querySelectorAll('.crumb') : [];
+      var named = crumbs[crumbs.length - 1];
+      if (!stage || !footer || !share || !lastTotal) return null;
+      var footerBox = footer.getBoundingClientRect();
+      var shareBox = share.getBoundingClientRect();
+      var totalBox = lastTotal.getBoundingClientRect();
+      var overlaps = !(
+        shareBox.right <= totalBox.left ||
+        shareBox.left >= totalBox.right ||
+        shareBox.bottom <= totalBox.top ||
+        shareBox.top >= totalBox.bottom
+      );
+      return {
+        chartTitle: stage.querySelectorAll('h2').length,
+        breadcrumbVisible: !!nav,
+        crumbCount: crumbs.length,
+        crumbName: named ? named.textContent.trim() : '',
+        shareInFooter: footer.contains(share),
+        shareInside:
+          shareBox.left >= footerBox.left - 1 &&
+          shareBox.right <= footerBox.right + 1 &&
+          shareBox.top >= footerBox.top - 1 &&
+          shareBox.bottom <= footerBox.bottom + 1,
+        shareOverlapsTotal: overlaps,
+        inspectorKicker: !!document.querySelector('.focus-kicker'),
+        inspectorPath: !!document.querySelector('.inspector-path')
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.scan-results-layout",
+        !!scanResultsLayout &&
+          scanResultsLayout.chartTitle === 0 &&
+          scanResultsLayout.breadcrumbVisible &&
+          scanResultsLayout.crumbCount === 1 &&
+          scanResultsLayout.crumbName.length > 0 &&
+          scanResultsLayout.shareInFooter &&
+          scanResultsLayout.shareInside &&
+          !scanResultsLayout.shareOverlapsTotal,
+        {
+          phase: 5,
+          expected:
+            "chart card without a title; breadcrumb shown at the scan root; on-disk share inside the totals row without overlap",
+          actual: scanResultsLayout,
+          selector: ".chart-stage-totals",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+      check(
+        "density.scan-inspector-head",
+        !!scanResultsLayout &&
+          !scanResultsLayout.inspectorKicker &&
+          !scanResultsLayout.inspectorPath,
+        {
+          phase: 5,
+          expected: "inspector header carries the folder name and figures only",
+          actual: scanResultsLayout && {
+            kicker: scanResultsLayout.inspectorKicker,
+            path: scanResultsLayout.inspectorPath,
+          },
+          selector: ".inspector-head",
+          target: "src/features/scan/Inspector.tsx",
+        },
+      ),
     );
 
     const tabResults = [];
@@ -1513,7 +1599,7 @@ export async function densitySuite(page) {
   // Manual rail collapse must be available and reversible.
   await goRoute(page, "#/", ".home-page");
   try {
-    await page.click(".rail-collapse");
+    await page.click(".rail-toggle");
     await sleep(250);
     const collapsed = await page.evaluate(`(function(){
       var rail = document.querySelector('.rail');
@@ -1524,7 +1610,7 @@ export async function densitySuite(page) {
         labelVisible: label ? label.getBoundingClientRect().width > 0 : false
       };
     })()`);
-    await page.click(".rail-collapse");
+    await page.click(".rail-toggle");
     await sleep(250);
     const expanded = await page.evaluate(
       `(function(){ var rail=document.querySelector('.rail'); return rail ? rail.classList.contains('is-collapsed') : null; })()`,
@@ -1540,7 +1626,7 @@ export async function densitySuite(page) {
           phase: 5,
           expected: "collapses to 64px and expands again",
           actual: { collapsed, expanded },
-          selector: ".rail-collapse",
+          selector: ".rail-toggle",
           target: "src/app/AppShell.tsx",
         },
       ),

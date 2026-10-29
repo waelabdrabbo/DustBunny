@@ -43,27 +43,46 @@ swift /tmp/list_windows.swift   # helper that prints CGWindow ids
 screencapture -x -l <window-id> /tmp/shot.png
 ```
 
-A window capture is fine for the shell, not for a canvas: an occluded or other-Space window captured unrelated pixels here, and activating the app did not reliably bring it forward. For chart work use the throwaway preview below.
+A window capture is fine for the shell, not for a canvas: an occluded or other-Space window captured unrelated pixels here, and activating the app did not reliably bring it forward. For chart work prefer the native probe; use the throwaway preview below only for paint/hit experiments the probe cannot observe.
 
 ## Testing UI changes
 
-Pick the cheapest layer that can observe the behaviour. The same rule covers a chart, a list, a dialog, a pane, and native chrome.
+Pick the cheapest layer that can observe the behaviour. Anything rendered — CSS, layout, spacing,
+overflow, scroll — goes through the native probe: it is the shipping WKWebView with the real
+stylesheet and seeded data.
 
 | What | Use | Assert on |
 | --- | --- | --- |
 | Geometry, accounting, hit maths | `pnpm test` (vitest) | invariants: minimum sizes, byte/count conservation, ordering, pointer → item mapping; not exact radii or pixels |
 | Lists, dialogs, panels, forms | Testing Library + jsdom | role, accessible name, text, focus, keyboard order, `aria-*` state; mock at `@/lib/api` |
-| Canvas / custom drawing | throwaway Vite preview + Playwright | tooltip or aria label at known points, plus a screenshot for the picture |
-| Layout, scroll, resize, native chrome | `pnpm ui:probe` (fixture + boot) | computed styles, boxes, scroll owner, menu model |
-| Appearance | screenshots | eyes only, after the checks above |
+| CSS, layout, scroll, resize, native chrome | `pnpm ui:probe` (fixture + boot) | computed styles, boxes, overlap, scroll owner, menu model |
+| Canvas / custom drawing | `pnpm ui:probe` for the shipped behaviour; throwaway Vite preview only for paint/hit experiments it cannot reach | tooltip or aria label at known points |
+| Appearance | `pnpm ui:probe shot` | eyes only, after the structural checks |
 
-- A chart can look right and still be unusable: test the **pointer → item mapping** at known coordinates, not just the image. Rows, tabs, and menus get the same treatment through focus and keyboard, not only rendered labels.
-- Test the contract, not the implementation: a list owns `.page-scroll` or it does not, a dialog traps focus and returns it, a splitter resizes from the keyboard. Class names and call counts are not the contract.
-- Cut the behaviour down before reaching for the app: a pure function or one component is faster and a failing case is obvious. Keep whole-app runs for integration and native chrome.
-- Determinism: fixture or mocked API, fixed viewport and `deviceScaleFactor`, explicit waits. A hang is usually a missing element, not a slow app — read optional DOM with `page.evaluate`, never `locator.textContent()` (30 s wait).
-- Screenshots are evidence, not assertions. `screencapture -l` of an occluded or other-Space window captured unrelated pixels here; take native shots from the `ui:*` harness or a frontmost window, and judge canvas visuals in the preview.
+- Put every rendered check in `scripts/ui/probe/suites.mjs` (phase 5 for layout) and keep it. Run
+  `pnpm ui:probe probe --suite <name>`. A one-off script or a browser replica exercises a
+  stylesheet, not the app — jsdom has no layout engine, so `getComputedStyle` there says nothing.
+- The harness owns port 1420 and the app's single-instance socket. Stop `pnpm tauri:dev` before
+  `pnpm ui:boot`, or boot the e2e app beside it against the running Vite (separate identifier +
+  empty `beforeDevCommand`): see "Running beside a dev server" in `docs/agent-ui-playbook.md`.
+- A chart can look right and still be unusable: test the **pointer → item mapping** at known
+  coordinates, not just the image. Rows, tabs, and menus get the same treatment through focus and
+  keyboard, not only rendered labels.
+- Test the contract, not the implementation: a list owns `.page-scroll` or it does not, a dialog
+  traps focus and returns it, a splitter resizes from the keyboard. Class names and call counts
+  are not the contract.
+- Cut the behaviour down before reaching for the app: a pure function or one component is faster,
+  and a failing case is obvious. Once the behaviour only exists rendered, the probe is the check.
+- Determinism: fixture or mocked API, fixed viewport and `deviceScaleFactor`, explicit waits. A
+  hang is usually a missing element, not a slow app — read optional DOM with `page.evaluate`,
+  never `locator.textContent()` (30 s wait).
+- Screenshots are evidence, not assertions. `screencapture -l` of an occluded or other-Space
+  window captured unrelated pixels here; take native shots from the `ui:*` harness or a
+  frontmost window, and judge canvas visuals in the preview.
 
 ### Canvas preview loop
+
+Only for canvas paint/hit experiments the native probe cannot observe; prefer a probe check.
 1. `preview.html` + `src/chart-preview.tsx` mounting the real component over a synthetic model; import `@/i18n` + `@/styles/app.css`, or text renders as raw keys with an unstyled tooltip.
 2. Playwright (`channel: "chrome"`) → `http://127.0.0.1:1420/preview.html`; screenshot `.chart-canvas-host` at `deviceScaleFactor: 2`.
 3. Probe known points and read `.chart-tooltip` via `page.evaluate`; delete the temp page, component, and probe script afterwards.
@@ -72,7 +91,7 @@ Pick the cheapest layer that can observe the behaviour. The same rule covers a c
 - The debug binary loads the Vite dev server, not `dist/`: `curl 127.0.0.1:1420` first; `strictPort` refuses a second server.
 - A background app job can report "completed" while the process runs; take the PID from the window list and kill it. HMR can leave a blank webview; relaunch.
 - Real data: `DUSTBUNNY_DATA_DIR=/tmp/... ./target/debug/dustbunny --path "$HOME/Downloads"` rescans on launch (trees are not persisted).
-- `/tmp/app_dustbunny_*.sock` is stale unless this session ran `pnpm ui:boot`.
+- `/tmp/app_dustbunny_*.sock` is stale unless this session booted the e2e app (`pnpm ui:boot` or the playbook's sidecar launch).
 
 ## Formatting trap
 

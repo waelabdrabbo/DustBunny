@@ -5,6 +5,15 @@ window (WKWebView), reads computed styles and ARIA state, opens native menus, ca
 high-DPI screenshots, and prints a pass/fail report. The goal is to replace "launch the app
 and eyeball a screenshot" with repeatable probes.
 
+## What this layer is for
+
+This is the default check for anything rendered: layout, spacing, overflow, scroll ownership,
+focus order, CSS state, native chrome. jsdom has no layout engine, and a browser replica
+exercises a stylesheet rather than the app. Write the check into `scripts/ui/probe/suites.mjs`
+(the matching suite; phase 5 for layout) and keep it — `pnpm ui:probe probe --suite <name>`
+writes `test-results/ui/latest/probe-<suite>.json`. A one-off preview or probe script is not a
+regression check.
+
 ## Why the socket bridge
 
 Tauri on macOS uses WKWebView, which does **not** expose the Chrome DevTools Protocol, so
@@ -65,6 +74,30 @@ pnpm ui:stop
 the native chrome checks. `pnpm ui:baseline` captures the current state into
 `test-results/ui/baseline/`.
 
+### Running beside a dev server
+
+`pnpm tauri:dev` owns port 1420 and holds the app's single-instance socket, so `ui:boot` cannot
+start a second copy while it runs. Stop it first, or reuse its Vite server with a separate app
+identity:
+
+```bash
+DUSTBUNNY_DATA_DIR=/tmp/dustbunny-ui/data \
+DUSTBUNNY_KEEP_TREES=1 \
+DUSTBUNNY_E2E_SOCKET=/tmp/dustbunny-pw-$(id -u).sock \
+pnpm tauri dev --features e2e-testing \
+  --config src-tauri/tauri.e2e.conf.json \
+  --config '{"identifier":"app.dustbunny.e2everify","build":{"beforeDevCommand":""}}'
+```
+
+The empty `beforeDevCommand` reuses the running Vite; the identifier keeps the single-instance
+lock and the webview data store separate. This launch is not tracked by `.ui-session.json`, so
+`pnpm ui:stop` (and `ui:doctor`) will not know about it — end the process yourself. Point each
+probe at the same socket:
+
+```bash
+DUSTBUNNY_E2E_SOCKET=/tmp/dustbunny-pw-$(id -u).sock pnpm ui:probe probe --suite density
+```
+
 ## Commands
 
 | Command | Purpose |
@@ -106,7 +139,9 @@ persisted trees on launch; do not set that variable outside the audit.
 - **density** — title/control sizes, radii, rail width, compact home, splitter presence and
   keyboard resize, splitter grip, 980px rail/split behavior, manual rail collapse, fixed page
   header (`.page-scroll`, hairline, scroll reset, 980×640 per-route header), pane layout for Scan
-  results/tabs and History, document pages that keep the body scroll, Help contents chips.
+  results/tabs and History, scan results layout (no chart title, the on-disk share inside the
+  totals row, breadcrumb at the scan root, inspector head), document pages that keep the body
+  scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
 - **rtl** — Arabic document direction, home used/free templates, LTR volume figures, search
@@ -135,7 +170,9 @@ Example:
 ## Troubleshooting
 
 - **`ui:boot` times out**: inspect `test-results/ui/tauri-dev.log`; the first e2e build is slow.
-  Check that Vite's port 1420 is not held by a stale process, then `pnpm ui:stop`.
+  Check that Vite's port 1420 is not held by a stale process, then `pnpm ui:stop`. If
+  `pnpm tauri:dev` is running it owns 1420 and the single-instance socket: stop it, or use
+  "Running beside a dev server" above.
 - **Socket missing**: the app was probably built without `--features e2e-testing` or without
   `--config src-tauri/tauri.e2e.conf.json`. `ui:doctor` reports which.
 - **Window never appears**: the app starts hidden and calls `app_ready` after settings and the
