@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronRight, File, Folder, Link2, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -23,9 +23,21 @@ interface Props {
   locale: string;
   onFocus: (id: number) => void;
   onReveal: (path: string) => void;
+  revealGroup?: {
+    from: number;
+    token: number;
+    sort: "allocated" | "size";
+  } | null;
 }
 
-export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: Props) {
+export default function Inspector({
+  scanId,
+  focus,
+  locale,
+  onFocus,
+  onReveal,
+  revealGroup,
+}: Props) {
   const { t } = useTranslation();
   const [sort, setSort] = useState<SortKey>("allocated");
   const [limit, setLimit] = useState(120);
@@ -41,11 +53,29 @@ export default function Inspector({ scanId, focus, locale, onFocus, onReveal }: 
   });
   const total = focus.allocated || 1;
   const revealLabel = useRevealLabel();
+  const revealedToken = useRef(0);
   const openWizard = useAppStore((state) => state.openWizard);
   const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
     itemSelector: ".child-main",
     roving: true,
   });
+
+  useEffect(() => {
+    if (!revealGroup || revealGroup.token === revealedToken.current) return;
+    // The chart's group is the tail in its metric's order; putting the list in
+    // that order first is what makes row `from` the first grouped entry.
+    if (sort !== revealGroup.sort) {
+      setSort(revealGroup.sort);
+      return;
+    }
+    const rows = containerRef.current?.querySelectorAll<HTMLElement>(".child-row");
+    const target = rows?.[revealGroup.from];
+    // The list may still be fetching when the group is opened; leave the token
+    // unspent so filling the rows retries the reveal.
+    if (!target) return;
+    revealedToken.current = revealGroup.token;
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [children.data?.rows.length, containerRef, revealGroup, sort]);
 
   return (
     <aside className="inspector" aria-label={t("inspector.children")}>

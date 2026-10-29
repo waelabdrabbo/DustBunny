@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { hierarchy, partition, type HierarchyRectangularNode } from "d3-hierarchy";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
 import { inkFor, paletteFor, rgb } from "./colors";
-
-type LaidNode = HierarchyRectangularNode<LayoutNode>;
+import {
+  layoutSunburst,
+  sliceAt,
+  type DrawnSlice,
+  type LaidNode,
+} from "./sunburstLayout";
 
 interface Props {
   focus: LayoutNode;
@@ -13,6 +16,8 @@ interface Props {
   locale: string;
   theme: string;
   onFocus: (id: number) => void;
+  /** Reveal the entries a remainder stands for, starting at this list row. */
+  onGroup?: (from: number) => void;
   className?: string;
 }
 
@@ -28,6 +33,7 @@ export default function SunburstCanvas({
   locale,
   theme,
   onFocus,
+  onGroup,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -35,20 +41,19 @@ export default function SunburstCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hover, setHover] = useState<Hover | null>(null);
-  const nodesRef = useRef<Array<{ node: LaidNode; x0: number; x1: number; y0: number; y1: number }>>([]);
+  const nodesRef = useRef<DrawnSlice[]>([]);
 
-  const root = useMemo(() => {
-    const hierarchyRoot = hierarchy(focus) as ReturnType<typeof hierarchy<LayoutNode>> & {
-      value?: number;
-    };
-    hierarchyRoot.each((node) => {
-      (node as { value?: number }).value =
-        metric === "logical" ? node.data.size : node.data.allocated;
-    });
-    return hierarchyRoot;
-  }, [focus, metric]);
-
+  const layout = useMemo(
+    () => layoutSunburst(focus, metric, size.width, size.height),
+    [focus, metric, size.height, size.width],
+  );
   const palette = paletteFor(theme);
+
+  useEffect(() => {
+    // A drill changes every slice under the pointer; a leftover hover would name
+    // the previous folder's slice in the tooltip.
+    setHover(null);
+  }, [focus.id]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -59,7 +64,9 @@ export default function SunburstCanvas({
       const width = Math.floor(entry.contentRect.width);
       const height = Math.floor(entry.contentRect.height);
       setSize((current) =>
-        current.width === width && current.height === height ? current : { width, height },
+        current.width === width && current.height === height
+          ? current
+          : { width, height },
       );
     });
     observer.observe(host);
@@ -68,7 +75,7 @@ export default function SunburstCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || size.width < 40 || size.height < 40) return;
+    if (!canvas || !layout) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(size.width * dpr);
     canvas.height = Math.floor(size.height * dpr);
@@ -81,32 +88,38 @@ export default function SunburstCanvas({
 
     const cx = size.width / 2;
     const cy = size.height / 2;
-    const maxRadius = Math.max(20, Math.min(size.width, size.height) / 2 - 44);
-    const layout = partition<LayoutNode>().size([Math.PI * 2, maxRadius])(root);
-    const laidNodes = layout.descendants() as LaidNode[];
-    const innerRadius = layout.y1 ?? 0;
-    const rendered: Array<{ node: LaidNode; x0: number; x1: number; y0: number; y1: number }> = [];
+    const innerRadius = layout.innerRadius;
+    const drawn: DrawnSlice[] = [];
     const hovered = hover?.node ?? null;
 
-    for (const node of laidNodes) {
-      if (node.depth === 0 || !node.data.is_dir && node.depth > 0 && !Number.isFinite(node.value ?? 0)) {
-        // draw files too; this branch only protects NaN values
-      }
-      if (node.depth === 0) continue;
-      const x0 = node.x0 - Math.PI / 2;
-      const x1 = node.x1 - Math.PI / 2;
-      if (x1 - x0 <= 0.0004) continue;
-      const branch = branchIndex(node, layout);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
-      const isHovered = hovered?.data.id === node.data.id;
-      const related =
-        hovered &&
-        (node.ancestors().some((ancestor) => ancestor.data.id === hovered.data.id) ||
-          hovered.ancestors().some((ancestor) => ancestor.data.id === node.data.id));
-      const alpha = hovered ? (isHovered ? 1 : related ? 0.92 : 0.48) : node.depth === 1 ? 0.98 : 0.88;
-      const gap = Math.min(0.006, Math.max(0.0012, (x1 - x0) * 0.035));
-      const a0 = x0 + gap;
-      const a1 = x1 - gap;
+    for (const node of layout.nodes) {
+      // Keep the partition's angles (zero at twelve o'clock, clockwise) for hit
+      // testing; canvas arcs start at three o'clock, so the drawing shifts only
+      // here. Testing against shifted angles would be a quarter turn off.
+      const x0 = node.x0;
+      const x1 = node.x1;
+      const span = x1 - x0;
+      if (span <= 0) continue;
+      const base = branchColor(layout.branchOf(node), palette);
+      const isHovered = hovered?.data === node.data;
+      // Hovering dims the slice under the pointer, not the rest of the chart:
+      // the surrounding slices keep the opacities they settled with.
+      const settled = node.data.is_other
+        ? 0.78
+        : node.depth === 1
+          ? 0.98
+          : 0.88;
+      const alpha = isHovered ? 0.55 : settled;
+      // Cap the gap at a quarter of the slice on each side. A fixed gap larger
+      // than the slice would make a0 pass a1, and canvas draws that reversed
+      // arc the long way round — one hairline becomes a huge accidental wedge.
+      const gap = Math.min(
+        span * 0.25,
+        Math.min(0.006, Math.max(0.0012, span * 0.035)),
+      );
+      const a0 = x0 - Math.PI / 2 + gap;
+      const a1 = x1 - Math.PI / 2 - gap;
+      if (a1 <= a0) continue;
       const r0 = Math.max(innerRadius + 2, node.y0 + 1);
       const r1 = Math.max(r0 + 1, node.y1 - 1);
 
@@ -117,17 +130,19 @@ export default function SunburstCanvas({
       ctx.fillStyle = rgb(base, alpha);
       ctx.fill();
       if (isHovered) {
+        // The dimmed fill needs an edge that reads against it in both themes.
         ctx.lineWidth = 2;
-        ctx.strokeStyle = "rgba(255,255,255,0.9)";
+        ctx.strokeStyle =
+          theme === "light" ? "rgba(16,19,25,0.8)" : "rgba(255,255,255,0.9)";
         ctx.stroke();
       } else {
         ctx.lineWidth = 0.8;
         ctx.strokeStyle = "rgba(16,19,25,0.32)";
         ctx.stroke();
       }
-      rendered.push({ node, x0, x1, y0: r0, y1: r1 });
+      drawn.push({ node, x0, x1, y0: r0, y1: r1 });
     }
-    nodesRef.current = rendered;
+    nodesRef.current = drawn;
 
     // center disc
     ctx.beginPath();
@@ -141,61 +156,75 @@ export default function SunburstCanvas({
     const centerName = focus.is_other
       ? "+"
       : shortName(focus.name) || t("inspector.allLocations");
-    const centerValue = formatBytes(metric === "logical" ? focus.size : focus.allocated, locale);
+    const centerValue = formatBytes(
+      metric === "logical" ? focus.size : focus.allocated,
+      locale,
+    );
     ctx.direction = "ltr";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = theme === "light" ? "#1A1F24" : "#EDF0F4";
     ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Bricolage Grotesque", "IBM Plex Sans Arabic", sans-serif`;
-    ctx.fillText(truncate(ctx, centerName, innerRadius * 1.35), cx, cy - innerRadius * 0.1);
+    ctx.fillText(
+      truncate(ctx, centerName, innerRadius * 1.8),
+      cx,
+      cy - innerRadius * 0.14,
+    );
     ctx.fillStyle = theme === "light" ? "#5C6670" : "#A3ADBC";
     ctx.font = '500 12px "Geist Mono", "IBM Plex Sans Arabic", monospace';
-    ctx.fillText(centerValue, cx, cy + innerRadius * 0.16);
+    ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);
 
     // labels on the outer rings and any large arcs
-    for (const entry of rendered) {
+    for (const entry of drawn) {
       const { node } = entry;
       if (node.depth > 3) continue;
       const span = entry.x1 - entry.x0;
       const thickness = entry.y1 - entry.y0;
       if (span < 0.12 || thickness < 20) continue;
-      const mid = (entry.x0 + entry.x1) / 2;
+      const mid = (entry.x0 + entry.x1) / 2 - Math.PI / 2;
       const radius = (entry.y0 + entry.y1) / 2;
       const x = cx + Math.cos(mid) * radius;
       const y = cy + Math.sin(mid) * radius;
-      const branch = branchIndex(node, layout);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
+      const base = branchColor(layout.branchOf(node), palette);
       ctx.direction = "ltr";
-      ctx.fillStyle = inkFor(base);
+      // A dimmed slice is paler than its solid colour, so the ink is chosen for
+      // the surface it actually sits on rather than for the base fill.
+      ctx.fillStyle =
+        hover?.node.data === node.data
+          ? theme === "light"
+            ? "#1A1F24"
+            : "#F7F4EC"
+          : inkFor(base);
       ctx.font = '500 11px "Geist", "IBM Plex Sans Arabic", sans-serif';
       ctx.textAlign = "center";
       const maxWidth = Math.min(span * radius * 0.85, radius * 0.7, 110);
-      const label = truncate(ctx, node.data.name || t("chart.otherShort", { count: node.data.other_count }), maxWidth);
+      const label = truncate(
+        ctx,
+        node.data.name ||
+          t("chart.otherShort", { count: node.data.other_count }),
+        maxWidth,
+      );
       if (label) ctx.fillText(label, x, y);
     }
-  }, [focus, hover, locale, metric, palette, root, size, t, theme]);
+  }, [focus, hover, layout, locale, metric, palette, size, t, theme]);
 
-  const hitTest = (event: React.PointerEvent<HTMLCanvasElement>): Hover | null => {
+  const hitTest = (event: {
+    clientX: number;
+    clientY: number;
+  }): Hover | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const cx = size.width / 2;
-    const cy = size.height / 2;
-    const dx = x - cx;
-    const dy = y - cy;
-    const radius = Math.hypot(dx, dy);
-    let angle = Math.atan2(dy, dx) + Math.PI / 2;
-    if (angle < 0) angle += Math.PI * 2;
-    let best: { node: LaidNode; x0: number; x1: number; y0: number; y1: number } | null = null;
-    for (const entry of nodesRef.current) {
-      if (angle >= entry.x0 && angle <= entry.x1 && radius >= entry.y0 && radius <= entry.y1) {
-        if (!best || entry.node.depth > best.node.depth) best = entry;
-      }
-    }
-    if (!best) return null;
-    return { node: best.node, x, y };
+    const hit = sliceAt(
+      nodesRef.current,
+      x,
+      y,
+      size.width / 2,
+      size.height / 2,
+    );
+    return hit ? { node: hit.node, x, y } : null;
   };
 
   return (
@@ -210,10 +239,24 @@ export default function SunburstCanvas({
         )}`}
         onPointerMove={(event) => setHover(hitTest(event))}
         onPointerLeave={() => setHover(null)}
-        onClick={() => {
-          if (!hover) return;
-          if (hover.node.data.is_other) return;
-          onFocus(hover.node.data.id);
+        onClick={(event) => {
+          // Hit-test the click itself: a pointer that arrives already over the
+          // slice (trackpad tap, accessibility click, a click right after a
+          // redraw) must not depend on an earlier pointermove.
+          const hit = hitTest(event);
+          if (!hit) return;
+          if (hit.node.data.is_other) {
+            // The ring-one group is exactly the tail of the focused folder's
+            // list; the panel can show those entries, so the summary is a
+            // control rather than a slice that does nothing.
+            if (hit.node.depth === 1 && onGroup) {
+              const from =
+                focus.children?.findIndex((child) => child.is_other) ?? -1;
+              if (from >= 0) onGroup(from);
+            }
+            return;
+          }
+          onFocus(hit.node.data.id);
         }}
       />
       {hover ? (
@@ -224,15 +267,34 @@ export default function SunburstCanvas({
             top: Math.min(Math.max(12, hover.y + 18), size.height - 96),
           }}
         >
-          <strong dir="auto">{hover.node.data.name || t("chart.otherShort", { count: hover.node.data.other_count })}</strong>
-          <span>{formatBytes(metric === "logical" ? hover.node.data.size : hover.node.data.allocated, locale)}</span>
+          <strong dir="auto">
+            {hover.node.data.name ||
+              t("chart.otherShort", { count: hover.node.data.other_count })}
+          </strong>
+          <span>
+            {formatBytes(
+              metric === "logical"
+                ? hover.node.data.size
+                : hover.node.data.allocated,
+              locale,
+            )}
+          </span>
           <small>
             {hover.node.parent && hover.node.parent.value
-              ? formatPercent((hover.node.value ?? 0) / hover.node.parent.value, locale)
+              ? formatPercent(
+                  (hover.node.value ?? 0) / hover.node.parent.value,
+                  locale,
+                )
               : ""}
           </small>
           {hover.node.data.is_other ? (
-            <em>{t("inspector.otherGroupHint")}</em>
+            <em>
+              {onGroup &&
+              hover.node.depth === 1 &&
+              focus.children?.some((child) => child.is_other)
+                ? t("chart.otherGroupOpenHint")
+                : t("inspector.otherGroupHint")}
+            </em>
           ) : null}
         </div>
       ) : null}
@@ -240,13 +302,13 @@ export default function SunburstCanvas({
   );
 }
 
-function branchIndex(node: LaidNode, root: LaidNode): number {
-  let current: LaidNode = node;
-  while (current.parent && current.parent !== root) {
-    current = current.parent;
+function branchColor(branch: number, palette: readonly string[]): string {
+  if (branch < 0) {
+    // A generated remainder has no branch of its own; the last slot is the
+    // palette's neutral brown, so it reads as a summary rather than a folder.
+    return palette[palette.length - 1] ?? "#C7B299";
   }
-  if (!root.children) return 0;
-  return Math.max(0, root.children.indexOf(current));
+  return palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
 }
 
 function truncate(

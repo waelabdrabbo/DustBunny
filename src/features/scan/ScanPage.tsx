@@ -58,6 +58,11 @@ export default function ScanPage() {
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
   const [focusId, setFocusId] = useState<number | null>(null);
+  const [groupReveal, setGroupReveal] = useState<{
+    from: number;
+    token: number;
+    sort: "allocated" | "size";
+  } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
   const [inspectorWidth, setInspectorWidth] = useState(() => {
@@ -76,8 +81,13 @@ export default function ScanPage() {
 
   useEffect(() => {
     setFocusId(null);
+    setGroupReveal(null);
     setTab("results");
   }, [scanId]);
+
+  useEffect(() => {
+    setGroupReveal(null);
+  }, [focusId]);
 
   useEffect(() => {
     const focus = Number(searchParams.get("focus"));
@@ -260,7 +270,6 @@ export default function ScanPage() {
   const coverageIssues = coverage?.issue_count ?? 0;
   const coverageFraction = coverage?.scope_completeness ?? 1;
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
-  const Chart = chart === "sunburst" ? SunburstCanvas : TreemapCanvas;
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
     const current = SCAN_TABS.indexOf(tab);
@@ -525,8 +534,23 @@ export default function ScanPage() {
                     <h3>{t("chart.empty")}</h3>
                     <p>{t("inspector.noChildren")}</p>
                   </div>
+                ) : chart === "sunburst" ? (
+                  <SunburstCanvas
+                    focus={focus}
+                    metric={chartMetric}
+                    locale={locale}
+                    theme={theme}
+                    onFocus={setFocusId}
+                    onGroup={(from) =>
+                      setGroupReveal({
+                        from,
+                        token: Date.now(),
+                        sort: chartMetric === "logical" ? "size" : "allocated",
+                      })
+                    }
+                  />
                 ) : (
-                  <Chart
+                  <TreemapCanvas
                     focus={focus}
                     metric={chartMetric}
                     locale={locale}
@@ -563,6 +587,7 @@ export default function ScanPage() {
                 locale={locale}
                 onFocus={setFocusId}
                 onReveal={reveal}
+                revealGroup={groupReveal}
               />
             </>
           ) : null}

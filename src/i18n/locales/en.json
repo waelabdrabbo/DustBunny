@@ -196,6 +196,7 @@
     "fit": "Zoom out",
     "other": "{{count}} smaller items",
     "otherShort": "{{count}} more",
+    "otherGroupOpenHint": "Click to show these items in the list.",
     "percentage": "{{percent}} of {{parent}}",
     "empty": "Nothing to chart yet",
     "loading": "Building the chart…",

@@ -196,6 +196,7 @@
     "fit": "تصغير",
     "other": "{{count}} عنصرًا أصغر",
     "otherShort": "{{count}} أخرى",
+    "otherGroupOpenHint": "انقر لإظهار هذه العناصر في القائمة.",
     "percentage": "{{percent}} من {{parent}}",
     "empty": "لا يوجد ما يُرسم بعد",
     "loading": "جارٍ إنشاء المخطط…",
