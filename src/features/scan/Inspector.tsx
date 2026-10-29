@@ -41,11 +41,6 @@ export default function Inspector({
   const { t } = useTranslation();
   const [sort, setSort] = useState<SortKey>("allocated");
   const [limit, setLimit] = useState(120);
-  const node = useQuery({
-    queryKey: ["node", scanId, focus.id],
-    queryFn: () => api.scanNode(scanId, focus.id),
-    staleTime: 10_000,
-  });
   const children = useQuery({
     queryKey: ["children", scanId, focus.id, sort, limit],
     queryFn: () => api.scanChildren(scanId, focus.id, sort, 0, limit),
@@ -81,21 +76,7 @@ export default function Inspector({
     <aside className="inspector" aria-label={t("inspector.children")}>
       <div className="inspector-head">
         <div className="inspector-focus">
-          <span className="focus-kicker">
-            {focus.id === 0 ? t("inspector.allLocations") : t("inspector.focus")}
-          </span>
           <h2 dir="auto">{shortName(focus.name) || t("inspector.allLocations")}</h2>
-          {node.data?.path ? (
-            <button
-              type="button"
-              className="inspector-path"
-              dir="ltr"
-              onClick={() => onReveal(node.data.path)}
-              title={node.data.path}
-            >
-              {node.data.path}
-            </button>
-          ) : null}
         </div>
         <div className="focus-figures">
           <div>

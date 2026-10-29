@@ -1965,32 +1965,12 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   flex-direction: column;
 }
 
-.chart-stage-head {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  z-index: 1;
-  pointer-events: none;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  padding: 16px 18px 0;
-  gap: 16px;
-}
-
-.chart-stage-head h2 {
-  max-width: 48ch;
-  font-size: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chart-stage-figures {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 
 .chart-stage-figures span {
@@ -2000,7 +1980,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .chart-stage-figures small {
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: 10px;
   font-family: var(--font-mono);
 }
 
@@ -2176,37 +2156,12 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-block-end: 1px solid var(--border);
 }
 
-.focus-kicker {
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-}
-
 .inspector-focus h2 {
   font-size: 20px;
   margin-block: 2px 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.inspector-path {
-  border: 0;
-  background: none;
-  padding: 0;
-  max-width: 100%;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: ltr;
-  text-align: start;
-}
-
-.inspector-path:hover {
-  color: var(--accent);
 }
 
 .focus-figures {
@@ -3369,10 +3324,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
   .explorer-toolbar {
     margin-block-end: 8px;
-  }
-
-  .chart-stage-head {
-    padding: 10px 14px 0;
   }
 }
 

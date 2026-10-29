@@ -427,27 +427,25 @@ export default function ScanPage() {
 
       <TabPanel value="results" active={tab === "results"} className="results-tab">
         <div className="explorer-toolbar">
-          {ancestors.length > 0 ? (
-            <nav className="breadcrumb" aria-label={t("scan.scope")}>
-              {ancestors.map((ancestor) => (
-                <span className="crumb-wrap" key={ancestor.id}>
-                  <button
-                    type="button"
-                    className="crumb"
-                    onClick={() => setFocusId(ancestor.id)}
-                    title={ancestor.path}
-                    dir="auto"
-                  >
-                    {shortName(ancestor.name)}
-                  </button>
-                  <span className="crumb-sep">/</span>
-                </span>
-              ))}
-              <button type="button" className={cn("crumb current")} onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
-                {focusLabel}
-              </button>
-            </nav>
-          ) : null}
+          <nav className="breadcrumb" aria-label={t("scan.scope")}>
+            {ancestors.map((ancestor) => (
+              <span className="crumb-wrap" key={ancestor.id}>
+                <button
+                  type="button"
+                  className="crumb"
+                  onClick={() => setFocusId(ancestor.id)}
+                  title={ancestor.path}
+                  dir="auto"
+                >
+                  {shortName(ancestor.name)}
+                </button>
+                <span className="crumb-sep">/</span>
+              </span>
+            ))}
+            <button type="button" className={cn("crumb current")} onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
+              {focusLabel}
+            </button>
+          </nav>
           <div className="explorer-controls">
             <button
               type="button"
@@ -504,13 +502,6 @@ export default function ScanPage() {
           style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
         >
           <section className="chart-stage">
-            <div className="chart-stage-head">
-              <h2 dir="auto">{focusLabel}</h2>
-              <div className="chart-stage-figures">
-                <span>{formatPercent(percentOf(focus?.allocated ?? 0, data.totals.allocated || 1), locale)}</span>
-                <small>{t("coverage.allocated")}</small>
-              </div>
-            </div>
             <div className="chart-stage-canvas">
               {layout.isLoading ? (
                 <div className="chart-loading">
@@ -574,6 +565,10 @@ export default function ScanPage() {
                 value={coverage ? formatPercent(coverageFraction, locale) : "—"}
                 tone={coverage && coverageFraction < 0.95 ? "warn" : "ok"}
               />
+              <div className="chart-stage-figures">
+                <span>{formatPercent(percentOf(focus?.allocated ?? 0, data.totals.allocated || 1), locale)}</span>
+                <small>{t("coverage.allocated")}</small>
+              </div>
             </footer>
           </section>
           {focus ? (
