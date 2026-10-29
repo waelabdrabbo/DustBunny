@@ -7,6 +7,30 @@ export function cn(...inputs: ClassValue[]): string {
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
 
+// Intl formatter construction is expensive (tens of microseconds), and long
+// lists format thousands of rows per mount. Locale/option shapes are few, so
+// share one formatter per shape.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+function numberFormat(locale: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = `${locale}\u0000${JSON.stringify(options)}`;
+  const cached = numberFormats.get(key);
+  if (cached) return cached;
+  const format = new Intl.NumberFormat(locale, options);
+  numberFormats.set(key, format);
+  return format;
+}
+
+function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale}\u0000${JSON.stringify(options)}`;
+  const cached = dateFormats.get(key);
+  if (cached) return cached;
+  const format = new Intl.DateTimeFormat(locale, options);
+  dateFormats.set(key, format);
+  return format;
+}
+
 /** Keep a numeric/technical string LTR inside RTL sentences. */
 export function ltr(text: string): string {
   return `\u2066${text}\u2069`;
@@ -29,7 +53,7 @@ export function formatBytes(
   const digits =
     options.digits ??
     (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
-  const nf = new Intl.NumberFormat(locale, {
+  const nf = numberFormat(locale, {
     maximumFractionDigits: digits,
     minimumFractionDigits: 0,
   });
@@ -39,7 +63,7 @@ export function formatBytes(
 export function formatPercent(fraction: number, locale = "en", digits = 1): string {
   if (!Number.isFinite(fraction)) return "0%";
   return ltr(
-    new Intl.NumberFormat(locale, {
+    numberFormat(locale, {
       style: "percent",
       maximumFractionDigits: digits,
       minimumFractionDigits: 0,
@@ -48,9 +72,7 @@ export function formatPercent(fraction: number, locale = "en", digits = 1): stri
 }
 
 export function formatCount(value: number, locale = "en"): string {
-  return ltr(
-    new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value),
-  );
+  return ltr(numberFormat(locale, { maximumFractionDigits: 0 }).format(value));
 }
 
 export function formatDate(
@@ -67,7 +89,7 @@ export function formatDate(
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(locale, options).format(date);
+  return dateFormat(locale, options).format(date);
 }
 
 export function formatRelative(iso: string | null | undefined, locale = "en"): string {

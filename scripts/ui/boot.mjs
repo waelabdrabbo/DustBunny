@@ -90,6 +90,9 @@ const child = spawn(
       PATH: `${join(process.env.HOME || "", ".cargo", "bin")}:${process.env.PATH || ""}`,
       DUSTBUNNY_DATA_DIR: dataDir,
       DUSTBUNNY_E2E_SOCKET: socket,
+      // Seeded CLI snapshots keep their trees so scan-page scenarios can open
+      // them; the shipping app migrates history records instead.
+      DUSTBUNNY_KEEP_TREES: "1",
     },
     detached: true,
     stdio: ["ignore", logFd, logFd],

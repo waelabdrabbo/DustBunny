@@ -4154,6 +4154,18 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   scroll-padding-block: 8px;
 }
 
+.cleanup-items-inner {
+  position: relative;
+  inline-size: 100%;
+}
+
+.cleanup-item-slot {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  will-change: transform;
+}
+
 .cleanup-item {
   display: flex;
   align-items: center;
@@ -4747,6 +4759,25 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .compare-counts .shrink {
   color: var(--positive);
+}
+
+.compare-delta-value {
+  margin-inline-start: 6px;
+  font-style: normal;
+}
+
+.compare-note {
+  margin-block-start: 14px;
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.compare-confidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 12px;
 }
 
 .change-list {

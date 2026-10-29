@@ -1,17 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowUpRight, AlertTriangle, Minus, Plus, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowUpRight, RefreshCw, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/lib/api";
-import { cn, formatBytes, formatDate } from "@/lib/format";
+import { cn, formatBytes, formatCount, formatDate, formatDuration, formatPercent } from "@/lib/format";
 import Page from "@/app/Page";
-import type { DiffChange } from "@/lib/types";
+import { useRescan } from "./useRescan";
 
 export default function ComparePage() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const { baseId, targetId } = useParams<{ baseId: string; targetId: string }>();
   const navigate = useNavigate();
+  const rescan = useRescan();
   const diff = useQuery({
     queryKey: ["compare", baseId, targetId],
     queryFn: () => api.historyCompare(baseId!, targetId!),
@@ -41,10 +42,11 @@ export default function ComparePage() {
   }
 
   const data = diff.data;
-  const positive = data.net_bytes >= 0;
-  const addedTotal = data.added_bytes;
-  const removedTotal = data.removed_bytes;
-  const changedTotal = data.changed_files;
+  const net = data.net_allocated;
+  const positive = net >= 0;
+  const coverageDelta =
+    data.target_coverage.scope_completeness - data.base_coverage.scope_completeness;
+  const durationDelta = data.target_duration_ms - data.base_duration_ms;
 
   return (
     <Page
@@ -63,9 +65,18 @@ export default function ComparePage() {
           <button
             type="button"
             className="button ghost"
-            onClick={() => navigate(`/scan/${data.target_id}`)}
+            onClick={() =>
+              data.target_available
+                ? navigate(`/scan/${data.target_id}`)
+                : rescan({ roots: data.target_roots })
+            }
           >
-            {t("history.open")} <ArrowUpRight size={15} className="rtl-flip" />
+            {data.target_available ? t("history.open") : t("scan.rescan")}
+            {data.target_available ? (
+              <ArrowUpRight size={15} className="rtl-flip" />
+            ) : (
+              <RefreshCw size={14} className="rtl-flip" />
+            )}
           </button>
         </header>
       }
@@ -73,9 +84,9 @@ export default function ComparePage() {
       <section className="compare-hero">
         <div className="compare-delta">
           <span>{t("history.trend")}</span>
-          <strong className={data.net_bytes === 0 ? "" : positive ? "growth" : "shrink"}>
-            {positive ? "+" : "−"}
-            {formatBytes(Math.abs(data.net_bytes), locale)}
+          <strong className={net === 0 ? "" : positive ? "growth" : "shrink"}>
+            {net === 0 ? "" : positive ? "+" : "−"}
+            {formatBytes(Math.abs(net), locale)}
           </strong>
           <small>
             {formatBytes(data.base_totals.allocated, locale)} →{" "}
@@ -91,56 +102,87 @@ export default function ComparePage() {
             muted
           />
         </div>
-        <div className="compare-bars">
-          <CompareBar label={t("history.compareAdded")} value={addedTotal} total={Math.max(1, addedTotal + removedTotal + changedTotal)} tone="added" locale={locale} />
-          <CompareBar label={t("history.compareRemoved")} value={removedTotal} total={Math.max(1, addedTotal + removedTotal + changedTotal)} tone="removed" locale={locale} />
-          <CompareBar label={t("history.compareChanged")} value={changedTotal} total={Math.max(1, addedTotal + removedTotal + changedTotal)} tone="changed" locale={locale} />
-        </div>
       </section>
 
-      {data.coverage_mismatch || data.scope_mismatch ? (
-        <section className="compare-warning">
-          <ShieldAlert size={18} />
-          <div>
-            <strong>{t("history.coverageMismatch")}</strong>
-            {data.scope_mismatch ? (
-              <p>
-                {t("history.differentScope")}: {data.added_roots.length} added ·{" "}
-                {data.removed_roots.length} removed roots
-              </p>
-            ) : null}
-          </div>
-        </section>
+      {data.scope_mismatch || data.options_mismatch || data.coverage_mismatch ? (
+        <>
+          {data.scope_mismatch ? <Warning text={t("history.scopeMismatch")} /> : null}
+          {data.options_mismatch ? <Warning text={t("history.optionsMismatch")} /> : null}
+          {data.coverage_mismatch ? <Warning text={t("history.coverageMismatch")} /> : null}
+        </>
       ) : null}
 
       <div className="compare-columns">
         <section className="compare-roots">
           <h2>{t("scan.scope")}</h2>
           <div className="compare-root-row">
-            <span className="tag">old</span>
-            <span dir="ltr">{data.base_roots.join(", ")}</span>
+            <span className="tag">{t("history.earlier")}</span>
+            <span dir="ltr">{data.base_roots.join(", ") || "—"}</span>
           </div>
           <div className="compare-root-row">
-            <span className="tag live">new</span>
-            <span dir="ltr">{data.target_roots.join(", ")}</span>
+            <span className="tag live">{t("history.later")}</span>
+            <span dir="ltr">{data.target_roots.join(", ") || "—"}</span>
           </div>
-          <div className="compare-counts">
-            <div><span>{t("history.compareAdded")}</span><strong className="growth">+{data.added_files} files · +{data.added_dirs} folders</strong></div>
-            <div><span>{t("history.compareRemoved")}</span><strong className="shrink">−{data.removed_files} files · −{data.removed_dirs} folders</strong></div>
-            <div><span>{t("history.compareChanged")}</span><strong>{data.changed_files} files</strong></div>
-          </div>
+          <p className="compare-note">{t("history.recordedNumbers")}</p>
         </section>
 
         <section className="compare-changes">
           <div className="section-heading">
-            <h2>{t("history.topChanges")}</h2>
-            {data.truncated ? <span className="section-count">{t("chart.truncated")}</span> : null}
+            <h2>{t("history.compareTotals")}</h2>
           </div>
-          <div className="change-list">
-            {data.changes.map((change) => (
-              <ChangeRow key={`${change.change}-${change.path}`} change={change} locale={locale} />
-            ))}
-            {data.changes.length === 0 ? <div className="empty-inline">{t("history.noChanges")}</div> : null}
+          <div className="compare-counts">
+            <DeltaRow
+              label={t("chart.allocated")}
+              base={formatBytes(data.base_totals.allocated, locale)}
+              target={formatBytes(data.target_totals.allocated, locale)}
+              delta={signedBytes(net, locale)}
+              tone={tone(net)}
+            />
+            <DeltaRow
+              label={t("inspector.logical")}
+              base={formatBytes(data.base_totals.logical, locale)}
+              target={formatBytes(data.target_totals.logical, locale)}
+              delta={signedBytes(data.net_logical, locale)}
+              tone={tone(data.net_logical)}
+            />
+            <DeltaRow
+              label={t("history.files")}
+              base={formatCount(data.base_totals.files, locale)}
+              target={formatCount(data.target_totals.files, locale)}
+              delta={signedCount(data.file_delta, locale)}
+              tone={tone(data.file_delta)}
+            />
+            <DeltaRow
+              label={t("history.folders")}
+              base={formatCount(data.base_totals.dirs, locale)}
+              target={formatCount(data.target_totals.dirs, locale)}
+              delta={signedCount(data.dir_delta, locale)}
+              tone={tone(data.dir_delta)}
+            />
+            <DeltaRow
+              label={t("coverage.scopeCompleteness")}
+              base={formatPercent(data.base_coverage.scope_completeness, locale)}
+              target={formatPercent(data.target_coverage.scope_completeness, locale)}
+              delta={signedPercent(coverageDelta, locale)}
+              tone={tone(coverageDelta)}
+            />
+            <DeltaRow
+              label={t("history.duration")}
+              base={formatDuration(data.base_duration_ms)}
+              target={formatDuration(data.target_duration_ms)}
+              delta={signedDuration(durationDelta)}
+            />
+            <DeltaRow
+              label={t("coverage.issues")}
+              base={formatCount(data.base_coverage.issue_count, locale)}
+              target={formatCount(data.target_coverage.issue_count, locale)}
+              delta={signedCount(data.target_coverage.issue_count - data.base_coverage.issue_count, locale)}
+              tone={tone(data.target_coverage.issue_count - data.base_coverage.issue_count)}
+            />
+          </div>
+          <div className="compare-confidence">
+            <ConfidenceTag label={t("history.earlier")} value={data.base_coverage.confidence} />
+            <ConfidenceTag label={t("history.later")} value={data.target_coverage.confidence} />
           </div>
         </section>
       </div>
@@ -157,50 +199,70 @@ function Metric({ label, value, muted }: { label: string; value: string; muted?:
   );
 }
 
-function CompareBar({
+function DeltaRow({
   label,
-  value,
-  total,
+  base,
+  target,
+  delta,
   tone,
-  locale,
 }: {
   label: string;
-  value: number;
-  total: number;
-  tone: string;
-  locale: string;
+  base: string;
+  target: string;
+  delta: string;
+  tone?: "growth" | "shrink" | "";
 }) {
   return (
-    <div className="compare-bar-row">
+    <div>
       <span>{label}</span>
-      <div className={cn("compare-bar-track", tone)}>
-        <i style={{ width: `${Math.min(100, (value / total) * 100)}%` }} />
-      </div>
-      <strong>{formatBytes(value, locale)}</strong>
+      <strong>
+        {base} → {target}
+        <em className={cn("compare-delta-value", tone)}>{delta}</em>
+      </strong>
     </div>
   );
 }
 
-function ChangeRow({ change, locale }: { change: DiffChange; locale: string }) {
-  const positive = change.delta >= 0;
+function Warning({ text }: { text: string }) {
   return (
-    <div className="change-row">
-      <span className={cn("change-pill", change.change)}>
-        {change.change === "added" ? <Plus size={11} /> : change.change === "removed" ? <Minus size={11} /> : "±"}
-      </span>
-      <div className="change-copy">
-        <span className="change-name" dir="auto">{change.name}</span>
-        <span className="change-path" dir="ltr">{change.path}</span>
-      </div>
-      <div className={cn("change-delta", positive ? "growth" : "shrink")}>
-        {positive ? "+" : "−"}
-        {formatBytes(Math.abs(change.delta), locale)}
-      </div>
-      <span className="change-kind">{change.kind}</span>
-    </div>
+    <section className="compare-warning">
+      <ShieldAlert size={18} />
+      <p>{text}</p>
+    </section>
   );
 }
 
-function formatCount(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
+function ConfidenceTag({ label, value }: { label: string; value: string }) {
+  const { t } = useTranslation();
+  return (
+    <span className={cn("tag", value === "low" ? "danger" : value === "medium" ? "warning" : "")}>
+      {label} · {t(`coverage.${value}`)}
+    </span>
+  );
+}
+
+function tone(delta: number): "growth" | "shrink" | "" {
+  if (delta > 0) return "growth";
+  if (delta < 0) return "shrink";
+  return "";
+}
+
+function signedBytes(delta: number, locale: string): string {
+  if (delta === 0) return "—";
+  return `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`;
+}
+
+function signedCount(delta: number, locale: string): string {
+  if (delta === 0) return "—";
+  return `${delta > 0 ? "+" : "−"}${formatCount(Math.abs(delta), locale)}`;
+}
+
+function signedPercent(delta: number, locale: string): string {
+  if (Math.abs(delta) < 0.0005) return "—";
+  return `${delta > 0 ? "+" : "−"}${formatPercent(Math.abs(delta), locale)}`;
+}
+
+function signedDuration(deltaMs: number): string {
+  if (Math.abs(deltaMs) < 500) return "—";
+  return `${deltaMs > 0 ? "+" : "−"}${formatDuration(Math.abs(deltaMs))}`;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,19 +16,18 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import { cn, formatBytes, formatDate, formatPercent } from "@/lib/format";
-import { useListNavigation } from "@/hooks/useListNavigation";
-import { copyPath, createContextMenuHandler, type ContextMenuItem } from "@/lib/native-context-menu";
+import { cn, formatBytes } from "@/lib/format";
+import { copyPath, openNativeContextMenu, type ContextMenuItem } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
+import CleanupItemList from "./CleanupItemList";
 import type {
   CategorySummary,
   CleanupCategory,
   CleanupItem,
   CleanupPlan,
   CleanupResult,
-  SafetyLevel,
 } from "@/lib/types";
 
 interface Props {
@@ -66,6 +65,8 @@ const categoryIcon: Record<CleanupCategory, typeof Folder> = {
   trash: Trash2,
 };
 
+const NO_ITEMS: CleanupItem[] = [];
+
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -85,20 +86,26 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId),
     enabled: Boolean(scanId),
+    staleTime: 60_000,
   });
-  const items = cleanup.data?.items ?? [];
+  const items = cleanup.data?.items ?? NO_ITEMS;
+  const initializedScan = useRef<string | null>(null);
 
   useEffect(() => {
+    const data = cleanup.data;
+    if (!data || initializedScan.current === data.scan_id) return;
+    initializedScan.current = data.scan_id;
     setSelected(
       new Set(
-        (cleanup.data?.items ?? [])
+        data.items
           .filter((item) => item.safety === "safe")
           .map((item) => item.node_id),
       ),
     );
-    const first = categoryOrder.find((value) => cleanup.data?.categories.some((cat) => cat.category === value));
-    setCategory((current) => current ?? first ?? null);
-  }, [scanId, cleanup.data]);
+    setCategory(
+      categoryOrder.find((value) => data.categories.some((cat) => cat.category === value)) ?? null,
+    );
+  }, [cleanup.data]);
 
   const summaries = useMemo(() => {
     const map = new Map<CleanupCategory, CategorySummary>();
@@ -106,31 +113,71 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return map;
   }, [cleanup.data]);
 
-  const visible = items.filter((item) => !category || item.category === category);
-  const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
-    itemSelector: ".cleanup-item-main",
-  });
-  const selectedItems = items.filter((item) => selected.has(item.node_id));
-  const selectedBytes = selectedItems.reduce((sum, item) => sum + item.allocated, 0);
-  const totalBytes = items.reduce((sum, item) => sum + item.allocated, 0);
+  const visible = useMemo(
+    () => (category ? items.filter((item) => item.category === category) : items),
+    [items, category],
+  );
+  const selectedItems = useMemo(
+    () => items.filter((item) => selected.has(item.node_id)),
+    [items, selected],
+  );
+  const selectedBytes = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.allocated, 0),
+    [selectedItems],
+  );
+  const visibleBytes = useMemo(
+    () => visible.reduce((sum, item) => sum + item.allocated, 0),
+    [visible],
+  );
+  const totalBytes = useMemo(
+    () => items.reduce((sum, item) => sum + item.allocated, 0),
+    [items],
+  );
 
-  const toggle = (id: number) => {
+  const toggle = useCallback((id: number) => {
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
-  const fail = (err: unknown) => {
+  const fail = useCallback((err: unknown) => {
     const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
     setError(message);
-  };
+  }, []);
 
-  const reveal = (path: string) => {
-    void api.revealPath(path).catch(fail);
-  };
+  const reveal = useCallback(
+    (path: string) => {
+      void api.revealPath(path).catch(fail);
+    },
+    [fail],
+  );
+
+  const openContextMenu = useCallback(
+    (event: React.MouseEvent, item: CleanupItem, checked: boolean) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menuItems: ContextMenuItem[] = [
+        { id: "reveal", label: revealLabel, action: () => reveal(item.path) },
+        { id: "copy-path", label: t("shortcuts.copyPath"), action: () => void copyPath(item.path) },
+        { separator: true },
+        {
+          id: "toggle",
+          label: checked ? t("cleanup.deselect") : t("cleanup.select"),
+          action: () => toggle(item.node_id),
+        },
+      ];
+      void openNativeContextMenu({
+        target: "cleanup-item",
+        x: event.clientX,
+        y: event.clientY,
+        items: menuItems,
+      }).catch((cause) => console.warn("context menu unavailable", cause));
+    },
+    [reveal, revealLabel, t, toggle],
+  );
 
   const preview = useMutation({
     mutationFn: () =>
@@ -264,7 +311,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <div>
               <h2>{category ? t(`cleanup.${categoryKey[category]}`) : t("cleanup.items")}</h2>
               <p>
-                {visible.length} items · {formatBytes(visible.reduce((sum, item) => sum + item.allocated, 0), locale)}
+                {visible.length} items · {formatBytes(visibleBytes, locale)}
               </p>
             </div>
             <div className="cleanup-ledger-actions">
@@ -295,44 +342,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
           </div>
 
-          <div className="cleanup-items" role="list" ref={containerRef} onKeyDown={onKeyDown}>
-            {visible.map((item, index) => {
-              const checked = selected.has(item.node_id);
-              const menuItems: ContextMenuItem[] = [
-                {
-                  id: "reveal",
-                  label: revealLabel,
-                  action: () => reveal(item.path),
-                },
-                {
-                  id: "copy-path",
-                  label: t("shortcuts.copyPath"),
-                  action: () => void copyPath(item.path),
-                },
-                { separator: true },
-                {
-                  id: "toggle",
-                  label: checked ? t("cleanup.deselect") : t("cleanup.select"),
-                  action: () => toggle(item.node_id),
-                },
-              ];
-              return (
-                <CleanupRow
-                  key={item.node_id}
-                  item={item}
-                  checked={checked}
-                  locale={locale}
-                  onToggle={() => toggle(item.node_id)}
-                  itemProps={getItemProps(index)}
-                  contextMenu={createContextMenuHandler("cleanup-item", menuItems)}
-                />
-              );
-            })}
-            {visible.length === 0 ? <div className="empty-inline">{t("cleanup.noItems")}</div> : null}
-            {cleanup.data?.truncated ? (
-              <div className="empty-inline">{t("chart.truncated")}</div>
-            ) : null}
-          </div>
+          <CleanupItemList
+            items={visible}
+            selected={selected}
+            locale={locale}
+            truncated={Boolean(cleanup.data?.truncated)}
+            onToggle={toggle}
+            onContextMenu={openContextMenu}
+          />
 
           <div className="cleanup-summary">
             <div>
@@ -496,60 +513,3 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     </div>
   );
 }
-
-function CleanupRow({
-  item,
-  checked,
-  locale,
-  onToggle,
-  itemProps,
-  contextMenu,
-}: {
-  item: CleanupItem;
-  checked: boolean;
-  locale: string;
-  onToggle: () => void;
-  itemProps?: { tabIndex?: number; onFocus?: () => void };
-  contextMenu?: (event: React.MouseEvent) => void;
-}) {
-  const { t } = useTranslation();
-  const Icon = item.is_dir ? Folder : FileWarning;
-  const date = item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
-  return (
-    <div
-      className={cn("cleanup-item", checked && "is-selected")}
-      role="listitem"
-      onContextMenu={contextMenu}
-    >
-      <label className="cleanup-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={onToggle}
-          aria-label={`${t("cleanup.select")} ${item.name}`}
-        />
-      </label>
-      <button type="button" className="cleanup-item-main" onClick={onToggle} {...itemProps}>
-        <span className={cn("cleanup-item-icon", item.is_dir && "folder")}>
-          <Icon size={15} />
-        </span>
-        <span className="cleanup-item-copy">
-          <span className="cleanup-item-name" dir="auto">{item.name}</span>
-          <span className="cleanup-item-path" dir="ltr" title={item.path}>{item.path}</span>
-        </span>
-        <span className={cn("safety-pill", item.safety)}>{t(`cleanup.${safetyKey(item.safety)}`)}</span>
-        <span className="cleanup-item-figures">
-          <strong>{formatBytes(item.allocated, locale)}</strong>
-          <small>{date ? formatDate(date, locale, { year: "numeric", month: "short", day: "numeric" }) : "—"}</small>
-        </span>
-      </button>
-    </div>
-  );
-}
-
-function safetyKey(safety: SafetyLevel): string {
-  return safety === "safe" ? "safe" : safety === "risky" ? "risky" : "reviewTier";
-}
-
-// Retain percentage helper for future category shares.
-void formatPercent;

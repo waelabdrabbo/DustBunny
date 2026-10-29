@@ -153,11 +153,35 @@ impl SnapshotStore {
         self.paths.scans.join(id)
     }
 
+    /// Persist a finished scan including its tree. Used by the CLI, which can
+    /// reopen saved scans.
     pub fn save_scan(
         &self,
         prepared: &PreparedScan,
         outcome: &ScanOutcome,
         finished_at: &str,
+    ) -> Result<SnapshotMeta> {
+        self.save(prepared, outcome, finished_at, true)
+    }
+
+    /// Persist a finished scan as a history record: meta and coverage, no tree.
+    /// The desktop app keeps scans in memory for the session and stores only
+    /// the numbers, so a later launch never has to read a multi-hundred-MB tree.
+    pub fn save_record(
+        &self,
+        prepared: &PreparedScan,
+        outcome: &ScanOutcome,
+        finished_at: &str,
+    ) -> Result<SnapshotMeta> {
+        self.save(prepared, outcome, finished_at, false)
+    }
+
+    fn save(
+        &self,
+        prepared: &PreparedScan,
+        outcome: &ScanOutcome,
+        finished_at: &str,
+        include_tree: bool,
     ) -> Result<SnapshotMeta> {
         let id = prepared.id.to_string();
         let final_dir = self.snapshot_dir(&id);
@@ -212,7 +236,9 @@ impl SnapshotStore {
                     ..LiveStateMeta::default()
                 },
             };
-            write_tree_atomic(&tmp_dir.join(TREE_FILE), &tree)?;
+            if include_tree {
+                write_tree_atomic(&tmp_dir.join(TREE_FILE), &tree)?;
+            }
             fs::write(
                 tmp_dir.join(COVERAGE_FILE),
                 serde_json::to_vec_pretty(&outcome.coverage)?,
@@ -232,6 +258,10 @@ impl SnapshotStore {
         }
     }
 
+    pub fn has_tree(&self, id: &str) -> bool {
+        self.snapshot_dir(id).join(TREE_FILE).is_file()
+    }
+
     pub fn load(&self, id: &str) -> Result<LoadedSnapshot> {
         let dir = self.snapshot_dir(id);
         if !dir.is_dir() {
@@ -244,7 +274,13 @@ impl SnapshotStore {
                 meta.format
             )));
         }
-        let tree = read_tree(&dir.join(TREE_FILE))?;
+        let tree_path = dir.join(TREE_FILE);
+        if !tree_path.is_file() {
+            return Err(Error::NotFound(format!(
+                "scan {id} is kept as a history record; scan again to view its results"
+            )));
+        }
+        let tree = read_tree(&tree_path)?;
         let coverage: CoverageReport = read_json(&dir.join(COVERAGE_FILE))?;
         Ok(LoadedSnapshot {
             meta,
@@ -334,9 +370,8 @@ impl SnapshotStore {
         self.snapshot_dir(id).join(LIVE_FILE)
     }
 
-    /// Persist the current live tree over the snapshot. Live changes are rare
-    /// relative to reads, and keeping the snapshot current makes reopening a
-    /// scan immediately useful.
+    /// Persist the current live totals over the snapshot, and refresh its tree
+    /// when this snapshot keeps one. History records update their numbers only.
     pub fn persist_live(
         &self,
         id: &str,
@@ -349,13 +384,42 @@ impl SnapshotStore {
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
         }
-        write_tree_atomic(&dir.join(TREE_FILE), tree)?;
+        let tree_path = dir.join(TREE_FILE);
+        if tree_path.is_file() {
+            write_tree_atomic(&tree_path, tree)?;
+        }
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
         meta.totals = totals;
         meta.live = live.clone();
         meta.updated_at = Some(crate::now_rfc3339());
         write_json_atomic(&meta_path, &meta)?;
         Ok(())
+    }
+
+    /// One-time migration for history-only storage: drop persisted scan trees
+    /// and live journals, keeping each snapshot's meta and coverage. Returns
+    /// how many snapshots changed and how many bytes were freed.
+    pub fn drop_saved_trees(&self) -> Result<(usize, u64)> {
+        let mut changed = 0usize;
+        let mut freed = 0u64;
+        for meta in self.list()? {
+            let dir = self.snapshot_dir(&meta.id);
+            let mut removed = false;
+            for name in [TREE_FILE, LIVE_FILE] {
+                let path = dir.join(name);
+                let Ok(metadata) = fs::metadata(&path) else {
+                    continue;
+                };
+                if fs::remove_file(&path).is_ok() {
+                    freed = freed.saturating_add(metadata.len());
+                    removed = true;
+                }
+            }
+            if removed {
+                changed += 1;
+            }
+        }
+        Ok((changed, freed))
     }
 
     /// Remove snapshots beyond the retention limits. Pinned snapshots are kept.
@@ -519,7 +583,7 @@ pub fn is_inside(path: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::{ScanRequest, prepare_scan, run_scan};
+    use crate::scan::{PreparedScan, ScanOutcome, ScanRequest, prepare_scan, run_scan};
 
     fn temp_root(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -560,6 +624,70 @@ mod tests {
         assert!(store.list().unwrap()[0].pinned);
         store.delete(&meta.id).unwrap();
         assert!(store.list().unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    fn prepared_fixture(name: &str) -> (PreparedScan, ScanOutcome, PathBuf) {
+        let root = temp_root(name);
+        fs::write(root.join("a.txt"), b"hello").unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        (prepared, outcome, root)
+    }
+
+    #[test]
+    fn saves_record_without_tree() {
+        let (prepared, outcome, root) = prepared_fixture("record");
+        let data = temp_root("record-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_record(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let dir = store.snapshot_dir(&meta.id);
+        assert!(!dir.join("tree.bin").exists());
+        assert!(dir.join("meta.json").is_file());
+        assert!(dir.join("coverage.json").is_file());
+        assert!(!store.has_tree(&meta.id));
+        assert!(matches!(store.load(&meta.id), Err(Error::NotFound(_))));
+
+        let totals = SnapshotTotals {
+            logical: 12,
+            allocated: 34,
+            files: 5,
+            dirs: 6,
+        };
+        {
+            let tree = prepared.tree.read().unwrap();
+            store
+                .persist_live(&meta.id, &tree, totals, &meta.live)
+                .unwrap();
+        }
+        let updated = store.load_meta(&meta.id).unwrap();
+        assert_eq!(updated.totals.allocated, 34);
+        assert!(!dir.join("tree.bin").exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn drops_saved_trees_and_keeps_records() {
+        let (prepared, outcome, root) = prepared_fixture("drop");
+        let data = temp_root("drop-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_scan(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        assert!(store.has_tree(&meta.id));
+
+        let (changed, freed) = store.drop_saved_trees().unwrap();
+        assert_eq!(changed, 1);
+        assert!(freed > 0);
+        assert!(!store.has_tree(&meta.id));
+        assert!(store.load_meta(&meta.id).is_ok());
+        assert!(matches!(store.load(&meta.id), Err(Error::NotFound(_))));
+        assert_eq!(store.drop_saved_trees().unwrap(), (0, 0));
+
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }

@@ -648,7 +648,7 @@ pub fn scan_start(
                     );
                     let saved = if request.save {
                         let finished = dustbunny_core::now_rfc3339();
-                        match store.save_scan(&prepared, &outcome, &finished) {
+                        match store.save_record(&prepared, &outcome, &finished) {
                             Ok(meta) => {
                                 view_for_thread.set_meta(meta);
                                 true
@@ -867,30 +867,51 @@ pub fn scan_get_node(
     Ok(node_summary(&tree, node))
 }
 
+#[derive(Debug, Serialize)]
+pub struct HistoryEntry {
+    #[serde(flatten)]
+    pub meta: SnapshotMeta,
+    /// True while this run is still loaded in memory, so the app can open it
+    /// instead of scanning again.
+    pub available: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryComparisonResponse {
+    #[serde(flatten)]
+    pub comparison: dustbunny_core::diff::HistoryComparison,
+    pub base_available: bool,
+    pub target_available: bool,
+}
+
 #[tauri::command]
 pub fn history_compare(
     state: State<'_, AppState>,
     base_id: String,
     target_id: String,
-) -> ApiResult<dustbunny_core::diff::DiffSummary> {
-    let base = state.store.load(&base_id)?;
-    let target = state.store.load(&target_id)?;
-    Ok(dustbunny_core::diff::compare_snapshots(
-        &base.meta,
-        &base.tree,
-        &target.meta,
-        &target.tree,
-    ))
+) -> ApiResult<HistoryComparisonResponse> {
+    let base = state.store.load_meta(&base_id)?;
+    let target = state.store.load_meta(&target_id)?;
+    Ok(HistoryComparisonResponse {
+        comparison: dustbunny_core::diff::compare_history(&base, &target),
+        base_available: state.get_loaded(&base_id).is_some(),
+        target_available: state.get_loaded(&target_id).is_some(),
+    })
 }
 
 #[tauri::command]
-pub fn cleanup_scan(state: State<'_, AppState>, scan_id: String) -> ApiResult<CleanupScan> {
-    let view = state.get_or_load(&scan_id)?;
-    let tree = view
-        .tree
-        .read()
-        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    Ok(scan_tree_for_cleanup(&tree, &view.id))
+pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupScan> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        Ok(scan_tree_for_cleanup(&tree, &view.id))
+    })
+    .await
+    .map_err(|err| ApiError::from(format!("cleanup scan task failed: {err}")))?
 }
 
 #[tauri::command]
@@ -1059,14 +1080,16 @@ pub fn coverage_get(state: State<'_, AppState>, scan_id: String) -> ApiResult<Co
 }
 
 #[tauri::command]
-pub fn history_list(state: State<'_, AppState>) -> ApiResult<Vec<SnapshotMeta>> {
-    Ok(state.store.list()?)
-}
-
-#[tauri::command]
-pub fn history_open(state: State<'_, AppState>, scan_id: String) -> ApiResult<ScanSummary> {
-    let view = state.get_or_load(&scan_id)?;
-    Ok(summary_from_view(&view, true))
+pub fn history_list(state: State<'_, AppState>) -> ApiResult<Vec<HistoryEntry>> {
+    Ok(state
+        .store
+        .list()?
+        .into_iter()
+        .map(|meta| HistoryEntry {
+            available: state.get_loaded(&meta.id).is_some(),
+            meta,
+        })
+        .collect())
 }
 
 #[tauri::command]

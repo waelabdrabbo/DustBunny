@@ -96,14 +96,12 @@ export const api = {
       request: { token, mode, confirmed },
     }),
   coverage: (scanId: string) => invoke<CoverageReport>("coverage_get", { scanId }),
-  historyList: () => invoke<SnapshotMeta[]>("history_list"),
-  historyOpen: (scanId: string) =>
-    invoke<ScanSummary>("history_open", { scanId }),
+  historyList: () => invoke<import("./types").HistoryEntry[]>("history_list"),
   historyDelete: (scanId: string) => invoke<void>("history_delete", { scanId }),
   historyPin: (scanId: string, pinned: boolean) =>
     invoke<SnapshotMeta>("history_pin", { scanId, pinned }),
   historyCompare: (baseId: string, targetId: string) =>
-    invoke<import("./types").DiffSummary>("history_compare", { baseId, targetId }),
+    invoke<import("./types").HistoryComparison>("history_compare", { baseId, targetId }),
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) =>
     invoke<Settings>("settings_set", { settings }),

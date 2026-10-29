@@ -26,6 +26,8 @@ u64       uncompressed length
 
 `coverage.json`: full report with counts, scope/volume coverage, confidence, issues, and live delta. Paths are stored both as display strings and base64 raw platform bytes (`path_b64`).
 
+Desktop scans are history records: `meta.json` + `coverage.json` with no `tree.bin`. The scan itself stays in memory for the session, and opening a record later starts a fresh scan. `tree.bin` is written by `dustbunny scan` (CLI) and by older builds; the desktop app deletes persisted trees on launch, keeping the records, unless `DUSTBUNNY_KEEP_TREES` is set for the UI audit.
+
 ## Dust Index
 
 `data/search/index/meta.json` + `tree.bin` (same tree encoding). Index format is separate from snapshot format; incompatible versions trigger a rebuild.
@@ -40,4 +42,4 @@ u64       uncompressed length
 
 ## Live updates
 
-The current build persists the live tree back into `tree.bin` and updates snapshot metadata on a debounce. Future versions can add an append-only live journal for crash replay without changing the public command surface.
+History records update `meta.json` on a debounce; snapshots that keep a tree (CLI) also rewrite `tree.bin`. Future versions can add an append-only live journal for crash replay without changing the public command surface.

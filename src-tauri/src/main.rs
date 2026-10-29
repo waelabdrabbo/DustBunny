@@ -120,7 +120,6 @@ fn main() {
             commands::cleanup_execute,
             commands::coverage_get,
             commands::history_list,
-            commands::history_open,
             commands::history_delete,
             commands::history_pin,
             commands::history_compare,

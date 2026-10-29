@@ -218,6 +218,7 @@ export default function App() {
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["coverage", scan_id] });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
         if (summary.error) {
           toast({

@@ -14,7 +14,7 @@ src-tauri commands
 dustbunny-core
   ├─ scan: worker pool → arena tree + coverage
   ├─ tree: stable u32 IDs, per-directory child lists, roll-up aggregates
-  ├─ store: zstd + postcard snapshots, atomic writes, retention
+  ├─ store: app history records, CLI zstd + postcard snapshots, atomic writes, retention
   ├─ diff, search, index, cleanup
   └─ platform/paths: lossless OsStr bytes, allocation sizes, hardlinks
 ```
@@ -32,11 +32,11 @@ Arena nodes have stable IDs for a session. Directories keep child vectors separa
 - `coverage.json` — full coverage report and issues.
 - Writes use temp files and atomic rename.
 
-Live changes are applied in memory, persisted back over `tree.bin` on a debounce, and update `meta.json`. Cleanup removes nodes and persists the trimmed tree.
+Live changes are applied in memory and update `meta.json` on a debounce; snapshots that keep a tree (CLI) also persist `tree.bin`. Cleanup removes nodes and updates the record's numbers.
 
 ## Live tree
 
-A completed scan starts a `notify` recursive watcher. Events are coalesced; only affected directories are re-listed. Added subtrees are ingested, removed subtrees are detached, modified file metadata is updated, and one event per batch triggers frontend layout/list refetches. An out-of-sync state is surfaced; rescan/refresh recovers. Loaded snapshots start paused and can be resumed from the Live chip.
+A completed scan starts a `notify` recursive watcher. Events are coalesced; only affected directories are re-listed. Added subtrees are ingested, removed subtrees are detached, modified file metadata is updated, and one event per batch triggers frontend layout/list refetches. An out-of-sync state is surfaced; rescan/refresh recovers. A loaded snapshot that has a tree starts paused and can be resumed from the Live chip.
 
 ## Dust Index
 

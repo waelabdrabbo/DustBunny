@@ -5,6 +5,7 @@ import {
   FolderSearch,
   HardDrive,
   Loader2,
+  RefreshCw,
   ScanLine,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -16,8 +17,9 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useRescan } from "@/features/history/useRescan";
 import Page from "@/app/Page";
-import type { SnapshotMeta, VolumeInfo } from "@/lib/types";
+import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 
 export default function HomePage() {
   const { t, i18n } = useTranslation();
@@ -27,6 +29,11 @@ export default function HomePage() {
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
   const locale = i18n.language;
+  const rescan = useRescan();
+  const openScan = (scan: HistoryEntry) => {
+    if (scan.available) navigate(`/scan/${scan.id}`);
+    else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+  };
 
   useEffect(() => {
     if (info.data?.startup_scan) {
@@ -199,8 +206,8 @@ export default function HomePage() {
               const contextMenu = createContextMenuHandler("recent-scan", [
                 {
                   id: "open",
-                  label: t("common.open"),
-                  action: () => navigate(`/scan/${scan.id}`),
+                  label: scan.available ? t("common.open") : t("scan.rescan"),
+                  action: () => openScan(scan),
                 },
                 {
                   id: "reveal",
@@ -220,7 +227,7 @@ export default function HomePage() {
                   key={scan.id}
                   scan={scan}
                   locale={locale}
-                  onOpen={() => navigate(`/scan/${scan.id}`)}
+                  onOpen={() => openScan(scan)}
                   contextMenu={contextMenu}
                 />
               );
@@ -282,7 +289,7 @@ function RecentScan({
   onOpen,
   contextMenu,
 }: {
-  scan: SnapshotMeta;
+  scan: HistoryEntry;
   locale: string;
   onOpen: () => void;
   contextMenu?: (event: React.MouseEvent) => void;
@@ -292,6 +299,7 @@ function RecentScan({
     <button
       type="button"
       className="recent-row"
+      title={scan.available ? t("common.open") : t("scan.rescan")}
       onClick={onOpen}
       onContextMenu={contextMenu}
     >
@@ -301,7 +309,7 @@ function RecentScan({
         </span>
         <span className="recent-meta">
           {formatDate(scan.created_at, locale)}
-          {scan.live.enabled ? <span className="live-dot" /> : null}
+          {scan.available && scan.live.enabled ? <span className="live-dot" /> : null}
           {scan.coverage.confidence === "high" ? null : (
             <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
           )}
@@ -311,7 +319,11 @@ function RecentScan({
         <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
         <span>{formatPercent(scan.coverage.scope_completeness, locale)}</span>
       </div>
-      <ArrowUpRight size={16} className="rtl-flip recent-arrow" />
+      {scan.available ? (
+        <ArrowUpRight size={16} className="rtl-flip recent-arrow" />
+      ) : (
+        <RefreshCw size={15} className="rtl-flip recent-arrow" aria-hidden="true" />
+      )}
     </button>
   );
 }

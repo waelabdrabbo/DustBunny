@@ -377,6 +377,80 @@ fn push_change(heap: &mut BinaryHeap<Reverse<RankedChange>>, change: DiffChange)
     }
 }
 
+/// A comparison built from the numbers each run recorded. History keeps no
+/// tree anymore, so this compares measurements rather than files: two runs of
+/// the same location, with their scope and options disclosed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryComparison {
+    pub base_id: String,
+    pub target_id: String,
+    pub base_created_at: String,
+    pub target_created_at: String,
+    pub base_roots: Vec<String>,
+    pub target_roots: Vec<String>,
+    pub base_totals: crate::store::SnapshotTotals,
+    pub target_totals: crate::store::SnapshotTotals,
+    pub net_allocated: i64,
+    pub net_logical: i64,
+    pub file_delta: i64,
+    pub dir_delta: i64,
+    pub base_duration_ms: u64,
+    pub target_duration_ms: u64,
+    pub scope_mismatch: bool,
+    pub options_mismatch: bool,
+    pub coverage_mismatch: bool,
+    pub base_coverage: crate::store::CoverageSummary,
+    pub target_coverage: crate::store::CoverageSummary,
+}
+
+pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryComparison {
+    let base_roots = record_roots(base);
+    let target_roots = record_roots(target);
+    let mut base_sorted = base_roots.clone();
+    base_sorted.sort();
+    let mut target_sorted = target_roots.clone();
+    target_sorted.sort();
+
+    HistoryComparison {
+        base_id: base.id.clone(),
+        target_id: target.id.clone(),
+        base_created_at: base.created_at.clone(),
+        target_created_at: target.created_at.clone(),
+        base_roots,
+        target_roots,
+        base_totals: base.totals.clone(),
+        target_totals: target.totals.clone(),
+        net_allocated: target.totals.allocated as i64 - base.totals.allocated as i64,
+        net_logical: target.totals.logical as i64 - base.totals.logical as i64,
+        file_delta: target.totals.files as i64 - base.totals.files as i64,
+        dir_delta: target.totals.dirs as i64 - base.totals.dirs as i64,
+        base_duration_ms: base.duration_ms,
+        target_duration_ms: target.duration_ms,
+        scope_mismatch: base_sorted != target_sorted,
+        options_mismatch: options_differ(&base.scope, &target.scope),
+        coverage_mismatch: (base.coverage.scope_completeness - target.coverage.scope_completeness)
+            .abs()
+            > 0.005
+            || base.coverage.confidence != target.coverage.confidence,
+        base_coverage: base.coverage.clone(),
+        target_coverage: target.coverage.clone(),
+    }
+}
+
+fn record_roots(meta: &SnapshotMeta) -> Vec<String> {
+    meta.roots
+        .iter()
+        .map(|root| root.display_path.clone())
+        .collect()
+}
+
+fn options_differ(base: &crate::coverage::ScanScope, target: &crate::coverage::ScanScope) -> bool {
+    base.include_hidden != target.include_hidden
+        || base.cross_filesystems != target.cross_filesystems
+        || base.follow_symlinks != target.follow_symlinks
+        || base.exclude_patterns != target.exclude_patterns
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +533,35 @@ mod tests {
         assert_eq!(summary.removed_bytes, 100);
         assert_eq!(summary.net_bytes, 500);
         assert!(summary.changes.iter().any(|change| change.name == "c.bin"));
+    }
+
+    #[test]
+    fn compares_recorded_numbers() {
+        let tree = tree(&[("a.bin", 100)]);
+        let record_root = || crate::coverage::RootCoverage {
+            display_path: "/tmp/root".into(),
+            path_b64: String::new(),
+            volume_id: None,
+            is_volume_root: false,
+        };
+        let mut base = meta("base", &tree);
+        base.roots = vec![record_root()];
+        base.duration_ms = 1000;
+        let mut target = meta("target", &tree);
+        target.roots = base.roots.clone();
+        target.totals.allocated += 500;
+        target.totals.files += 2;
+        target.duration_ms = 2000;
+        target.coverage.scope_completeness = 0.9;
+
+        let comparison = compare_history(&base, &target);
+        assert_eq!(comparison.net_allocated, 500);
+        assert_eq!(comparison.file_delta, 2);
+        assert!(!comparison.scope_mismatch);
+        assert!(comparison.coverage_mismatch);
+        assert_eq!(comparison.target_duration_ms, 2000);
+
+        target.scope.include_hidden = false;
+        assert!(compare_history(&base, &target).options_mismatch);
     }
 }

@@ -393,22 +393,12 @@ export interface CleanupResult {
   finished_at: string;
 }
 
-export type DiffChangeKind = "added" | "removed" | "changed";
-
-export interface DiffChange {
-  path: string;
-  name: string;
-  kind: string;
-  is_dir: boolean;
-  change: DiffChangeKind;
-  base_allocated: number;
-  target_allocated: number;
-  delta: number;
-  base_size: number;
-  target_size: number;
+export interface HistoryEntry extends SnapshotMeta {
+  /** True while this run is loaded in memory and can be opened directly. */
+  available: boolean;
 }
 
-export interface DiffSummary {
+export interface HistoryComparison {
   base_id: string;
   target_id: string;
   base_created_at: string;
@@ -417,21 +407,19 @@ export interface DiffSummary {
   target_roots: string[];
   base_totals: SnapshotTotals;
   target_totals: SnapshotTotals;
-  net_bytes: number;
-  added_bytes: number;
-  removed_bytes: number;
-  added_files: number;
-  removed_files: number;
-  changed_files: number;
-  added_dirs: number;
-  removed_dirs: number;
-  matched_roots: number;
-  added_roots: string[];
-  removed_roots: string[];
+  net_allocated: number;
+  net_logical: number;
+  file_delta: number;
+  dir_delta: number;
+  base_duration_ms: number;
+  target_duration_ms: number;
   scope_mismatch: boolean;
+  options_mismatch: boolean;
   coverage_mismatch: boolean;
-  changes: DiffChange[];
-  truncated: boolean;
+  base_coverage: CoverageSummary;
+  target_coverage: CoverageSummary;
+  base_available: boolean;
+  target_available: boolean;
 }
 
 export interface IndexStatus {

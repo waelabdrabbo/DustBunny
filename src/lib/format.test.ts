@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dirForLocale,
   formatBytes,
@@ -43,5 +43,64 @@ describe("format", () => {
     expect(percentOf(50, 0)).toBe(0);
     expect(plain(formatDuration(62_000))).toBe("1m 02s");
     expect(plain(formatDuration(1_500))).toBe("1.5 s");
+  });
+});
+
+describe("format caches", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("reuses one NumberFormat per locale and option shape", async () => {
+    const Original = Intl.NumberFormat;
+    let constructions = 0;
+    vi.spyOn(Intl, "NumberFormat").mockImplementation(function (
+      this: unknown,
+      locales?: string | string[],
+      options?: Intl.NumberFormatOptions,
+    ) {
+      constructions += 1;
+      return new Original(locales, options);
+    } as unknown as typeof Intl.NumberFormat);
+    const { formatBytes, formatCount, formatPercent } = await import("./format");
+
+    for (let index = 0; index < 100; index += 1) formatBytes(1024 + index, "en");
+    expect(constructions).toBe(1);
+
+    formatCount(12, "en");
+    expect(constructions).toBe(2);
+
+    formatPercent(0.5, "en");
+    expect(constructions).toBe(3);
+
+    formatBytes(2048, "ar");
+    expect(constructions).toBe(4);
+  });
+
+  it("reuses one DateTimeFormat per locale and option shape", async () => {
+    const Original = Intl.DateTimeFormat;
+    let constructions = 0;
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+      this: unknown,
+      locales?: string | string[],
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      constructions += 1;
+      return new Original(locales, options);
+    } as unknown as typeof Intl.DateTimeFormat);
+    const { formatDate } = await import("./format");
+    const iso = "2025-09-16T12:00:00.000Z";
+    const day: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
+
+    for (let index = 0; index < 100; index += 1) formatDate(iso, "en", day);
+    expect(constructions).toBe(1);
+
+    formatDate(iso, "en");
+    expect(constructions).toBe(2);
   });
 });

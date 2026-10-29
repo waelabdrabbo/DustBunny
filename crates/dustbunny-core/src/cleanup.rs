@@ -115,6 +115,7 @@ pub struct CleanupResult {
     pub finished_at: String,
 }
 
+const MAX_CLEANUP_ITEMS: usize = 2500;
 const LARGE_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const OLD_SECONDS: i64 = 30 * 24 * 60 * 60;
 const DEV_DIRS: &[&str] = &[
@@ -132,7 +133,25 @@ const DEV_DIRS: &[&str] = &[
 ];
 const CACHE_DIRS: &[&str] = &["Caches", ".cache", "Cache", "cache"];
 const TEMP_DIRS: &[&str] = &["Temp", "temp", "tmp", ".tmp"];
-const LOG_EXTS: &[&str] = &["log", "log.1", "log.old"];
+const LOG_NAMES: &[&str] = &["log", "log.1", "log.old"];
+
+/// State a directory passes down to its children while scanning.
+///
+/// A matched directory is never descended into, so only the `Downloads`
+/// marker can be inherited; cache and temp markers cannot occur below a
+/// visited node.
+#[derive(Clone, Copy, Default)]
+struct Descend {
+    in_downloads: bool,
+}
+
+impl Descend {
+    fn into_child(self, name: &[u8]) -> Self {
+        Self {
+            in_downloads: self.in_downloads || name == b"Downloads".as_slice(),
+        }
+    }
+}
 
 /// Detect cleanup candidates. The traversal stops at a matched directory so
 /// category totals never double count its children.
@@ -140,93 +159,74 @@ pub fn scan_tree_for_cleanup(tree: &Tree, scan_id: &str) -> CleanupScan {
     let mut items = Vec::new();
     let mut categories: Vec<CategorySummary> = Vec::new();
     let mut truncated = false;
-    let roots = tree.scan_roots();
-    let mut stack: Vec<(NodeId, Vec<String>)> =
-        roots.iter().map(|id| (*id, Vec::<String>::new())).collect();
+    let mut stack: Vec<(NodeId, Descend)> = tree
+        .scan_roots()
+        .into_iter()
+        .map(|id| (id, Descend::default()))
+        .collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
 
-    while let Some((id, ancestors)) = stack.pop() {
+    while let Some((id, descend)) = stack.pop() {
         let node = &tree.nodes[id as usize];
         if node.dead || id == tree.root_id {
             continue;
         }
-        let name = tree.name(id);
+        let name = tree.name_bytes(id);
         let age = now.saturating_sub(node.mtime);
-        let category = classify(&name, &ancestors, node.kind, node.allocated, age);
-        if let Some((category, safety, reason)) = category
-            && !tree.is_root(id)
+        if !tree.is_root(id)
+            && let Some((category, safety, reason)) =
+                classify(name, descend, node.kind, node.allocated, age)
         {
-            let matched = match category {
-                CleanupCategory::Caches => {
-                    ancestors.iter().any(|a| a == ".cache" || a == "Caches")
-                        || CACHE_DIRS.contains(&name.as_str())
-                }
-                CleanupCategory::Temp => {
-                    TEMP_DIRS.contains(&name.as_str())
-                        || ancestors.iter().any(|a| TEMP_DIRS.contains(&a.as_str()))
-                }
-                CleanupCategory::Trash => {
-                    name == ".Trash" || name == "Trash" || name == "$RECYCLE.BIN"
-                }
-                _ => true,
-            };
-            if matched {
-                if items.len() < 2500 {
-                    let path = tree.display_path(id);
-                    items.push(CleanupItem {
-                        node_id: id,
-                        scan_id: scan_id.to_owned(),
-                        category,
-                        safety,
-                        name: name.clone(),
-                        path_b64: encode_path(&tree.path(id)),
-                        path,
-                        size: node.size,
-                        allocated: node.allocated,
-                        mtime: node.mtime,
-                        is_dir: node.kind == EntryKind::Directory,
-                        reason: reason.to_owned(),
-                    });
-                    let summary = categories
-                        .iter_mut()
-                        .find(|summary| summary.category == category);
-                    let label = category_label(category).to_owned();
-                    if let Some(summary) = summary {
-                        summary.count += 1;
-                        summary.bytes = summary.bytes.saturating_add(node.allocated);
-                        if safety == SafetyLevel::Safe {
-                            summary.safe_bytes = summary.safe_bytes.saturating_add(node.allocated);
-                        }
-                    } else {
-                        categories.push(CategorySummary {
-                            category,
-                            label,
-                            count: 1,
-                            bytes: node.allocated,
-                            safe_bytes: if safety == SafetyLevel::Safe {
-                                node.allocated
-                            } else {
-                                0
-                            },
-                        });
+            if items.len() < MAX_CLEANUP_ITEMS {
+                items.push(CleanupItem {
+                    node_id: id,
+                    scan_id: scan_id.to_owned(),
+                    category,
+                    safety,
+                    name: tree.name(id),
+                    path_b64: encode_path(&tree.path(id)),
+                    path: tree.display_path(id),
+                    size: node.size,
+                    allocated: node.allocated,
+                    mtime: node.mtime,
+                    is_dir: node.kind == EntryKind::Directory,
+                    reason: reason.to_owned(),
+                });
+                if let Some(summary) = categories
+                    .iter_mut()
+                    .find(|summary| summary.category == category)
+                {
+                    summary.count += 1;
+                    summary.bytes = summary.bytes.saturating_add(node.allocated);
+                    if safety == SafetyLevel::Safe {
+                        summary.safe_bytes = summary.safe_bytes.saturating_add(node.allocated);
                     }
                 } else {
-                    truncated = true;
+                    categories.push(CategorySummary {
+                        category,
+                        label: category_label(category).to_owned(),
+                        count: 1,
+                        bytes: node.allocated,
+                        safe_bytes: if safety == SafetyLevel::Safe {
+                            node.allocated
+                        } else {
+                            0
+                        },
+                    });
                 }
-                continue;
+            } else {
+                truncated = true;
             }
+            continue;
         }
         if node.kind == EntryKind::Directory {
-            let mut child_ancestors = ancestors.clone();
-            if !name.is_empty() {
-                child_ancestors.push(name);
-            }
+            let child_descend = descend.into_child(name);
             for child in tree.children(id).iter().copied() {
                 if !tree.nodes[child as usize].dead {
-                    stack.push((child, child_ancestors.clone()));
+                    stack.push((child, child_descend));
                 }
             }
         }
@@ -253,37 +253,35 @@ fn category_label(category: CleanupCategory) -> &'static str {
 }
 
 fn classify(
-    name: &str,
-    ancestors: &[String],
+    name: &[u8],
+    descend: Descend,
     kind: EntryKind,
     allocated: u64,
     age_seconds: i64,
 ) -> Option<(CleanupCategory, SafetyLevel, &'static str)> {
-    let lower = name.to_ascii_lowercase();
-    let ext = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     if kind == EntryKind::Directory {
-        if name == ".Trash" || name == "Trash" || name == "$RECYCLE.BIN" {
+        if is_trash_name(name) {
             return Some((
                 CleanupCategory::Trash,
                 SafetyLevel::Risky,
                 "Emptying Trash permanently removes its contents.",
             ));
         }
-        if DEV_DIRS.contains(&name) {
+        if is_named(name, DEV_DIRS) {
             return Some((
                 CleanupCategory::DeveloperArtifacts,
                 SafetyLevel::Review,
                 "Build dependencies can be reinstalled, but this may require network access.",
             ));
         }
-        if TEMP_DIRS.contains(&name) || ancestors.iter().any(|a| TEMP_DIRS.contains(&a.as_str())) {
+        if is_named(name, TEMP_DIRS) {
             return Some((
                 CleanupCategory::Temp,
                 SafetyLevel::Review,
                 "Temporary files are usually safe, but another app may still be using them.",
             ));
         }
-        if CACHE_DIRS.contains(&name) || ancestors.iter().any(|a| a == ".cache" || a == "Caches") {
+        if is_named(name, CACHE_DIRS) {
             return Some((
                 CleanupCategory::Caches,
                 SafetyLevel::Review,
@@ -291,14 +289,14 @@ fn classify(
             ));
         }
     } else {
-        if ancestors.iter().any(|a| a == "Downloads") && age_seconds > OLD_SECONDS {
+        if descend.in_downloads && age_seconds > OLD_SECONDS {
             return Some((
                 CleanupCategory::OldDownloads,
                 SafetyLevel::Review,
                 "This download is older than 30 days. Check it before removing.",
             ));
         }
-        if (ext == "log" || LOG_EXTS.contains(&lower.as_str())) && age_seconds > OLD_SECONDS {
+        if age_seconds > OLD_SECONDS && has_log_name(name) {
             return Some((
                 CleanupCategory::Logs,
                 SafetyLevel::Safe,
@@ -314,6 +312,33 @@ fn classify(
         }
     }
     None
+}
+
+fn is_named(name: &[u8], candidates: &[&str]) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| name == candidate.as_bytes())
+}
+
+fn is_trash_name(name: &[u8]) -> bool {
+    name == b".Trash".as_slice()
+        || name == b"Trash".as_slice()
+        || name == b"$RECYCLE.BIN".as_slice()
+}
+
+/// Matches a `.log` extension or a whole name in `LOG_NAMES`, ignoring ASCII
+/// case. The last byte is checked first so most files skip the name scan.
+fn has_log_name(name: &[u8]) -> bool {
+    let has_log_ext = name
+        .last()
+        .is_some_and(|last| last.eq_ignore_ascii_case(&b'g'))
+        && name.len() >= 3
+        && name[name.len() - 3..].eq_ignore_ascii_case(b"log")
+        && (name.len() == 3 || name[name.len() - 4] == b'.');
+    has_log_ext
+        || LOG_NAMES
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate.as_bytes()))
 }
 
 /// Reject paths that are outside all scan roots, equal to a scan root, or in
@@ -632,5 +657,201 @@ mod tests {
         assert!(plan_from_nodes(&tree, "scan", vec![root_id], &roots, &data).is_err());
         assert!(validate_path_for_cleanup(Path::new("/usr"), &roots, &data).is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    struct Fixture {
+        tree: Tree,
+        root: NodeId,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let mut tree = Tree::new();
+            let root = tree.add_scan_root(Path::new("/fixture"), 0, 0, 1_700_000_000);
+            Self { tree, root }
+        }
+
+        fn dir(&mut self, parent: NodeId, name: &str) -> NodeId {
+            self.entry(parent, name, EntryKind::Directory, 0, 1_700_000_000)
+        }
+
+        fn file(&mut self, parent: NodeId, name: &str, allocated: u64, mtime: i64) -> NodeId {
+            self.entry(parent, name, EntryKind::File, allocated, mtime)
+        }
+
+        fn entry(
+            &mut self,
+            parent: NodeId,
+            name: &str,
+            kind: EntryKind,
+            allocated: u64,
+            mtime: i64,
+        ) -> NodeId {
+            self.tree
+                .insert_entry(
+                    parent,
+                    NewEntry {
+                        name: name.as_bytes().to_vec(),
+                        kind,
+                        flags: 0,
+                        size: allocated,
+                        allocated,
+                        mtime,
+                    },
+                )
+                .expect("fixture entry")
+        }
+    }
+
+    fn now_seconds() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    fn item<'a>(scan: &'a CleanupScan, name: &str) -> Option<&'a CleanupItem> {
+        scan.items.iter().find(|item| item.name == name)
+    }
+
+    #[test]
+    fn classifies_categories_and_stops_at_matched_directories() {
+        let now = now_seconds();
+        let old = now - 40 * 24 * 60 * 60;
+        let recent = now - 2 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+
+        let downloads = fixture.dir(root, "Downloads");
+        fixture.file(downloads, "old.iso", 1024, old);
+        fixture.file(downloads, "new.iso", 1024, recent);
+        let users = fixture.dir(root, "Users");
+        let me = fixture.dir(users, "me");
+        let nested_downloads = fixture.dir(me, "Downloads");
+        fixture.file(nested_downloads, "archive.zip", 2048, old);
+
+        let project = fixture.dir(root, "project");
+        let modules = fixture.dir(project, "node_modules");
+        let package = fixture.dir(modules, "pkg");
+        fixture.file(package, "index.js", 4096, recent);
+
+        let caches = fixture.dir(root, "Caches");
+        fixture.file(caches, "blob", 8192, recent);
+
+        let temp = fixture.dir(root, "tmp");
+        fixture.file(temp, "scratch", 16, recent);
+
+        fixture.file(root, "app.log", 64, old);
+        fixture.file(root, "fresh.log", 64, recent);
+        fixture.file(root, "big.bin", 600 * 1024 * 1024, recent);
+
+        fixture.dir(root, ".Trash");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        assert!(!scan.truncated);
+
+        assert_eq!(
+            item(&scan, "old.iso").map(|item| item.category),
+            Some(CleanupCategory::OldDownloads)
+        );
+        assert!(item(&scan, "new.iso").is_none());
+        assert_eq!(
+            item(&scan, "archive.zip").map(|item| item.category),
+            Some(CleanupCategory::OldDownloads)
+        );
+        assert_eq!(
+            item(&scan, "node_modules").map(|item| item.category),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+        assert_eq!(
+            item(&scan, "Caches").map(|item| item.category),
+            Some(CleanupCategory::Caches)
+        );
+        assert_eq!(
+            item(&scan, "tmp").map(|item| item.category),
+            Some(CleanupCategory::Temp)
+        );
+        assert_eq!(
+            item(&scan, "app.log").map(|item| item.safety),
+            Some(SafetyLevel::Safe)
+        );
+        assert!(item(&scan, "fresh.log").is_none());
+        assert_eq!(
+            item(&scan, "big.bin").map(|item| item.category),
+            Some(CleanupCategory::LargeFiles)
+        );
+        assert_eq!(
+            item(&scan, ".Trash").map(|item| item.category),
+            Some(CleanupCategory::Trash)
+        );
+        for descendant in ["pkg", "index.js", "blob", "scratch"] {
+            assert!(
+                item(&scan, descendant).is_none(),
+                "matched directories are not descended into ({descendant})"
+            );
+        }
+
+        let logs = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::Logs)
+            .unwrap();
+        assert_eq!(logs.count, 1);
+        assert_eq!(logs.bytes, 64);
+        assert_eq!(logs.safe_bytes, 64);
+
+        let downloads_summary = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::OldDownloads)
+            .unwrap();
+        assert_eq!(downloads_summary.count, 2);
+        assert_eq!(downloads_summary.bytes, 1024 + 2048);
+        assert_eq!(downloads_summary.safe_bytes, 0);
+    }
+
+    #[test]
+    fn matches_log_names_case_insensitively() {
+        let now = now_seconds();
+        let old = now - 40 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        for name in ["IMPORTANT.LOG", "log", "Log.Old", "log.1"] {
+            fixture.file(root, name, 1, old);
+        }
+        for name in ["catalog", "foo.log.1", "notes.txt"] {
+            fixture.file(root, name, 1, old);
+        }
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        for name in ["IMPORTANT.LOG", "log", "Log.Old", "log.1"] {
+            assert_eq!(
+                item(&scan, name).map(|item| item.category),
+                Some(CleanupCategory::Logs),
+                "{name}"
+            );
+        }
+        for name in ["catalog", "foo.log.1", "notes.txt"] {
+            assert!(item(&scan, name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn caps_items_and_flags_truncation() {
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        for _ in 0..=MAX_CLEANUP_ITEMS {
+            fixture.dir(root, "target");
+        }
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        assert!(scan.truncated);
+        assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS);
+        let summary = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::DeveloperArtifacts)
+            .unwrap();
+        assert_eq!(summary.count, MAX_CLEANUP_ITEMS);
     }
 }

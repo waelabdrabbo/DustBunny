@@ -1,18 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowUpRight, Loader2, ScanLine, ShieldCheck, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
 import Page from "@/app/Page";
-import type { SnapshotMeta } from "@/lib/types";
+import type { HistoryEntry } from "@/lib/types";
+import { useRescan } from "@/features/history/useRescan";
 import CleanupPanel from "./CleanupPanel";
 
 export default function CleanupPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
-  const latest: SnapshotMeta | undefined = history.data?.[0];
+  const latest: HistoryEntry | undefined = history.data?.[0];
+  const rescan = useRescan();
 
   return (
     <Page
@@ -57,13 +59,51 @@ export default function CleanupPage() {
                 {formatBytes(latest.totals.allocated, i18n.language)} · {formatDate(latest.created_at, i18n.language)}
               </p>
             </div>
-            <button type="button" className="button subtle" onClick={() => navigate(`/scan/${latest.id}`)}>
-              {t("common.open")}
-              <ArrowUpRight size={15} className="rtl-flip" />
+            <button
+              type="button"
+              className="button subtle"
+              onClick={() =>
+                latest.available
+                  ? navigate(`/scan/${latest.id}`)
+                  : rescan({
+                      roots: latest.roots.map((root) => root.display_path),
+                      options: latest.options,
+                      tab: "cleanup",
+                    })
+              }
+            >
+              {latest.available ? t("common.open") : t("scan.rescan")}
+              {latest.available ? (
+                <ArrowUpRight size={15} className="rtl-flip" />
+              ) : (
+                <ScanLine size={15} />
+              )}
             </button>
           </section>
 
-          <CleanupPanel scanId={latest.id} />
+          {latest.available ? (
+            <CleanupPanel scanId={latest.id} />
+          ) : (
+            <div className="empty-panel large">
+              <ScanLine size={26} />
+              <h2>{t("cleanup.recordTitle")}</h2>
+              <p>{t("cleanup.recordBody")}</p>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() =>
+                  rescan({
+                    roots: latest.roots.map((root) => root.display_path),
+                    options: latest.options,
+                    tab: "cleanup",
+                  })
+                }
+              >
+                <ScanLine size={15} />
+                {t("scan.rescan")}
+              </button>
+            </div>
+          )}
 
           <section className="cleanup-safety-note">
             <ShieldCheck size={18} />

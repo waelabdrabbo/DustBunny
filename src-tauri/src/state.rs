@@ -201,6 +201,17 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Result<Self, Error> {
         let store = SnapshotStore::open(None)?;
+        // The UI audit seeds full CLI snapshots for its scenarios; it sets this
+        // so those trees survive the app's history-only migration.
+        if std::env::var_os("DUSTBUNNY_KEEP_TREES").is_none() {
+            match store.drop_saved_trees() {
+                Ok((count, bytes)) if count > 0 => {
+                    tracing::info!(count, bytes, "migrated scan snapshots to history records");
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!(?err, "could not drop persisted scan trees"),
+            }
+        }
         let settings = Settings::load_or_default(&store.paths.settings_file);
         settings.save(&store.paths.settings_file).ok();
         if let Err(err) = store.apply_retention(

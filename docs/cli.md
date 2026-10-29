@@ -5,7 +5,7 @@ The same `dustbunny` binary runs the GUI and the CLI. When the first argument is
 ## Commands
 
 ```text
-dustbunny [open <scan-id|path>]      open the GUI (or a saved scan / auto-scan a path)
+dustbunny [open <scan-id|path>]      open the GUI (live scan, recorded path, or a path)
 dustbunny scan <path>...             scan without a window
 dustbunny history                    saved scans
 dustbunny coverage <scan|latest>     coverage report
@@ -35,7 +35,7 @@ dustbunny clean --category caches --trash --yes
 dustbunny clean --path ~/Downloads/old.iso --delete --yes
 ```
 
-`scan` saves a snapshot by default so the scan appears in History; use `--no-save` for throwaway scripts. `clean` is dry-run unless `--trash` or `--delete` is supplied. Destructive commands additionally require `--yes` when non-interactive.
+`scan` saves a snapshot by default so the scan appears in History; use `--no-save` for throwaway scripts. CLI scans keep `tree.bin`, but the desktop app drops persisted trees when it opens the same data dir and keeps the history numbers; use a separate `--data-dir` for a CLI-only store. `open <scan-id>` opens live results when the snapshot kept its tree; a history record opens as a fresh scan of its recorded path (or the History page when it has several roots). `clean` is dry-run unless `--trash` or `--delete` is supplied. Destructive commands additionally require `--yes` when non-interactive.
 
 ## Exit codes
 

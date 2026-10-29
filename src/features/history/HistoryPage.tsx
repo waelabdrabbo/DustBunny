@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, GitCompareArrows, Loader2, Pin, Trash2 } from "lucide-react";
+import { ArrowUpRight, GitCompareArrows, Loader2, Pin, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -10,6 +10,7 @@ import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useRescan } from "./useRescan";
 import Page from "@/app/Page";
 
 export default function HistoryPage() {
@@ -32,6 +33,11 @@ export default function HistoryPage() {
   });
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
+  const rescan = useRescan();
+  const openScan = (scan: (typeof scans)[number]) => {
+    if (scan.available) navigate(`/scan/${scan.id}`);
+    else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+  };
 
   const deleteScan = (scanId: string) => {
     void confirmDestructive({
@@ -134,8 +140,8 @@ export default function HistoryPage() {
           const contextMenu = createContextMenuHandler("history-card", [
             {
               id: "open",
-              label: t("common.open"),
-              action: () => navigate(`/scan/${scan.id}`),
+              label: scan.available ? t("common.open") : t("scan.rescan"),
+              action: () => openScan(scan),
             },
             {
               id: "reveal",
@@ -163,13 +169,16 @@ export default function HistoryPage() {
           ]);
           return (
             <article className="history-card" key={scan.id} onContextMenu={contextMenu}>
-              <button type="button" className="history-card-main" onClick={() => navigate(`/scan/${scan.id}`)}>
+              <button type="button" className="history-card-main" onClick={() => openScan(scan)}>
                 <div className="history-card-index">{String(index + 1).padStart(2, "0")}</div>
                 <div className="history-card-copy">
                   <div className="history-card-title">
                     <span dir="auto">{scan.roots.map((root) => root.display_path).join(", ")}</span>
                     {scan.pinned ? <span className="tag">{t("history.pinned")}</span> : null}
-                    {scan.live.enabled ? <span className="tag live">{t("history.live")}</span> : null}
+                    {scan.available ? null : <span className="tag">{t("history.recordOnly")}</span>}
+                    {scan.available && scan.live.enabled ? (
+                      <span className="tag live">{t("history.live")}</span>
+                    ) : null}
                     {scan.coverage.confidence !== "high" ? (
                       <span className={cn("tag", scan.coverage.confidence === "low" ? "danger" : "warning")}>
                         {t(`coverage.${scan.coverage.confidence}`)}
@@ -192,7 +201,11 @@ export default function HistoryPage() {
                   <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
                   <span>{formatPercent(scan.coverage.scope_completeness, locale)} coverage</span>
                 </div>
-                <ArrowUpRight size={16} className="rtl-flip" />
+                {scan.available ? (
+                  <ArrowUpRight size={16} className="rtl-flip" />
+                ) : (
+                  <RefreshCw size={15} className="rtl-flip" aria-hidden="true" />
+                )}
               </button>
               <div className="history-card-actions">
                 <button

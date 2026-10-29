@@ -86,7 +86,7 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 
 ## Data and privacy
 
-- Scan snapshots: `tree.bin`, `meta.json`, `coverage.json`, live-persisted tree updates.
+- Scan history: `meta.json` + `coverage.json` per finished run. App scans stay in memory and keep no tree; CLI scans may add `tree.bin`. Live updates change the record's numbers.
 - Dust Index: `search/index/meta.json` + `tree.bin`.
 - Cleanup plans are short-lived in memory; executed operations are appended to `cleanup/journal.jsonl`.
 - No telemetry, analytics, or remote content. The updater is the only network caller.

@@ -88,6 +88,10 @@ the native chrome checks. `pnpm ui:baseline` captures the current state into
 defaults, 2 keyboard/dialogs/context menus/a11y, 3 native chrome, 4 drag and drop,
 5 density/layout and RTL.
 
+`ui:boot` sets `DUSTBUNNY_KEEP_TREES=1`, so the CLI-seeded snapshots keep their `tree.bin`
+and scan-page scenarios can open them. The shipping app keeps history records only and drops
+persisted trees on launch; do not set that variable outside the audit.
+
 ## Suites
 
 - **shell** — body/button/rail cursor, selection, overscroll, scrollbar rules, image drag,

@@ -116,7 +116,7 @@ fn run(cli: Cli) -> dustbunny_core::Result<i32> {
     };
     let store = dustbunny_core::store::SnapshotStore::open(cli.data_dir)?;
     match command {
-        Command::Open { target } => commands::open::run(target),
+        Command::Open { target } => commands::open::run(&store, target),
         Command::Scan(args) => commands::scan::run(&store, args, cli.no_color),
         Command::History(args) => commands::history::run(&store, args),
         Command::Coverage(args) => commands::coverage::run(&store, args),
