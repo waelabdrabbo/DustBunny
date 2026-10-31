@@ -2,11 +2,11 @@ import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
-  FolderSearch,
   HardDrive,
   Loader2,
   RefreshCw,
   ScanLine,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CSSProperties } from "react";
@@ -19,6 +19,7 @@ import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { latestPerLocation } from "@/lib/history";
 import { useRescan } from "@/features/history/useRescan";
+import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
 import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 
@@ -87,13 +88,8 @@ export default function HomePage() {
   const used = allVolumes.reduce((sum, volume) => sum + volume.used_bytes, 0);
   const usedFraction = total ? used / total : 0;
 
-  const scanHome = () => {
-    if (info.data?.home_dir) openWizard([info.data.home_dir]);
-    else openWizard();
-  };
-
   const scanVolume = (volume: VolumeInfo) => {
-    openWizard([volume.mount]);
+    rescan({ roots: [volume.mount] });
   };
 
   return (
@@ -106,10 +102,14 @@ export default function HomePage() {
             <p className="page-subtitle">{t("home.subtitle")}</p>
           </div>
           <div className="head-actions">
-            <button type="button" className="button ghost" onClick={scanHome}>
-              <FolderSearch size={16} />
-              {t("home.scanFolder")}
-            </button>
+            <ScanSettingsDialog
+              trigger={
+                <button type="button" className="button ghost">
+                  <SlidersHorizontal size={16} />
+                  {t("home.scanSettings")}
+                </button>
+              }
+            />
             <button type="button" className="button primary" onClick={() => openWizard()}>
               <ScanLine size={16} />
               {t("wizard.start")}

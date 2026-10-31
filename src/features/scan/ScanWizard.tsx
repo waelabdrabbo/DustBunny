@@ -14,10 +14,6 @@ export default function ScanWizard() {
   const close = useAppStore((state) => state.closeWizard);
   const toast = useAppStore((state) => state.toast);
   const [roots, setRoots] = useState<string[]>([]);
-  const [includeHidden, setIncludeHidden] = useState(true);
-  const [crossFilesystems, setCrossFilesystems] = useState(false);
-  const [liveUpdates, setLiveUpdates] = useState(true);
-  const [excludeText, setExcludeText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,18 +24,7 @@ export default function ScanWizard() {
   }, [open]);
 
   const start = useMutation({
-    mutationFn: () =>
-      api.startScan({
-        roots,
-        include_hidden: includeHidden,
-        cross_filesystems: crossFilesystems,
-        live_updates: liveUpdates,
-        exclude_patterns: excludeText
-          .split("\n")
-          .map((value) => value.trim())
-          .filter(Boolean),
-        save: true,
-      }),
+    mutationFn: () => api.startScan({ roots, save: true }),
     onSuccess: (summary) => {
       close();
       navigate(`/scan/${summary.id}`);
@@ -118,52 +103,6 @@ export default function ScanWizard() {
                   ))
                 )}
               </div>
-            </section>
-
-            <section className="wizard-section">
-              <span className="section-label">{t("wizard.options")}</span>
-              <div className="option-stack">
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={includeHidden}
-                    onChange={(event) => setIncludeHidden(event.target.checked)}
-                  />
-                  <span>{t("wizard.includeHidden")}</span>
-                </label>
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={crossFilesystems}
-                    onChange={(event) => setCrossFilesystems(event.target.checked)}
-                  />
-                  <span>{t("wizard.crossFilesystems")}</span>
-                </label>
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={liveUpdates}
-                    onChange={(event) => setLiveUpdates(event.target.checked)}
-                  />
-                  <span>{t("wizard.liveUpdates")}</span>
-                </label>
-              </div>
-            </section>
-
-            <section className="wizard-section">
-              <label className="section-label" htmlFor="exclude-patterns">
-                {t("wizard.excludePatterns")}
-              </label>
-              <textarea
-                id="exclude-patterns"
-                className="field textarea"
-                value={excludeText}
-                onChange={(event) => setExcludeText(event.target.value)}
-                placeholder={"**/node_modules/**\n**/.git/objects/**"}
-                rows={3}
-                dir="ltr"
-              />
-              <span className="field-hint">{t("wizard.excludeHint")}</span>
             </section>
 
             {error ? <p className="form-error">{error}</p> : null}

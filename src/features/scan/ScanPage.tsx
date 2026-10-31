@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SunburstCanvas from "@/charts/SunburstCanvas";
 import TreemapCanvas from "@/charts/TreemapCanvas";
-import { api } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import {
   cn,
   formatBytes,
@@ -120,6 +120,12 @@ export default function ScanPage() {
       if (data.live.enabled && data.live.state === "pending") return 1500;
       return false;
     },
+  });
+
+  const volumes = useQuery({
+    queryKey: ["volumes"],
+    queryFn: api.volumes,
+    enabled: isTauri(),
   });
 
   const layout = useQuery({
@@ -260,11 +266,21 @@ export default function ScanPage() {
     );
   }
 
-  const rootLabel =
-    rootPaths.length === 1 ? shortName(rootPaths[0] ?? "") : `${rootPaths.length} locations`;
+  const singleRoot = data.roots.length === 1 ? data.roots[0] : null;
+  // A scanned volume is named like the volume, not by its mount path ("/").
+  const volumeLabel = singleRoot?.is_volume_root
+    ? volumes.data?.find((volume) => volume.mount === singleRoot.display_path)?.name
+    : undefined;
+  const rootLabel = singleRoot
+    ? volumeLabel || shortName(singleRoot.display_path)
+    : `${rootPaths.length} locations`;
   const rootPath = rootPaths.join(" · ");
   const primaryRoot = rootPaths[0] ?? "";
-  const focusLabel = shortName(focus?.name ?? "") || rootLabel;
+  // At a scanned volume's root, name what the chart and inspector show after
+  // the volume too, not the bare mount path.
+  const focusDisplay =
+    focus && volumeLabel && ancestors.length === 0 ? { ...focus, name: volumeLabel } : focus;
+  const focusLabel = shortName(focusDisplay?.name ?? "") || rootLabel;
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
   const coverageIssues = coverage?.issue_count ?? 0;
@@ -306,102 +322,79 @@ export default function ScanPage() {
                 {rootLabel}
               </h1>
             </div>
-            <div className="scan-head-chips">
-              <span className="scan-status" data-tone={data.status}>
-                <span className="status-dot" />
-                {statusLabel}
-              </span>
-              {showSaving ? (
-                <span className="scan-status saving">
-                  <Loader2 size={12} className="spin" />
-                  {t("scan.saving")}
+            <div className="scan-head-controls">
+              <div className="scan-head-chips">
+                <span className="scan-status" data-tone={data.status}>
+                  <span className="status-dot" />
+                  {statusLabel}
                 </span>
-              ) : null}
-              {liveEnabled ? (
-                <button
-                  type="button"
-                  className={cn(
-                    "live-chip",
-                    (scanning || livePending) && "pending",
-                    livePaused && "paused",
-                    live?.state === "out_of_sync" && "out-of-sync",
-                  )}
-                  title={scanning ? t("scan.livePending") : livePaused ? t("scan.resumeLive") : t("scan.pauseLive")}
-                  onClick={() => {
-                    if (scanning) return;
-                    toggleLive.mutate(liveToggleTo);
-                  }}
-                  disabled={scanning || toggleLive.isPending}
-                >
-                  <span className="live-dot" />
-                  {livePaused ? t("common.paused") : t("scan.live")}
+                {showSaving ? (
+                  <span className="scan-status saving">
+                    <Loader2 size={12} className="spin" />
+                    {t("scan.saving")}
+                  </span>
+                ) : null}
+                {liveEnabled ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      "live-chip",
+                      (scanning || livePending) && "pending",
+                      livePaused && "paused",
+                      live?.state === "out_of_sync" && "out-of-sync",
+                    )}
+                    title={scanning ? t("scan.livePending") : livePaused ? t("scan.resumeLive") : t("scan.pauseLive")}
+                    onClick={() => {
+                      if (scanning) return;
+                      toggleLive.mutate(liveToggleTo);
+                    }}
+                    disabled={scanning || toggleLive.isPending}
+                  >
+                    <span className="live-dot" />
+                    {livePaused ? t("common.paused") : t("scan.live")}
+                  </button>
+                ) : null}
+                {data.live.updated_at && !scanning ? (
+                  <span className="live-updated">
+                    {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
+                  </span>
+                ) : null}
+              </div>
+              <div className="scan-actions">
+                <button type="button" className="button ghost" onClick={() => reveal(primaryRoot)}>
+                  <FolderOpen size={15} />
+                  {t("scan.openRoot")}
                 </button>
-              ) : null}
-              {data.live.updated_at && !scanning ? (
-                <span className="live-updated">
-                  {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
-                </span>
-              ) : null}
+                {scanning ? (
+                  <button
+                    type="button"
+                    className="button danger-ghost"
+                    onClick={() => cancel.mutate()}
+                    disabled={cancel.isPending}
+                  >
+                    <Square size={14} />
+                    {t("scan.stop")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button subtle"
+                    onClick={() => rescan.mutate()}
+                    disabled={rescan.isPending}
+                  >
+                    {rescan.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                    {t("scan.rescan")}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           <div className="scan-title-row">
             <p className="scan-root-path" dir="ltr" title={rootPath}>
               {rootPath}
             </p>
-            <div className="scan-actions">
-              <button type="button" className="button ghost" onClick={() => reveal(primaryRoot)}>
-                <FolderOpen size={15} />
-                {t("scan.openRoot")}
-              </button>
-              {scanning ? (
-                <button
-                  type="button"
-                  className="button danger-ghost"
-                  onClick={() => cancel.mutate()}
-                  disabled={cancel.isPending}
-                >
-                  <Square size={14} />
-                  {t("scan.stop")}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="button subtle"
-                  onClick={() => rescan.mutate()}
-                  disabled={rescan.isPending}
-                >
-                  {rescan.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-                  {t("scan.rescan")}
-                </button>
-              )}
-            </div>
           </div>
         </div>
-
-        {scanning && progress ? (
-          <div className="scan-progress">
-            <div className="scan-progress-top">
-              <span className="progress-pulse" />
-              <span>{t("scan.currentPath", { path: progress.current_path || "…" })}</span>
-              <span className="progress-meta">
-                {formatDuration(progress.elapsed_ms)} · {formatSpeed(progress.files_per_sec, locale)}
-              </span>
-            </div>
-            <div className="progress-sweep" />
-            <div className="scan-progress-figures">
-              <span>{t("scan.filesScanned", { count: formatCount(progress.total_files, locale) })}</span>
-              <span>{formatBytes(progress.allocated, locale)}</span>
-              <span>{t("scan.dirsScanned", { count: formatCount(progress.dirs_visited, locale) })}</span>
-              {progress.errors > 0 ? <span className="warn">{t("scan.errors", { count: progress.errors })}</span> : null}
-            </div>
-          </div>
-        ) : null}
-        {data.error ? (
-          <div className="scan-progress error-banner">
-            <CircleAlert size={16} />
-            <span>{data.error}</span>
-          </div>
-        ) : null}
         </header>
       }
     >
@@ -502,6 +495,29 @@ export default function ScanPage() {
           style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
         >
           <section className="chart-stage">
+            {data.error ? (
+              <div className="chart-scan-overlay is-error">
+                <CircleAlert size={16} />
+                <span>{data.error}</span>
+              </div>
+            ) : scanning && progress ? (
+              <div className="chart-scan-overlay">
+                <div className="scan-progress-top">
+                  <span className="progress-pulse" />
+                  <span>{t("scan.currentPath", { path: progress.current_path || "…" })}</span>
+                  <span className="progress-meta">
+                    {formatDuration(progress.elapsed_ms)} · {formatSpeed(progress.files_per_sec, locale)}
+                  </span>
+                </div>
+                <div className="progress-sweep" />
+                <div className="scan-progress-figures">
+                  <span>{t("scan.filesScanned", { count: formatCount(progress.total_files, locale) })}</span>
+                  <span>{formatBytes(progress.allocated, locale)}</span>
+                  <span>{t("scan.dirsScanned", { count: formatCount(progress.dirs_visited, locale) })}</span>
+                  {progress.errors > 0 ? <span className="warn">{t("scan.errors", { count: progress.errors })}</span> : null}
+                </div>
+              </div>
+            ) : null}
             <div className="chart-stage-canvas">
               {layout.isLoading ? (
                 <div className="chart-loading">
@@ -518,8 +534,8 @@ export default function ScanPage() {
                   </button>
                 </div>
               ) : null}
-              {layout.data && focus ? (
-                focus.children.length === 0 ? (
+              {layout.data && focusDisplay ? (
+                focusDisplay.children.length === 0 ? (
                   <div className="chart-empty">
                     <Sparkles size={22} />
                     <h3>{t("chart.empty")}</h3>
@@ -527,7 +543,7 @@ export default function ScanPage() {
                   </div>
                 ) : chart === "sunburst" ? (
                   <SunburstCanvas
-                    focus={focus}
+                    focus={focusDisplay}
                     metric={chartMetric}
                     locale={locale}
                     theme={theme}
@@ -545,7 +561,7 @@ export default function ScanPage() {
                   />
                 ) : (
                   <TreemapCanvas
-                    focus={focus}
+                    focus={focusDisplay}
                     metric={chartMetric}
                     locale={locale}
                     theme={theme}
@@ -565,12 +581,12 @@ export default function ScanPage() {
                 tone={coverage && coverageFraction < 0.95 ? "warn" : "ok"}
               />
               <div className="chart-stage-figures">
-                <span>{formatPercent(percentOf(focus?.allocated ?? 0, data.totals.allocated || 1), locale)}</span>
+                <span>{formatPercent(percentOf(focusDisplay?.allocated ?? 0, data.totals.allocated || 1), locale)}</span>
                 <small>{t("coverage.allocated")}</small>
               </div>
             </footer>
           </section>
-          {focus ? (
+          {focusDisplay ? (
             <>
               <SplitResizer
                 width={inspectorWidth}
@@ -580,7 +596,7 @@ export default function ScanPage() {
               />
               <Inspector
                 scanId={scanId}
-                focus={focus}
+                focus={focusDisplay}
                 locale={locale}
                 onFocus={setFocusId}
                 onReveal={reveal}

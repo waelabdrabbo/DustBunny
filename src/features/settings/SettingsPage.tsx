@@ -23,6 +23,7 @@ import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
+import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import type { Settings, Theme } from "@/lib/types";
 
 export default function SettingsPage() {
@@ -243,47 +244,7 @@ export default function SettingsPage() {
             <h2>{t("settings.scanning")}</h2>
             <p>{t("settings.excludeHint")}</p>
           </div>
-          <div className="option-stack">
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={draft.include_hidden}
-                onChange={(event) => update("include_hidden", event.target.checked)}
-              />
-              <span>{t("settings.includeHidden")}</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={draft.cross_filesystems}
-                onChange={(event) => update("cross_filesystems", event.target.checked)}
-              />
-              <span>{t("settings.crossFilesystems")}</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={draft.live_updates}
-                onChange={(event) => update("live_updates", event.target.checked)}
-              />
-              <span>{t("settings.liveUpdates")}</span>
-            </label>
-          </div>
-          <label className="field-group">
-            <span className="field-label">{t("settings.excludePatterns")}</span>
-            <textarea
-              className="field textarea"
-              dir="ltr"
-              rows={4}
-              value={draft.exclude_patterns.join("\n")}
-              onChange={(event) =>
-                update(
-                  "exclude_patterns",
-                  event.target.value.split("\n").map((value) => value.trim()).filter(Boolean),
-                )
-              }
-            />
-          </label>
+          <ScanSettingsFields settings={draft} update={update} />
         </section>
 
         <section className="settings-section">

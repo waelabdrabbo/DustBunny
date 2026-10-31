@@ -1,13 +1,19 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { HistoryEntry } from "@/lib/types";
+import { useAppStore } from "@/lib/store";
+import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
 import HomePage from "./HomePage";
 
-const feed = vi.hoisted(() => ({ history: [] as HistoryEntry[] }));
+const feed = vi.hoisted(() => ({
+  history: [] as HistoryEntry[],
+  volumes: [] as VolumeInfo[],
+  startScan: vi.fn(),
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -34,8 +40,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
         debug: false,
         window_material: "solid",
       }),
-      volumes: async () => [],
+      volumes: async () => feed.volumes,
       historyList: async () => feed.history,
+      startScan: feed.startScan,
     },
   };
 });
@@ -74,6 +81,57 @@ async function renderRecentRows() {
   await waitFor(() => expect(recentRows(section).length).toBeGreaterThan(0));
   return recentRows(section);
 }
+
+describe("HomePage scan actions", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.startScan.mockReset();
+  });
+
+  it("offers scan settings instead of a duplicate folder picker", () => {
+    renderHome();
+
+    expect(
+      screen.getByRole("button", { name: "Scan settings" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Scan a folder" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts a volume scan immediately instead of opening the wizard", async () => {
+    feed.volumes = [
+      {
+        id: "disk",
+        name: "Macintosh HD",
+        mount: "/",
+        file_system: "apfs",
+        total_bytes: 460 * GB,
+        available_bytes: 80 * GB,
+        used_bytes: 380 * GB,
+        removable: false,
+        network: false,
+        kind: "ssd",
+        is_home: true,
+      },
+    ];
+    feed.startScan.mockResolvedValue({ id: "volume-scan" });
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Scan this volume" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/"], save: true }),
+      ),
+    );
+    expect(useAppStore.getState().wizardOpen).toBe(false);
+  });
+});
 
 describe("HomePage recent scans", () => {
   beforeEach(async () => {

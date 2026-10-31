@@ -72,6 +72,7 @@ async function scanPaneMetrics(page) {
       pageOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
       listScrolls: list ? list.scrollHeight > list.clientHeight : false,
       listOverflow: list ? list.scrollHeight - list.clientHeight : null,
+      listOverflowY: list ? getComputedStyle(list).overflowY : null,
       listBox: box(list),
       hostBox: box(host),
       canvasCss: box(canvas),
@@ -86,7 +87,8 @@ function scanFillPass(metrics) {
     metrics.documentOverflow <= 1 &&
     metrics.mainOverflow <= 1 &&
     metrics.pageOverflow <= 1 &&
-    metrics.listScrolls &&
+    metrics.listOverflowY === "auto" &&
+    (metrics.listOverflow <= 0 || metrics.listScrolls) &&
     !!metrics.hostBox && metrics.hostBox.height > 240 &&
     !!metrics.inspectorBox && metrics.inspectorBox.bottom <= metrics.innerHeight + 1;
 }
@@ -358,6 +360,14 @@ export async function interactionsSuite(page) {
   // automation and stays a manual check.
   await page.keyboard.press(`${mod}+n`);
   await page.waitForSelector(".scan-wizard", 4000);
+  const wizardFields = await page.evaluate(`(function(){
+    var wizard = document.querySelector('.scan-wizard');
+    return wizard ? {
+      checkboxes: wizard.querySelectorAll('input[type="checkbox"]').length,
+      textareas: wizard.querySelectorAll('textarea').length,
+      locations: wizard.querySelectorAll('.root-row, .root-empty').length
+    } : null;
+  })()`);
   await page.keyboard.press("?");
   await sleep(300);
   const shortcutsWhileModal = await page.evaluate(
@@ -372,6 +382,122 @@ export async function interactionsSuite(page) {
       selector: ".shortcuts-dialog",
       target: "src/app/App.tsx",
     }),
+    check(
+      "scan-settings.wizard-locations-only",
+      !!wizardFields &&
+        wizardFields.checkboxes === 0 &&
+        wizardFields.textareas === 0 &&
+        wizardFields.locations > 0,
+      {
+        phase: 2,
+        expected: "the new-scan dialog only chooses locations; options live in Scan settings",
+        actual: wizardFields,
+        selector: ".scan-wizard",
+        target: "src/features/scan/ScanWizard.tsx",
+      },
+    ),
+  );
+
+  // Scan settings: the Settings → Scanning fields are reachable from the Scan
+  // page, and closing the dialog returns focus to its trigger.
+  await goRoute(page, "#/", ".home-page");
+  const scanHeader = await page.evaluate(`(function(){
+    var actions = document.querySelector('.home-page .head-actions');
+    return {
+      labels: actions
+        ? Array.prototype.map.call(actions.querySelectorAll('.button'), function (b) { return b.textContent.trim(); })
+        : []
+    };
+  })()`);
+  await page.click(".home-page .head-actions .button.ghost");
+  await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
+  await sleep(250);
+  const scanSettings = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.scan-settings-dialog');
+    if (!dialog) return null;
+    var area = dialog.querySelector('textarea');
+    return {
+      role: dialog.getAttribute('role'),
+      title: dialog.querySelector('.dialog-title') ? dialog.querySelector('.dialog-title').textContent.trim() : null,
+      checkboxes: dialog.querySelectorAll('input[type="checkbox"]').length,
+      patterns: area ? area.value : null,
+      placeholder: area ? area.placeholder : null,
+      save: !!Array.prototype.find.call(dialog.querySelectorAll('button'), function (b) { return /save/i.test(b.textContent); })
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(350);
+  const scanSettingsClosed = await page.evaluate(
+    `document.querySelectorAll('.scan-settings-dialog').length`,
+  );
+  // WebKit does not focus a button on click, so focus the trigger first: that
+  // is the state a keyboard user opens from, and the focus to restore.
+  const settingsTrigger = ".home-page .head-actions .button.ghost";
+  await page.focus(settingsTrigger);
+  await page.click(settingsTrigger);
+  await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
+  await sleep(250);
+  const focusInDialog = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.scan-settings-dialog');
+    return !!dialog && dialog.contains(document.activeElement);
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(350);
+  const focusAfterClose = await page.evaluate(`(function(){
+    var trigger = document.querySelector('.home-page .head-actions .button.ghost');
+    return {
+      dialogs: document.querySelectorAll('.scan-settings-dialog').length,
+      focusReturned: !!trigger && document.activeElement === trigger
+    };
+  })()`);
+  checks.push(
+    check(
+      "scan-settings.header",
+      scanHeader.labels.length === 2 && scanHeader.labels.indexOf("Scan a folder") < 0,
+      {
+        phase: 2,
+        expected: "Scan settings and Start scan, no duplicate folder picker",
+        actual: scanHeader.labels,
+        selector: ".home-page .head-actions",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "scan-settings.fields",
+      !!scanSettings &&
+        scanSettings.role === "dialog" &&
+        scanSettings.title === "Scan settings" &&
+        scanSettings.checkboxes === 3 &&
+        typeof scanSettings.patterns === "string" &&
+        typeof scanSettings.placeholder === "string" &&
+        scanSettings.placeholder.indexOf("**/node_modules/**") >= 0 &&
+        scanSettings.save,
+      {
+        phase: 2,
+        expected: "dialog with the three scan toggles, exclude patterns, and save",
+        actual: scanSettings,
+        selector: ".scan-settings-dialog",
+        target: "src/features/scan/ScanSettingsDialog.tsx",
+      },
+    ),
+    check("scan-settings.close", scanSettingsClosed === 0, {
+      phase: 2,
+      expected: 0,
+      actual: scanSettingsClosed,
+      selector: ".scan-settings-dialog",
+      target: "src/features/scan/ScanSettingsDialog.tsx",
+    }),
+    check(
+      "scan-settings.focus",
+      focusAfterClose.dialogs === 0 && focusInDialog && focusAfterClose.focusReturned,
+      {
+        phase: 2,
+        expected: "opening from a focused trigger moves focus into the dialog; Escape returns it",
+        actual: { focusInDialog, ...focusAfterClose },
+        selector: ".scan-settings-dialog",
+        target: "src/features/scan/ScanSettingsDialog.tsx",
+      },
+    ),
   );
 
   // Single-letter shortcuts must ignore a focused <select>.
@@ -957,6 +1083,57 @@ export async function densitySuite(page) {
     }),
   );
 
+  // ---------- Scan settings modal ----------
+  await setWindowSize(page, 980, 640);
+  await goRoute(page, "#/", ".home-page");
+  await page.click(".home-page .head-actions .button.ghost");
+  await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
+  await sleep(300);
+  const settingsModal = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.scan-settings-dialog');
+    var area = dialog ? dialog.querySelector('textarea') : null;
+    var actions = dialog ? dialog.querySelector('.dialog-actions') : null;
+    function box(el) {
+      if (!el) return null;
+      var r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+    }
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      dialog: box(dialog),
+      area: box(area),
+      actions: box(actions),
+      overflowX: dialog ? dialog.scrollWidth - dialog.clientWidth : null
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  await setWindowSize(page, 1440, 900);
+  checks.push(
+    check(
+      "density.scan-settings-dialog",
+      !!settingsModal.dialog &&
+        settingsModal.dialog.left >= 0 &&
+        settingsModal.dialog.right <= settingsModal.innerWidth + 1 &&
+        settingsModal.dialog.top >= 0 &&
+        settingsModal.dialog.bottom <= settingsModal.innerHeight + 1 &&
+        settingsModal.dialog.width <= 561 &&
+        !!settingsModal.area &&
+        settingsModal.area.height >= 60 &&
+        !!settingsModal.actions &&
+        settingsModal.actions.bottom <= settingsModal.dialog.bottom &&
+        settingsModal.overflowX <= 1,
+      {
+        phase: 5,
+        expected: "modal <= 560px, inside the 980×640 window, fields and actions visible",
+        actual: settingsModal,
+        selector: ".scan-settings-dialog",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
   // ---------- Fixed page frame (scroll mode) ----------
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(400);
@@ -1211,13 +1388,47 @@ export async function densitySuite(page) {
     }
 
     await setWindowSize(page, 1440, 900);
+    const scanHeaderRow = await page.evaluate(`(function(){
+      var top = document.querySelector('.scan-head-top');
+      var controls = document.querySelector('.scan-head-controls');
+      var chips = document.querySelector('.scan-head-chips');
+      var actions = document.querySelector('.scan-actions');
+      var path = document.querySelector('.scan-title-row');
+      function box(el) {
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
+      }
+      return { top: box(top), controls: box(controls), chips: box(chips), actions: box(actions), path: box(path) };
+    })()`);
+    checks.push(
+      check(
+        "density.scan-actions-row",
+        !!scanHeaderRow.top &&
+          !!scanHeaderRow.chips &&
+          !!scanHeaderRow.actions &&
+          !!scanHeaderRow.path &&
+          scanHeaderRow.actions.top >= scanHeaderRow.top.top - 1 &&
+          scanHeaderRow.actions.bottom <= scanHeaderRow.top.bottom + 1 &&
+          scanHeaderRow.chips.top >= scanHeaderRow.top.top - 1 &&
+          Math.abs(scanHeaderRow.actions.top - scanHeaderRow.chips.top) <= 8 &&
+          scanHeaderRow.path.top >= scanHeaderRow.top.bottom - 1,
+        {
+          phase: 5,
+          expected: "status chips and scan actions share the top row; the root path sits below",
+          actual: scanHeaderRow,
+          selector: ".scan-head-top",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+    );
     const scanWide = await scanPaneMetrics(page);
     await setWindowSize(page, 980, 640);
     const scanNarrow = await scanPaneMetrics(page);
     checks.push(
       check("density.scan-fill", scanFillPass(scanWide) && scanFillPass(scanNarrow), {
         phase: 5,
-        expected: "page fixed; inspector list scrolls; chart fills its pane at 1440 and 980",
+        expected: "page fixed; inspector list owns its scrollbar; chart fills its pane at 1440 and 980",
         actual: { wide: scanWide, narrow: scanNarrow },
         selector: ".explorer-body",
         target: "src/styles/app.css",
