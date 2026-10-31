@@ -40,8 +40,31 @@ mkdirSync(dataDir, { recursive: true });
 const comparisonFile = join(fixtureDir, "media/clip.mp4");
 rmSync(comparisonFile, { force: true });
 
-for (let index = 0; index < 20; index += 1) {
-  if (index === 19) {
+// The app applies its snapshot retention on launch (25 by default), so the
+// fixture keeps fifteen runs and nine subfolder locations stay under it.
+const RUNS = 15;
+
+// The History page lists one card per location, so the fixture is scanned as
+// its subfolders too: the first seeded scan stays the whole fixture (the suites
+// that open it need its cleanup artifacts and chart), and the extra locations
+// give the History list enough cards to scroll.
+run(["scan", fixtureDir, "--no-progress"]);
+for (const location of [
+  "media",
+  "docs",
+  "cache",
+  "logs",
+  "downloads",
+  "old-downloads",
+  "projects",
+  "projects/web",
+  "projects/rust",
+]) {
+  run(["scan", join(fixtureDir, location), "--no-progress"]);
+}
+
+for (let index = 1; index < RUNS; index += 1) {
+  if (index === RUNS - 1) {
     writeFileSync(comparisonFile, Buffer.alloc(2 * 1024 * 1024, 101));
   }
   run(["scan", fixtureDir, "--no-progress"]);
