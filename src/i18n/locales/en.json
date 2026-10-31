@@ -320,7 +320,16 @@
     "earlier": "Earlier",
     "later": "Later",
     "compareTotals": "Recorded totals",
-    "duration": "Duration"
+    "duration": "Duration",
+    "foldersChanged": "Folders that changed",
+    "filesChanged": "Files that changed",
+    "byType": "By file type",
+    "noFolderChanges": "No folder sizes changed.",
+    "noFileChanges": "No file sizes changed.",
+    "noTypeChanges": "No file types changed.",
+    "showMore": "Show {{count}} more",
+    "catalogNote": "Only the largest folders and files each run recorded are compared, so a path can also appear because it grew into that list.",
+    "detailMissing": "Only totals were recorded for at least one of these runs, so folders, files, and types cannot be compared. Two newer runs show them."
   },
   "cleanup": {
     "title": "Cleanup",
@@ -502,6 +511,16 @@
     "reviewCleanup": "Review selected cleanup items",
     "newScan": "New scan",
     "openFolder": "Open folder"
+  },
+  "types": {
+    "image": "Images",
+    "video": "Video",
+    "audio": "Audio",
+    "document": "Documents",
+    "archive": "Archives",
+    "code": "Code",
+    "binary": "Programs",
+    "other": "Other"
   },
   "errors": {
     "generic": "Something went wrong.",

@@ -35,7 +35,15 @@ if (!existsSync(fixtureDir)) {
 rmSync(dataDir, { recursive: true, force: true });
 mkdirSync(dataDir, { recursive: true });
 
+// The last run differs from the one before it, so the scan page's history pane
+// has a comparison with folders, files, and types to render.
+const comparisonFile = join(fixtureDir, "media/clip.mp4");
+rmSync(comparisonFile, { force: true });
+
 for (let index = 0; index < 20; index += 1) {
+  if (index === 19) {
+    writeFileSync(comparisonFile, Buffer.alloc(2 * 1024 * 1024, 101));
+  }
   run(["scan", fixtureDir, "--no-progress"]);
 }
 run(["index", "build", fixtureDir, "--no-progress"]);

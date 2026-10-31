@@ -1,7 +1,12 @@
 import type {
+  CatalogChange,
+  CatalogEntry,
   HistoryComparison,
   HistoryEntry,
   RootCoverage,
+  ScanCatalog,
+  TypeChange,
+  TypeTotal,
 } from "@/lib/types";
 
 export const GB = 1024 ** 3;
@@ -17,12 +22,15 @@ export function historyEntry({
   roots,
   allocated = GB,
   available = true,
+  catalog = null,
 }: {
   id: string;
   created_at: string;
   roots: string[];
   allocated?: number;
   available?: boolean;
+  /** Records written by older builds carry no catalog. */
+  catalog?: ScanCatalog | null;
 }): HistoryEntry {
   const coverage = roots.map(root);
   return {
@@ -70,6 +78,7 @@ export function historyEntry({
       net_allocated: 0,
       updated_at: null,
     },
+    catalog,
     available,
   };
 }
@@ -79,6 +88,9 @@ export function historyComparison(
   base: HistoryEntry,
   target: HistoryEntry,
 ): HistoryComparison {
+  const baseCatalog = base.catalog ?? null;
+  const targetCatalog = target.catalog ?? null;
+  const detailRecorded = baseCatalog !== null && targetCatalog !== null;
   return {
     base_id: base.id,
     target_id: target.id,
@@ -101,5 +113,87 @@ export function historyComparison(
     target_coverage: target.coverage,
     base_available: base.available,
     target_available: target.available,
+    detail_recorded: detailRecorded,
+    folder_changes:
+      baseCatalog && targetCatalog
+        ? compareEntries(baseCatalog.dirs, targetCatalog.dirs)
+        : [],
+    file_changes:
+      baseCatalog && targetCatalog
+        ? compareEntries(baseCatalog.files, targetCatalog.files)
+        : [],
+    type_changes:
+      baseCatalog && targetCatalog
+        ? compareTypes(baseCatalog.types, targetCatalog.types)
+        : [],
   };
+}
+
+function compareEntries(
+  base: CatalogEntry[],
+  target: CatalogEntry[],
+): CatalogChange[] {
+  const rows = new Map<string, CatalogChange>();
+  for (const entry of base) {
+    rows.set(entry.path, {
+      path: entry.path,
+      base_allocated: entry.allocated,
+      target_allocated: 0,
+      delta: -entry.allocated,
+    });
+  }
+  for (const entry of target) {
+    const row = rows.get(entry.path);
+    if (row) {
+      row.target_allocated = entry.allocated;
+      row.delta = entry.allocated - row.base_allocated;
+    } else {
+      rows.set(entry.path, {
+        path: entry.path,
+        base_allocated: 0,
+        target_allocated: entry.allocated,
+        delta: entry.allocated,
+      });
+    }
+  }
+  return [...rows.values()]
+    .filter((row) => row.delta !== 0)
+    .sort(
+      (a, b) =>
+        Math.abs(b.delta) - Math.abs(a.delta) || a.path.localeCompare(b.path),
+    );
+}
+
+function compareTypes(base: TypeTotal[], target: TypeTotal[]): TypeChange[] {
+  const rows = new Map<string, TypeChange>();
+  for (const entry of base) {
+    rows.set(entry.file_type, {
+      file_type: entry.file_type,
+      base_bytes: entry.bytes,
+      target_bytes: 0,
+      delta: -entry.bytes,
+      base_files: entry.files,
+      target_files: 0,
+    });
+  }
+  for (const entry of target) {
+    const row = rows.get(entry.file_type);
+    if (row) {
+      row.target_bytes = entry.bytes;
+      row.target_files = entry.files;
+      row.delta = entry.bytes - row.base_bytes;
+    } else {
+      rows.set(entry.file_type, {
+        file_type: entry.file_type,
+        base_bytes: 0,
+        target_bytes: entry.bytes,
+        delta: entry.bytes,
+        base_files: 0,
+        target_files: entry.files,
+      });
+    }
+  }
+  return [...rows.values()]
+    .filter((row) => row.delta !== 0)
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 }

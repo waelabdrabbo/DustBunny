@@ -1390,6 +1390,70 @@ export async function densitySuite(page) {
         },
       ),
     );
+
+    // The seed makes the last run differ from the one before it, so the history
+    // pane has a comparison whose folders, files, and types carry rows.
+    await page.click("#scan-tab-history");
+    try {
+      await page.waitForSelector(".history-compare-pane .change-row", 8000);
+    } catch {
+      // the measurement below reports the missing rows
+    }
+    await sleep(400);
+    const comparePane = await page.evaluate(`(function(){
+      var pane = document.querySelector('.history-compare-pane');
+      if (!pane) return null;
+      var labels = Array.prototype.map.call(
+        pane.querySelectorAll('.compare-changes[aria-label]'),
+        function(section){ return section.getAttribute('aria-label'); }
+      );
+      var rows = pane.querySelectorAll('.change-row');
+      var clipped = [];
+      Array.prototype.forEach.call(pane.querySelectorAll('.change-row, .compare-bar-row'), function(row){
+        if (row.scrollWidth > row.clientWidth + 1) {
+          clipped.push(row.textContent.slice(0, 60));
+        }
+      });
+      var copy = pane.querySelector('.change-row .change-copy');
+      var figures = pane.querySelector('.change-row .change-figures');
+      var overlaps = null;
+      if (copy && figures) {
+        var copyBox = copy.getBoundingClientRect();
+        var figuresBox = figures.getBoundingClientRect();
+        overlaps = copyBox.right > figuresBox.left + 1;
+      }
+      return {
+        labels: labels,
+        rows: rows.length,
+        overflowX: pane.scrollWidth - pane.clientWidth,
+        scrolls: getComputedStyle(pane).overflowY,
+        clipped: clipped,
+        overlaps: overlaps
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.history-compare-ledger",
+        !!comparePane &&
+          comparePane.rows >= 2 &&
+          comparePane.labels.includes("Folders that changed") &&
+          comparePane.labels.includes("Files that changed") &&
+          comparePane.labels.includes("By file type") &&
+          comparePane.overflowX <= 1 &&
+          comparePane.clipped.length === 0 &&
+          comparePane.overlaps === false,
+        {
+          phase: 5,
+          expected:
+            "the compare pane names folders, files, and types in rows that fit the pane",
+          actual: comparePane,
+          selector: ".history-compare-pane",
+          target: "src/features/history/CompareDetail.tsx",
+        },
+      ),
+    );
+    await page.click("#scan-tab-results");
+    await sleep(400);
   }
 
   // ---------- 980x640 layout pass ----------

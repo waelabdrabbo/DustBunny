@@ -4,10 +4,12 @@
 //! coverage, snapshot persistence, search indexing, and cleanup safety so the
 //! Tauri app and the CLI share exactly the same behaviour.
 
+pub mod catalog;
 pub mod cleanup;
 pub mod coverage;
 pub mod diff;
 pub mod error;
+pub mod filetypes;
 pub mod index;
 pub mod paths;
 pub mod platform;

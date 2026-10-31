@@ -4,6 +4,8 @@
 //! removed subtrees are summarized rather than enumerated, and only the
 //! largest changes are retained for the UI ledger.
 
+use crate::catalog::TypeChange;
+use crate::catalog::{CatalogChange, compare_entries, compare_types};
 use crate::platform::EntryKind;
 use crate::store::SnapshotMeta;
 use crate::tree::{NodeId, Tree};
@@ -379,7 +381,8 @@ fn push_change(heap: &mut BinaryHeap<Reverse<RankedChange>>, change: DiffChange)
 
 /// A comparison built from the numbers each run recorded. History keeps no
 /// tree anymore, so this compares measurements rather than files: two runs of
-/// the same location, with their scope and options disclosed.
+/// the same location, with their scope and options disclosed, plus whatever
+/// their catalogs can still name.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryComparison {
     pub base_id: String,
@@ -401,6 +404,12 @@ pub struct HistoryComparison {
     pub coverage_mismatch: bool,
     pub base_coverage: crate::store::CoverageSummary,
     pub target_coverage: crate::store::CoverageSummary,
+    /// False when either run was recorded without a catalog, so the rows below
+    /// are empty because nothing was recorded, not because nothing changed.
+    pub detail_recorded: bool,
+    pub folder_changes: Vec<CatalogChange>,
+    pub file_changes: Vec<CatalogChange>,
+    pub type_changes: Vec<TypeChange>,
 }
 
 pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryComparison {
@@ -410,6 +419,15 @@ pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryCom
     base_sorted.sort();
     let mut target_sorted = target_roots.clone();
     target_sorted.sort();
+    let detail_recorded = base.catalog.is_some() && target.catalog.is_some();
+    let (folder_changes, file_changes, type_changes) = match (&base.catalog, &target.catalog) {
+        (Some(base_catalog), Some(target_catalog)) => (
+            compare_entries(&base_catalog.dirs, &target_catalog.dirs),
+            compare_entries(&base_catalog.files, &target_catalog.files),
+            compare_types(&base_catalog.types, &target_catalog.types),
+        ),
+        _ => (Vec::new(), Vec::new(), Vec::new()),
+    };
 
     HistoryComparison {
         base_id: base.id.clone(),
@@ -434,6 +452,10 @@ pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryCom
             || base.coverage.confidence != target.coverage.confidence,
         base_coverage: base.coverage.clone(),
         target_coverage: target.coverage.clone(),
+        detail_recorded,
+        folder_changes,
+        file_changes,
+        type_changes,
     }
 }
 
@@ -454,6 +476,8 @@ fn options_differ(base: &crate::coverage::ScanScope, target: &crate::coverage::S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{CatalogEntry, ScanCatalog, TypeTotal};
+    use crate::filetypes::FileType;
     use crate::platform::EntryKind;
     use crate::store::{CoverageSummary, LiveStateMeta};
     use crate::tree::NewEntry;
@@ -494,6 +518,7 @@ mod tests {
             duration_ms: 0,
             pinned: false,
             live: LiveStateMeta::default(),
+            catalog: None,
         }
     }
 
@@ -563,5 +588,75 @@ mod tests {
 
         target.scope.include_hidden = false;
         assert!(compare_history(&base, &target).options_mismatch);
+    }
+
+    #[test]
+    fn compares_catalogs_when_both_runs_recorded_one() {
+        let tree = tree(&[("a.bin", 100)]);
+        let mut base = meta("base", &tree);
+        base.catalog = Some(ScanCatalog {
+            dirs: vec![CatalogEntry {
+                path: "/tmp/root/Pictures".into(),
+                allocated: 100,
+            }],
+            files: vec![CatalogEntry {
+                path: "/tmp/root/Pictures/a.jpg".into(),
+                allocated: 100,
+            }],
+            types: vec![TypeTotal {
+                file_type: FileType::Image,
+                bytes: 100,
+                files: 1,
+            }],
+        });
+        let mut target = meta("target", &tree);
+        target.catalog = Some(ScanCatalog {
+            dirs: vec![CatalogEntry {
+                path: "/tmp/root/Pictures".into(),
+                allocated: 40,
+            }],
+            files: vec![
+                CatalogEntry {
+                    path: "/tmp/root/Pictures/a.jpg".into(),
+                    allocated: 40,
+                },
+                CatalogEntry {
+                    path: "/tmp/root/Pictures/b.mov".into(),
+                    allocated: 300,
+                },
+            ],
+            types: vec![
+                TypeTotal {
+                    file_type: FileType::Video,
+                    bytes: 300,
+                    files: 1,
+                },
+                TypeTotal {
+                    file_type: FileType::Image,
+                    bytes: 40,
+                    files: 1,
+                },
+            ],
+        });
+
+        let comparison = compare_history(&base, &target);
+        assert!(comparison.detail_recorded);
+        assert_eq!(comparison.folder_changes.len(), 1);
+        assert_eq!(comparison.folder_changes[0].delta, -60);
+        // Ordered by the size of the change, biggest first.
+        assert_eq!(comparison.file_changes.len(), 2);
+        assert_eq!(comparison.file_changes[0].path, "/tmp/root/Pictures/b.mov");
+        assert_eq!(comparison.file_changes[0].delta, 300);
+        assert_eq!(comparison.type_changes.len(), 2);
+        assert_eq!(comparison.type_changes[0].file_type, FileType::Video);
+        assert_eq!(comparison.type_changes[1].delta, -60);
+
+        // A run recorded without a catalog leaves the rows empty on purpose.
+        target.catalog = None;
+        let comparison = compare_history(&base, &target);
+        assert!(!comparison.detail_recorded);
+        assert!(comparison.folder_changes.is_empty());
+        assert!(comparison.file_changes.is_empty());
+        assert!(comparison.type_changes.is_empty());
     }
 }

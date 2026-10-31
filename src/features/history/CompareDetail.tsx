@@ -1,7 +1,11 @@
 import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatCount, formatDuration, formatPercent } from "@/lib/format";
-import type { HistoryComparison } from "@/lib/types";
+import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
+
+/** Rows shown per list; a run records far more than a pane can show. */
+const VISIBLE_ROWS = 6;
 
 /** The comparison itself, without page chrome: hero, warnings and totals. */
 export default function CompareDetail({
@@ -19,8 +23,15 @@ export default function CompareDetail({
   const durationDelta = data.target_duration_ms - data.base_duration_ms;
 
   // Numbers that differ while the files do not are scan noise, not content.
+  // A recorded catalog can still have moved bytes between folders or types.
   const unchanged =
-    net === 0 && data.net_logical === 0 && data.file_delta === 0 && data.dir_delta === 0;
+    net === 0 &&
+    data.net_logical === 0 &&
+    data.file_delta === 0 &&
+    data.dir_delta === 0 &&
+    data.folder_changes.length === 0 &&
+    data.file_changes.length === 0 &&
+    data.type_changes.length === 0;
   const trustworthy =
     !data.scope_mismatch && !data.options_mismatch && !data.coverage_mismatch;
 
@@ -125,6 +136,27 @@ export default function CompareDetail({
           <ConfidenceTag label={t("history.later")} value={data.target_coverage.confidence} />
         </div>
       </section>
+
+      {data.detail_recorded ? (
+        <>
+          <LedgerSection
+            title={t("history.foldersChanged")}
+            rows={data.folder_changes}
+            empty={t("history.noFolderChanges")}
+            locale={locale}
+          />
+          <LedgerSection
+            title={t("history.filesChanged")}
+            rows={data.file_changes}
+            empty={t("history.noFileChanges")}
+            locale={locale}
+          />
+          <TypeSection rows={data.type_changes} locale={locale} />
+          <p className="compare-note">{t("history.catalogNote")}</p>
+        </>
+      ) : (
+        <p className="compare-note">{t("history.detailMissing")}</p>
+      )}
     </>
   );
 }
@@ -171,6 +203,101 @@ function Warning({ text }: { text: string }) {
   );
 }
 
+/** One recorded list — folders or files — ordered by the size of its change. */
+function LedgerSection({
+  title,
+  rows,
+  empty,
+  locale,
+}: {
+  title: string;
+  rows: CatalogChange[];
+  empty: string;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? rows : rows.slice(0, VISIBLE_ROWS);
+  const hidden = rows.length - visible.length;
+  return (
+    <section className="compare-changes" aria-label={title}>
+      <div className="section-heading">
+        <h2>{title}</h2>
+        {rows.length > 0 ? <span className="section-count">{rows.length}</span> : null}
+      </div>
+      {visible.length === 0 ? (
+        <div className="empty-inline">{empty}</div>
+      ) : (
+        <ul className="change-list">
+          {visible.map((row) => (
+            <li className="change-row" key={row.path}>
+              <div className="change-copy">
+                <span className="change-name" dir="auto">
+                  {nameOf(row.path)}
+                </span>
+                <span className="change-path" title={row.path}>
+                  {row.path}
+                </span>
+              </div>
+              <span className="change-figures">
+                <strong className={cn("change-delta", tone(row.delta))}>
+                  {signedBytes(row.delta, locale)}
+                </strong>
+                <small>
+                  {formatBytes(row.base_allocated, locale)} →{" "}
+                  {formatBytes(row.target_allocated, locale)}
+                </small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hidden > 0 ? (
+        <button
+          type="button"
+          className="text-button change-more"
+          onClick={() => setExpanded(true)}
+        >
+          {t("history.showMore", { count: hidden })}
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
+  const { t } = useTranslation();
+  const largest = Math.max(...rows.map((row) => Math.abs(row.delta)), 1);
+  return (
+    <section className="compare-changes" aria-label={t("history.byType")}>
+      <div className="section-heading">
+        <h2>{t("history.byType")}</h2>
+      </div>
+      {rows.length === 0 ? (
+        <div className="empty-inline">{t("history.noTypeChanges")}</div>
+      ) : (
+        <div className="compare-bars">
+          {rows.map((row) => (
+            <div className="compare-bar-row" key={row.file_type}>
+              <span>{t(`types.${row.file_type}`)}</span>
+              <div
+                className={cn("compare-bar-track", row.delta > 0 ? "added" : "removed")}
+              >
+                <i
+                  style={{
+                    inlineSize: `${Math.round((Math.abs(row.delta) / largest) * 100)}%`,
+                  }}
+                />
+              </div>
+              <strong className={tone(row.delta)}>{signedBytes(row.delta, locale)}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ConfidenceTag({ label, value }: { label: string; value: string }) {
   const { t } = useTranslation();
   return (
@@ -204,4 +331,11 @@ function signedPercent(delta: number, locale: string): string {
 function signedDuration(deltaMs: number): string {
   if (Math.abs(deltaMs) < 500) return "—";
   return `${deltaMs > 0 ? "+" : "−"}${formatDuration(Math.abs(deltaMs))}`;
+}
+
+/** The last component of a recorded path, on either separator. */
+function nameOf(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return cut >= 0 ? trimmed.slice(cut + 1) : trimmed;
 }

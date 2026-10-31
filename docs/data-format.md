@@ -13,6 +13,11 @@ All formats carry an explicit version and are written atomically.
 - totals (logical, allocated, files, dirs)
 - coverage summary and confidence
 - pinned flag and live state
+- `catalog`: the largest 40 folders and 40 files by allocated bytes (scan roots
+  excluded, since they only restate the totals), plus bytes and file count per
+  file type. A comparison uses it to name what changed without the tree; records
+  written before it existed have no catalog, and their comparisons say so.
+  `meta.json` stays a few kilobytes, so listing a long history stays cheap.
 
 `tree.bin`:
 

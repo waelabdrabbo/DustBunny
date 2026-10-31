@@ -4748,6 +4748,14 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   background: var(--warning);
 }
 
+.compare-bars .growth {
+  color: var(--negative);
+}
+
+.compare-bars .shrink {
+  color: var(--positive);
+}
+
 .compare-warning {
   display: flex;
   align-items: flex-start;
@@ -4830,7 +4838,18 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   margin-block-start: 12px;
 }
 
+.compare-note {
+  margin-block-start: 16px;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
 .change-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   border-block-start: 1px solid var(--border);
 }
 
@@ -4909,6 +4928,28 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .change-delta.shrink {
   color: var(--positive);
+}
+
+.change-figures {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.change-figures small {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  white-space: nowrap;
+}
+
+.change-more {
+  padding-block-start: 10px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
 }
 
 .change-kind {

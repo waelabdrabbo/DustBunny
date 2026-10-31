@@ -95,6 +95,34 @@ export interface SnapshotTotals {
   dirs: number;
 }
 
+export type FileType =
+  | "image"
+  | "video"
+  | "audio"
+  | "document"
+  | "archive"
+  | "code"
+  | "binary"
+  | "other";
+
+export interface CatalogEntry {
+  path: string;
+  allocated: number;
+}
+
+export interface TypeTotal {
+  file_type: FileType;
+  bytes: number;
+  files: number;
+}
+
+/** The largest folders and files a run recorded, plus its bytes per file type. */
+export interface ScanCatalog {
+  dirs: CatalogEntry[];
+  files: CatalogEntry[];
+  types: TypeTotal[];
+}
+
 export interface CoverageSummary {
   scope_completeness: number;
   volume_coverage: number | null;
@@ -126,6 +154,8 @@ export interface SnapshotMeta {
   duration_ms: number;
   pinned: boolean;
   live: LiveStateMeta;
+  /** Absent on records written before the catalog existed. */
+  catalog?: ScanCatalog | null;
 }
 
 export interface ScanSummary {
@@ -398,6 +428,23 @@ export interface HistoryEntry extends SnapshotMeta {
   available: boolean;
 }
 
+/** One recorded path whose size differs between two runs. */
+export interface CatalogChange {
+  path: string;
+  base_allocated: number;
+  target_allocated: number;
+  delta: number;
+}
+
+export interface TypeChange {
+  file_type: FileType;
+  base_bytes: number;
+  target_bytes: number;
+  delta: number;
+  base_files: number;
+  target_files: number;
+}
+
 export interface HistoryComparison {
   base_id: string;
   target_id: string;
@@ -420,6 +467,11 @@ export interface HistoryComparison {
   target_coverage: CoverageSummary;
   base_available: boolean;
   target_available: boolean;
+  /** False when a run was recorded without a catalog, so the rows are empty. */
+  detail_recorded: boolean;
+  folder_changes: CatalogChange[];
+  file_changes: CatalogChange[];
+  type_changes: TypeChange[];
 }
 
 export interface IndexStatus {

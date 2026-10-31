@@ -118,6 +118,10 @@ pub struct SnapshotMeta {
     pub duration_ms: u64,
     pub pinned: bool,
     pub live: LiveStateMeta,
+    /// What a comparison can still name without the tree. Records written
+    /// before the catalog existed have none.
+    #[serde(default)]
+    pub catalog: Option<crate::catalog::ScanCatalog>,
 }
 
 impl SnapshotMeta {
@@ -235,6 +239,7 @@ impl SnapshotStore {
                     },
                     ..LiveStateMeta::default()
                 },
+                catalog: Some(crate::catalog::build(&tree)),
             };
             if include_tree {
                 write_tree_atomic(&tmp_dir.join(TREE_FILE), &tree)?;
@@ -391,6 +396,7 @@ impl SnapshotStore {
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
         meta.totals = totals;
         meta.live = live.clone();
+        meta.catalog = Some(crate::catalog::build(tree));
         meta.updated_at = Some(crate::now_rfc3339());
         write_json_atomic(&meta_path, &meta)?;
         Ok(())
@@ -650,6 +656,13 @@ mod tests {
         assert!(dir.join("coverage.json").is_file());
         assert!(!store.has_tree(&meta.id));
         assert!(matches!(store.load(&meta.id), Err(Error::NotFound(_))));
+        // The record keeps enough to name what a comparison changed.
+        let catalog = meta.catalog.as_ref().expect("catalog");
+        assert!(catalog.files[0].path.ends_with("/a.txt"));
+        assert_eq!(
+            catalog.types[0].file_type,
+            crate::filetypes::FileType::Document
+        );
 
         let totals = SnapshotTotals {
             logical: 12,
