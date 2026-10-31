@@ -131,10 +131,6 @@ export default function CompareDetail({
             tone={tone(data.target_coverage.issue_count - data.base_coverage.issue_count)}
           />
         </div>
-        <div className="compare-confidence">
-          <ConfidenceTag label={t("history.earlier")} value={data.base_coverage.confidence} />
-          <ConfidenceTag label={t("history.later")} value={data.target_coverage.confidence} />
-        </div>
       </section>
 
       {data.detail_recorded ? (
@@ -295,15 +291,6 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
         </div>
       )}
     </section>
-  );
-}
-
-function ConfidenceTag({ label, value }: { label: string; value: string }) {
-  const { t } = useTranslation();
-  return (
-    <span className={cn("tag", value === "low" ? "danger" : value === "medium" ? "warning" : "")}>
-      {label} · {t(`coverage.${value}`)}
-    </span>
   );
 }
 

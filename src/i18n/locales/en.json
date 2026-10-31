@@ -317,8 +317,6 @@
     "noPath": "This history record has no folder to scan again.",
     "scopeMismatch": "These runs measured different roots.",
     "optionsMismatch": "These runs used different scan options, so their numbers measure different things.",
-    "earlier": "Earlier",
-    "later": "Later",
     "compareTotals": "Recorded totals",
     "duration": "Duration",
     "foldersChanged": "Folders that changed",

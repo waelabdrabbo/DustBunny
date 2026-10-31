@@ -554,7 +554,6 @@ export default function ScanPage() {
                 )
               ) : null}
             </div>
-            {layout.data?.truncated ? <p className="chart-note">{t("chart.truncated")}</p> : null}
             <footer className="chart-stage-totals">
               <Total label={t("inspector.allocated")} value={formatBytes(data.totals.allocated, locale)} />
               <Total label={t("inspector.logical")} value={formatBytes(data.totals.logical, locale)} />
