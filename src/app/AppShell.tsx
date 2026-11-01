@@ -20,6 +20,7 @@ import ToastViewport from "@/components/ToastViewport";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import { useDragDrop } from "@/lib/useDragDrop";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
 
 const items = [
   { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
@@ -35,6 +36,7 @@ export default function AppShell() {
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const dragging = useDragDrop();
+  const theme = useResolvedTheme();
   const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
 
   return (
@@ -53,7 +55,11 @@ export default function AppShell() {
       </button>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
-          <img src="/app-icon.png" alt="" className="rail-mark" />
+          <img
+            src={theme === "light" ? "/app-mark-light.png" : "/app-mark-dark.png"}
+            alt=""
+            className="rail-mark"
+          />
           <div className="rail-wordmark">
             <span className="rail-name">{t("app.name")}</span>
             <span className="rail-sub">disk keeper</span>
