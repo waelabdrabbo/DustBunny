@@ -11,7 +11,7 @@ describe("chart fill labels", () => {
   it("picks the ink with more contrast on a mid tone", () => {
     for (const fill of ["#7AC7C4", "#B8A1F0", "#9E5F00", "#786650"]) {
       const chosen = contrastRatio(fill, inkFor(fill));
-      const other = inkFor(fill) === "#101319" ? "#F7F4EC" : "#101319";
+      const other = inkFor(fill) === "#101319" ? "#F7F7F7" : "#101319";
       expect(chosen).toBeGreaterThanOrEqual(contrastRatio(fill, other));
     }
   });
@@ -32,7 +32,7 @@ describe("chart palette", () => {
 describe("chart remainder", () => {
   it("keeps the dimmed remainder label readable", () => {
     for (const [theme, surface] of [
-      ["light", "#fbfbf8"],
+      ["light", "#fafafa"],
       ["dark", "#161c26"],
     ] as const) {
       const fill = blendOver(chartPalettes[theme][chartPalettes[theme].length - 1]!, surface, 0.9);

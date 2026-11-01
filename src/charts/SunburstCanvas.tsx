@@ -142,7 +142,7 @@ export default function SunburstCanvas({
     // center disc
     ctx.beginPath();
     ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
-    ctx.fillStyle = theme === "light" ? "#F8F8F5" : "#141922";
+    ctx.fillStyle = theme === "light" ? "#F7F7F7" : "#141922";
     ctx.fill();
     ctx.lineWidth = 1;
     ctx.strokeStyle = "rgba(160,170,190,0.22)";
@@ -188,7 +188,7 @@ export default function SunburstCanvas({
         hover?.node.data === node.data
           ? theme === "light"
             ? "#1A1F24"
-            : "#F7F4EC"
+            : "#F7F7F7"
           : inkFor(base);
       ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
       ctx.textAlign = "center";

@@ -61,7 +61,7 @@ export function blendOver(hex: string, surface: string, alpha: number): string {
 }
 
 const CHART_INK_DARK = "#101319";
-const CHART_INK_LIGHT = "#F7F4EC";
+const CHART_INK_LIGHT = "#F7F7F7";
 
 /** The label ink with the higher contrast on a fill, not a luminance guess. */
 export function inkFor(hex: string): string {

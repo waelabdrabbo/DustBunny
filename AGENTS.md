@@ -103,6 +103,7 @@ Only for canvas paint/hit experiments the native probe cannot observe; prefer a 
 - Desktop scans persist a history record (`meta.json` + `coverage.json`), never `tree.bin`; scans stay in memory for the session, and live changes update the record's numbers. `AppState::new` drops persisted trees on launch. The CLI `scan --save` still writes full snapshots, so the app's startup migration removes those trees from the shared data dir.
 - Page layout goes through `src/app/Page.tsx`: a fixed header plus `.page-scroll`; use `mode="fill"` when a pane (explorer, History list) should own the scrollbar.
 - Commands use camelCase Tauri arguments; DTO fields are snake_case (serde).
+- No commentary comments: never add a note that explains a change, justifies a value, or narrates a design decision (a palette shift, why a hex became neutral, what a rule used to be). Token blocks, hex tables, and data stay bare — a comment is only for non-obvious behaviour of the code that follows it, so do not add one unless the code cannot say it itself.
 - CSS uses logical properties; `pnpm rtl:check` guards this. Keep chart/tooltip physical coordinates in TS, not CSS.
 - UI strings belong in `src/i18n/locales/*.json`; run `pnpm i18n:check`.
 - Snapshot/index formats are versioned; bump the format and document migrations.
