@@ -19,6 +19,7 @@ import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 
@@ -106,6 +107,7 @@ export default function AppShell() {
       <ScanWizard />
       <SearchOverlay />
       <ShortcutSheet />
+      <ConfirmDialog />
       <DropOverlay active={dragging} />
       <ToastViewport />
     </div>

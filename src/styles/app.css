@@ -768,21 +768,38 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   appearance: none;
 }
 
-.select {
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 15px) calc(50% - 2px),
-    calc(100% - 10px) calc(50% - 2px);
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-  padding-inline-end: 28px;
+.select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline-end: 8px;
+  text-align: start;
 }
 
-[dir="rtl"] .select {
-  background-position:
-    calc(0% + 10px) calc(50% - 2px),
-    calc(0% + 15px) calc(50% - 2px);
+.select-trigger:hover {
+  border-color: var(--border-strong);
+}
+
+.select-trigger[data-state="open"] {
+  border-color: var(--focus);
+}
+
+.select-trigger-value {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-trigger-icon {
+  flex: none;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.select-trigger[data-state="open"] .select-trigger-icon {
+  transform: rotate(180deg);
 }
 
 .select.compact {
@@ -790,8 +807,56 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   min-height: 32px;
   font-size: var(--fs-meta);
   padding-block: 4px;
-  padding-inline: 9px 26px;
+  padding-inline: 9px 8px;
   background-color: var(--surface);
+}
+
+.select-content {
+  z-index: 70;
+  min-inline-size: max(var(--radix-select-trigger-width, 0px), 132px);
+  max-block-size: var(--radix-select-content-available-height, 320px);
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+
+.select-viewport {
+  max-block-size: 320px;
+  overflow-y: auto;
+}
+
+.select-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  padding-inline-end: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+.select-item[data-highlighted] {
+  background: var(--active);
+}
+
+.select-item[data-disabled] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.select-item-indicator {
+  position: absolute;
+  inset-inline-end: 8px;
+  display: inline-flex;
+  color: var(--accent-text);
 }
 
 .textarea {
@@ -1326,6 +1391,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .scan-settings-dialog {
   width: min(560px, calc(100vw - 32px));
+}
+
+.confirm-dialog {
+  width: min(460px, calc(100vw - 32px));
 }
 
 .scan-settings-body {

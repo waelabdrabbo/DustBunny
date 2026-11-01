@@ -1,10 +1,3 @@
-export interface ConfirmRequest {
-  title: string;
-  message: string;
-  okLabel: string;
-  cancelLabel: string;
-}
-
 export interface MenuModel {
   sections: {
     title: string;
@@ -14,8 +7,6 @@ export interface MenuModel {
 
 export interface E2EState {
   menu?: MenuModel;
-  lastConfirm?: ConfirmRequest | null;
-  suppressNativeDialog?: boolean;
   simulateDrop?: (paths: string[]) => void;
   simulateDrag?: (active: boolean) => void;
 }

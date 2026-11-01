@@ -134,7 +134,6 @@ fn main() {
             commands::dev_window_info,
             commands::dev_request_close,
             commands::dev_show_window,
-            commands::confirm_action,
             commands::set_window_theme,
             commands::app_ready,
         ])

@@ -10,6 +10,7 @@ import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useAppStore } from "@/lib/store";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import Select from "@/components/Select";
 
 interface Props {
   scanId: string;
@@ -98,17 +99,19 @@ export default function Inspector({
           <label className="inspector-sort-label" htmlFor="child-sort">
             {t("inspector.sort")}
           </label>
-          <select
+          <Select
             id="child-sort"
-            className="select compact"
+            className="compact"
             value={sort}
-            onChange={(event) => setSort(event.target.value as SortKey)}
-          >
-            <option value="allocated">{t("inspector.sortAllocated")}</option>
-            <option value="size">{t("inspector.sortSize")}</option>
-            <option value="name">{t("inspector.sortName")}</option>
-            <option value="mtime">{t("inspector.sortMtime")}</option>
-          </select>
+            onValueChange={(value) => setSort(value as SortKey)}
+            aria-label={t("inspector.sort")}
+            options={[
+              { value: "allocated", label: t("inspector.sortAllocated") },
+              { value: "size", label: t("inspector.sortSize") },
+              { value: "name", label: t("inspector.sortName") },
+              { value: "mtime", label: t("inspector.sortMtime") },
+            ]}
+          />
         </div>
       </div>
 

@@ -22,6 +22,7 @@ import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
+import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import type { Settings, Theme } from "@/lib/types";
 
@@ -270,19 +271,18 @@ export default function SettingsPage() {
           </div>
           <label className="field-group">
             <span className="field-label">{t("settings.language")}</span>
-            <select
-              className="field select"
+            <Select
               value={draft.locale ?? "en"}
-              onChange={(event) => chooseLocale(event.target.value)}
-            >
-              {locales.map((locale) => (
-                <option key={locale.code} value={locale.code}>
-                  {locale.nativeLabel === locale.label
+              onValueChange={chooseLocale}
+              aria-label={t("settings.language")}
+              options={locales.map((locale) => ({
+                value: locale.code,
+                label:
+                  locale.nativeLabel === locale.label
                     ? locale.label
-                    : `${locale.label} — ${locale.nativeLabel}`}
-                </option>
-              ))}
-            </select>
+                    : `${locale.label} — ${locale.nativeLabel}`,
+              }))}
+            />
           </label>
         </section>
 

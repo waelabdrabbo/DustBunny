@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -52,6 +52,7 @@ export default function HistoryPage() {
   // One row per location: its latest run, with the run before it as the change.
   const locations = useMemo(() => [...runsByLocation(scans).values()], [scans]);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
   const changeMenu = (
     scanId: string,
     kind: "context" | "row",
@@ -76,6 +77,7 @@ export default function HistoryPage() {
       message: t("history.deleteConfirm"),
       okLabel: t("common.delete"),
       cancelLabel: t("common.cancel"),
+      returnFocus: rowActionRefs.current.get(scanId),
     }).then((confirmed) => {
       if (confirmed) remove.mutate(scanId);
     });
@@ -245,6 +247,10 @@ export default function HistoryPage() {
                     items={menuItems}
                     open={menuKind === "row"}
                     onOpenChange={(open) => changeMenu(scan.id, "row", open)}
+                    triggerRef={(element) => {
+                      if (element) rowActionRefs.current.set(scan.id, element);
+                      else rowActionRefs.current.delete(scan.id);
+                    }}
                   />
                 </span>
               </div>
@@ -260,16 +266,23 @@ function RowMenu({
   items,
   open,
   onOpenChange,
+  triggerRef,
 }: {
   items: ContextMenuEntry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  triggerRef: (element: HTMLButtonElement | null) => void;
 }) {
   const { t } = useTranslation();
   return (
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" className="icon-button tiny" aria-label={t("history.rowActions")}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="icon-button tiny"
+          aria-label={t("history.rowActions")}
+        >
           <MoreHorizontal size={16} />
         </button>
       </DropdownMenu.Trigger>

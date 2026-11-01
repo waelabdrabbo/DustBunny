@@ -526,7 +526,7 @@ export async function interactionsSuite(page) {
     ),
   );
 
-  // Single-letter shortcuts must ignore a focused <select>.
+  // Single-letter shortcuts must ignore a focused listbox trigger.
   const scanId = await ensureScan(page);
   if (scanId) {
     await page.click(".segmented button:nth-child(2)");
@@ -534,23 +534,75 @@ export async function interactionsSuite(page) {
     const beforeChart = await page.evaluate(
       `(function(){ var b=document.querySelector('.segmented button.is-active'); return b?b.textContent.trim():null; })()`,
     );
-    await page.focus(".explorer-controls select");
+    await page.focus('.explorer-controls [role="combobox"]');
     await page.keyboard.press("s");
     await sleep(250);
     const afterChart = await page.evaluate(
       `(function(){ var b=document.querySelector('.segmented button.is-active'); return b?b.textContent.trim():null; })()`,
     );
+    await page.keyboard.press("Escape");
+    await sleep(150);
     checks.push(
       check("shortcut.select-typing", beforeChart === afterChart, {
         phase: 2,
         expected: beforeChart,
         actual: afterChart,
-        selector: ".explorer-controls select",
+        selector: '.explorer-controls [role="combobox"]',
         target: "src/features/scan/ScanPage.tsx",
       }),
     );
+
+    // The chart controls open the app's listbox, sized to its trigger.
+    await page.click('.explorer-controls [role="combobox"]');
+    await page.waitForSelector('[role="listbox"]', 4000);
+    await sleep(200);
+    const selectMenu = await page.evaluate(`(function(){
+      var content = document.querySelector('.select-content');
+      var trigger = document.querySelector('.explorer-controls [role="combobox"]');
+      if (!content || !trigger) return null;
+      var box = content.getBoundingClientRect();
+      var triggerBox = trigger.getBoundingClientRect();
+      return {
+        options: document.querySelectorAll('[role="option"]').length,
+        expanded: trigger.getAttribute('aria-expanded'),
+        width: Math.round(box.width),
+        triggerWidth: Math.round(triggerBox.width),
+        focusInside: content.contains(document.activeElement)
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(200);
+    checks.push(
+      check(
+        "select.radix-menu",
+        selectMenu != null &&
+          selectMenu.options === 6 &&
+          selectMenu.expanded === "true" &&
+          selectMenu.width >= selectMenu.triggerWidth &&
+          selectMenu.focusInside,
+        {
+          phase: 2,
+          expected:
+            "six depth options in a listbox as wide as its trigger, focus inside",
+          actual: selectMenu,
+          selector: ".select-content",
+          target: "src/components/Select.tsx",
+        },
+      ),
+    );
   } else {
-    checks.push(skipped("shortcut.select-typing", { phase: 2, target: "src/features/scan/ScanPage.tsx" }));
+    checks.push(
+      skipped("shortcut.select-typing", {
+        phase: 2,
+        target: "src/features/scan/ScanPage.tsx",
+      }),
+    );
+    checks.push(
+      skipped("select.radix-menu", {
+        phase: 2,
+        target: "src/components/Select.tsx",
+      }),
+    );
   }
 
   // Context menu: the page menu is suppressed and the app menu renders in place.
@@ -625,37 +677,85 @@ export async function interactionsSuite(page) {
     }),
   );
 
-  // Native confirmation instead of window.confirm.
+  // Destructive confirmation is an in-app alert dialog, not a native sheet.
   await page.evaluate(`(function(){
     window.__UI_CONFIRM_CALLED__ = false;
     window.confirm = function(){ window.__UI_CONFIRM_CALLED__ = true; return false; };
-    window.__DUSTBUNNY_E2E__ = window.__DUSTBUNNY_E2E__ || {};
-    window.__DUSTBUNNY_E2E__.suppressNativeDialog = true;
-    window.__DUSTBUNNY_E2E__.lastConfirm = null;
   })()`);
+  const rowsBeforeConfirm = await page.evaluate(
+    `document.querySelectorAll('.history-table-row').length`,
+  );
+  let confirmDialog = null;
+  let deleteLabel = null;
   try {
     await openHistoryRowMenu(page);
+    deleteLabel = await page.evaluate(`(function(){
+      var item = document.querySelector('.menu-item.danger');
+      return item ? item.textContent.trim() : null;
+    })()`);
     await selectMenuPageItem(page, ".menu-item.danger");
-    await sleep(350);
+    await page.waitForSelector('[role="alertdialog"]', 4000);
+    await sleep(200);
+    confirmDialog = await page.evaluate(`(function(){
+      var dialog = document.querySelector('[role="alertdialog"]');
+      if (!dialog) return null;
+      var title = dialog.querySelector('.dialog-title');
+      var description = dialog.querySelector('.dialog-desc');
+      var actions = dialog.querySelectorAll('.dialog-actions button');
+      return {
+        role: dialog.getAttribute('role'),
+        title: title ? title.textContent.trim() : null,
+        description: description ? description.textContent.trim() : null,
+        actionLabels: Array.prototype.map.call(actions, function(button){ return button.textContent.trim(); }),
+        focusInside: dialog.contains(document.activeElement),
+        webConfirm: !!window.__UI_CONFIRM_CALLED__
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(300);
   } catch {
     // the row may be gone after a previous interaction
   }
-  const confirmState = await page.evaluate(`(function(){
+  const confirmAfter = await page.evaluate(`(function(){
+    var active = document.activeElement;
     return {
-      webConfirm: !!window.__UI_CONFIRM_CALLED__,
-      nativeConfirm: window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.lastConfirm : null
+      dialogs: document.querySelectorAll('[role="alertdialog"]').length,
+      rows: document.querySelectorAll('.history-table-row').length,
+      focusReturned: !!active && active.classList.contains('icon-button')
     };
   })()`);
   checks.push(
     check(
-      "dialog.confirm-native",
-      confirmState.nativeConfirm != null && confirmState.webConfirm === false,
+      "dialog.confirm-radix",
+      confirmDialog != null &&
+        confirmDialog.role === "alertdialog" &&
+        deleteLabel != null &&
+        confirmDialog.title === deleteLabel &&
+        !!confirmDialog.description &&
+        confirmDialog.actionLabels.length === 2 &&
+        confirmDialog.focusInside &&
+        confirmDialog.webConfirm === false,
       {
         phase: 2,
-        expected: "native confirm recorded, window.confirm untouched",
-        actual: confirmState,
-        selector: ".history-table-actions .icon-button, .menu-item.danger",
-        target: "src/features/history/HistoryPage.tsx",
+        expected:
+          "in-app alert dialog with the delete title, two actions, focus inside",
+        actual: { deleteLabel, ...confirmDialog },
+        selector: '[role="alertdialog"]',
+        target: "src/components/ConfirmDialog.tsx",
+      },
+    ),
+    check(
+      "dialog.confirm-cancel",
+      confirmAfter.dialogs === 0 &&
+        confirmAfter.rows === rowsBeforeConfirm &&
+        confirmAfter.focusReturned === true,
+      {
+        phase: 2,
+        expected:
+          "Escape closes the dialog, keeps the record, and returns focus",
+        actual: { ...confirmAfter, rowsBeforeConfirm },
+        selector: '[role="alertdialog"]',
+        target: "src/components/ConfirmDialog.tsx",
       },
     ),
   );
@@ -907,23 +1007,31 @@ export async function interactionsSuite(page) {
     ),
   );
 
+  await page.click('.settings-page [role="combobox"]');
+  await page.waitForSelector('.select-content [role="option"]', 4000);
+  await sleep(200);
   const languageOptions = await page.evaluate(
-    `(function(){ return Array.from(document.querySelectorAll('.settings-page select option')).map(function(option){ return { value: option.value, label: (option.textContent || '').trim() }; }); })()`,
+    `(function(){ return Array.from(document.querySelectorAll('.select-content [role="option"]')).map(function(option){ return { label: (option.textContent || '').trim() }; }); })()`,
   );
-  const englishOption = languageOptions.find((option) => option.value === "en");
-  const arabicOption = languageOptions.find((option) => option.value === "ar");
+  await page.keyboard.press("Escape");
+  await sleep(200);
+  const englishOption = languageOptions.find(
+    (option) => option.label === "English",
+  );
+  const arabicOption = languageOptions.find((option) =>
+    option.label.includes("العربية"),
+  );
   checks.push(
     check(
       "settings.language-label",
-      englishOption?.label === "English" &&
+      englishOption != null &&
         !!arabicOption &&
-        arabicOption.label.includes("العربية") &&
         arabicOption.label !== "العربية — العربية",
       {
         phase: 5,
         expected: "English is not duplicated; Arabic shows English — العربية",
         actual: languageOptions,
-        selector: ".settings-page select",
+        selector: ".settings-page .select-trigger",
         target: "src/features/settings/SettingsPage.tsx",
       },
     ),

@@ -43,9 +43,12 @@ describe("editable targets", () => {
     const editable = document.createElement("div");
     editable.setAttribute("contenteditable", "true");
     const plain = document.createElement("button");
+    const combobox = document.createElement("button");
+    combobox.setAttribute("role", "combobox");
     expect(isEditableTarget(input)).toBe(true);
     expect(isEditableTarget(select)).toBe(true);
     expect(isEditableTarget(editable)).toBe(true);
+    expect(isEditableTarget(combobox)).toBe(true);
     expect(isEditableTarget(plain)).toBe(false);
     expect(isEditableTarget(null)).toBe(false);
   });
@@ -56,6 +59,15 @@ describe("modal detection", () => {
     expect(isModalOpen()).toBe(false);
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("data-state", "open");
+    document.body.appendChild(dialog);
+    expect(isModalOpen()).toBe(true);
+    dialog.remove();
+  });
+
+  it("detects an open confirmation dialog", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
     dialog.setAttribute("data-state", "open");
     document.body.appendChild(dialog);
     expect(isModalOpen()).toBe(true);

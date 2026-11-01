@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useConfirmStore } from "@/lib/confirm";
 import type { HistoryEntry } from "@/lib/types";
 import { GB, historyEntry } from "@/test/historyFixtures";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import HistoryPage from "./HistoryPage";
 
 const feed = vi.hoisted(() => ({ history: [] as HistoryEntry[] }));
@@ -25,6 +27,7 @@ function renderHistory() {
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <HistoryPage />
+        <ConfirmDialog />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -72,6 +75,7 @@ const plain = (element: HTMLElement) =>
 describe("HistoryPage", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    useConfirmStore.setState({ request: null, resolve: null });
     feed.history = [];
   });
 
@@ -194,5 +198,29 @@ describe("HistoryPage", () => {
 
     await waitFor(() => expect(screen.getAllByRole("menu")).toHaveLength(1));
     expect(more).toHaveAttribute("data-state", "closed");
+  });
+
+  it("asks in the app before deleting a record and keeps focus recoverable", async () => {
+    feed.history = twoLocations();
+    renderHistory();
+    const rows = await historyRows();
+    const more = moreButton(rows[0]!);
+    more.focus();
+
+    fireEvent.pointerDown(more, { button: 0 });
+    await screen.findByRole("menuitem", { name: "Delete scan" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete scan" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Delete scan");
+    expect(dialog).toHaveTextContent("The files on disk are not affected.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+    expect(rows[0]).toHaveTextContent("/Users/me/Downloads");
+    expect(more).toHaveFocus();
   });
 });

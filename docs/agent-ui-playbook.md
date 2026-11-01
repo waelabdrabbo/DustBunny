@@ -130,10 +130,10 @@ persisted trees on launch; do not set that variable outside the audit.
 - **shell** — body/button/rail cursor, selection, overscroll, scrollbar rules, image drag,
   platform/material attributes, drag strip, titlebar inset, caption-button absence, density
   tokens, home summary.
-- **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, context-menu
-  suppression, items, and exclusivity, native confirm wiring, list arrows, cleanup Cmd/Ctrl+Enter, drop overlay
-  and drop-to-wizard, search footer reveal label, live theme apply, draft preservation, system
-  theme resolution, language option label.
+- **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, select listbox
+  model, context-menu suppression, items, and exclusivity, alert-dialog confirmation, list
+  arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-wizard, search footer reveal label,
+  live theme apply, draft preservation, system theme resolution, language option label.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
   nested interactive options, unnamed-focusable flags.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled

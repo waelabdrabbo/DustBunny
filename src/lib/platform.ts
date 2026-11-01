@@ -40,10 +40,12 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-/** True while a Radix dialog or sheet owns the keyboard. */
+/** True while a Radix dialog or alert dialog owns the keyboard. */
 export function isModalOpen(): boolean {
   return (
     typeof document !== "undefined" &&
-    document.querySelector('[role="dialog"][data-state="open"]') !== null
+    document.querySelector(
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+    ) !== null
   );
 }

@@ -1458,30 +1458,6 @@ pub fn dev_show_window(window: tauri::WebviewWindow) -> ApiResult<()> {
 }
 
 #[tauri::command]
-pub async fn confirm_action(
-    app: AppHandle,
-    title: String,
-    message: String,
-    ok_label: String,
-    cancel_label: String,
-) -> ApiResult<bool> {
-    tauri::async_runtime::spawn_blocking(move || {
-        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-        app.dialog()
-            .message(message)
-            .title(title)
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(ok_label, cancel_label))
-            .blocking_show()
-    })
-    .await
-    .map_err(|err| ApiError {
-        code: "dialog".to_owned(),
-        message: err.to_string(),
-    })
-}
-
-#[tauri::command]
 pub fn set_window_theme(window: tauri::WebviewWindow, theme: String) -> ApiResult<()> {
     use dustbunny_core::settings::Theme;
     let theme = match theme.as_str() {

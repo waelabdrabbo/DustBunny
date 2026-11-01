@@ -105,12 +105,6 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) =>
     invoke<Settings>("settings_set", { settings }),
-  confirmAction: (request: {
-    title: string;
-    message: string;
-    okLabel: string;
-    cancelLabel: string;
-  }) => invoke<boolean>("confirm_action", request),
   updateCheck: () => invoke<import("./types").UpdateInfo | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   updateRestart: () => invoke<void>("update_restart"),

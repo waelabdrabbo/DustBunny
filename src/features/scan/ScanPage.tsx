@@ -35,6 +35,7 @@ import CoveragePanel from "./CoveragePanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
 import SplitResizer from "@/components/SplitResizer";
+import Select from "@/components/Select";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import Page from "@/app/Page";
 import "./scan.css";
@@ -493,27 +494,26 @@ export default function ScanPage() {
                 {t("chart.treemap")}
               </button>
             </div>
-            <select
-              className="select compact"
-              value={chartDepth}
-              onChange={(event) => setChartDepth(Number(event.target.value))}
+            <Select
+              className="compact"
+              value={String(chartDepth)}
+              onValueChange={(value) => setChartDepth(Number(value))}
               aria-label={t("chart.depth")}
-            >
-              {[2, 3, 4, 5, 6, 7].map((depth) => (
-                <option key={depth} value={depth}>
-                  {t("chart.depth")} {depth}
-                </option>
-              ))}
-            </select>
-            <select
-              className="select compact"
+              options={[2, 3, 4, 5, 6, 7].map((depth) => ({
+                value: String(depth),
+                label: `${t("chart.depth")} ${depth}`,
+              }))}
+            />
+            <Select
+              className="compact"
               value={chartMetric}
-              onChange={(event) => setChartMetric(event.target.value as ChartMetric)}
+              onValueChange={(value) => setChartMetric(value as ChartMetric)}
               aria-label={t("chart.metric")}
-            >
-              <option value="allocated">{t("chart.allocated")}</option>
-              <option value="logical">{t("chart.logical")}</option>
-            </select>
+              options={[
+                { value: "allocated", label: t("chart.allocated") },
+                { value: "logical", label: t("chart.logical") },
+              ]}
+            />
           </div>
         </div>
 

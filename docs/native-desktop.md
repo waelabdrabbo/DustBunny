@@ -43,8 +43,10 @@ on macOS.
   the option.
 - Scan tabs: `aria-controls`/`tabpanel`, roving tabindex, arrow/Home/End navigation (RTL-aware).
 - Inspector/History/Cleanup/Home lists support arrow/Home/End focus.
-- Snapshot deletion uses the dialog plugin (`confirm_action`) with the localized Delete/Cancel
-  labels; `window.confirm` is gone.
+- Snapshot deletion asks in an in-app Radix alert dialog with the localized Delete/Cancel
+  labels; `window.confirm` and native message sheets are gone.
+- The only native picker left is the folder chooser (`pick_folder`): choosing a directory is
+  an OS capability, not a styled control.
 - The cleanup review shortcut advertised in the sheet (`Cmd/Ctrl+Enter`) is implemented.
 - The shortcut sheet and search hint read the platform modifier from `app_info.platform`, not
   the deprecated `navigator.platform`.
