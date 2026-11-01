@@ -136,16 +136,19 @@ persisted trees on launch; do not set that variable outside the audit.
   theme resolution, language option label.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
   nested interactive options, unnamed-focusable flags.
-- **density** — title/control sizes, radii, rail width, compact home, splitter presence and
-  keyboard resize, splitter grip, 980px rail/split behavior, manual rail collapse, fixed page
-  header (`.page-scroll`, hairline, scroll reset, 980×640 per-route header), pane layout for Scan
-  results/tabs and History, scan results layout (no chart title, the on-disk share inside the
-  totals row, breadcrumb at the scan root, inspector head), document pages that keep the body
-  scroll, Help contents chips.
+- **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
+  contrast, title/control sizes, radii, rail width, compact home, the capacity block (legend and
+  bar ratio), home region voids, splitter presence and keyboard resize, 980px rail/split behavior,
+  manual rail collapse, fixed page header, pane layout for Scan results/tabs and History, scan
+  results layout (one status line, named live switch, cached reclaim chip, inspector labels and
+  sort), coverage report consolidation, history table rows, settings save model and closed grid,
+  cleanup start block, text-only Help, compact search and the single-add wizard, document pages that
+  keep the body scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
-- **rtl** — Arabic document direction, home used/free templates, LTR volume figures, search
-  meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale afterwards.
+- **rtl** — Arabic document direction, capacity templates, LTR volume figures, recent-row order,
+  search meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale
+  afterwards.
 
 ## Interpreting failures
 
@@ -185,6 +188,10 @@ Example:
   with "That scan could not be loaded" once the oldest runs are pruned.
 - **State is odd**: `pnpm ui:stop && pnpm ui:seed && pnpm ui:boot`. The fixture and data dirs are
   disposable.
+- **Screens look stale after many edits**: a long-running Vite dev server can keep serving an old
+  module graph to WKWebView; the density suite reloads once at start, but a manual shot can still
+  show the previous build. Restart `pnpm dev` (or start a second Vite on another port and boot an
+  e2e app against it) before trusting an old-looking screen or a blank canvas.
 
 ## Security
 
