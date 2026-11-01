@@ -108,4 +108,5 @@ Only for canvas paint/hit experiments the native probe cannot observe; prefer a 
 - UI strings belong in `src/i18n/locales/*.json`; run `pnpm i18n:check`.
 - Snapshot/index formats are versioned; bump the format and document migrations.
 - macOS window chrome is real native chrome: keep traffic lights/caption buttons native, use `data-tauri-drag-region` only on the dedicated strip, and gate the Playwright bridge behind `e2e-testing` + the e2e config. `window-state.json` and `dustbunny.inspectorWidth`/`railCollapsed` are per-machine UI state.
+- The macOS Liquid Glass icon is `src-tauri/icons/AppIcon.icon`, compiled to `src-tauri/icons/Assets.car` and referenced only from `tauri.macos.conf.json`; run `pnpm icons:car` after editing the document. `bundle.icon` in `tauri.conf.json` stays the cross-platform list.
 - Update signing key is outside the repo (`~/.tauri/dustbunny-updater.key`); never commit it.
