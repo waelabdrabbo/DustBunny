@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
 import { inkFor, paletteFor, rgb } from "./colors";
+import { labelRoom } from "./labels";
 import {
   layoutSunburst,
   sliceAt,
@@ -107,11 +108,7 @@ export default function SunburstCanvas({
       const isHovered = hovered?.data === node.data;
       // Hovering dims the slice under the pointer, not the rest of the chart:
       // the surrounding slices keep the opacities they settled with.
-      const settled = node.data.is_other
-        ? 0.78
-        : node.depth === 1
-          ? 0.98
-          : 0.88;
+      const settled = node.data.is_other ? 0.9 : 1;
       const alpha = isHovered ? 0.32 : settled;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
@@ -162,14 +159,14 @@ export default function SunburstCanvas({
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = theme === "light" ? "#1A1F24" : "#EDF0F4";
-    ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Bricolage Grotesque", "IBM Plex Sans Arabic", sans-serif`;
+    ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Bricolage Grotesque Variable", "IBM Plex Sans Arabic", sans-serif`;
     ctx.fillText(
       truncate(ctx, centerName, innerRadius * 1.8),
       cx,
       cy - innerRadius * 0.14,
     );
     ctx.fillStyle = theme === "light" ? "#5C6670" : "#A3ADBC";
-    ctx.font = '500 12px "Geist Mono", "IBM Plex Sans Arabic", monospace';
+    ctx.font = '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
     ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);
 
     // labels on the outer rings and any large arcs
@@ -193,16 +190,17 @@ export default function SunburstCanvas({
             ? "#1A1F24"
             : "#F7F4EC"
           : inkFor(base);
-      ctx.font = '500 11px "Geist", "IBM Plex Sans Arabic", sans-serif';
+      ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
       ctx.textAlign = "center";
-      const maxWidth = Math.min(span * radius * 0.85, radius * 0.7, 110);
+      const room = labelRoom(span, thickness, radius);
+      if (room < 36) continue;
       const label = truncate(
         ctx,
         node.data.name ||
           t("chart.otherShort", { count: node.data.other_count }),
-        maxWidth,
+        room,
       );
-      if (label) ctx.fillText(label, x, y);
+      if (label.replace("…", "").length >= 5) ctx.fillText(label, x, y);
     }
   }, [focus, hover, layout, locale, metric, palette, size, t, theme]);
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  compactPath,
   dirForLocale,
   formatBytes,
   formatDuration,
@@ -102,5 +103,23 @@ describe("format caches", () => {
 
     formatDate(iso, "en");
     expect(constructions).toBe(2);
+  });
+});
+
+describe("compactPath", () => {
+  it("keeps short paths untouched", () => {
+    expect(compactPath("/Users/me/Downloads")).toBe("/Users/me/Downloads");
+  });
+
+  it("keeps the root and the last two segments of a long absolute path", () => {
+    expect(compactPath("/private/tmp/dustbunny-ui/fixture/projects/rust/target", 40)).toBe(
+      "/private/…/rust/target",
+    );
+  });
+
+  it("preserves a missing leading slash for relative paths", () => {
+    expect(compactPath("very/long/relative/path/that/needs/cutting", 20)).toBe(
+      "very/…/needs/cutting",
+    );
   });
 });

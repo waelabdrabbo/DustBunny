@@ -108,16 +108,22 @@ export default function TreemapCanvas({
         hovered &&
         (node.ancestors().some((ancestor) => ancestor.data.id === hovered.data.id) ||
           hovered.ancestors().some((ancestor) => ancestor.data.id === node.data.id));
-      const alpha = hovered ? (isHovered ? 1 : related ? 0.96 : 0.46) : node.children ? 0.7 : 0.98;
+      const alpha = hovered ? (isHovered ? 1 : related ? 0.96 : 0.46) : node.children ? 0.72 : 1;
+      // Inset fills leave the parent fill showing as a 1px seam instead of
+      // drawing an outline around every nested box.
       ctx.fillStyle = rgb(base, alpha);
-      ctx.fillRect(node.x0, node.y0, width, height);
-      ctx.lineWidth = isHovered ? 2 : 0.8;
-      ctx.strokeStyle = isHovered
-        ? "rgba(255,255,255,0.92)"
-        : theme === "light"
-          ? "rgba(248,248,245,0.9)"
-          : "rgba(16,19,25,0.55)";
-      ctx.strokeRect(node.x0 + 0.5, node.y0 + 0.5, width - 1, height - 1);
+      const inset = isHovered ? 0 : 0.7;
+      ctx.fillRect(
+        node.x0 + inset,
+        node.y0 + inset,
+        Math.max(0, width - inset * 2),
+        Math.max(0, height - inset * 2),
+      );
+      if (isHovered) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.strokeRect(node.x0 + 1, node.y0 + 1, width - 2, height - 2);
+      }
     }
 
     // Labels are a second pass so a parent fill can never cover its child's
@@ -128,6 +134,15 @@ export default function TreemapCanvas({
       const isLeaf = !node.children || node.children.length === 0;
       const isBranchHeader = false;
       if (!isLeaf && !isBranchHeader) continue;
+      // A dimmed neighbour is not a label surface; its text would drop under
+      // the contrast floor while the pointer is elsewhere.
+      if (hovered) {
+        const isHovered = hovered.data.id === node.data.id;
+        const related =
+          node.ancestors().some((ancestor) => ancestor.data.id === hovered.data.id) ||
+          hovered.ancestors().some((ancestor) => ancestor.data.id === node.data.id);
+        if (!isHovered && !related) continue;
+      }
       if (width < 54 || height < 24) continue;
       const branch = branchIndex(node, laid);
       const base = palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
@@ -144,11 +159,11 @@ export default function TreemapCanvas({
       ctx.fillStyle = inkFor(base);
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.font = `${isBranchHeader ? "650 13px" : "600 11px"} "Geist", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.font = `${isBranchHeader ? "650 13px" : "600 11px"} "Geist Variable", "IBM Plex Sans Arabic", sans-serif`;
       const text = fitText(ctx, label, width - (isBranchHeader ? 18 : 12));
       if (text) ctx.fillText(text, node.x0 + (isBranchHeader ? 9 : 6), node.y0 + (isBranchHeader ? 8 : 5));
       if (height > (isBranchHeader ? 42 : 32)) {
-        ctx.font = '500 9.5px "Geist Mono", "IBM Plex Sans Arabic", monospace';
+        ctx.font = '500 11px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
         ctx.globalAlpha = 0.78;
         const valueText = fitText(ctx, value, width - 12);
         if (valueText) {

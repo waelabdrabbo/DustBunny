@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -9,7 +9,6 @@ import {
   Monitor,
   Moon,
   RefreshCw,
-  Save,
   Sun,
   Trash2,
   X,
@@ -118,20 +117,54 @@ export default function SettingsPage() {
     },
   });
 
-  useEffect(() => {
-    if (query.data && draft == null) setDraft(query.data);
-  }, [query.data, draft]);
+  const draftRef = useRef<Settings | null>(null);
+  const pendingRef = useRef<Settings | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
   const save = useMutation({
     mutationFn: (settings: Settings) => api.settingsSet(settings),
     onSuccess: (settings) => {
-      setDraft(settings);
       hydrate(settings);
       queryClient.setQueryData(["settings"], settings);
-      toast({ title: t("settings.saved"), tone: "success" });
+      setSaveState("saved");
+      if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = window.setTimeout(() => setSaveState("idle"), 2400);
     },
-    onError: (error) => toast({ title: t("settings.saveError"), message: String(error), tone: "danger" }),
+    onError: (error) => {
+      setSaveState("error");
+      toast({ title: t("settings.saveError"), message: String(error), tone: "danger" });
+    },
   });
+
+  const flushPending = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingRef.current;
+    if (!pending) return;
+    pendingRef.current = null;
+    setSaveState("saving");
+    save.mutate(pending);
+  }, [save]);
+
+  useEffect(() => {
+    if (query.data && draft == null) {
+      draftRef.current = query.data;
+      setDraft(query.data);
+    }
+  }, [query.data, draft]);
+
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+      flushPending();
+    },
+    [flushPending],
+  );
 
   if (query.isLoading || !draft) {
     return (
@@ -142,33 +175,39 @@ export default function SettingsPage() {
     );
   }
 
-  const update = <K extends keyof Settings>(key: K, value: Settings[K]) =>
-    setDraft((current) => (current ? { ...current, [key]: value } : current));
-
-  // Theme and language preview immediately and persist on their own. The rest
-  // of the form still waits for Save, so its draft must not be reset here.
-  const persistLive = (patch: Partial<Settings>) => {
-    const base = query.data ?? draft;
-    const next = { ...base, ...patch };
+  const commit = (next: Settings, immediate = false) => {
+    draftRef.current = next;
+    setDraft(next);
     queryClient.setQueryData(["settings"], next);
-    void api
-      .settingsSet(next)
-      .catch((error) =>
-        toast({ title: t("settings.saveError"), message: String(error), tone: "danger" }),
-      );
+    pendingRef.current = next;
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    if (immediate) {
+      saveTimerRef.current = null;
+      flushPending();
+      return;
+    }
+    saveTimerRef.current = window.setTimeout(flushPending, 400);
+  };
+
+  const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+    const current = draftRef.current;
+    if (!current) return;
+    commit({ ...current, [key]: value });
   };
 
   const chooseTheme = (value: Theme) => {
-    update("theme", value);
+    const current = draftRef.current;
+    if (!current) return;
+    commit({ ...current, theme: value }, true);
     setTheme(value);
     void setWindowTheme(value);
-    persistLive({ theme: value });
   };
 
   const chooseLocale = (value: string) => {
-    update("locale", value);
+    const current = draftRef.current;
+    if (!current) return;
+    commit({ ...current, locale: value }, true);
     setLocale(value);
-    persistLive({ locale: value });
   };
 
   return (
@@ -180,15 +219,23 @@ export default function SettingsPage() {
             <h1 className="display-title">{t("settings.title")}</h1>
             <p className="page-subtitle">{t("settings.subtitle")}</p>
           </div>
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => save.mutate(draft)}
-            disabled={save.isPending}
-          >
-            {save.isPending ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
-            {t("common.save")}
-          </button>
+          <span className={cn("settings-save-state", saveState)} role="status" aria-live="polite">
+            {saveState === "saving" ? (
+              <>
+                <Loader2 size={14} className="spin" />
+                {t("settings.saving")}
+              </>
+            ) : saveState === "saved" ? (
+              <>
+                <Check size={14} />
+                {t("common.saved")}
+              </>
+            ) : saveState === "error" ? (
+              t("settings.saveError")
+            ) : (
+              t("settings.autoSave")
+            )}
+          </span>
         </header>
       }
     >
@@ -239,7 +286,7 @@ export default function SettingsPage() {
           </label>
         </section>
 
-        <section className="settings-section">
+        <section className="settings-section" id="scanning">
           <div className="settings-section-head">
             <h2>{t("settings.scanning")}</h2>
             <p>{t("settings.excludeHint")}</p>
@@ -291,6 +338,99 @@ export default function SettingsPage() {
                 onChange={(event) => update("max_snapshot_age_days", Number(event.target.value))}
               />
             </label>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>{t("settings.storage")}</h2>
+          </div>
+          <div className="settings-readonly">
+            <Database size={16} />
+            <div>
+              <span>{t("settings.dataDir")}</span>
+              <code dir="ltr">{info.data?.data_dir ?? "—"}</code>
+            </div>
+          </div>
+          <div className="settings-readonly">
+            <HardDrive size={16} />
+            <div>
+              <span>{t("settings.snapshots")}</span>
+              <code dir="ltr">
+              {info.data ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}` : "—"}
+            </code>
+            </div>
+          </div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={draft.auto_update_check}
+              onChange={(event) => update("auto_update_check", event.target.checked)}
+            />
+            <span>{t("settings.autoUpdate")}</span>
+          </label>
+          <div className="update-card">
+            <div className="update-card-head">
+              <div>
+                <span className="field-label">{t("settings.updateChannel")}</span>
+              </div>
+              <button
+                type="button"
+                className="button subtle small"
+                onClick={() => checkUpdate.mutate()}
+                disabled={updateState === "checking" || updateState === "downloading"}
+              >
+                {updateState === "checking" ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                {t("settings.checkUpdates")}
+              </button>
+            </div>
+            {updateState === "upToDate" ? (
+              <p className="update-note"><Check size={14} /> {t("settings.upToDate")}</p>
+            ) : null}
+            {updateState === "error" ? (
+              <p className="form-error">{updateError ?? t("settings.updateError")}</p>
+            ) : null}
+            {updateState === "available" && updateInfo ? (
+              <div className="update-available">
+                <div>
+                  <span className="tag">{t("settings.updateAvailable")}</span>
+                  <strong>DustBunny {updateInfo.version}</strong>
+                  {updateInfo.body ? <p>{updateInfo.body}</p> : null}
+                </div>
+                <button type="button" className="button primary small" onClick={() => installUpdate.mutate()}>
+                  <Download size={14} /> {t("settings.updateNow")}
+                </button>
+              </div>
+            ) : null}
+            {updateState === "downloading" ? (
+              <div className="update-progress">
+                <div className="update-progress-head">
+                  <span>{t("settings.downloading")}</span>
+                  <span>
+                    {formatBytes(updateProgress.downloaded, i18n.language)}
+                    {updateProgress.total ? ` / ${formatBytes(updateProgress.total, i18n.language)}` : ""}
+                  </span>
+                </div>
+                <div className="update-progress-track">
+                  <span
+                    style={{
+                      width: updateProgress.total
+                        ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
+                        : "35%",
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {updateState === "installed" ? (
+              <div className="update-installed">
+                <p><Check size={14} /> {t("settings.installRestart")}</p>
+                <button type="button" className="button primary small" onClick={() => void api.updateRestart()}>
+                  <RotateCcw size={14} /> {t("settings.restart")}
+                </button>
+              </div>
+            ) : null}
+            <p className="field-hint">{t("settings.updateNote")}</p>
           </div>
         </section>
 
@@ -386,101 +526,6 @@ export default function SettingsPage() {
           ) : null}
           {indexStatus.data?.error ? <p className="form-error">{indexStatus.data.error}</p> : null}
           <p className="field-hint">{t("settings.indexPrivacy")}</p>
-        </section>
-
-        <section className="settings-section">
-          <div className="settings-section-head">
-            <h2>{t("settings.storage")}</h2>
-            <p>{t("settings.privacy")}</p>
-          </div>
-          <div className="settings-readonly">
-            <Database size={16} />
-            <div>
-              <span>{t("settings.dataDir")}</span>
-              <code dir="ltr">{info.data?.data_dir ?? "—"}</code>
-            </div>
-          </div>
-          <div className="settings-readonly">
-            <HardDrive size={16} />
-            <div>
-              <span>{t("settings.snapshots")}</span>
-              <code dir="ltr">
-              {info.data ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}` : "—"}
-            </code>
-            </div>
-          </div>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={draft.auto_update_check}
-              onChange={(event) => update("auto_update_check", event.target.checked)}
-            />
-            <span>{t("settings.autoUpdate")}</span>
-          </label>
-          <div className="update-card">
-            <div className="update-card-head">
-              <div>
-                <span className="field-label">{t("settings.updateChannel")}</span>
-                <strong>{t("settings.currentVersion")} {info.data?.version ?? "0.1.0"}</strong>
-              </div>
-              <button
-                type="button"
-                className="button subtle small"
-                onClick={() => checkUpdate.mutate()}
-                disabled={updateState === "checking" || updateState === "downloading"}
-              >
-                {updateState === "checking" ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
-                {t("settings.checkUpdates")}
-              </button>
-            </div>
-            {updateState === "upToDate" ? (
-              <p className="update-note"><Check size={14} /> {t("settings.upToDate")}</p>
-            ) : null}
-            {updateState === "error" ? (
-              <p className="form-error">{updateError ?? t("settings.updateError")}</p>
-            ) : null}
-            {updateState === "available" && updateInfo ? (
-              <div className="update-available">
-                <div>
-                  <span className="tag">{t("settings.updateAvailable")}</span>
-                  <strong>DustBunny {updateInfo.version}</strong>
-                  {updateInfo.body ? <p>{updateInfo.body}</p> : null}
-                </div>
-                <button type="button" className="button primary small" onClick={() => installUpdate.mutate()}>
-                  <Download size={14} /> {t("settings.updateNow")}
-                </button>
-              </div>
-            ) : null}
-            {updateState === "downloading" ? (
-              <div className="update-progress">
-                <div className="update-progress-head">
-                  <span>{t("settings.downloading")}</span>
-                  <span>
-                    {formatBytes(updateProgress.downloaded, i18n.language)}
-                    {updateProgress.total ? ` / ${formatBytes(updateProgress.total, i18n.language)}` : ""}
-                  </span>
-                </div>
-                <div className="update-progress-track">
-                  <span
-                    style={{
-                      width: updateProgress.total
-                        ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
-                        : "35%",
-                    }}
-                  />
-                </div>
-              </div>
-            ) : null}
-            {updateState === "installed" ? (
-              <div className="update-installed">
-                <p><Check size={14} /> {t("settings.installRestart")}</p>
-                <button type="button" className="button primary small" onClick={() => void api.updateRestart()}>
-                  <RotateCcw size={14} /> {t("settings.restart")}
-                </button>
-              </div>
-            ) : null}
-            <p className="field-hint">{t("settings.updateNote")}</p>
-          </div>
         </section>
 
         <section className="settings-section about-section">

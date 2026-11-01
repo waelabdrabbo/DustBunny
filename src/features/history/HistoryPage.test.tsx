@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,9 +30,14 @@ function renderHistory() {
   );
 }
 
-/** Card buttons in render order; the actions and chrome carry no path. */
-async function historyCards() {
-  return screen.findAllByRole("button", { name: /\/Users\/me\// });
+/** Row links in render order; the action buttons carry no path. */
+async function historyRows() {
+  const links = await screen.findAllByRole("button", { name: /\/Users\/me\// });
+  return links.map((link) => {
+    const row = link.closest(".history-table-row");
+    if (!row) throw new Error("row link outside a row");
+    return row as HTMLElement;
+  });
 }
 
 /** Deltas render through formatBytes, which wraps numbers in bidi isolates. */
@@ -45,7 +50,7 @@ describe("HistoryPage", () => {
     feed.history = [];
   });
 
-  it("shows one card per location with its latest run and no compare bar", async () => {
+  it("shows one row per location with its latest run and no compare bar", async () => {
     feed.history = [
       historyEntry({
         id: "downloads-new",
@@ -67,18 +72,19 @@ describe("HistoryPage", () => {
       }),
     ];
     renderHistory();
-    const cards = await historyCards();
+    const rows = await historyRows();
 
-    expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveTextContent("/Users/me/Downloads");
-    expect(cards[0]).toHaveTextContent("3 GB");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("/Users/me/Downloads");
+    expect(rows[0]).toHaveTextContent("3 GB");
     // The delta is against this location's previous run, not another location.
-    expect(plain(cards[0]!)).toContain("+1 GB");
-    expect(cards[1]).toHaveTextContent("/Users/me/Pictures");
-    expect(cards[1]).not.toHaveTextContent("+");
+    expect(plain(rows[0]!)).toContain("+1 GB");
+    expect(rows[1]).toHaveTextContent("/Users/me/Pictures");
+    expect(rows[1]).not.toHaveTextContent("+");
 
-    const chip = screen.getByText("locations").parentElement!;
-    expect(within(chip).getByText("2")).toBeInTheDocument();
+    const counts = screen.getByText(/locations ·/);
+    expect(plain(counts)).toContain("2 locations");
+    expect(plain(counts)).toContain("3 runs");
     expect(
       screen.queryByRole("button", { name: "Compare" }),
     ).not.toBeInTheDocument();
@@ -106,12 +112,12 @@ describe("HistoryPage", () => {
       }),
     ];
     renderHistory();
-    const cards = await historyCards();
+    const rows = await historyRows();
 
-    expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveTextContent("/Users/me/Notes");
-    expect(plain(cards[0]!)).toContain("+2 GB");
-    expect(cards[1]).toHaveTextContent("/Users/me/Media");
-    expect(cards[1]).not.toHaveTextContent("+");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("/Users/me/Notes");
+    expect(plain(rows[0]!)).toContain("+2 GB");
+    expect(rows[1]).toHaveTextContent("/Users/me/Media");
+    expect(rows[1]).not.toHaveTextContent("+");
   });
 });

@@ -330,15 +330,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               >
                 {t("cleanup.selectSafe")}
               </button>
-              <button
-                type="button"
-                className="button primary small"
-                disabled={selectedItems.length === 0 || preview.isPending}
-                onClick={() => preview.mutate()}
-              >
-                {preview.isPending ? <Loader2 size={14} className="spin" /> : <Trash2 size={14} />}
-                {t("cleanup.review")}
-              </button>
             </div>
           </div>
 

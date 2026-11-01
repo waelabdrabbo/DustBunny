@@ -64,8 +64,19 @@ export default function SearchOverlay() {
     enabled: open,
     staleTime: 5_000,
   });
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settingsGet,
+    enabled: open,
+    staleTime: 30_000,
+  });
+  const contentSearch = settings.data?.index_content === true;
   const indexReady = index.data?.state === "ready";
   const indexBuilding = index.data?.state === "building";
+
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -165,7 +176,7 @@ export default function SearchOverlay() {
   };
 
   const examples = useMemo(
-    () => ["report ext:pdf", "type:image size:>5mb", "in:/Users node_modules", "mtime:<7d log"],
+    () => ["report ext:pdf", "type:image size:>5mb", "mtime:<7d log"],
     [],
   );
 
@@ -230,13 +241,20 @@ export default function SearchOverlay() {
               <Database size={13} /> {t("search.allIndexed")}
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
-            <span className="search-source is-disabled">{t("search.contents")}</span>
-            <span className="search-syntax-hint">
-              <kbd className="kbd">ext:</kbd>
-              <kbd className="kbd">type:</kbd>
-              <kbd className="kbd">size:</kbd>
-              <kbd className="kbd">in:</kbd>
-            </span>
+            {indexReady && contentSearch ? (
+              <span className="search-source is-disabled">{t("search.contents")}</span>
+            ) : (
+              <button
+                type="button"
+                className="text-button search-settings-link"
+                onClick={() => {
+                  setOpen(false);
+                  navigate("/settings#index");
+                }}
+              >
+                {t("search.enableContent")}
+              </button>
+            )}
           </div>
 
           <Dialog.Description id="search-desc" className="sr-only">
@@ -323,7 +341,6 @@ export default function SearchOverlay() {
 
           {debounced.length === 0 && (source === "scan" ? activeScanId : indexReady) ? (
             <div className="search-examples">
-              <span className="micro-label">{t("search.tryQuery")}</span>
               <div>
                 {examples.map((example) => (
                   <button
@@ -337,6 +354,7 @@ export default function SearchOverlay() {
                   </button>
                 ))}
               </div>
+              <p className="search-syntax">{t("search.syntax")}</p>
             </div>
           ) : null}
 
@@ -411,14 +429,15 @@ export default function SearchOverlay() {
                   <span className="muted">{t("search.noResultsBody")}</span>
                 </div>
               ) : null}
-              <div className="search-footer">
-                <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}</span>
-                <span><kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}</span>
-                <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {revealLabel}</span>
-                <span><kbd className="kbd">esc</kbd> {t("common.close")}</span>
-              </div>
             </div>
           ) : null}
+
+          <div className="search-footer">
+            <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}</span>
+            <span><kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}</span>
+            <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {revealLabel}</span>
+            <span><kbd className="kbd">esc</kbd> {t("common.close")}</span>
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

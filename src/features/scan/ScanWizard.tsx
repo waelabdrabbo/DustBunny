@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FolderPlus, Loader2, ScanLine, X } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -15,6 +15,8 @@ export default function ScanWizard() {
   const toast = useAppStore((state) => state.toast);
   const [roots, setRoots] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const firstActionRef = useRef<HTMLButtonElement>(null);
+  const options = useQuery({ queryKey: ["settings"], queryFn: api.settingsGet, enabled: open });
 
   useEffect(() => {
     if (open) {
@@ -55,7 +57,14 @@ export default function ScanWizard() {
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : close())}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content scan-wizard" aria-describedby="scan-wizard-desc">
+        <Dialog.Content
+          className="dialog-content scan-wizard"
+          aria-describedby="scan-wizard-desc"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            firstActionRef.current?.focus();
+          }}
+        >
           <div className="dialog-head">
             <div>
               <Dialog.Title className="dialog-title">{t("wizard.title")}</Dialog.Title>
@@ -74,14 +83,21 @@ export default function ScanWizard() {
             <section className="wizard-section">
               <div className="section-label-row">
                 <span className="section-label">{t("wizard.roots")}</span>
-                <button type="button" className="button ghost small" onClick={addFolder}>
-                  <FolderPlus size={15} />
-                  {t("wizard.addFolder")}
-                </button>
+                {roots.length > 0 ? (
+                  <button
+                    ref={firstActionRef}
+                    type="button"
+                    className="button ghost small"
+                    onClick={addFolder}
+                  >
+                    <FolderPlus size={15} />
+                    {t("wizard.addFolder")}
+                  </button>
+                ) : null}
               </div>
               <div className="root-picker">
                 {roots.length === 0 ? (
-                  <button type="button" className="root-empty" onClick={addFolder}>
+                  <button ref={firstActionRef} type="button" className="root-empty" onClick={addFolder}>
                     <FolderPlus size={20} />
                     <span>{t("wizard.addFolder")}</span>
                   </button>
@@ -103,6 +119,26 @@ export default function ScanWizard() {
                   ))
                 )}
               </div>
+              {options.data ? (
+                <p className="wizard-options">
+                  {options.data.include_hidden
+                    ? t("wizard.hiddenIncluded")
+                    : t("wizard.hiddenExcluded")}
+                  <span aria-hidden="true"> · </span>
+                  {t("wizard.excludeCount", { count: options.data.exclude_patterns.length })}
+                  <span aria-hidden="true"> · </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      close();
+                      navigate("/settings#scanning");
+                    }}
+                  >
+                    {t("wizard.changeOptions")}
+                  </button>
+                </p>
+              ) : null}
             </section>
 
             {error ? <p className="form-error">{error}</p> : null}

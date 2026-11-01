@@ -46,7 +46,14 @@ export default function CoveragePanel({
   const confidenceLabel = t(`coverage.${report.confidence}`);
   const confidenceCopy = t(`coverage.confidence${capitalize(report.confidence)}`);
   const issues = report.issues;
+  const hasIssues = issues.length > 0;
   const showVolume = report.volume_coverage !== null;
+  const advice = [
+    report.counts.dirs_denied > 0 ? t("coverage.adviceFda") : null,
+    report.counts.errors > 0 ? t("coverage.advicePermissions") : null,
+    report.counts.skipped_mounts > 0 ? t("coverage.adviceMounts") : null,
+    report.canceled ? t("coverage.adviceCanceled") : null,
+  ].filter((item): item is string => Boolean(item));
 
   return (
     <div className="coverage-panel">
@@ -62,15 +69,11 @@ export default function CoveragePanel({
           </div>
         </div>
         <div className="coverage-summary">
-          <div className="confidence-line">
-            <span className={`confidence-pill ${report.confidence}`}>
-              <ConfidenceIcon confidence={report.confidence} />
-              {confidenceLabel}
-            </span>
-            <span className="muted">{report.canceled ? t("scan.canceled") : t("scan.complete")}</span>
-          </div>
-          <h2>{t("coverage.title")}</h2>
-          <p>{confidenceCopy}</p>
+          <span className={`confidence-pill ${report.confidence}`}>
+            <ConfidenceIcon confidence={report.confidence} />
+            {confidenceLabel}
+          </span>
+          <p className="coverage-copy">{confidenceCopy}</p>
           <div className="coverage-facts">
             <div>
               <span>{t("coverage.bytes")}</span>
@@ -78,7 +81,11 @@ export default function CoveragePanel({
             </div>
             <div>
               <span>{t("coverage.volumeCoverage")}</span>
-              <strong>{showVolume ? formatPercent(report.volume_coverage ?? 0, locale) : "—"}</strong>
+              <strong className={showVolume ? undefined : "fact-missing"}>
+                {showVolume
+                  ? formatPercent(report.volume_coverage ?? 0, locale)
+                  : t("coverage.notRecorded")}
+              </strong>
             </div>
             <div>
               <span>{t("coverage.duration")}</span>
@@ -92,61 +99,54 @@ export default function CoveragePanel({
         </div>
       </div>
 
-      <div className="coverage-columns">
-        <section className="coverage-card">
-          <div className="section-heading compact">
-            <h3>{t("coverage.counts")}</h3>
-          </div>
-          <dl className="coverage-counts">
-            <Count label={t("coverage.dirsVisited")} value={report.counts.dirs_visited} locale={locale} />
-            <Count label={t("coverage.files")} value={report.counts.files} locale={locale} />
-            <Count label={t("coverage.denied")} value={report.counts.dirs_denied} locale={locale} />
-            <Count label={t("coverage.errors")} value={report.counts.errors} locale={locale} />
-            <Count label={t("coverage.symlinks")} value={report.counts.symlinks} locale={locale} />
-            <Count label={t("coverage.hardlinks")} value={report.counts.hardlinks} locale={locale} />
-            <Count label={t("coverage.placeholders")} value={report.counts.placeholders} locale={locale} />
-            <Count label={t("coverage.excluded")} value={report.counts.excluded_entries} locale={locale} />
-            <Count label={t("coverage.mounts")} value={report.counts.skipped_mounts} locale={locale} />
-          </dl>
-          <div className="volume-note">
-            <HardDrive size={14} />
-            <span>
-              {report.volumes.map((volume) => `${volume.name || volume.mount} · ${formatBytes(volume.used_bytes, locale)} / ${formatBytes(volume.total_bytes, locale)}`).join(" · ") || "—"}
-            </span>
-          </div>
-        </section>
-
-        <section className="coverage-card">
-          <div className="section-heading compact">
-            <h3>{t("coverage.advice")}</h3>
-          </div>
-          <ul className="advice-list">
-            {report.counts.dirs_denied > 0 ? <li>{t("coverage.adviceFda")}</li> : null}
-            {report.counts.errors > 0 ? <li>{t("coverage.advicePermissions")}</li> : null}
-            {report.counts.skipped_mounts > 0 ? <li>{t("coverage.adviceMounts")}</li> : null}
-            {report.canceled ? <li>{t("coverage.adviceCanceled")}</li> : null}
-            {report.counts.dirs_denied === 0 &&
-            report.counts.errors === 0 &&
-            report.counts.skipped_mounts === 0 &&
-            !report.canceled ? (
-              <li className="good">
-                <CheckCircle2 size={15} /> {t("coverage.noIssues")}
-              </li>
-            ) : null}
-          </ul>
-        </section>
-      </div>
-
-      <section className="coverage-card issues-card">
+      <section className="coverage-card coverage-read">
         <div className="section-heading compact">
-          <h3>{t("coverage.issues")}</h3>
-          <span className="section-count">
-            {t("coverage.showingIssues", { shown: issues.length, total: report.issue_count })}
+          <h3>{t("coverage.counts")}</h3>
+        </div>
+        <dl className="coverage-counts">
+          <Count label={t("coverage.dirsVisited")} value={report.counts.dirs_visited} locale={locale} />
+          <Count label={t("coverage.files")} value={report.counts.files} locale={locale} />
+          <Count label={t("coverage.denied")} value={report.counts.dirs_denied} locale={locale} />
+          <Count label={t("coverage.errors")} value={report.counts.errors} locale={locale} />
+          <Count label={t("coverage.symlinks")} value={report.counts.symlinks} locale={locale} />
+          <Count label={t("coverage.hardlinks")} value={report.counts.hardlinks} locale={locale} />
+          <Count label={t("coverage.placeholders")} value={report.counts.placeholders} locale={locale} />
+          <Count label={t("coverage.excluded")} value={report.counts.excluded_entries} locale={locale} />
+          <Count label={t("coverage.mounts")} value={report.counts.skipped_mounts} locale={locale} />
+        </dl>
+        <div className="volume-note">
+          <HardDrive size={14} />
+          <span>
+            {report.volumes
+              .map(
+                (volume) =>
+                  `${volume.name || volume.mount} · ${formatBytes(volume.used_bytes, locale)} / ${formatBytes(volume.total_bytes, locale)}`,
+              )
+              .join(" · ") || "—"}
           </span>
         </div>
-        {issues.length === 0 ? (
-          <div className="empty-inline">{t("coverage.noIssues")}</div>
-        ) : (
+        {!hasIssues ? (
+          <p className="coverage-ok">
+            <CheckCircle2 size={15} /> {t("coverage.noIssues")}
+          </p>
+        ) : null}
+      </section>
+
+      {hasIssues ? (
+        <section className="coverage-card issues-card">
+          <div className="section-heading compact">
+            <h3>{t("coverage.issues")}</h3>
+            <span className="section-count">
+              {t("coverage.showingIssues", { shown: issues.length, total: report.issue_count })}
+            </span>
+          </div>
+          {advice.length ? (
+            <ul className="advice-list">
+              {advice.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
           <div className="issue-list">
             {issues.slice(0, 100).map((issue) => (
               <div className="issue-row" key={`${issue.path_b64}-${issue.kind}`}>
@@ -159,8 +159,19 @@ export default function CoveragePanel({
               </div>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      ) : advice.length ? (
+        <section className="coverage-card issues-card">
+          <div className="section-heading compact">
+            <h3>{t("coverage.advice")}</h3>
+          </div>
+          <ul className="advice-list">
+            {advice.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -129,11 +129,12 @@ export function shortName(name: string): string {
 
 export function compactPath(path: string, max = 56): string {
   if (path.length <= max) return path;
-  const parts = path.split(/[\\/]/).filter(Boolean);
+  const absolute = /^[\\/]/.test(path);
+  const parts = path.split(/[\\/]+/).filter(Boolean);
   if (parts.length <= 2) return path;
   const first = parts[0] ?? "";
   const last = parts.slice(-2).join("/");
-  return `${first}/…/${last}`;
+  return `${absolute ? "/" : ""}${first}/…/${last}`;
 }
 
 export function percentOf(value: number, total: number): number {

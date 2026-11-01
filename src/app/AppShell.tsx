@@ -84,7 +84,6 @@ export default function AppShell() {
           <span className="kbd">{modifierLabel(platform)} K</span>
         </button>
         <div className="rail-footer">
-          <span className="rail-version">v0.1.0</span>
           <button
             type="button"
             className="rail-shortcuts"

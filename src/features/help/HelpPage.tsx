@@ -1,17 +1,6 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  BookOpenText,
-  Command,
-  Database,
-  HardDriveDownload,
-  Radar,
-  Search,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { BookOpenText, Command, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
 import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import "./help.css";
@@ -20,13 +9,11 @@ interface Topic {
   id: string;
   title: string;
   body: string;
-  icon: typeof BookOpenText;
   group: "start" | "search" | "cleanup" | "system";
 }
 
 export default function HelpPage() {
   const { t } = useTranslation();
-  const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
   const setShortcutsOpen = useAppStore((state) => state.setShortcutsOpen);
   const [query, setQuery] = useState("");
 
@@ -36,63 +23,54 @@ export default function HelpPage() {
         id: "getting-started",
         title: t("help.gettingStarted"),
         body: t("help.gettingStartedBody"),
-        icon: Sparkles,
         group: "start",
       },
       {
         id: "charts",
         title: t("help.readingCharts"),
         body: t("help.readingChartsBody"),
-        icon: Radar,
         group: "start",
       },
       {
         id: "live",
         title: t("help.liveUpdates"),
         body: t("help.liveUpdatesBody"),
-        icon: HardDriveDownload,
         group: "start",
       },
       {
         id: "search",
         title: t("help.search"),
         body: t("help.searchBody"),
-        icon: Search,
         group: "search",
       },
       {
         id: "cleanup",
         title: t("help.cleanup"),
         body: t("help.cleanupBody"),
-        icon: ShieldCheck,
         group: "cleanup",
       },
       {
         id: "coverage",
         title: t("help.coverage"),
         body: t("help.coverageBody"),
-        icon: BookOpenText,
         group: "cleanup",
       },
       {
         id: "updates",
         title: t("help.updates"),
         body: t("help.updatesBody"),
-        icon: HardDriveDownload,
         group: "system",
       },
       {
         id: "cli",
         title: t("help.cli"),
         body: t("help.cliBody"),
-        icon: Command,
         group: "system",
       },
       {
         id: "privacy",
         title: t("help.privacy"),
         body: t("help.privacyBody"),
-        icon: Database,
         group: "system",
       },
     ],
@@ -106,10 +84,10 @@ export default function HelpPage() {
   });
 
   const groups = [
-    { key: "start", label: t("help.gettingStarted") },
+    { key: "start", label: t("help.groupBasics") },
     { key: "search", label: t("help.search") },
-    { key: "cleanup", label: t("help.cleanup") },
-    { key: "system", label: t("help.privacy") },
+    { key: "cleanup", label: t("help.groupCleanup") },
+    { key: "system", label: t("help.groupSystem") },
   ] as const;
 
   return (
@@ -121,10 +99,10 @@ export default function HelpPage() {
             <h1 className="display-title">{t("help.title")}</h1>
             <p className="page-subtitle">{t("help.subtitle")}</p>
           </div>
-          <div className="help-version">
-            <span>{t("settings.version")}</span>
-            <strong>{info.data?.version ?? "0.1.0"}</strong>
-          </div>
+          <button type="button" className="button ghost" onClick={() => setShortcutsOpen(true)}>
+            <Command size={14} />
+            {t("help.shortcutsTitle")}
+          </button>
         </header>
       }
     >
@@ -140,23 +118,20 @@ export default function HelpPage() {
             />
           </label>
           <nav aria-label={t("help.title")}>
-            {groups.map((group) => (
-              <div className="help-nav-group" key={group.key}>
-                <span>{group.label}</span>
-                {topics
-                  .filter((topic) => topic.group === group.key)
-                  .map((topic) => (
+            {groups.map((group) => {
+              const items = topics.filter((topic) => topic.group === group.key);
+              return (
+                <div className="help-nav-group" key={group.key}>
+                  {items.length > 1 ? <span>{group.label}</span> : null}
+                  {items.map((topic) => (
                     <a key={topic.id} href={`#${topic.id}`}>
                       {topic.title}
                     </a>
                   ))}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </nav>
-          <button type="button" className="button subtle small" onClick={() => setShortcutsOpen(true)}>
-            <Command size={14} />
-            {t("help.shortcutsTitle")}
-          </button>
         </aside>
 
         <div className="help-content">
@@ -172,27 +147,19 @@ export default function HelpPage() {
             if (items.length === 0) return null;
             return (
               <section className="help-group" key={group.key}>
-                <h2>{group.label}</h2>
+                {items.length > 1 ? <h2>{group.label}</h2> : null}
                 <div className="help-topic-grid">
-                  {items.map((topic) => {
-                    const Icon = topic.icon;
-                    return (
-                      <article className="help-topic" id={topic.id} key={topic.id}>
-                        <span className="help-topic-icon">
-                          <Icon size={18} />
-                        </span>
-                        <div>
-                          <h3>{topic.title}</h3>
-                          <p>{topic.body}</p>
-                          {topic.id === "cli" ? (
-                            <pre dir="ltr" className="code-block">
-                              <code>dustbunny scan ~/Projects{"\n"}dustbunny history{"\n"}dustbunny coverage latest</code>
-                            </pre>
-                          ) : null}
-                        </div>
-                      </article>
-                    );
-                  })}
+                  {items.map((topic) => (
+                    <article className="help-topic" id={topic.id} key={topic.id}>
+                      <h3>{topic.title}</h3>
+                      <p>{topic.body}</p>
+                      {topic.id === "cli" ? (
+                        <pre dir="ltr" className="code-block">
+                          <code>dustbunny scan ~/Projects{"\n"}dustbunny history{"\n"}dustbunny coverage latest</code>
+                        </pre>
+                      ) : null}
+                    </article>
+                  ))}
                 </div>
               </section>
             );
@@ -202,31 +169,16 @@ export default function HelpPage() {
             <h2>{t("help.troubleshooting")}</h2>
             <div className="help-topic-grid">
               <article className="help-topic">
-                <span className="help-topic-icon">
-                  <ShieldCheck size={18} />
-                </span>
-                <div>
-                  <h3>{t("help.fda")}</h3>
-                  <p>{t("help.fdaBody")}</p>
-                </div>
+                <h3>{t("help.fda")}</h3>
+                <p>{t("help.fdaBody")}</p>
               </article>
               <article className="help-topic">
-                <span className="help-topic-icon">
-                  <Radar size={18} />
-                </span>
-                <div>
-                  <h3>{t("help.watcher")}</h3>
-                  <p>{t("help.watcherBody")}</p>
-                </div>
+                <h3>{t("help.watcher")}</h3>
+                <p>{t("help.watcherBody")}</p>
               </article>
               <article className="help-topic">
-                <span className="help-topic-icon">
-                  <HardDriveDownload size={18} />
-                </span>
-                <div>
-                  <h3>{t("help.updateFailed")}</h3>
-                  <p>{t("help.updateFailedBody")}</p>
-                </div>
+                <h3>{t("help.updateFailed")}</h3>
+                <p>{t("help.updateFailedBody")}</p>
               </article>
             </div>
           </section>

@@ -9,15 +9,17 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
-import { cn, formatBytes, formatDate, formatPercent } from "@/lib/format";
+import { compactPath, formatBytes, formatDate, formatPercent } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { latestPerLocation } from "@/lib/history";
+import { runsByLocation } from "@/lib/history";
+import { capacity } from "@/lib/capacity";
+import { paletteFor } from "@/charts/colors";
 import { useRescan } from "@/features/history/useRescan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
@@ -30,15 +32,29 @@ export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const openWizard = useAppStore((state) => state.openWizard);
+  const theme = useResolvedTheme();
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo, enabled: isTauri() });
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
   const locale = i18n.language;
   const rescan = useRescan();
-  const recent = useMemo(
-    () => latestPerLocation(history.data ?? [], RECENT_LOCATIONS),
-    [history.data],
-  );
+
+  const recent = useMemo(() => {
+    const runs = [...runsByLocation(history.data ?? []).values()];
+    return runs.slice(0, RECENT_LOCATIONS).map((group) => ({
+      scan: group[0]!,
+      previous: group[1],
+    }));
+  }, [history.data]);
+
+  const allVolumes = useMemo(() => volumes.data ?? [], [volumes.data]);
+  const capacityData = useMemo(() => capacity(allVolumes), [allVolumes]);
+  const palette = paletteFor(theme);
+  const percent = capacityData.totalBytes
+    ? formatPercent(capacityData.usedPercent / 100, locale)
+    : null;
+  const freeBytes = Math.max(0, capacityData.totalBytes - capacityData.usedBytes);
+
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
     else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
@@ -83,14 +99,12 @@ export default function HomePage() {
   const { containerRef: recentRef, onKeyDown: onRecentKeyDown } =
     useListNavigation<HTMLDivElement>({ itemSelector: ".recent-row" });
 
-  const allVolumes = volumes.data ?? [];
-  const total = allVolumes.reduce((sum, volume) => sum + volume.total_bytes, 0);
-  const used = allVolumes.reduce((sum, volume) => sum + volume.used_bytes, 0);
-  const usedFraction = total ? used / total : 0;
-
   const scanVolume = (volume: VolumeInfo) => {
     rescan({ roots: [volume.mount] });
   };
+
+  const hasRuns = recent.length > 0;
+  const showHeaderScan = history.isLoading || hasRuns;
 
   return (
     <Page
@@ -98,8 +112,8 @@ export default function HomePage() {
       header={
         <header className="page-head home-head">
           <div>
-            <h1 className="display-title">{t("home.title")}</h1>
-            <p className="page-subtitle">{t("home.subtitle")}</p>
+            <h1 className="display-title">{t("home.overview")}</h1>
+            <p className="page-subtitle">{t("home.title")}</p>
           </div>
           <div className="head-actions">
             <ScanSettingsDialog
@@ -110,10 +124,12 @@ export default function HomePage() {
                 </button>
               }
             />
-            <button type="button" className="button primary" onClick={() => openWizard()}>
-              <ScanLine size={16} />
-              {t("wizard.start")}
-            </button>
+            {showHeaderScan ? (
+              <button type="button" className="button primary" onClick={() => openWizard()}>
+                <ScanLine size={16} />
+                {t("wizard.start")}
+              </button>
+            ) : null}
           </div>
         </header>
       }
@@ -131,207 +147,215 @@ export default function HomePage() {
         </section>
       ) : null}
 
-      <section className="home-summary">
-        <div className="hero-orbit" aria-hidden="true">
-          <div
-            className="hero-ring"
-            style={{ "--used": `${Math.max(3, usedFraction * 100)}%` } as CSSProperties}
-          >
-            <div className="hero-core">
-              <span className="hero-core-label">{formatPercent(usedFraction, locale)}</span>
-              <span className="hero-core-sub">{t("home.usedLabel")}</span>
-            </div>
-          </div>
+      <section
+        className="home-summary"
+        aria-label={t("home.capacityLabel", {
+          used: formatBytes(capacityData.usedBytes, locale),
+          total: formatBytes(capacityData.totalBytes, locale),
+          percent: percent ?? "—",
+        })}
+      >
+        <div className="capacity-figures">
+          <p className="capacity-lead">
+            <strong>
+              {capacityData.totalBytes ? formatBytes(capacityData.usedBytes, locale) : "—"}
+            </strong>
+            <span>
+              {capacityData.totalBytes
+                ? t("home.usedOf", { total: formatBytes(capacityData.totalBytes, locale) })
+                : t("home.volumes")}{" "}
+              {capacityData.totalBytes ? "·" : null}{" "}
+              {capacityData.totalBytes
+                ? t("home.freeSpace", { free: formatBytes(freeBytes, locale) })
+                : null}
+            </span>
+          </p>
+          <p className="capacity-side">
+            <strong>{percent ?? "—"}</strong>
+            <span>{t("home.usedLabel")}</span>
+          </p>
         </div>
-        <div className="hero-stat">
-          <span className="micro-label">{t("home.totalAcrossAll")}</span>
-          <strong className="hero-number">{formatBytes(used, locale)}</strong>
-          <span className="hero-detail">
-            {t("home.freeOf", {
-              free: formatBytes(Math.max(0, total - used), locale),
-              total: formatBytes(total, locale),
-            })}
-          </span>
+
+        <div
+          className={capacityData.slices.length ? "capacity-bar" : "capacity-bar is-empty"}
+          role="img"
+          aria-hidden="true"
+        >
+          {capacityData.slices.map((slice, index) => (
+            <span
+              key={slice.volume.id}
+              className="capacity-segment"
+              style={{
+                inlineSize: `${slice.percent}%`,
+                background: palette[index % palette.length],
+              }}
+            />
+          ))}
         </div>
+
+        <ul className="capacity-legend">
+          {allVolumes.map((volume) => {
+            const sliceIndex = capacityData.slices.findIndex(
+              (slice) => slice.volume.id === volume.id,
+            );
+            const tone = sliceIndex >= 0 ? palette[sliceIndex % palette.length] : null;
+            return (
+              <li className="capacity-row" key={volume.id}>
+                <span
+                  className="capacity-swatch"
+                  style={tone ? { background: tone } : undefined}
+                  aria-hidden="true"
+                />
+                <span className="capacity-name">{volume.name || volume.mount}</span>
+                <span className="capacity-mount" dir="ltr">
+                  {volume.mount}
+                </span>
+                {volume.network ? <span className="capacity-tag">{t("home.networkVolume")}</span> : null}
+                {volume.removable ? <span className="capacity-tag">{t("home.removable")}</span> : null}
+                <span className="capacity-split" dir="ltr">
+                  {formatBytes(volume.used_bytes, locale)} / {formatBytes(volume.total_bytes, locale)}
+                </span>
+                <button
+                  type="button"
+                  className="text-button capacity-scan"
+                  onClick={() => scanVolume(volume)}
+                >
+                  {t("home.scanVolume")}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
-      <div className="home-columns">
-        <section className="ledger-section">
-          <div className="section-heading">
-            <h2>{t("home.volumes")}</h2>
-            <span className="section-count">{allVolumes.length}</span>
-          </div>
-          <div className="volume-ledger">
-            {volumes.isLoading ? (
-              <div className="inline-loading">
-                <Loader2 size={16} className="spin" />
-                {t("common.loading")}
-              </div>
-            ) : null}
-            {volumes.isError ? (
-              <p className="form-error">{String(volumes.error)}</p>
-            ) : null}
-            {allVolumes.map((volume) => (
-              <VolumeRow
-                key={volume.id}
-                volume={volume}
-                locale={locale}
-                onScan={() => scanVolume(volume)}
-              />
-            ))}
-          </div>
-        </section>
+      <section className="home-recent">
+        <div className="section-heading">
+          <h2>{t("home.recent")}</h2>
+          <button type="button" className="text-button" onClick={() => navigate("/history")}>
+            {t("nav.history")} <span aria-hidden="true">→</span>
+          </button>
+        </div>
 
-        <section className="ledger-section">
-          <div className="section-heading">
-            <h2>{t("home.recent")}</h2>
-            <button type="button" className="text-button" onClick={() => navigate("/history")}>
-              {t("nav.history")} <span aria-hidden="true">→</span>
+        {history.isLoading ? (
+          <div className="inline-loading">
+            <Loader2 size={16} className="spin" />
+            {t("common.loading")}
+          </div>
+        ) : null}
+        {(history.data ?? []).length === 0 && !history.isLoading ? (
+          <div className="empty-panel">
+            <h3>{t("home.noScans")}</h3>
+            <p>{t("home.noScansBody")}</p>
+            <button type="button" className="button primary small" onClick={() => openWizard()}>
+              <ScanLine size={15} />
+              {t("wizard.start")}
             </button>
           </div>
-          {history.isLoading ? (
-            <div className="inline-loading">
-              <Loader2 size={16} className="spin" />
-              {t("common.loading")}
-            </div>
-          ) : null}
-          {(history.data ?? []).length === 0 && !history.isLoading ? (
-            <div className="empty-panel">
-              <span className="empty-bunny" aria-hidden="true">
-                ⌁
-              </span>
-              <h3>{t("home.noScans")}</h3>
-              <p>{t("home.noScansBody")}</p>
-              <button type="button" className="button primary small" onClick={() => openWizard()}>
-                <ScanLine size={15} />
-                {t("wizard.start")}
-              </button>
-            </div>
-          ) : null}
-          <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
-            {recent.map((scan) => {
-              const path = scan.roots[0]?.display_path ?? "";
-              const contextMenu = createContextMenuHandler("recent-scan", [
-                {
-                  id: "open",
-                  label: scan.available ? t("common.open") : t("scan.rescan"),
-                  action: () => openScan(scan),
-                },
-                {
-                  id: "reveal",
-                  label: revealLabel,
-                  enabled: Boolean(path),
-                  action: () => void api.revealPath(path),
-                },
-                {
-                  id: "copy-path",
-                  label: t("shortcuts.copyPath"),
-                  enabled: Boolean(path),
-                  action: () => void copyPath(path),
-                },
-              ]);
-              return (
-                <RecentScan
-                  key={scan.id}
-                  scan={scan}
-                  locale={locale}
-                  onOpen={() => openScan(scan)}
-                  contextMenu={contextMenu}
-                />
-              );
-            })}
-          </div>
-        </section>
-      </div>
+        ) : null}
+
+        <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
+          {recent.map(({ scan, previous }) => {
+            const path = scan.roots.map((root) => root.display_path).join(", ");
+            const contextMenu = createContextMenuHandler("recent-scan", [
+              {
+                id: "open",
+                label: scan.available ? t("common.open") : t("scan.rescan"),
+                action: () => openScan(scan),
+              },
+              {
+                id: "reveal",
+                label: revealLabel,
+                enabled: Boolean(path),
+                action: () => void api.revealPath(path),
+              },
+              {
+                id: "copy-path",
+                label: t("shortcuts.copyPath"),
+                enabled: Boolean(path),
+                action: () => void copyPath(path),
+              },
+            ]);
+            return (
+              <RecentRow
+                key={scan.id}
+                scan={scan}
+                previous={previous}
+                locale={locale}
+                onOpen={() => openScan(scan)}
+                contextMenu={contextMenu}
+              />
+            );
+          })}
+        </div>
+      </section>
     </Page>
   );
 }
 
-function VolumeRow({
-  volume,
-  locale,
-  onScan,
-}: {
-  volume: VolumeInfo;
-  locale: string;
-  onScan: () => void;
-}) {
-  const { t } = useTranslation();
-  const fraction = volume.total_bytes ? volume.used_bytes / volume.total_bytes : 0;
-  const tone = fraction > 0.9 ? "critical" : fraction > 0.75 ? "warn" : "ok";
-  return (
-    <div className="volume-row">
-      <div className={cn("volume-glyph", tone)}>
-        <HardDrive size={17} />
-      </div>
-      <div className="volume-main">
-        <div className="volume-line">
-          <span className="volume-name">{volume.name || volume.mount}</span>
-          <span className="volume-tags">
-            {volume.network ? <span className="tag">{t("home.networkVolume")}</span> : null}
-            {volume.removable ? <span className="tag">{t("home.removable")}</span> : null}
-            <span className="tag quiet">{volume.file_system}</span>
-          </span>
-        </div>
-        <div className="volume-meta">
-          <span>{volume.mount}</span>
-          <span className="volume-figures" dir="ltr">
-            {formatBytes(volume.used_bytes, locale)} / {formatBytes(volume.total_bytes, locale)}
-          </span>
-        </div>
-        <div className={cn("usage-track", tone)}>
-          <span style={{ width: `${Math.min(100, fraction * 100)}%` }} />
-        </div>
-      </div>
-      <button type="button" className="button subtle small volume-scan" onClick={onScan}>
-        <ScanLine size={14} />
-        {t("home.scanVolume")}
-      </button>
-    </div>
-  );
-}
-
-function RecentScan({
+function RecentRow({
   scan,
+  previous,
   locale,
   onOpen,
   contextMenu,
 }: {
   scan: HistoryEntry;
+  previous?: HistoryEntry;
   locale: string;
   onOpen: () => void;
   contextMenu?: (event: React.MouseEvent) => void;
 }) {
   const { t } = useTranslation();
+  const roots = scan.roots.map((root) => root.display_path);
+  const path = roots.join(", ");
+  const action = scan.available ? t("common.open") : t("scan.rescan");
+  const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
+  const coverage = formatPercent(scan.coverage.scope_completeness, locale);
+
   return (
     <button
       type="button"
       className="recent-row"
-      title={scan.available ? t("common.open") : t("scan.rescan")}
+      title={`${action}: ${path}`}
       onClick={onOpen}
       onContextMenu={contextMenu}
     >
-      <div className="recent-copy">
-        <span className="recent-root" dir="auto">
-          {scan.roots.map((root) => root.display_path).join(", ")}
+      <span className="recent-main">
+        <span className="recent-root" aria-hidden="true">
+          {roots.map((root) => compactPath(root, 64)).join(", ")}
         </span>
+        <span className="sr-only">{path}</span>
         <span className="recent-meta">
-          {formatDate(scan.created_at, locale)}
-          {scan.available && scan.live.enabled ? <span className="live-dot" /> : null}
+          <span>{formatDate(scan.created_at, locale)}</span>
+          {scan.available && scan.live.enabled ? (
+            <>
+              <span className="live-dot" aria-hidden="true" />
+              <span className="sr-only">{t("home.live")}</span>
+            </>
+          ) : null}
+          {previous && delta !== 0 ? (
+            <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
+              {delta > 0 ? "+" : "−"}
+              {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
+            </span>
+          ) : null}
+          <span>{t("home.coverageLabel", { percent: coverage })}</span>
           {scan.coverage.confidence === "high" ? null : (
             <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
           )}
         </span>
-      </div>
-      <div className="recent-figures">
+      </span>
+      <span className="recent-figures">
         <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
-        <span>{formatPercent(scan.coverage.scope_completeness, locale)}</span>
-      </div>
-      {scan.available ? (
-        <ArrowUpRight size={16} className="rtl-flip recent-arrow" />
-      ) : (
-        <RefreshCw size={15} className="rtl-flip recent-arrow" aria-hidden="true" />
-      )}
+      </span>
+      <span className="recent-action">
+        {action}
+        {scan.available ? (
+          <ArrowUpRight size={15} className="rtl-flip" aria-hidden="true" />
+        ) : (
+          <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
+        )}
+      </span>
     </button>
   );
 }

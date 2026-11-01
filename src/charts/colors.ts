@@ -4,20 +4,16 @@ export const chartPalettes = {
     "#7AC7C4",
     "#B8A1F0",
     "#F28C7E",
-    "#9CCB86",
-    "#7FA7F5",
-    "#E8A0C0",
-    "#C7B299",
+    "#A8A29A",
+    "#6F6A62",
   ],
   light: [
-    "#B06D00",
+    "#9E5F00",
     "#1D7A78",
     "#6A54B8",
-    "#BE4D3E",
-    "#4F7F3D",
-    "#3D63C7",
-    "#A63C6E",
-    "#786650",
+    "#B4493C",
+    "#6F6A62",
+    "#9A948B",
   ],
 } as const;
 
@@ -49,6 +45,27 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+export function contrastRatio(a: string, b: string): number {
+  const first = luminance(a);
+  const second = luminance(b);
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function blendOver(hex: string, surface: string, alpha: number): string {
+  const fill = hexToRgb(hex);
+  const base = hexToRgb(surface);
+  const mixed = fill.map((channel, index) => Math.round(channel * alpha + base[index]! * (1 - alpha)));
+  return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const CHART_INK_DARK = "#101319";
+const CHART_INK_LIGHT = "#F7F4EC";
+
+/** The label ink with the higher contrast on a fill, not a luminance guess. */
 export function inkFor(hex: string): string {
-  return luminance(hex) > 0.45 ? "#101319" : "#F7F4EC";
+  return contrastRatio(hex, CHART_INK_DARK) >= contrastRatio(hex, CHART_INK_LIGHT)
+    ? CHART_INK_DARK
+    : CHART_INK_LIGHT;
 }

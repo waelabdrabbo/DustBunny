@@ -3,14 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronRight, File, Folder, Link2, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import {
-  cn,
-  formatBytes,
-  formatDate,
-  formatPercent,
-  percentOf,
-  shortName,
-} from "@/lib/format";
+import { cn, formatBytes, formatPercent, percentOf, shortName } from "@/lib/format";
 import type { LayoutNode, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, createContextMenuHandler, type ContextMenuItem } from "@/lib/native-context-menu";
@@ -20,6 +13,7 @@ import { useAppStore } from "@/lib/store";
 interface Props {
   scanId: string;
   focus: LayoutNode;
+  isRoot: boolean;
   locale: string;
   onFocus: (id: number) => void;
   onReveal: (path: string) => void;
@@ -33,6 +27,7 @@ interface Props {
 export default function Inspector({
   scanId,
   focus,
+  isRoot,
   locale,
   onFocus,
   onReveal,
@@ -75,9 +70,11 @@ export default function Inspector({
   return (
     <aside className="inspector" aria-label={t("inspector.children")}>
       <div className="inspector-head">
-        <div className="inspector-focus">
-          <h2 dir="auto">{shortName(focus.name) || t("inspector.allLocations")}</h2>
-        </div>
+        {isRoot ? null : (
+          <div className="inspector-focus">
+            <h2 dir="auto">{shortName(focus.name) || t("inspector.allLocations")}</h2>
+          </div>
+        )}
         <div className="focus-figures">
           <div>
             <span>{formatBytes(focus.allocated, locale)}</span>
@@ -89,7 +86,7 @@ export default function Inspector({
           </div>
           <div>
             <span>{focus.child_count}</span>
-            <small>{t("common.files")}</small>
+            <small>{t("inspector.items")}</small>
           </div>
         </div>
       </div>
@@ -97,7 +94,7 @@ export default function Inspector({
       <div className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-tools">
-          <label className="sr-only" htmlFor="child-sort">
+          <label className="inspector-sort-label" htmlFor="child-sort">
             {t("inspector.sort")}
           </label>
           <select
@@ -165,6 +162,7 @@ export default function Inspector({
                 type="button"
                 className={cn("child-main", row.is_dir && "is-folder")}
                 onClick={() => (row.is_dir ? onFocus(row.id) : onReveal(row.path))}
+                title={row.path}
                 {...getItemProps(index)}
               >
                 <span className="child-icon">
@@ -174,7 +172,6 @@ export default function Inspector({
                   <span className="child-name" dir="auto">
                     {row.name}
                   </span>
-                  <span className="child-sub">{formatDate(new Date(row.mtime * 1000).toISOString(), locale, { year: "numeric", month: "short", day: "numeric" })}</span>
                 </span>
                 <span className="child-figures">
                   <strong>{formatBytes(row.allocated, locale)}</strong>
@@ -182,7 +179,11 @@ export default function Inspector({
                 </span>
                 {row.is_dir ? <ChevronRight size={14} className="rtl-flip child-chevron" /> : <ArrowUpRight size={13} className="child-chevron" />}
               </button>
-              <span className="child-bar" style={{ width: `${Math.max(1.5, fraction * 100)}%` }} />
+              <span
+                className="child-bar"
+                title={t("inspector.shareOfFolder", { percent: formatPercent(fraction, locale) })}
+                style={{ width: `${Math.max(1.5, fraction * 100)}%` }}
+              />
             </div>
           );
         })}

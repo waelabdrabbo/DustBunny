@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Loader2, ScanLine, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowUpRight, Loader2, ScanLine, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
+import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import type { HistoryEntry } from "@/lib/types";
 import { useRescan } from "@/features/history/useRescan";
@@ -15,6 +16,7 @@ export default function CleanupPage() {
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
   const latest: HistoryEntry | undefined = history.data?.[0];
   const rescan = useRescan();
+  const openWizard = useAppStore((state) => state.openWizard);
 
   return (
     <Page
@@ -36,81 +38,100 @@ export default function CleanupPage() {
       ) : null}
 
       {!latest && !history.isLoading ? (
-        <div className="empty-panel large">
-          <Sparkles size={26} />
-          <h2>{t("cleanup.noScan")}</h2>
-          <p>{t("cleanup.noScanBody")}</p>
-          <button type="button" className="button primary" onClick={() => navigate("/")}>
-            {t("wizard.start")}
-          </button>
-        </div>
+        <CleanupStart
+          title={t("cleanup.noScan")}
+          body={t("cleanup.noScanBody")}
+          onStart={() => openWizard()}
+        />
       ) : null}
 
       {latest ? (
         <>
           <section className="cleanup-overview">
-            <div className="cleanup-overview-icon">
-              <ShieldCheck size={23} />
-            </div>
             <div>
-              <span className="micro-label">{t("cleanup.suggestions")}</span>
-              <h2>{latest.roots.map((root) => root.display_path).join(", ")}</h2>
+              <h2 dir="auto">{latest.roots.map((root) => root.display_path).join(", ")}</h2>
               <p>
-                {formatBytes(latest.totals.allocated, i18n.language)} · {formatDate(latest.created_at, i18n.language)}
+                {formatBytes(latest.totals.allocated, i18n.language)} ·{" "}
+                {formatDate(latest.created_at, i18n.language)}
               </p>
             </div>
-            <button
-              type="button"
-              className="button subtle"
-              onClick={() =>
-                latest.available
-                  ? navigate(`/scan/${latest.id}`)
-                  : rescan({
-                      roots: latest.roots.map((root) => root.display_path),
-                      options: latest.options,
-                      tab: "cleanup",
-                    })
-              }
-            >
-              {latest.available ? t("common.open") : t("scan.rescan")}
-              {latest.available ? (
+            {latest.available ? (
+              <button
+                type="button"
+                className="button subtle"
+                onClick={() => navigate(`/scan/${latest.id}`)}
+              >
+                {t("common.open")}
                 <ArrowUpRight size={15} className="rtl-flip" />
-              ) : (
-                <ScanLine size={15} />
-              )}
-            </button>
+              </button>
+            ) : null}
           </section>
 
           {latest.available ? (
             <CleanupPanel scanId={latest.id} />
           ) : (
-            <div className="empty-panel large">
-              <ScanLine size={26} />
-              <h2>{t("cleanup.recordTitle")}</h2>
-              <p>{t("cleanup.recordBody")}</p>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() =>
-                  rescan({
-                    roots: latest.roots.map((root) => root.display_path),
-                    options: latest.options,
-                    tab: "cleanup",
-                  })
-                }
-              >
-                <ScanLine size={15} />
-                {t("scan.rescan")}
-              </button>
-            </div>
+            <CleanupStart
+              title={t("cleanup.recordTitle")}
+              body={t("cleanup.recordBody")}
+              startLabel={t("scan.rescan")}
+              onStart={() =>
+                rescan({
+                  roots: latest.roots.map((root) => root.display_path),
+                  options: latest.options,
+                  tab: "cleanup",
+                })
+              }
+            />
           )}
 
           <section className="cleanup-safety-note">
             <ShieldCheck size={18} />
-            <p>{t("help.cleanupBody")}</p>
+            <p>{t("cleanup.safetyShort")}</p>
           </section>
         </>
       ) : null}
     </Page>
+  );
+}
+
+function CleanupStart({
+  title,
+  body,
+  startLabel,
+  onStart,
+}: {
+  title: string;
+  body: string;
+  startLabel?: string;
+  onStart: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section className="cleanup-start">
+      <div className="cleanup-start-head">
+        <div>
+          <h2>{title}</h2>
+          <p>{body}</p>
+        </div>
+        <button type="button" className="button primary" onClick={onStart}>
+          <ScanLine size={15} />
+          {startLabel ?? t("home.scanFolder")}
+        </button>
+      </div>
+      <ul className="cleanup-definitions">
+        <li>
+          <strong>{t("cleanup.catDeveloperArtifacts")}</strong>
+          <span>{t("cleanup.defDeveloper")}</span>
+        </li>
+        <li>
+          <strong>{t("cleanup.catCaches")}</strong>
+          <span>{t("cleanup.defCaches")}</span>
+        </li>
+        <li>
+          <strong>{t("cleanup.catOldDownloads")}</strong>
+          <span>{t("cleanup.defDownloads")}</span>
+        </li>
+      </ul>
+    </section>
   );
 }

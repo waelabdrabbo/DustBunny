@@ -27,6 +27,7 @@ import {
   percentOf,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import * as Switch from "@radix-ui/react-switch";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import type { ChartMetric } from "@/lib/types";
@@ -128,6 +129,13 @@ export default function ScanPage() {
     enabled: isTauri(),
   });
 
+  // The Cleanup tab owns the tree walk; the header only reads its cached total.
+  const cleanup = useQuery({
+    queryKey: ["cleanupScan", scanId],
+    queryFn: () => api.cleanupScan(scanId!),
+    enabled: false,
+  });
+
   const layout = useQuery({
     queryKey: ["layout", scanId, focusId, chartDepth, maxChildren, chartMetric],
     queryFn: () =>
@@ -148,8 +156,6 @@ export default function ScanPage() {
   const live = data?.live;
   const livePaused = live?.state === "paused";
   const liveEnabled = Boolean(live?.enabled);
-  const livePending = live?.state === "pending";
-  const liveToggleTo = livePaused || !liveEnabled;
   const hasScan = Boolean(data);
 
   const rescan = useMutation({
@@ -217,9 +223,9 @@ export default function ScanPage() {
         setChart("sunburst");
       } else if (event.key.toLowerCase() === "t") {
         setChart("treemap");
-      } else if (event.key.toLowerCase() === "l" && hasScan && !scanning) {
+      } else if (event.key.toLowerCase() === "l" && hasScan && !scanning && liveEnabled) {
         event.preventDefault();
-        toggleLive.mutate(liveToggleTo);
+        toggleLive.mutate(livePaused);
       } else if (event.key === "Backspace") {
         event.preventDefault();
         setFocusId(parentId);
@@ -227,7 +233,7 @@ export default function ScanPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focus, parentId, platform, scanId, scanning, setChart, hasScan, liveToggleTo, t, toast, toggleLive]);
+  }, [focus, parentId, platform, scanId, scanning, setChart, hasScan, liveEnabled, livePaused, t, toast, toggleLive]);
 
   const reveal = async (path: string) => {
     try {
@@ -286,6 +292,8 @@ export default function ScanPage() {
   const coverageIssues = coverage?.issue_count ?? 0;
   const coverageFraction = coverage?.scope_completeness ?? 1;
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
+  const reclaimable =
+    cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
     const current = SCAN_TABS.indexOf(tab);
@@ -323,41 +331,59 @@ export default function ScanPage() {
               </h1>
             </div>
             <div className="scan-head-controls">
-              <div className="scan-head-chips">
+              <div className="scan-head-status">
                 <span className="scan-status" data-tone={data.status}>
                   <span className="status-dot" />
                   {statusLabel}
                 </span>
                 {showSaving ? (
-                  <span className="scan-status saving">
+                  <span className="scan-saving">
                     <Loader2 size={12} className="spin" />
                     {t("scan.saving")}
                   </span>
                 ) : null}
-                {liveEnabled ? (
-                  <button
-                    type="button"
-                    className={cn(
-                      "live-chip",
-                      (scanning || livePending) && "pending",
-                      livePaused && "paused",
-                      live?.state === "out_of_sync" && "out-of-sync",
-                    )}
-                    title={scanning ? t("scan.livePending") : livePaused ? t("scan.resumeLive") : t("scan.pauseLive")}
-                    onClick={() => {
-                      if (scanning) return;
-                      toggleLive.mutate(liveToggleTo);
-                    }}
-                    disabled={scanning || toggleLive.isPending}
-                  >
-                    <span className="live-dot" />
-                    {livePaused ? t("common.paused") : t("scan.live")}
-                  </button>
-                ) : null}
                 {data.live.updated_at && !scanning ? (
-                  <span className="live-updated">
+                  <span className="scan-updated">
                     {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
                   </span>
+                ) : null}
+                {liveEnabled ? (
+                  <div className="live-control">
+                    <Switch.Root
+                      className="switch"
+                      checked={!livePaused}
+                      onCheckedChange={(checked) => {
+                        if (scanning) return;
+                        toggleLive.mutate(checked);
+                      }}
+                      disabled={scanning || toggleLive.isPending}
+                      aria-label={t("scan.liveUpdates")}
+                      title={
+                        scanning
+                          ? t("scan.livePending")
+                          : livePaused
+                            ? t("scan.resumeLive")
+                            : t("scan.pauseLive")
+                      }
+                    >
+                      <Switch.Thumb className="switch-thumb" />
+                    </Switch.Root>
+                    <span className="live-control-label">{t("scan.liveUpdates")}</span>
+                    {livePaused ? (
+                      <span className="live-control-state">{t("common.paused")}</span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {reclaimable > 0 ? (
+                  <button
+                    type="button"
+                    className="reclaim-chip"
+                    onClick={() => setTab("cleanup")}
+                    title={t("scan.cleanup")}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    {t("scan.reclaimable", { size: formatBytes(reclaimable, locale) })}
+                  </button>
                 ) : null}
               </div>
               <div className="scan-actions">
@@ -440,16 +466,17 @@ export default function ScanPage() {
             </button>
           </nav>
           <div className="explorer-controls">
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => setFocusId(parentId)}
-              disabled={!parentId}
-              aria-label={t("chart.backToParent")}
-              title={t("chart.backToParent")}
-            >
-              <ArrowUpRight size={16} className="back-up-icon" />
-            </button>
+            {parentId !== null ? (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setFocusId(parentId)}
+                aria-label={t("chart.backToParent")}
+                title={t("chart.backToParent")}
+              >
+                <ArrowUpRight size={16} className="back-up-icon" />
+              </button>
+            ) : null}
             <div className="segmented" role="group" aria-label={t("chart.chartType")}>
               <button
                 type="button"
@@ -597,6 +624,7 @@ export default function ScanPage() {
               <Inspector
                 scanId={scanId}
                 focus={focusDisplay}
+                isRoot={focusId === null}
                 locale={locale}
                 onFocus={setFocusId}
                 onReveal={reveal}
