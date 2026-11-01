@@ -1,16 +1,16 @@
 export const chartPalettes = {
   dark: [
-    "#F4B860",
+    "#7900FF",
     "#7AC7C4",
-    "#B8A1F0",
+    "#E0A458",
     "#F28C7E",
     "#A8A29A",
     "#6F6A62",
   ],
   light: [
-    "#9E5F00",
+    "#7900FF",
     "#1D7A78",
-    "#6A54B8",
+    "#9E5F00",
     "#B4493C",
     "#6F6A62",
     "#9A948B",

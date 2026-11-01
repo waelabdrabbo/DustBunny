@@ -102,7 +102,7 @@ export default function TreemapCanvas({
       const height = node.y1 - node.y0;
       if (width < 0.5 || height < 0.5) continue;
       const branch = branchIndex(node, laid);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
+      const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
       const isHovered = hovered?.data.id === node.data.id;
       const related =
         hovered &&
@@ -145,7 +145,7 @@ export default function TreemapCanvas({
       }
       if (width < 54 || height < 24) continue;
       const branch = branchIndex(node, laid);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
+      const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
       const label = node.data.name || t("chart.otherShort", { count: node.data.other_count });
       const value = formatBytes(
         metric === "logical" ? node.data.size : node.data.allocated,

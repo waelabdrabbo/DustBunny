@@ -12,16 +12,18 @@
   --text: #edf0f4;
   --text-soft: #d7dde6;
   --muted: #a3adbc;
-  --accent: #f4b860;
-  --accent-strong: #ffd18a;
-  --accent-ink: #1a1206;
+  --accent: #7900ff;
+  --accent-strong: #8f33ff;
+  --accent-ink: #ffffff;
+  /* The accent as ink: #7900ff is only 2.88:1 on --bg, so text and icons
+     that must stay readable use the lifted tint instead. */
+  --accent-text: #b47aff;
   --positive: #8bd3b4;
   --negative: #f07c6c;
   --negative-soft: #4a2725;
   --warning: #f2c46d;
   --info: #7fa7f5;
-  --violet: #b8a1f0;
-  --focus: #f4b860;
+  --focus: #b47aff;
   --shadow-soft: 0 18px 60px rgba(0, 0, 0, 0.28);
   --shadow-dialog: 0 30px 100px rgba(0, 0, 0, 0.55);
   --radius-sm: 4px;
@@ -46,7 +48,7 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #eef0ec;
+  --bg: #ededed;
   --bg-elevated: #f4f5f1;
   --surface: #fbfbf8;
   --surface-raised: #ffffff;
@@ -57,16 +59,16 @@
   --text: #181d22;
   --text-soft: #2b333b;
   --muted: #5c6670;
-  --accent: #a65e00;
-  --accent-strong: #864b00;
-  --accent-ink: #fff8ea;
+  --accent: #7900ff;
+  --accent-strong: #6200d1;
+  --accent-ink: #ffffff;
+  --accent-text: #7900ff;
   --positive: #2f7d5f;
   --negative: #ae3b2d;
   --negative-soft: #f7e3de;
   --warning: #8a5a00;
   --info: #315ca8;
-  --violet: #6a54b8;
-  --focus: #8a4f00;
+  --focus: #6200d1;
   --shadow-soft: 0 18px 50px rgba(32, 43, 38, 0.08);
   --shadow-dialog: 0 30px 90px rgba(32, 43, 38, 0.2);
   color-scheme: light;
@@ -198,10 +200,6 @@ textarea:focus-visible,
 ::selection {
   background: var(--accent);
   color: var(--accent-ink);
-}
-
-:root[data-theme="light"] ::selection {
-  color: #fff;
 }
 
 html[lang="ar"] body {
@@ -396,8 +394,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail-mark {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px var(--border);
+  padding: 3px;
+  object-fit: contain;
 }
 
 .rail-wordmark {
@@ -701,7 +699,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .text-button:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .icon-button {
@@ -805,7 +803,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .field:focus,
 .select:focus,
 .textarea:focus {
-  border-color: var(--accent);
+  border-color: var(--focus);
 }
 
 .field-hint {
@@ -2089,7 +2087,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .chart-tooltip span {
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .chart-tooltip small {
@@ -4123,8 +4121,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .index-state.building {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent-text) 30%, var(--border));
 }
 
 .index-state.error {

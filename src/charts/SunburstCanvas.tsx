@@ -324,10 +324,10 @@ export default function SunburstCanvas({
 function branchColor(branch: number, palette: readonly string[]): string {
   if (branch < 0) {
     // A generated remainder has no branch of its own; the last slot is the
-    // palette's neutral brown, so it reads as a summary rather than a folder.
-    return palette[palette.length - 1] ?? "#C7B299";
+    // palette's warm neutral, so it reads as a summary rather than a folder.
+    return palette[palette.length - 1] ?? "#6F6A62";
   }
-  return palette[branch % palette.length] ?? palette[0] ?? "#F4B860";
+  return palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
 }
 
 function truncate(
