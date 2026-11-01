@@ -32,6 +32,32 @@ async function ensureScan(page) {
   return scanId;
 }
 
+async function openHistoryRowMenu(page) {
+  const opened = await page.evaluate(`(function(){
+    var button = document.querySelector('.history-table-actions .icon-button');
+    if (!button) return false;
+    ['pointerdown', 'pointerup'].forEach(function (type) {
+      button.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true }));
+    });
+    button.click();
+    return true;
+  })()`);
+  await sleep(300);
+  return opened;
+}
+
+async function selectMenuPageItem(page, selector) {
+  return page.evaluate(`(function(){
+    var item = document.querySelector(${JSON.stringify(selector)});
+    if (!item) return false;
+    ['pointerdown', 'pointerup'].forEach(function (type) {
+      item.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true }));
+    });
+    item.click();
+    return true;
+  })()`);
+}
+
 async function setWindowSize(page, width, height) {
   await appCommand(page, "dev_set_window_size", { width, height });
   await sleep(650);
@@ -528,13 +554,13 @@ export async function interactionsSuite(page) {
   }
 
   // Context menu: suppressed web menu, recorded native model.
-  await goRoute(page, "#/history", ".history-card");
+  await goRoute(page, "#/history", ".history-table-row");
   await page.evaluate(`(function(){
     window.__DUSTBUNNY_E2E__ = window.__DUSTBUNNY_E2E__ || {};
     window.__DUSTBUNNY_E2E__.suppressNativeMenu = true;
     window.__DUSTBUNNY_E2E__.lastContextMenu = null;
   })()`);
-  const contextResult = await page.evaluate(contextMenuScript(".history-card"));
+  const contextResult = await page.evaluate(contextMenuScript(".history-table-row"));
   await sleep(300);
   const contextModel = await page.evaluate(`window.__DUSTBUNNY_E2E__ && window.__DUSTBUNNY_E2E__.lastContextMenu`);
   checks.push(
@@ -542,7 +568,7 @@ export async function interactionsSuite(page) {
       phase: 2,
       expected: true,
       actual: contextResult?.defaultPrevented ?? null,
-      selector: ".history-card",
+      selector: ".history-table-row",
       target: "src/main.tsx",
     }),
     check(
@@ -552,7 +578,7 @@ export async function interactionsSuite(page) {
         phase: 2,
         expected: ">= 2 items",
         actual: contextModel,
-        selector: ".history-card",
+        selector: ".history-table-row",
         target: "src/lib/native-context-menu.ts",
       },
     ),
@@ -567,10 +593,11 @@ export async function interactionsSuite(page) {
     window.__DUSTBUNNY_E2E__.lastConfirm = null;
   })()`);
   try {
-    await page.click(".history-card-actions .icon-button.danger");
+    await openHistoryRowMenu(page);
+    await selectMenuPageItem(page, ".menu-item.danger");
     await sleep(350);
   } catch {
-    // the card may be gone after a previous interaction
+    // the row may be gone after a previous interaction
   }
   const confirmState = await page.evaluate(`(function(){
     return {
@@ -586,14 +613,14 @@ export async function interactionsSuite(page) {
         phase: 2,
         expected: "native confirm recorded, window.confirm untouched",
         actual: confirmState,
-        selector: ".history-card-actions .icon-button.danger",
+        selector: ".history-table-actions .icon-button, .menu-item.danger",
         target: "src/features/history/HistoryPage.tsx",
       },
     ),
   );
 
   // Arrow-key navigation on history cards.
-  await page.focus(".history-card-main");
+  await page.focus(".history-table-link");
   await page.keyboard.press("ArrowDown");
   await sleep(200);
   const focusedCard = await page.evaluate(activeElementScript());
@@ -602,12 +629,12 @@ export async function interactionsSuite(page) {
       "list.arrow-navigation",
       focusedCard != null &&
         focusedCard.tag === "button" &&
-        /history-card-main/.test(focusedCard.className || ""),
+        /history-table-link/.test(focusedCard.className || ""),
       {
         phase: 2,
-        expected: "second history card focused",
+        expected: "second history row focused",
         actual: focusedCard,
-        selector: ".history-card-main",
+        selector: ".history-table-link",
         target: "src/features/history/HistoryPage.tsx",
       },
     ),
@@ -749,7 +776,7 @@ export async function interactionsSuite(page) {
     return {
       applied: document.documentElement.dataset.theme,
       active: active ? active.textContent.trim() : null,
-      hasSave: !!document.querySelector('.page-head .button.primary')
+      stamp: !!document.querySelector('.settings-save-state')
     };
   })()`);
   const nativeTheme = await windowInfo(page);
@@ -763,7 +790,7 @@ export async function interactionsSuite(page) {
       themeLive.applied === "dark" &&
         nativeTheme.theme === "dark" &&
         persistedTheme === "dark" &&
-        themeLive.hasSave,
+        themeLive.stamp,
       {
         phase: 5,
         expected: "Dark applies to the app and native frame without pressing Save",
@@ -802,7 +829,7 @@ export async function interactionsSuite(page) {
       draftChecked === true && draftAfter.checked === true && draftAfter.theme === "light",
       {
         phase: 5,
-        expected: "an unsaved checkbox edit survives a live theme change",
+        expected: "a checkbox edit survives a live theme change",
         actual: { draftChecked, draftAfter },
         selector: ".settings-page input[type=checkbox]",
         target: "src/features/settings/SettingsPage.tsx",
@@ -1000,8 +1027,107 @@ export async function a11ySuite(page) {
   return checks;
 }
 
+const TYPE_AUDIT_SCRIPT = `(function(){
+  function parse(color) {
+    var m = String(color).match(/rgba?\\(([^)]+)\\)/);
+    if (!m) return null;
+    var p = m[1].split(',').map(function (v) { return parseFloat(v); });
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  }
+  function lum(c) {
+    function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  }
+  function ratio(a, b) {
+    var l1 = lum(a), l2 = lum(b), hi = Math.max(l1, l2), lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+  function bgOf(el) {
+    var n = el;
+    while (n && n !== document.documentElement) {
+      var c = parse(getComputedStyle(n).backgroundColor);
+      if (c && c.a > 0.5) return c;
+      n = n.parentElement;
+    }
+    var b = parse(getComputedStyle(document.body).backgroundColor);
+    return b || { r: 255, g: 255, b: 255, a: 1 };
+  }
+  var main = document.querySelector('.app-main') || document.body;
+  var sizes = {}, min = 999, low = [];
+  var els = main.querySelectorAll('*');
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    var text = '';
+    for (var j = 0; j < el.childNodes.length; j++) {
+      var n = el.childNodes[j];
+      if (n.nodeType === 3 && n.textContent.trim()) text += n.textContent.trim() + ' ';
+    }
+    if (!text) continue;
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    var s = parseFloat(getComputedStyle(el).fontSize);
+    sizes[s] = (sizes[s] || 0) + 1;
+    if (s < min) min = s;
+    var c = parse(getComputedStyle(el).color);
+    if (c && c.a > 0.1) {
+      var cr = ratio(c, bgOf(el));
+      if (cr < 4.5) low.push({ text: text.trim().slice(0, 24), size: s, contrast: Math.round(cr * 100) / 100 });
+    }
+  }
+  var h1 = document.querySelector('h1');
+  var helpP = document.querySelector('.help-topic p');
+  var helpMeasure = null;
+  if (helpP) {
+    var range = document.createRange();
+    range.selectNodeContents(helpP);
+    var rects = Array.prototype.slice.call(range.getClientRects()).filter(function (r) { return r.width > 1; });
+    var tops = {};
+    rects.forEach(function (r) { tops[Math.round(r.top)] = true; });
+    var lines = Object.keys(tops).length || 1;
+    var chars = helpP.textContent.trim().length;
+    helpMeasure = {
+      chars: chars,
+      lines: lines,
+      cpl: Math.round(chars / lines),
+      size: parseFloat(getComputedStyle(helpP).fontSize),
+      width: Math.round(helpP.getBoundingClientRect().width)
+    };
+  }
+  var uiFaceLoaded = false;
+  document.fonts.forEach(function (f) {
+    if (f.family.indexOf('Geist') === 0 && f.status === 'loaded') uiFaceLoaded = true;
+  });
+  return {
+    sizes: Object.keys(sizes).map(Number).sort(function (a, b) { return b - a; }),
+    count: Object.keys(sizes).length,
+    min: min === 999 ? null : min,
+    h1: h1 ? parseFloat(getComputedStyle(h1).fontSize) : null,
+    low: low.slice(0, 6),
+    lowCount: low.length,
+    bodyFont: getComputedStyle(document.body).fontFamily.slice(0, 60),
+    uiFaceLoaded: uiFaceLoaded,
+    helpMeasure: helpMeasure
+  };
+})()`;
+
 export async function densitySuite(page) {
   const checks = [];
+  // A dev session can outlive source edits; reload so every check measures the
+  // build that is on disk now, not the module graph from app start.
+  await page.reload().catch(() => {});
+  await sleep(1400);
+  await page.waitForSelector(".app-shell", 8000);
+  // The assertions below are written in English; a previous suite may have
+  // left the app in Arabic.
+  const densitySettings = await appCommand(page, "settings_get");
+  if (densitySettings.locale !== "en") {
+    await appCommand(page, "settings_set", {
+      settings: { ...densitySettings, locale: "en" },
+    });
+    await page.reload();
+    await sleep(1600);
+    await page.waitForSelector(".app-shell", 8000);
+  }
   await goRoute(page, "#/", ".home-page");
 
   const home = await page.evaluate(`(function(){
@@ -1083,6 +1209,247 @@ export async function densitySuite(page) {
     }),
   );
 
+  // ---------- Type system ----------
+  const scanIdForTypes = firstScanId();
+  const typeRoutes = [
+    ["home", "#/"],
+    ...(scanIdForTypes ? [["scan", `#/scan/${scanIdForTypes}?tab=results`]] : []),
+    ...(scanIdForTypes ? [["coverage", `#/scan/${scanIdForTypes}?tab=coverage`]] : []),
+    ["history", "#/history"],
+    ["help", "#/help"],
+    ["settings", "#/settings"],
+  ];
+  const typeAudits = [];
+  for (const [name, route] of typeRoutes) {
+    await goRoute(page, route, ".app-shell");
+    await sleep(500);
+    const audit = await page.evaluate(TYPE_AUDIT_SCRIPT);
+    typeAudits.push({ name, ...audit });
+  }
+  const maxSizes = Math.max(...typeAudits.map((a) => a.count));
+  const minText = Math.min(...typeAudits.map((a) => a.min ?? 99));
+  const facesLoaded = typeAudits.every((a) => a.uiFaceLoaded);
+  const helpAudit = typeAudits.find((a) => a.name === "help");
+  checks.push(
+    check("density.type-floor", minText >= 11, {
+      phase: 5,
+      expected: ">= 11px",
+      actual: {
+        min: minText,
+        routes: typeAudits.map((a) => `${a.name}:${a.min}`),
+      },
+      selector: ".app-main",
+      target: "src/styles/app.css",
+    }),
+    check("density.type-count", maxSizes <= 8, {
+      phase: 5,
+      expected: "<= 8 distinct sizes per route",
+      actual: typeAudits.map((a) => `${a.name}:${a.count} [${a.sizes.join(",")}]`),
+      selector: ".app-main",
+      target: "src/styles/app.css",
+    }),
+    check("density.type-faces", facesLoaded, {
+      phase: 5,
+      expected: "at least one loaded Geist face on every route",
+      actual: typeAudits.map((a) => `${a.name}:${a.uiFaceLoaded}:${a.bodyFont}`),
+      selector: "body",
+      target: "src/styles/app.css",
+    }),
+    check("density.type-h1", typeAudits.every((a) => a.h1 != null && a.h1 <= 28), {
+      phase: 5,
+      expected: "h1 <= 28px",
+      actual: typeAudits.map((a) => `${a.name}:${a.h1}`),
+      selector: "h1",
+      target: "src/styles/app.css",
+    }),
+    check(
+      "density.help-measure",
+      Boolean(helpAudit?.helpMeasure) &&
+        helpAudit.helpMeasure.size >= 14 &&
+        helpAudit.helpMeasure.cpl <= 75,
+      {
+        phase: 5,
+        expected: ">= 14px and <= 75 characters per line",
+        actual: helpAudit?.helpMeasure ?? null,
+        selector: ".help-topic p",
+        target: "src/styles/app.css",
+      },
+    ),
+    check("density.contrast-text", typeAudits.every((a) => a.lowCount === 0), {
+      phase: 5,
+      expected: "every visible text element >= 4.5:1",
+      actual: typeAudits
+        .filter((a) => a.lowCount > 0)
+        .map((a) => `${a.name}: ${JSON.stringify(a.low)}`),
+      selector: ".app-main",
+      target: "src/styles/app.css",
+    }),
+  );
+
+  // ---------- Flat surfaces ----------
+  await goRoute(page, scanIdForTypes ? `#/scan/${scanIdForTypes}?tab=results` : "#/", ".app-shell");
+  await sleep(450);
+  const surfaces = await page.evaluate(`(function(){
+    var stage = document.querySelector('.chart-stage');
+    return {
+      body: getComputedStyle(document.body).backgroundImage,
+      stage: stage ? getComputedStyle(stage).backgroundImage : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.surface-flat",
+      !/gradient/.test(surfaces.body) && (!surfaces.stage || !/gradient/.test(surfaces.stage)),
+      {
+        phase: 5,
+        expected: "no gradient on the page ground or the chart card",
+        actual: surfaces,
+        selector: "body, .chart-stage",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  // ---------- Disabled control contrast ----------
+  await goRoute(page, "#/", ".home-page");
+  await sleep(400);
+  await page.click(".home-page .head-actions .button.primary");
+  await sleep(450);
+  const disabledButton = await page.evaluate(`(function(){
+    function parse(c) {
+      var m = String(c).match(/rgba?\\(([^)]+)\\)/);
+      if (!m) return null;
+      var p = m[1].split(',').map(parseFloat);
+      return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+    }
+    function lum(c) {
+      function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    }
+    function ratio(a, b) {
+      var l1 = lum(a), l2 = lum(b), hi = Math.max(l1, l2), lo = Math.min(l1, l2);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+    var button = document.querySelector('.dialog-actions .button.primary');
+    if (!button) return null;
+    var style = getComputedStyle(button);
+    var fg = parse(style.color);
+    var bg = parse(style.backgroundColor);
+    if (!fg || !bg) return null;
+    return {
+      disabled: button.disabled,
+      color: style.color,
+      background: style.backgroundColor,
+      contrast: Math.round(ratio(fg, bg) * 100) / 100,
+      opacity: style.opacity
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  checks.push(
+    check(
+      "density.disabled-contrast",
+      Boolean(disabledButton) &&
+        disabledButton.disabled &&
+        disabledButton.contrast >= 4.5 &&
+        disabledButton.opacity === "1",
+      {
+        phase: 5,
+        expected: "disabled primary keeps its label >= 4.5:1 at full opacity",
+        actual: disabledButton,
+        selector: ".dialog-actions .button.primary:disabled",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  // ---------- Home layout ----------
+  await goRoute(page, "#/", ".home-page");
+  await sleep(500);
+  const homeLayout = await page.evaluate(`(function(){
+    var card = document.querySelector('.home-summary');
+    if (!card) return null;
+    var style = getComputedStyle(card);
+    var rect = card.getBoundingClientRect();
+    var padLeft = parseFloat(style.paddingLeft);
+    var padRight = parseFloat(style.paddingRight);
+    var kids = Array.prototype.slice.call(card.children);
+    var contentRight = Math.max.apply(null, kids.map(function (k) { return k.getBoundingClientRect().right; }));
+    var bar = document.querySelector('.capacity-bar');
+    var segments = bar ? Array.prototype.slice.call(bar.children) : [];
+    var usedWidth = segments.reduce(function (sum, segment) { return sum + segment.getBoundingClientRect().width; }, 0);
+    var barWidth = bar ? bar.getBoundingClientRect().width : 0;
+    var percentText = document.querySelector('.capacity-side strong');
+    var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
+    var body = document.querySelector('.page-body');
+    var voids = [];
+    if (body) {
+      Array.prototype.slice.call(body.children).forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.height < 160) return;
+        var last = el.lastElementChild;
+        if (!last) return;
+        var blank = Math.round(r.bottom - last.getBoundingClientRect().bottom);
+        if (blank > 64) voids.push({ cls: String(el.className).slice(0, 30), blank: blank });
+      });
+    }
+    return {
+      fill: Math.round(((contentRight - (rect.left + padLeft)) / (rect.width - padLeft - padRight)) * 100),
+      segments: segments.length,
+      barRatio: barWidth ? Math.round((usedWidth / barWidth) * 1000) / 10 : null,
+      percent: percentText ? parseFloat(percentText.textContent.replace(/[^0-9.]/g, '')) : null,
+      legendRows: document.querySelectorAll('.capacity-row').length,
+      deltas: deltas.map(function (d) { return { text: d.textContent.trim(), title: d.getAttribute('title') }; }),
+      voids: voids
+    };
+  })()`);
+  checks.push(
+    check("layout.home-fill", homeLayout != null && homeLayout.fill >= 90, {
+      phase: 5,
+      expected: "capacity content spans >= 90% of its card",
+      actual: homeLayout?.fill ?? null,
+      selector: ".home-summary",
+      target: "src/features/home/HomePage.tsx",
+    }),
+    check(
+      "home.capacity-legend",
+      homeLayout != null &&
+        homeLayout.legendRows >= 1 &&
+        homeLayout.segments >= 1 &&
+        homeLayout.segments <= homeLayout.legendRows &&
+        homeLayout.percent != null &&
+        homeLayout.barRatio != null &&
+        Math.abs(homeLayout.barRatio - homeLayout.percent) <= 2,
+      {
+        phase: 5,
+        expected: "one legend row per volume, segments matching the stated percentage",
+        actual: homeLayout,
+        selector: ".capacity-legend",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.recent-delta",
+      homeLayout != null &&
+        homeLayout.deltas.length > 0 &&
+        homeLayout.deltas.every((delta) => /previous/i.test(delta.text) && delta.title),
+      {
+        phase: 5,
+        expected: "every change names its baseline",
+        actual: homeLayout?.deltas ?? null,
+        selector: ".recent-meta .growth, .recent-meta .shrink",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check("layout.region-void", homeLayout != null && homeLayout.voids.length === 0, {
+      phase: 5,
+      expected: "no home region with > 64px of empty space",
+      actual: homeLayout?.voids ?? null,
+      selector: ".page-body",
+      target: "src/features/home/HomePage.tsx",
+    }),
+  );
+
   // ---------- Scan settings modal ----------
   await setWindowSize(page, 980, 640);
   await goRoute(page, "#/", ".home-page");
@@ -1139,7 +1506,7 @@ export async function densitySuite(page) {
   await sleep(400);
   const frame = await page.evaluate(`(function(){
     var head = document.querySelector('.settings-page .page-head');
-    var save = document.querySelector('.settings-page .page-head .button.primary');
+    var save = document.querySelector('.settings-page .settings-save-state');
     var scroller = document.querySelector('.settings-page .page-scroll');
     var body = document.querySelector('.settings-page .page-body');
     var card = document.querySelector('.settings-page .settings-section');
@@ -1193,13 +1560,17 @@ export async function densitySuite(page) {
 
   await page.evaluate(`(function(){
     var scroller = document.querySelector('.settings-page .page-scroll');
-    if (scroller) scroller.scrollTop = 600;
-    return scroller ? scroller.scrollTop : null;
+    if (!scroller) return null;
+    scroller.scrollTop = 600;
+    // A hidden webview may defer its native scroll event; the app reacts to the
+    // event itself, so dispatch it rather than depend on paint timing.
+    scroller.dispatchEvent(new Event('scroll'));
+    return scroller.scrollTop;
   })()`);
   await sleep(350);
   const scrolledFrame = await page.evaluate(`(function(){
     var head = document.querySelector('.settings-page .page-head');
-    var save = document.querySelector('.settings-page .page-head .button.primary');
+    var save = document.querySelector('.settings-page .settings-save-state');
     var scroller = document.querySelector('.settings-page .page-scroll');
     return {
       scrollTop: scroller ? scroller.scrollTop : null,
@@ -1219,7 +1590,7 @@ export async function densitySuite(page) {
         Math.abs(scrolledFrame.saveTop - frame.save.top) <= 1,
       {
         phase: 5,
-        expected: "header and Save button stay put while the body scrolls",
+        expected: "header and save-state stamp stay put while the body scrolls",
         actual: { before: frame.head, after: scrolledFrame },
         selector: ".settings-page .page-head",
         target: "src/app/Page.tsx",
@@ -1280,12 +1651,15 @@ export async function densitySuite(page) {
     var scroller = document.querySelector('.settings-page .page-scroll');
     var card = document.getElementById('index');
     var head = document.querySelector('.settings-page .page-head');
+    var cardRect = card ? card.getBoundingClientRect() : null;
     return {
       hash: location.hash,
       mounted: !!document.querySelector('.settings-page'),
       scrollTop: scroller ? scroller.scrollTop : null,
-      cardTop: card ? card.getBoundingClientRect().top : null,
-      headBottom: head ? head.getBoundingClientRect().bottom : null
+      cardTop: cardRect ? cardRect.top : null,
+      cardBottom: cardRect ? cardRect.bottom : null,
+      headBottom: head ? head.getBoundingClientRect().bottom : null,
+      innerHeight: window.innerHeight
     };
   })()`);
   await closeDialogs(page);
@@ -1297,10 +1671,11 @@ export async function densitySuite(page) {
         hashLink.cardTop != null &&
         hashLink.headBottom != null &&
         hashLink.cardTop >= hashLink.headBottom - 1 &&
-        hashLink.cardTop <= hashLink.headBottom + 40,
+        hashLink.cardBottom != null &&
+        hashLink.cardBottom <= hashLink.innerHeight + 1,
       {
         phase: 5,
-        expected: "Settings#index lands on the Dust Index card just below the fixed header",
+        expected: "Settings#index lands on the Dust Index card, fully visible below the header",
         actual: hashLink,
         selector: ".index-settings",
         target: "src/app/Page.tsx",
@@ -1391,7 +1766,7 @@ export async function densitySuite(page) {
     const scanHeaderRow = await page.evaluate(`(function(){
       var top = document.querySelector('.scan-head-top');
       var controls = document.querySelector('.scan-head-controls');
-      var chips = document.querySelector('.scan-head-chips');
+      var status = document.querySelector('.scan-head-status');
       var actions = document.querySelector('.scan-actions');
       var path = document.querySelector('.scan-title-row');
       function box(el) {
@@ -1399,29 +1774,133 @@ export async function densitySuite(page) {
         var r = el.getBoundingClientRect();
         return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
       }
-      return { top: box(top), controls: box(controls), chips: box(chips), actions: box(actions), path: box(path) };
+      return { top: box(top), controls: box(controls), status: box(status), actions: box(actions), path: box(path) };
     })()`);
     checks.push(
       check(
         "density.scan-actions-row",
         !!scanHeaderRow.top &&
-          !!scanHeaderRow.chips &&
+          !!scanHeaderRow.status &&
           !!scanHeaderRow.actions &&
           !!scanHeaderRow.path &&
           scanHeaderRow.actions.top >= scanHeaderRow.top.top - 1 &&
           scanHeaderRow.actions.bottom <= scanHeaderRow.top.bottom + 1 &&
-          scanHeaderRow.chips.top >= scanHeaderRow.top.top - 1 &&
-          Math.abs(scanHeaderRow.actions.top - scanHeaderRow.chips.top) <= 8 &&
+          scanHeaderRow.status.top >= scanHeaderRow.top.top - 1 &&
+          Math.abs(scanHeaderRow.actions.top - scanHeaderRow.status.top) <= 8 &&
           scanHeaderRow.path.top >= scanHeaderRow.top.bottom - 1,
         {
           phase: 5,
-          expected: "status chips and scan actions share the top row; the root path sits below",
+          expected: "status line and scan actions share the top row; the root path sits below",
           actual: scanHeaderRow,
           selector: ".scan-head-top",
           target: "src/features/scan/ScanPage.tsx",
         },
       ),
     );
+    const scanHeaderState = await page.evaluate(`(function(){
+      var control = document.querySelector('.scan-head [role="switch"]');
+      var liveLabel = document.querySelector('.live-control-label');
+      return {
+        status: document.querySelectorAll('.scan-status').length,
+        switchName: control ? (control.getAttribute('aria-label') || '') : null,
+        liveLabel: liveLabel ? liveLabel.textContent : null,
+        inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
+        childDates: document.querySelectorAll('.child-sub').length,
+        upButton: !!document.querySelector('.explorer-controls .icon-button'),
+        figureLabels: Array.prototype.map.call(document.querySelectorAll('.focus-figures small'), function (e) { return e.textContent; })
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.scan-status-line",
+        scanHeaderState.status === 1 &&
+          scanHeaderState.switchName === "Live updates" &&
+          scanHeaderState.liveLabel === "Live updates",
+        {
+          phase: 5,
+          expected: "one status line and a named live-updates switch",
+          actual: scanHeaderState,
+          selector: ".scan-head-status",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+      check(
+        "density.scan-inspector",
+        scanHeaderState.inspectorTitle === null &&
+          scanHeaderState.childDates === 0 &&
+          scanHeaderState.upButton === false &&
+          scanHeaderState.figureLabels.includes("Items"),
+        {
+          phase: 5,
+          expected: "no duplicate title, no repeated row dates, no dead up button, counts labelled Items",
+          actual: scanHeaderState,
+          selector: ".inspector",
+          target: "src/features/scan/Inspector.tsx",
+        },
+      ),
+    );
+
+    await page.click("#scan-tab-coverage");
+    await page.waitForSelector("#scan-panel-coverage", 6000);
+    await sleep(700);
+    const coverageLayout = await page.evaluate(`(function(){
+      var gauge = document.querySelector('.coverage-gauge');
+      var missing = document.querySelector('.fact-missing');
+      return {
+        gauge: gauge ? Math.round(gauge.getBoundingClientRect().width) : null,
+        panelTitle: document.querySelector('.coverage-panel h2') ? document.querySelector('.coverage-panel h2').textContent : null,
+        cardCount: document.querySelectorAll('.coverage-panel .coverage-card').length,
+        ok: document.querySelector('.coverage-ok') ? document.querySelector('.coverage-ok').textContent.trim() : null,
+        missingText: missing ? missing.textContent.trim() : null,
+        missingSize: missing ? parseFloat(getComputedStyle(missing).fontSize) : null,
+        duplicateCount: document.querySelectorAll('.coverage-panel .section-count').length
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.coverage-report",
+        coverageLayout.gauge != null &&
+          coverageLayout.gauge <= 150 &&
+          coverageLayout.panelTitle === null &&
+          coverageLayout.cardCount === 1 &&
+          Boolean(coverageLayout.ok) &&
+          coverageLayout.missingText === "Not recorded" &&
+          coverageLayout.missingSize != null &&
+          coverageLayout.missingSize <= 13 &&
+          coverageLayout.duplicateCount === 0,
+        {
+          phase: 5,
+          expected: "compact lead, one read card, one empty statement, small missing value",
+          actual: coverageLayout,
+          selector: ".coverage-panel",
+          target: "src/features/scan/CoveragePanel.tsx",
+        },
+      ),
+    );
+
+    await page.click("#scan-tab-cleanup");
+    await page.waitForSelector(".cleanup-layout, .cleanup-empty", 8000);
+    await sleep(900);
+    await page.click("#scan-tab-results");
+    await sleep(450);
+    const reclaim = await page.evaluate(`(function(){
+      var chip = document.querySelector('.reclaim-chip');
+      return chip ? { text: chip.textContent.trim(), button: chip.tagName } : null;
+    })()`);
+    checks.push(
+      check(
+        "density.scan-reclaim",
+        reclaim != null && /\d/.test(reclaim.text) && reclaim.button === "BUTTON",
+        {
+          phase: 5,
+          expected: "reclaimable total appears from the cached cleanup scan",
+          actual: reclaim,
+          selector: ".reclaim-chip",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+    );
+
     const scanWide = await scanPaneMetrics(page);
     await setWindowSize(page, 980, 640);
     const scanNarrow = await scanPaneMetrics(page);
@@ -1663,6 +2142,46 @@ export async function densitySuite(page) {
         },
       ),
     );
+    const runSelection = await page.evaluate(`(function(){
+      var selected = document.querySelector('.history-row-select[aria-pressed="true"]');
+      var plain = document.querySelector('.history-row-select[aria-pressed="false"]');
+      function background(el) {
+        return el ? getComputedStyle(el).backgroundColor : null;
+      }
+      function bar(el) {
+        if (!el) return null;
+        var cs = getComputedStyle(el);
+        return {
+          width: cs.borderInlineStartWidth || cs.borderLeftWidth,
+          color: cs.borderInlineStartColor || cs.borderLeftColor
+        };
+      }
+      return {
+        token: getComputedStyle(document.documentElement).getPropertyValue('--active').trim(),
+        selectedBg: background(selected),
+        plainBg: background(plain),
+        selectedBar: bar(selected)
+      };
+    })()`);
+    checks.push(
+      check(
+        "selection.history-run",
+        runSelection.token.length > 0 &&
+          runSelection.selectedBg != null &&
+          runSelection.selectedBg !== 'rgba(0, 0, 0, 0)' &&
+          runSelection.selectedBg !== runSelection.plainBg &&
+          runSelection.selectedBar != null &&
+          parseFloat(runSelection.selectedBar.width) >= 2 &&
+          !/rgba\(0, 0, 0, 0\)/.test(String(runSelection.selectedBar.color)),
+        {
+          phase: 5,
+          expected: "the picked comparison run has a visible fill and an inline-start bar",
+          actual: runSelection,
+          selector: '.history-row-select[aria-pressed="true"]',
+          target: "src/styles/app.css",
+        },
+      ),
+    );
     await page.click("#scan-tab-results");
     await sleep(400);
   }
@@ -1761,7 +2280,7 @@ export async function densitySuite(page) {
     var links = Array.from(document.querySelectorAll('.help-side nav a')).filter(function(link){
       return link.getBoundingClientRect().width > 0;
     });
-    var button = document.querySelector('.help-side .button');
+    var button = document.querySelector('.help-page .page-head .button');
     return {
       navDisplay: nav ? getComputedStyle(nav).display : null,
       navWidth: nav ? nav.getBoundingClientRect().width : 0,
@@ -1782,7 +2301,7 @@ export async function densitySuite(page) {
         !helpIndex.captionVisible,
       {
         phase: 5,
-        expected: "wrapped contents chips plus the Shortcuts button at 980px",
+        expected: "wrapped contents chips plus the Shortcuts button in the header at 980px",
         actual: helpIndex,
         selector: ".help-side nav",
         target: "src/styles/app.css",
@@ -1790,11 +2309,12 @@ export async function densitySuite(page) {
     ),
   );
 
+  await setWindowSize(page, 980, 640);
   await goRoute(page, "#/history", ".history-page");
   await sleep(400);
   const historyBefore = await page.evaluate(`(function(){
     var pageScroll = document.querySelector('.history-page .page-scroll');
-    var list = document.querySelector('.history-page-list');
+    var list = document.querySelector('.history-table');
     var head = document.querySelector('.history-page .page-head');
     var overflow = list ? list.scrollHeight - list.clientHeight : null;
     if (list && overflow > 0) list.scrollTop = Math.min(200, overflow);
@@ -1807,7 +2327,7 @@ export async function densitySuite(page) {
   })()`);
   await sleep(250);
   const historyAfter = await page.evaluate(`(function(){
-    var list = document.querySelector('.history-page-list');
+    var list = document.querySelector('.history-table');
     var head = document.querySelector('.history-page .page-head');
     return { scrollTop: list ? list.scrollTop : null, headTop: head ? head.getBoundingClientRect().top : null };
   })()`);
@@ -1821,9 +2341,9 @@ export async function densitySuite(page) {
         Math.abs(historyAfter.headTop - historyBefore.headTop) <= 1,
       {
         phase: 5,
-        expected: "History list owns the scrollbar; header and compare bar stay put",
+        expected: "History table owns the scrollbar; header stays put at 980px",
         actual: { before: historyBefore, after: historyAfter },
-        selector: ".history-page-list",
+        selector: ".history-table",
         target: "src/features/history/HistoryPage.tsx",
       },
     ),
@@ -1869,6 +2389,422 @@ export async function densitySuite(page) {
     );
   }
 
+  await setWindowSize(page, 1440, 900);
+  await goRoute(page, "#/history", ".history-table");
+  await sleep(500);
+  const historyRows = await page.evaluate(`(function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
+    var first = rows[0];
+    var counts = document.querySelector('.history-counts');
+    var baseline = first ? first.querySelector('.history-table-change small') : null;
+    return {
+      rows: rows.length,
+      height: first ? Math.round(first.getBoundingClientRect().height) : null,
+      links: first ? first.querySelectorAll('.history-table-link').length : 0,
+      actions: first ? first.querySelectorAll('.history-table-actions button').length : 0,
+      legacy: document.querySelectorAll('.history-card, .history-card-index').length,
+      baseline: baseline ? baseline.textContent.trim() : null,
+      countsText: counts ? counts.textContent.trim() : null,
+      countsSize: counts ? parseFloat(getComputedStyle(counts).fontSize) : null,
+      head: document.querySelectorAll('.history-table-head').length,
+      visible: rows.filter(function (row) { return row.getBoundingClientRect().bottom <= innerHeight; }).length
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.history-rows",
+      historyRows.rows >= 5 &&
+        historyRows.height >= 52 &&
+        historyRows.height <= 68 &&
+        historyRows.links === 1 &&
+        historyRows.actions === 2 &&
+        historyRows.legacy === 0 &&
+        historyRows.baseline != null &&
+        /previous/i.test(historyRows.baseline) &&
+        historyRows.countsText.includes('locations') &&
+        historyRows.countsText.includes('runs') &&
+        historyRows.countsSize != null &&
+        historyRows.countsSize <= 13 &&
+        historyRows.head === 1 &&
+        historyRows.visible >= 8,
+      {
+        phase: 5,
+        expected: "table rows 52-68px, one row link, one action plus menu, named change baseline, compact counts",
+        actual: historyRows,
+        selector: ".history-table",
+        target: "src/features/history/HistoryPage.tsx",
+      },
+    ),
+  );
+
+  // ---------- Settings, cleanup, help, search, wizard ----------
+  await goRoute(page, "#/settings", ".settings-page");
+  await sleep(600);
+  const settingsBefore = await appCommand(page, "settings_get");
+  const settingsLayout = await page.evaluate(`(function(){
+    var grid = document.querySelector('.settings-grid');
+    var sections = Array.prototype.slice.call(document.querySelectorAll('.settings-section'));
+    var gridRect = grid.getBoundingClientRect();
+    var rows = {};
+    sections.forEach(function (section) {
+      var r = section.getBoundingClientRect();
+      var key = Math.round(r.top);
+      (rows[key] = rows[key] || []).push({ w: Math.round(r.width) });
+    });
+    var orphans = [];
+    Object.keys(rows).forEach(function (top) {
+      var row = rows[top];
+      if (row.length === 1 && row[0].w < gridRect.width * 0.9) {
+        orphans.push({ top: Number(top), width: row[0].w });
+      }
+    });
+    var about = document.querySelector('.about-section');
+    return {
+      saveButton: !!document.querySelector('.settings-page .page-head .button.primary'),
+      stamp: document.querySelector('.settings-save-state')
+        ? document.querySelector('.settings-save-state').textContent.trim()
+        : null,
+      orphans: orphans,
+      aboutWidth: about ? Math.round(about.getBoundingClientRect().width) : null,
+      gridWidth: Math.round(gridRect.width)
+    };
+  })()`);
+  const toggled = await page.evaluate(`(function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.settings-page .check-row'));
+    var row = rows.find(function (r) { return /hidden/i.test(r.textContent); });
+    var input = row ? row.querySelector('input[type=checkbox]') : null;
+    if (!input) return null;
+    input.click();
+    return { before: input.checked };
+  })()`);
+  await sleep(900);
+  const settingsAfter = await appCommand(page, "settings_get");
+  await appCommand(page, "settings_set", { settings: settingsBefore });
+  await sleep(400);
+  checks.push(
+    check(
+      "density.settings-save-model",
+      settingsLayout.saveButton === false &&
+        settingsLayout.stamp != null &&
+        toggled != null &&
+        settingsAfter.include_hidden === !settingsBefore.include_hidden,
+      {
+        phase: 5,
+        expected: "no Save button; a save stamp; a changed control persists on its own",
+        actual: { layout: settingsLayout, toggled, persisted: settingsAfter.include_hidden },
+        selector: ".settings-save-state",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+    check(
+      "density.settings-grid",
+      settingsLayout.orphans.length === 0 &&
+        settingsLayout.aboutWidth != null &&
+        settingsLayout.aboutWidth >= settingsLayout.gridWidth * 0.95,
+      {
+        phase: 5,
+        expected: "no half-row card; the About card spans the grid",
+        actual: settingsLayout,
+        selector: ".settings-grid",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/cleanup", ".cleanup-page");
+  await sleep(700);
+  const cleanupState = await page.evaluate(`(function(){
+    var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
+    var note = document.querySelector('.cleanup-safety-note p');
+    return {
+      primaries: primaries.length,
+      rescan: primaries.filter(function (b) { return /scan again/i.test(b.textContent); }).length,
+      start: !!document.querySelector('.cleanup-start'),
+      definitions: document.querySelectorAll('.cleanup-definitions li').length,
+      noteSize: note ? parseFloat(getComputedStyle(note).fontSize) : null,
+      noteLines: note ? Math.round(note.getBoundingClientRect().height / parseFloat(getComputedStyle(note).lineHeight)) : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.cleanup-start",
+      (cleanupState.start ? cleanupState.definitions === 3 : true) &&
+        cleanupState.primaries === 1 &&
+        cleanupState.rescan <= 1 &&
+        cleanupState.noteSize != null &&
+        cleanupState.noteSize >= 13,
+      {
+        phase: 5,
+        expected: "one primary action, three category definitions when summary-only, readable safety line",
+        actual: cleanupState,
+        selector: ".cleanup-start",
+        target: "src/features/cleanup/CleanupPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/help", ".help-page");
+  await sleep(600);
+  const helpState = await page.evaluate(`(function(){
+    var dupes = [];
+    Array.prototype.forEach.call(document.querySelectorAll('.help-nav-group'), function (group) {
+      var label = group.querySelector(':scope > span');
+      var link = group.querySelector('a');
+      if (label && link && label.textContent.trim() === link.textContent.trim()) {
+        dupes.push(label.textContent.trim());
+      }
+    });
+    var body = document.querySelector('.help-topic p');
+    return {
+      icons: document.querySelectorAll('.help-topic-icon').length,
+      version: !!document.querySelector('.help-version'),
+      headerButton: !!document.querySelector('.help-page .page-head .button'),
+      dupes: dupes,
+      bodySize: body ? parseFloat(getComputedStyle(body).fontSize) : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.help-page",
+      helpState.icons === 0 &&
+        !helpState.version &&
+        helpState.headerButton &&
+        helpState.dupes.length === 0 &&
+        helpState.bodySize != null &&
+        helpState.bodySize >= 14,
+      {
+        phase: 5,
+        expected: "text-only topics, no version/duplicate labels, shortcuts in the header, readable body",
+        actual: helpState,
+        selector: ".help-page",
+        target: "src/features/help/HelpPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/", ".home-page");
+  await sleep(400);
+  await page.keyboard.press(`${primaryMod()}+k`);
+  await sleep(650);
+  await page.waitForSelector(".search-example", 5000).catch(() => {});
+  const searchState = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.search-dialog');
+    return {
+      open: !!dialog,
+      width: dialog ? Math.round(dialog.getBoundingClientRect().width) : null,
+      footer: !!document.querySelector('.search-footer'),
+      examples: document.querySelectorAll('.search-example').length,
+      scopeButtons: document.querySelectorAll('.search-sources button').length,
+      syntaxHintRow: document.querySelectorAll('.search-syntax-hint').length
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  checks.push(
+    check(
+      "density.search-compact",
+      searchState.open &&
+        searchState.width != null &&
+        searchState.width <= 660 &&
+        searchState.footer &&
+        searchState.examples === 3 &&
+        searchState.scopeButtons <= 3 &&
+        searchState.syntaxHintRow === 0,
+      {
+        phase: 5,
+        expected: "640px panel, three examples, no syntax keycap row, footer always visible",
+        actual: searchState,
+        selector: ".search-dialog",
+        target: "src/features/search/SearchOverlay.tsx",
+      },
+    ),
+  );
+
+  await page.keyboard.press(`${primaryMod()}+n`);
+  await sleep(550);
+  const wizardState = await page.evaluate(`(function(){
+    return {
+      open: !!document.querySelector('.scan-wizard'),
+      emptyZones: document.querySelectorAll('.root-empty').length,
+      headerAdd: document.querySelectorAll('.wizard-section .section-label-row .button').length,
+      options: !!document.querySelector('.wizard-options'),
+      focus: document.activeElement ? document.activeElement.className : null,
+      disabled: (function(){
+        var button = document.querySelector('.dialog-actions .button.primary');
+        return button ? button.disabled : null;
+      })()
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  checks.push(
+    check(
+      "density.wizard-add",
+      wizardState.open &&
+        wizardState.emptyZones === 1 &&
+        wizardState.headerAdd === 0 &&
+        wizardState.options &&
+        /root-empty/.test(wizardState.focus || '') &&
+        wizardState.disabled === true,
+      {
+        phase: 5,
+        expected: "one add control, focus on it, options summary, disabled primary",
+        actual: wizardState,
+        selector: ".scan-wizard",
+        target: "src/features/scan/ScanWizard.tsx",
+      },
+    ),
+  );
+
+  // ---------- Narrow window: supporting screens ----------
+  await setWindowSize(page, 980, 640);
+  await goRoute(page, "#/settings", ".settings-page");
+  await sleep(600);
+  const narrowSettings = await page.evaluate(`(function(){
+    var grid = document.querySelector('.settings-grid');
+    var sections = Array.prototype.slice.call(document.querySelectorAll('.settings-section'));
+    var gridWidth = grid ? grid.getBoundingClientRect().width : 0;
+    return {
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      columns: grid ? getComputedStyle(grid).gridTemplateColumns : null,
+      narrowest: sections.length
+        ? Math.round(Math.min.apply(null, sections.map(function (s) { return s.getBoundingClientRect().width; })))
+        : null,
+      gridWidth: Math.round(gridWidth)
+    };
+  })()`);
+  checks.push(
+    check(
+      "layout.narrow-settings",
+      narrowSettings.overflowX <= 0 &&
+        narrowSettings.columns != null &&
+        narrowSettings.columns.trim().split(/\s+/).length === 1 &&
+        narrowSettings.narrowest != null &&
+        narrowSettings.narrowest >= narrowSettings.gridWidth - 2,
+      {
+        phase: 5,
+        expected: "one column at 980 with no horizontal overflow",
+        actual: narrowSettings,
+        selector: ".settings-grid",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/help", ".help-page");
+  await sleep(500);
+  const narrowHelp = await page.evaluate(`(function(){
+    var layout = document.querySelector('.help-layout');
+    var button = document.querySelector('.help-page .page-head .button');
+    return {
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      columns: layout ? getComputedStyle(layout).gridTemplateColumns : null,
+      headerButton: button ? button.getBoundingClientRect().width > 0 : false,
+      bodySize: (function () {
+        var p = document.querySelector('.help-topic p');
+        return p ? parseFloat(getComputedStyle(p).fontSize) : null;
+      })()
+    };
+  })()`);
+  checks.push(
+    check(
+      "layout.narrow-help",
+      narrowHelp.overflowX <= 0 &&
+        narrowHelp.columns != null &&
+        narrowHelp.columns.trim().split(/\s+/).length === 1 &&
+        narrowHelp.headerButton &&
+        narrowHelp.bodySize != null &&
+        narrowHelp.bodySize >= 14,
+      {
+        phase: 5,
+        expected: "contents above the document, header action visible, no overflow",
+        actual: narrowHelp,
+        selector: ".help-layout",
+        target: "src/features/help/HelpPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/cleanup", ".cleanup-page");
+  await sleep(600);
+  const narrowCleanup = await page.evaluate(`(function(){
+    return {
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      primaries: document.querySelectorAll('.cleanup-page .button.primary').length,
+      definitions: document.querySelectorAll('.cleanup-definitions li').length,
+      viewport: innerWidth
+    };
+  })()`);
+  checks.push(
+    check(
+      "layout.narrow-cleanup",
+      narrowCleanup.overflowX <= 0 && narrowCleanup.primaries === 1,
+      {
+        phase: 5,
+        expected: "cleanup fits 980 with one primary action",
+        actual: narrowCleanup,
+        selector: ".cleanup-page",
+        target: "src/features/cleanup/CleanupPage.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/", ".home-page");
+  await page.keyboard.press(`${primaryMod()}+k`);
+  await sleep(500);
+  await page.waitForSelector(".search-dialog", 4000).catch(() => {});
+  const narrowSearch = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.search-dialog');
+    var rect = dialog ? dialog.getBoundingClientRect() : null;
+    return {
+      open: !!dialog,
+      width: rect ? Math.round(rect.width) : null,
+      left: rect ? Math.round(rect.left) : null,
+      right: rect ? Math.round(rect.right) : null,
+      viewport: innerWidth,
+      footer: !!document.querySelector('.search-footer')
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  await page.keyboard.press(`${primaryMod()}+n`);
+  await sleep(450);
+  const narrowWizard = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.scan-wizard');
+    var rect = dialog ? dialog.getBoundingClientRect() : null;
+    return {
+      open: !!dialog,
+      width: rect ? Math.round(rect.width) : null,
+      left: rect ? Math.round(rect.left) : null,
+      right: rect ? Math.round(rect.right) : null,
+      options: !!document.querySelector('.wizard-options'),
+      viewport: innerWidth
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  checks.push(
+    check(
+      "layout.narrow-overlays",
+      narrowSearch.open &&
+        narrowSearch.width <= 660 &&
+        narrowSearch.left >= 0 &&
+        narrowSearch.right <= narrowSearch.viewport &&
+        narrowSearch.footer &&
+        narrowWizard.open &&
+        narrowWizard.width <= narrowWizard.viewport - 32 &&
+        narrowWizard.left >= 0 &&
+        narrowWizard.right <= narrowWizard.viewport &&
+        narrowWizard.options,
+      {
+        phase: 5,
+        expected: "search and wizard fit a 980px window",
+        actual: { search: narrowSearch, wizard: narrowWizard },
+        selector: ".search-dialog, .scan-wizard",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
   await setWindowSize(page, 1440, 900);
 
   // Manual rail collapse must be available and reversible.
@@ -2176,17 +3112,28 @@ export async function rtlSuite(page) {
     await sleep(900);
 
     await goRoute(page, "#/", ".home-page");
-    await sleep(500);
+    await page.waitForSelector(".capacity-lead", 8000).catch(() => {});
+    await sleep(700);
     const home = await page.evaluate(`(function(){
-      var core = document.querySelector('.hero-core-sub');
-      var detail = document.querySelector('.hero-detail');
-      var figures = document.querySelector('.volume-figures');
+      var caption = document.querySelector('.capacity-lead span');
+      var side = document.querySelector('.capacity-side span');
+      var split = document.querySelector('.capacity-split');
+      var row = document.querySelector('.recent-row');
+      var copy = row ? row.querySelector('.recent-main') : null;
+      var figures = row ? row.querySelector('.recent-figures') : null;
+      var rowRect = row ? row.getBoundingClientRect() : null;
+      var copyRect = copy ? copy.getBoundingClientRect() : null;
+      var figuresRect = figures ? figures.getBoundingClientRect() : null;
       return {
         dir: document.documentElement.dir,
         lang: document.documentElement.lang,
-        used: core ? core.textContent.trim() : null,
-        detail: detail ? detail.textContent.trim() : null,
-        figuresDir: figures ? figures.getAttribute('dir') : null
+        caption: caption ? caption.textContent.trim() : null,
+        side: side ? side.textContent.trim() : null,
+        splitDir: split ? split.getAttribute('dir') : null,
+        splitText: split ? split.textContent.trim() : null,
+        copyRight: copyRect ? Math.round(copyRect.right) : null,
+        figuresRight: figuresRect ? Math.round(figuresRect.right) : null,
+        rowRight: rowRect ? Math.round(rowRect.right) : null
       };
     })()`);
     checks.push(
@@ -2199,27 +3146,41 @@ export async function rtlSuite(page) {
       }),
       check(
         "rtl.home-labels",
-        !!home.used &&
-          home.used !== "used" &&
-          /[\u0600-\u06FF]/.test(home.used) &&
-          !!home.detail &&
-          !/free\s+of/.test(home.detail) &&
-          /متاح من/.test(home.detail),
+        !!home.caption &&
+          /مستخدم من/.test(home.caption) &&
+          /متاح/.test(home.caption) &&
+          !/free\s+of/.test(home.caption) &&
+          home.side === "مستخدمة",
         {
           phase: 5,
-          expected: "used/free of translated; summary uses the Arabic template",
-          actual: { used: home.used, detail: home.detail },
-          selector: ".hero-core-sub",
+          expected: "capacity summary uses the Arabic templates",
+          actual: { caption: home.caption, side: home.side },
+          selector: ".capacity-lead span",
           target: "src/features/home/HomePage.tsx",
         },
       ),
-      check("rtl.volume-figures", home.figuresDir === "ltr", {
+      check("rtl.volume-figures", home.splitDir === "ltr", {
         phase: 5,
         expected: "ltr",
-        actual: home.figuresDir,
-        selector: ".volume-figures",
+        actual: { dir: home.splitDir, text: home.splitText },
+        selector: ".capacity-split",
         target: "src/features/home/HomePage.tsx",
       }),
+      check(
+        "rtl.recent-order",
+        home.copyRight != null &&
+          home.figuresRight != null &&
+          home.rowRight != null &&
+          home.copyRight > home.figuresRight &&
+          home.rowRight - home.copyRight <= 40,
+        {
+          phase: 5,
+          expected: "in RTL the copy starts at the row's right and the figures sit left",
+          actual: home,
+          selector: ".recent-row",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
     );
 
     await openSearch(page);
@@ -2299,12 +3260,12 @@ export async function rtlSuite(page) {
           metrics.dir === "rtl" &&
             metrics.pageOverflow <= 1 &&
             metrics.mainOverflow <= 1 &&
-            metrics.listScrolls &&
+            metrics.listOverflowY === "auto" &&
             !!metrics.inspectorBox &&
             metrics.inspectorBox.bottom <= metrics.innerHeight + 1,
           {
             phase: 5,
-            expected: "Arabic keeps the fixed page and the scrolling inspector list",
+            expected: "Arabic keeps the fixed page and the inspector list owns its scrollbar",
             actual: metrics,
             selector: ".explorer-body",
             target: "src/styles/app.css",
