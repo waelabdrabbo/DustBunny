@@ -17,7 +17,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/format";
-import { copyPath, openNativeContextMenu, type ContextMenuItem } from "@/lib/native-context-menu";
+import { copyPath } from "@/lib/clipboard";
+import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
@@ -155,27 +156,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [fail],
   );
 
-  const openContextMenu = useCallback(
-    (event: React.MouseEvent, item: CleanupItem, checked: boolean) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const menuItems: ContextMenuItem[] = [
-        { id: "reveal", label: revealLabel, action: () => reveal(item.path) },
-        { id: "copy-path", label: t("shortcuts.copyPath"), action: () => void copyPath(item.path) },
-        { separator: true },
-        {
-          id: "toggle",
-          label: checked ? t("cleanup.deselect") : t("cleanup.select"),
-          action: () => toggle(item.node_id),
-        },
-      ];
-      void openNativeContextMenu({
-        target: "cleanup-item",
-        x: event.clientX,
-        y: event.clientY,
-        items: menuItems,
-      }).catch((cause) => console.warn("context menu unavailable", cause));
-    },
+  const menuItems = useCallback(
+    (item: CleanupItem, checked: boolean): ContextMenuEntry[] => [
+      { label: revealLabel, onSelect: () => reveal(item.path) },
+      { label: t("shortcuts.copyPath"), onSelect: () => void copyPath(item.path) },
+      { separator: true },
+      {
+        label: checked ? t("cleanup.deselect") : t("cleanup.select"),
+        onSelect: () => toggle(item.node_id),
+      },
+    ],
     [reveal, revealLabel, t, toggle],
   );
 
@@ -339,7 +329,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             locale={locale}
             truncated={Boolean(cleanup.data?.truncated)}
             onToggle={toggle}
-            onContextMenu={openContextMenu}
+            menuItems={menuItems}
           />
 
           <div className="cleanup-summary">

@@ -15,7 +15,7 @@ import { compactPath, formatBytes, formatDate, formatPercent } from "@/lib/forma
 import { useAppStore } from "@/lib/store";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
-import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
+import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { runsByLocation } from "@/lib/history";
 import { capacity } from "@/lib/capacity";
@@ -23,6 +23,7 @@ import { paletteFor } from "@/charts/colors";
 import { useRescan } from "@/features/history/useRescan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
+import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 
 /** The home panel is a glance: a handful of places, each with its latest run. */
@@ -256,33 +257,30 @@ export default function HomePage() {
         <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
           {recent.map(({ scan, previous }) => {
             const path = scan.roots.map((root) => root.display_path).join(", ");
-            const contextMenu = createContextMenuHandler("recent-scan", [
+            const menuItems: ContextMenuEntry[] = [
               {
-                id: "open",
                 label: scan.available ? t("common.open") : t("scan.rescan"),
-                action: () => openScan(scan),
+                onSelect: () => openScan(scan),
               },
               {
-                id: "reveal",
                 label: revealLabel,
-                enabled: Boolean(path),
-                action: () => void api.revealPath(path),
+                disabled: !path,
+                onSelect: () => void api.revealPath(path),
               },
               {
-                id: "copy-path",
                 label: t("shortcuts.copyPath"),
-                enabled: Boolean(path),
-                action: () => void copyPath(path),
+                disabled: !path,
+                onSelect: () => void copyPath(path),
               },
-            ]);
+            ];
             return (
               <RecentRow
                 key={scan.id}
                 scan={scan}
                 previous={previous}
                 locale={locale}
+                menuItems={menuItems}
                 onOpen={() => openScan(scan)}
-                contextMenu={contextMenu}
               />
             );
           })}
@@ -297,13 +295,13 @@ function RecentRow({
   previous,
   locale,
   onOpen,
-  contextMenu,
+  menuItems,
 }: {
   scan: HistoryEntry;
   previous?: HistoryEntry;
   locale: string;
   onOpen: () => void;
-  contextMenu?: (event: React.MouseEvent) => void;
+  menuItems: ContextMenuEntry[];
 }) {
   const { t } = useTranslation();
   const roots = scan.roots.map((root) => root.display_path);
@@ -313,49 +311,50 @@ function RecentRow({
   const coverage = formatPercent(scan.coverage.scope_completeness, locale);
 
   return (
-    <button
-      type="button"
-      className="recent-row"
-      title={`${action}: ${path}`}
-      onClick={onOpen}
-      onContextMenu={contextMenu}
-    >
-      <span className="recent-main">
-        <span className="recent-root" aria-hidden="true">
-          {roots.map((root) => compactPath(root, 64)).join(", ")}
+    <ContextMenu items={menuItems}>
+      <button
+        type="button"
+        className="recent-row"
+        title={`${action}: ${path}`}
+        onClick={onOpen}
+      >
+        <span className="recent-main">
+          <span className="recent-root" aria-hidden="true">
+            {roots.map((root) => compactPath(root, 64)).join(", ")}
+          </span>
+          <span className="sr-only">{path}</span>
+          <span className="recent-meta">
+            <span>{formatDate(scan.created_at, locale)}</span>
+            {scan.available && scan.live.enabled ? (
+              <>
+                <span className="live-dot" aria-hidden="true" />
+                <span className="sr-only">{t("home.live")}</span>
+              </>
+            ) : null}
+            {previous && delta !== 0 ? (
+              <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
+                {delta > 0 ? "+" : "−"}
+                {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
+              </span>
+            ) : null}
+            <span>{t("home.coverageLabel", { percent: coverage })}</span>
+            {scan.coverage.confidence === "high" ? null : (
+              <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
+            )}
+          </span>
         </span>
-        <span className="sr-only">{path}</span>
-        <span className="recent-meta">
-          <span>{formatDate(scan.created_at, locale)}</span>
-          {scan.available && scan.live.enabled ? (
-            <>
-              <span className="live-dot" aria-hidden="true" />
-              <span className="sr-only">{t("home.live")}</span>
-            </>
-          ) : null}
-          {previous && delta !== 0 ? (
-            <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
-              {delta > 0 ? "+" : "−"}
-              {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
-            </span>
-          ) : null}
-          <span>{t("home.coverageLabel", { percent: coverage })}</span>
-          {scan.coverage.confidence === "high" ? null : (
-            <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
+        <span className="recent-figures">
+          <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
+        </span>
+        <span className="recent-action">
+          {action}
+          {scan.available ? (
+            <ArrowUpRight size={15} className="rtl-flip" aria-hidden="true" />
+          ) : (
+            <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
           )}
         </span>
-      </span>
-      <span className="recent-figures">
-        <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
-      </span>
-      <span className="recent-action">
-        {action}
-        {scan.available ? (
-          <ArrowUpRight size={15} className="rtl-flip" aria-hidden="true" />
-        ) : (
-          <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
-        )}
-      </span>
-    </button>
+      </button>
+    </ContextMenu>
   );
 }

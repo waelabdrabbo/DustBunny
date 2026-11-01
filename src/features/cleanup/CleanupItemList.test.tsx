@@ -23,7 +23,12 @@ function makeItems(count: number): CleanupItem[] {
 
 function renderList(items: CleanupItem[], selected = new Set<number>()) {
   const onToggle = vi.fn();
-  const onContextMenu = vi.fn();
+  const menuItems = vi.fn((item: CleanupItem, checked: boolean) => [
+    {
+      label: checked ? "Deselect" : "Select",
+      onSelect: () => onToggle(item.node_id),
+    },
+  ]);
   render(
     <CleanupItemList
       items={items}
@@ -31,10 +36,10 @@ function renderList(items: CleanupItem[], selected = new Set<number>()) {
       locale="en"
       truncated={false}
       onToggle={onToggle}
-      onContextMenu={onContextMenu}
+      menuItems={menuItems}
     />,
   );
-  return { onToggle, onContextMenu };
+  return { onToggle, menuItems };
 }
 
 describe("CleanupItemList", () => {
@@ -68,12 +73,14 @@ describe("CleanupItemList", () => {
     expect(onToggle).toHaveBeenCalledWith(2);
   });
 
-  it("reports the context-menu target with its checked state", () => {
+  it("opens a menu built for the row and its checked state", async () => {
     const items = makeItems(3);
-    const { onContextMenu } = renderList(items, new Set([1]));
+    const { menuItems, onToggle } = renderList(items, new Set([1]));
     const row = screen.getAllByRole("listitem")[0]!;
     fireEvent.contextMenu(row.firstElementChild!);
-    expect(onContextMenu).toHaveBeenCalledWith(expect.anything(), items[0], true);
+    expect(menuItems).toHaveBeenCalledWith(items[0], true);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Deselect" }));
+    expect(onToggle).toHaveBeenCalledWith(1);
   });
 
   it("shows the empty message when there are no items", () => {

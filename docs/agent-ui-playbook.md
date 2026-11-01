@@ -131,7 +131,7 @@ persisted trees on launch; do not set that variable outside the audit.
   platform/material attributes, drag strip, titlebar inset, caption-button absence, density
   tokens, home summary.
 - **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, context-menu
-  suppression/model, native confirm wiring, list arrows, cleanup Cmd/Ctrl+Enter, drop overlay
+  suppression, items, and exclusivity, native confirm wiring, list arrows, cleanup Cmd/Ctrl+Enter, drop overlay
   and drop-to-wizard, search footer reveal label, live theme apply, draft preservation, system
   theme resolution, language option label.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,

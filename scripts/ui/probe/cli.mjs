@@ -228,13 +228,30 @@ async function commandClick() {
         })()`,
       );
       await sleep(350);
+      const contextMenu = await page.evaluate(`(function(){
+        var menu = document.querySelector('[role="menu"]');
+        if (!menu) return null;
+        var rect = menu.getBoundingClientRect();
+        return {
+          items: Array.prototype.map.call(
+            menu.querySelectorAll('[role="menuitem"]'),
+            function (item) {
+              return {
+                label: item.textContent.trim(),
+                disabled: item.hasAttribute('data-disabled'),
+              };
+            },
+          ),
+          rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+        };
+      })()`);
+      await page.keyboard.press("Escape");
+      await sleep(150);
       return {
         selector,
         button: "right",
         result,
-        contextMenu: await page.evaluate(
-          `window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.lastContextMenu : null`,
-        ),
+        contextMenu,
         dialogs: await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`),
       };
     }

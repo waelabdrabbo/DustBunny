@@ -2849,10 +2849,16 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--text);
   cursor: pointer;
   outline: none;
+  user-select: none;
 }
 
 .menu-item[data-highlighted] {
   background: var(--active);
+}
+
+.menu-item[data-disabled] {
+  color: var(--muted);
+  cursor: default;
 }
 
 .menu-item.danger {

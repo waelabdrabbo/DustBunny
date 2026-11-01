@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +38,31 @@ async function historyRows() {
     if (!row) throw new Error("row link outside a row");
     return row as HTMLElement;
   });
+}
+
+function twoLocations(): HistoryEntry[] {
+  return [
+    historyEntry({
+      id: "downloads",
+      created_at: "2026-10-29T12:00:00+00:00",
+      roots: ["/Users/me/Downloads"],
+      allocated: 3 * GB,
+    }),
+    historyEntry({
+      id: "pictures",
+      created_at: "2026-10-29T12:00:00+00:00",
+      roots: ["/Users/me/Pictures"],
+      allocated: 5 * GB,
+    }),
+  ];
+}
+
+function moreButton(row: HTMLElement): HTMLElement {
+  const button = row.querySelector<HTMLElement>(
+    ".history-table-actions .icon-button",
+  );
+  if (!button) throw new Error("row has no action menu button");
+  return button;
 }
 
 /** Deltas render through formatBytes, which wraps numbers in bidi isolates. */
@@ -119,5 +144,55 @@ describe("HistoryPage", () => {
     expect(plain(rows[0]!)).toContain("+2 GB");
     expect(rows[1]).toHaveTextContent("/Users/me/Media");
     expect(rows[1]).not.toHaveTextContent("+");
+  });
+
+  it("gives the row menu and the context menu the same items", async () => {
+    feed.history = twoLocations();
+    renderHistory();
+    const rows = await historyRows();
+
+    fireEvent.contextMenu(rows[0]!);
+    const contextItems = (await screen.findAllByRole("menuitem")).map(
+      (item) => item.textContent,
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
+    );
+
+    fireEvent.pointerDown(moreButton(rows[0]!), { button: 0 });
+    const rowItems = (await screen.findAllByRole("menuitem")).map(
+      (item) => item.textContent,
+    );
+
+    expect(rowItems.length).toBeGreaterThan(1);
+    expect(rowItems).toEqual(contextItems);
+  });
+
+  it("closes the context menu when a row menu opens", async () => {
+    feed.history = twoLocations();
+    renderHistory();
+    const rows = await historyRows();
+
+    fireEvent.contextMenu(rows[0]!);
+    await screen.findByRole("menu");
+    fireEvent.pointerDown(moreButton(rows[1]!), { button: 0 });
+
+    await waitFor(() => expect(screen.getAllByRole("menu")).toHaveLength(1));
+    expect(rows[0]).toHaveAttribute("data-state", "closed");
+  });
+
+  it("closes a row menu when the context menu opens", async () => {
+    feed.history = twoLocations();
+    renderHistory();
+    const rows = await historyRows();
+    const more = moreButton(rows[1]!);
+
+    fireEvent.pointerDown(more, { button: 0 });
+    await screen.findByRole("menu");
+    fireEvent.contextMenu(rows[0]!);
+
+    await waitFor(() => expect(screen.getAllByRole("menu")).toHaveLength(1));
+    expect(more).toHaveAttribute("data-state", "closed");
   });
 });

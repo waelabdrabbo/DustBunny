@@ -6,9 +6,10 @@ import { api } from "@/lib/api";
 import { cn, formatBytes, formatPercent, percentOf, shortName } from "@/lib/format";
 import type { LayoutNode, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
-import { copyPath, createContextMenuHandler, type ContextMenuItem } from "@/lib/native-context-menu";
+import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useAppStore } from "@/lib/store";
+import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 
 interface Props {
   scanId: string;
@@ -126,65 +127,57 @@ export default function Inspector({
               ? Link2
               : File;
           const fraction = percentOf(row.allocated, total);
-          const menuItems: ContextMenuItem[] = [
+          const menuItems: ContextMenuEntry[] = [
             {
-              id: "open",
               label: t("common.open"),
-              action: () => (row.is_dir ? onFocus(row.id) : onReveal(row.path)),
+              onSelect: () => (row.is_dir ? onFocus(row.id) : onReveal(row.path)),
             },
             {
-              id: "reveal",
               label: revealLabel,
-              action: () => onReveal(row.path),
+              onSelect: () => onReveal(row.path),
             },
             {
-              id: "copy-path",
               label: t("shortcuts.copyPath"),
-              action: () => void copyPath(row.path),
+              onSelect: () => void copyPath(row.path),
             },
           ];
           if (row.is_dir) {
             menuItems.push({
-              id: "scan-folder",
               label: t("home.scanFolder"),
-              action: () => openWizard([row.path]),
+              onSelect: () => openWizard([row.path]),
             });
           }
-          const contextMenu = createContextMenuHandler("child-row", menuItems);
           return (
-            <div
-              className="child-row"
-              role="listitem"
-              key={row.id}
-              onContextMenu={contextMenu}
-            >
-              <button
-                type="button"
-                className={cn("child-main", row.is_dir && "is-folder")}
-                onClick={() => (row.is_dir ? onFocus(row.id) : onReveal(row.path))}
-                title={row.path}
-                {...getItemProps(index)}
-              >
-                <span className="child-icon">
-                  <Icon size={15} />
-                </span>
-                <span className="child-copy">
-                  <span className="child-name" dir="auto">
-                    {row.name}
+            <ContextMenu key={row.id} items={menuItems}>
+              <div className="child-row" role="listitem">
+                <button
+                  type="button"
+                  className={cn("child-main", row.is_dir && "is-folder")}
+                  onClick={() => (row.is_dir ? onFocus(row.id) : onReveal(row.path))}
+                  title={row.path}
+                  {...getItemProps(index)}
+                >
+                  <span className="child-icon">
+                    <Icon size={15} />
                   </span>
-                </span>
-                <span className="child-figures">
-                  <strong>{formatBytes(row.allocated, locale)}</strong>
-                  <small>{formatPercent(fraction, locale)}</small>
-                </span>
-                {row.is_dir ? <ChevronRight size={14} className="rtl-flip child-chevron" /> : <ArrowUpRight size={13} className="child-chevron" />}
-              </button>
-              <span
-                className="child-bar"
-                title={t("inspector.shareOfFolder", { percent: formatPercent(fraction, locale) })}
-                style={{ width: `${Math.max(1.5, fraction * 100)}%` }}
-              />
-            </div>
+                  <span className="child-copy">
+                    <span className="child-name" dir="auto">
+                      {row.name}
+                    </span>
+                  </span>
+                  <span className="child-figures">
+                    <strong>{formatBytes(row.allocated, locale)}</strong>
+                    <small>{formatPercent(fraction, locale)}</small>
+                  </span>
+                  {row.is_dir ? <ChevronRight size={14} className="rtl-flip child-chevron" /> : <ArrowUpRight size={13} className="child-chevron" />}
+                </button>
+                <span
+                  className="child-bar"
+                  title={t("inspector.shareOfFolder", { percent: formatPercent(fraction, locale) })}
+                  style={{ width: `${Math.max(1.5, fraction * 100)}%` }}
+                />
+              </div>
+            </ContextMenu>
           );
         })}
         {children.data && children.data.rows.length === 0 && !children.isLoading ? (

@@ -5,11 +5,6 @@ export interface ConfirmRequest {
   cancelLabel: string;
 }
 
-export interface ContextMenuModel {
-  target: string;
-  items: { id: string; label: string }[];
-}
-
 export interface MenuModel {
   sections: {
     title: string;
@@ -19,8 +14,6 @@ export interface MenuModel {
 
 export interface E2EState {
   menu?: MenuModel;
-  lastContextMenu?: ContextMenuModel | null;
-  suppressNativeMenu?: boolean;
   lastConfirm?: ConfirmRequest | null;
   suppressNativeDialog?: boolean;
   simulateDrop?: (paths: string[]) => void;

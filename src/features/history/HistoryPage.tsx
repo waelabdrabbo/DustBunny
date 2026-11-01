@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -17,11 +17,17 @@ import { runsByLocation } from "@/lib/history";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
-import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
+import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRescan } from "./useRescan";
 import Page from "@/app/Page";
+import ContextMenu, {
+  MenuEntries,
+  type ContextMenuEntry,
+} from "@/components/ContextMenu";
 import type { HistoryEntry } from "@/lib/types";
+
+type OpenMenu = { scanId: string; kind: "context" | "row" } | null;
 
 export default function HistoryPage() {
   const { t, i18n } = useTranslation();
@@ -45,6 +51,19 @@ export default function HistoryPage() {
   const scans = useMemo(() => history.data ?? [], [history.data]);
   // One row per location: its latest run, with the run before it as the change.
   const locations = useMemo(() => [...runsByLocation(scans).values()], [scans]);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const changeMenu = (
+    scanId: string,
+    kind: "context" | "row",
+    open: boolean,
+  ) => {
+    setOpenMenu((current) => {
+      if (open) return { scanId, kind };
+      return current?.scanId === scanId && current.kind === kind
+        ? null
+        : current;
+    });
+  };
   const rescan = useRescan();
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
@@ -120,119 +139,116 @@ export default function HistoryPage() {
             .join(", ");
           const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
           const action = scan.available ? t("common.open") : t("scan.rescan");
-          const contextMenu = createContextMenuHandler("history-table-row", [
+          const menuItems: ContextMenuEntry[] = [
+            { label: action, onSelect: () => openScan(scan) },
             {
-              id: "open",
-              label: action,
-              action: () => openScan(scan),
-            },
-            {
-              id: "reveal",
               label: revealLabel,
-              enabled: Boolean(path),
-              action: () => void api.revealPath(path),
+              disabled: !path,
+              onSelect: () => void api.revealPath(path),
             },
             {
-              id: "copy-path",
               label: t("shortcuts.copyPath"),
-              enabled: Boolean(path),
-              action: () => void copyPath(path),
+              disabled: !path,
+              onSelect: () => void copyPath(path),
             },
             { separator: true },
             {
-              id: "pin",
               label: scan.pinned ? t("history.unpin") : t("history.pin"),
-              action: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
+              onSelect: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
             },
             {
-              id: "delete",
               label: t("history.delete"),
-              action: () => deleteScan(scan.id),
+              icon: <Trash2 size={14} aria-hidden="true" />,
+              danger: true,
+              onSelect: () => deleteScan(scan.id),
             },
-          ]);
+          ];
+          const menuKind = openMenu?.scanId === scan.id ? openMenu.kind : null;
 
           return (
-            <div className="history-table-row" key={scan.id} onContextMenu={contextMenu}>
-              <button
-                type="button"
-                className="history-table-link"
-                aria-label={`${action}: ${path} — ${formatBytes(scan.totals.allocated, locale)}`}
-                onClick={() => openScan(scan)}
-              />
-              <span className="history-table-cell history-table-identity">
-                <span className="history-table-path">
-                  {scan.pinned ? (
-                    <>
-                      <Pin size={12} className="history-table-pin" aria-hidden="true" />
-                      <span className="sr-only">{t("history.pinned")}</span>
-                    </>
-                  ) : null}
-                  <span aria-hidden="true">{compact}</span>
-                </span>
-                <span className="history-table-sub">
-                  <span>{formatDate(scan.created_at, locale)}</span>
-                  <span>
-                    {t("home.coverageLabel", {
-                      percent: formatPercent(scan.coverage.scope_completeness, locale),
-                    })}
-                  </span>
-                  {scan.coverage.confidence !== "high" ? (
-                    <span className={cn("history-table-confidence", scan.coverage.confidence)}>
-                      {t(`coverage.${scan.coverage.confidence}`)}
-                    </span>
-                  ) : null}
-                </span>
-              </span>
-              <span className="history-table-cell history-table-size">
-                {formatBytes(scan.totals.allocated, locale)}
-              </span>
-              <span
-                className={cn(
-                  "history-table-cell history-table-change",
-                  delta != null && delta > 0 && "growth",
-                  delta != null && delta < 0 && "shrink",
-                )}
-                title={previous ? t("home.changeVsPrevious") : undefined}
-              >
-                <strong>
-                  {delta == null || delta === 0
-                    ? "—"
-                    : `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`}
-                </strong>
-                {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
-              </span>
-              <span className="history-table-cell history-table-state">
-                {scan.available ? (
-                  scan.live.enabled ? (
-                    <>
-                      <span className="live-dot" aria-hidden="true" />
-                      {t("history.live")}
-                    </>
-                  ) : null
-                ) : (
-                  t("history.recordOnly")
-                )}
-              </span>
-              <span className="history-table-cell history-table-actions">
+            <ContextMenu
+              key={scan.id}
+              items={menuItems}
+              open={menuKind === "context"}
+              onOpenChange={(open) => changeMenu(scan.id, "context", open)}
+            >
+              <div className="history-table-row">
                 <button
                   type="button"
-                  className="text-button history-table-open"
+                  className="history-table-link"
+                  aria-label={`${action}: ${path} — ${formatBytes(scan.totals.allocated, locale)}`}
                   onClick={() => openScan(scan)}
-                >
-                  {action}
-                </button>
-                <RowMenu
-                  available={scan.available}
-                  pinned={scan.pinned}
-                  onOpen={() => openScan(scan)}
-                  onPin={() => pin.mutate({ id: scan.id, pinned: !scan.pinned })}
-                  onReveal={() => void api.revealPath(path)}
-                  onCopy={() => void copyPath(path)}
-                  onDelete={() => deleteScan(scan.id)}
-                  revealLabel={revealLabel}
                 />
-              </span>
-            </div>
+                <span className="history-table-cell history-table-identity">
+                  <span className="history-table-path">
+                    {scan.pinned ? (
+                      <>
+                        <Pin size={12} className="history-table-pin" aria-hidden="true" />
+                        <span className="sr-only">{t("history.pinned")}</span>
+                      </>
+                    ) : null}
+                    <span aria-hidden="true">{compact}</span>
+                  </span>
+                  <span className="history-table-sub">
+                    <span>{formatDate(scan.created_at, locale)}</span>
+                    <span>
+                      {t("home.coverageLabel", {
+                        percent: formatPercent(scan.coverage.scope_completeness, locale),
+                      })}
+                    </span>
+                    {scan.coverage.confidence !== "high" ? (
+                      <span className={cn("history-table-confidence", scan.coverage.confidence)}>
+                        {t(`coverage.${scan.coverage.confidence}`)}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
+                <span className="history-table-cell history-table-size">
+                  {formatBytes(scan.totals.allocated, locale)}
+                </span>
+                <span
+                  className={cn(
+                    "history-table-cell history-table-change",
+                    delta != null && delta > 0 && "growth",
+                    delta != null && delta < 0 && "shrink",
+                  )}
+                  title={previous ? t("home.changeVsPrevious") : undefined}
+                >
+                  <strong>
+                    {delta == null || delta === 0
+                      ? "—"
+                      : `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`}
+                  </strong>
+                  {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
+                </span>
+                <span className="history-table-cell history-table-state">
+                  {scan.available ? (
+                    scan.live.enabled ? (
+                      <>
+                        <span className="live-dot" aria-hidden="true" />
+                        {t("history.live")}
+                      </>
+                    ) : null
+                  ) : (
+                    t("history.recordOnly")
+                  )}
+                </span>
+                <span className="history-table-cell history-table-actions">
+                  <button
+                    type="button"
+                    className="text-button history-table-open"
+                    onClick={() => openScan(scan)}
+                  >
+                    {action}
+                  </button>
+                  <RowMenu
+                    items={menuItems}
+                    open={menuKind === "row"}
+                    onOpenChange={(open) => changeMenu(scan.id, "row", open)}
+                  />
+                </span>
+              </div>
+            </ContextMenu>
           );
         })}
       </div>
@@ -241,27 +257,17 @@ export default function HistoryPage() {
 }
 
 function RowMenu({
-  available,
-  pinned,
-  onOpen,
-  onPin,
-  onReveal,
-  onCopy,
-  onDelete,
-  revealLabel,
+  items,
+  open,
+  onOpenChange,
 }: {
-  available: boolean;
-  pinned: boolean;
-  onOpen: () => void;
-  onPin: () => void;
-  onReveal: () => void;
-  onCopy: () => void;
-  onDelete: () => void;
-  revealLabel: string;
+  items: ContextMenuEntry[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <button type="button" className="icon-button tiny" aria-label={t("history.rowActions")}>
           <MoreHorizontal size={16} />
@@ -269,23 +275,11 @@ function RowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="menu-content" align="end" sideOffset={6}>
-          <DropdownMenu.Item className="menu-item" onSelect={onOpen}>
-            {available ? t("common.open") : t("scan.rescan")}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className="menu-item" onSelect={onPin}>
-            {pinned ? t("history.unpin") : t("history.pin")}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className="menu-item" onSelect={onReveal}>
-            {revealLabel}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className="menu-item" onSelect={onCopy}>
-            {t("shortcuts.copyPath")}
-          </DropdownMenu.Item>
-          <DropdownMenu.Separator className="menu-separator" />
-          <DropdownMenu.Item className="menu-item danger" onSelect={onDelete}>
-            <Trash2 size={14} aria-hidden="true" />
-            {t("history.delete")}
-          </DropdownMenu.Item>
+          <MenuEntries
+            items={items}
+            item={DropdownMenu.Item}
+            separator={DropdownMenu.Separator}
+          />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

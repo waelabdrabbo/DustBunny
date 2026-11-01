@@ -17,8 +17,9 @@ import { api } from "@/lib/api";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
-import { copyPath, createContextMenuHandler } from "@/lib/native-context-menu";
+import { copyPath } from "@/lib/clipboard";
 import { useAppStore } from "@/lib/store";
+import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import type { SearchHit } from "@/lib/types";
 
 type Source = "scan" | "index";
@@ -385,42 +386,41 @@ export default function SearchOverlay() {
               </div>
               {hits.map((hit, index) => {
                 const Icon = hit.is_dir ? Folder : hit.kind === "symlink" ? Link2 : File;
-                const contextMenu = createContextMenuHandler("search-result", [
-                  { id: "open", label: t("common.open"), action: () => void openHit(hit) },
-                  { id: "reveal", label: revealLabel, action: () => void reveal(hit) },
+                const menuItems: ContextMenuEntry[] = [
+                  { label: t("common.open"), onSelect: () => void openHit(hit) },
+                  { label: revealLabel, onSelect: () => void reveal(hit) },
                   {
-                    id: "copy-path",
                     label: t("shortcuts.copyPath"),
-                    action: () => void copyPath(hit.path),
+                    onSelect: () => void copyPath(hit.path),
                   },
-                ]);
+                ];
                 return (
-                  <div
-                    key={hit.node_id}
-                    id={`search-hit-${hit.node_id}`}
-                    className={cn("search-result", index === active && "is-active")}
-                    role="option"
-                    aria-selected={index === active}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => void openHit(hit)}
-                    onContextMenu={contextMenu}
-                  >
-                    <span className={cn("search-result-icon", hit.is_dir && "folder")}>
-                      <Icon size={15} />
-                    </span>
-                    <span className="search-result-copy">
-                      <span className="search-result-name" dir="auto">
-                        {hit.name}
+                  <ContextMenu key={hit.node_id} items={menuItems}>
+                    <div
+                      id={`search-hit-${hit.node_id}`}
+                      className={cn("search-result", index === active && "is-active")}
+                      role="option"
+                      aria-selected={index === active}
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => void openHit(hit)}
+                    >
+                      <span className={cn("search-result-icon", hit.is_dir && "folder")}>
+                        <Icon size={15} />
                       </span>
-                      <span className="search-result-path" dir="ltr">
-                        {hit.path}
+                      <span className="search-result-copy">
+                        <span className="search-result-name" dir="auto">
+                          {hit.name}
+                        </span>
+                        <span className="search-result-path" dir="ltr">
+                          {hit.path}
+                        </span>
                       </span>
-                    </span>
-                    <span className="search-result-figures">
-                      <strong>{formatBytes(hit.allocated, i18n.language)}</strong>
-                      <small>{t(kindKey(hit))}</small>
-                    </span>
-                  </div>
+                      <span className="search-result-figures">
+                        <strong>{formatBytes(hit.allocated, i18n.language)}</strong>
+                        <small>{t(kindKey(hit))}</small>
+                      </span>
+                    </div>
+                  </ContextMenu>
                 );
               })}
               {hits.length === 0 && !search.isLoading ? (

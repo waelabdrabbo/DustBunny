@@ -553,16 +553,50 @@ export async function interactionsSuite(page) {
     checks.push(skipped("shortcut.select-typing", { phase: 2, target: "src/features/scan/ScanPage.tsx" }));
   }
 
-  // Context menu: suppressed web menu, recorded native model.
+  // Context menu: the page menu is suppressed and the app menu renders in place.
   await goRoute(page, "#/history", ".history-table-row");
-  await page.evaluate(`(function(){
-    window.__DUSTBUNNY_E2E__ = window.__DUSTBUNNY_E2E__ || {};
-    window.__DUSTBUNNY_E2E__.suppressNativeMenu = true;
-    window.__DUSTBUNNY_E2E__.lastContextMenu = null;
-  })()`);
   const contextResult = await page.evaluate(contextMenuScript(".history-table-row"));
   await sleep(300);
-  const contextModel = await page.evaluate(`window.__DUSTBUNNY_E2E__ && window.__DUSTBUNNY_E2E__.lastContextMenu`);
+  const contextMenu = await page.evaluate(`(function(){
+    var menu = document.querySelector('[role="menu"]');
+    if (!menu) return null;
+    return {
+      items: Array.prototype.map.call(
+        menu.querySelectorAll('[role="menuitem"]'),
+        function (item) { return item.textContent.trim(); },
+      ),
+    };
+  })()`);
+
+  // A row menu opened while the context menu is up replaces it.
+  const rowMenuOpened = await page.evaluate(`(function(){
+    var rows = document.querySelectorAll('.history-table-row');
+    var button = rows.length > 1 ? rows[1].querySelector('.history-table-actions .icon-button') : null;
+    if (!button) return false;
+    ['pointerdown', 'pointerup'].forEach(function (type) {
+      button.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true }));
+    });
+    button.click();
+    return true;
+  })()`);
+  await sleep(350);
+  const openMenus = await page.evaluate(`(function(){
+    var menus = Array.prototype.filter.call(
+      document.querySelectorAll('[role="menu"]'),
+      function (menu) { return menu.getBoundingClientRect().width > 0; },
+    );
+    return {
+      count: menus.length,
+      items: menus.map(function (menu) {
+        return Array.prototype.map.call(
+          menu.querySelectorAll('[role="menuitem"]'),
+          function (item) { return item.textContent.trim(); },
+        );
+      }),
+    };
+  })()`);
+  await page.keyboard.press("Escape");
+  await sleep(200);
   checks.push(
     check("contextmenu.suppressed", contextResult?.defaultPrevented === true, {
       phase: 2,
@@ -572,16 +606,23 @@ export async function interactionsSuite(page) {
       target: "src/main.tsx",
     }),
     check(
-      "contextmenu.native-model",
-      !!contextModel && Array.isArray(contextModel.items) && contextModel.items.length >= 2,
+      "contextmenu.rendered",
+      !!contextMenu && Array.isArray(contextMenu.items) && contextMenu.items.length >= 2,
       {
         phase: 2,
         expected: ">= 2 items",
-        actual: contextModel,
-        selector: ".history-table-row",
-        target: "src/lib/native-context-menu.ts",
+        actual: contextMenu,
+        selector: "[role=menu]",
+        target: "src/components/ContextMenu.tsx",
       },
     ),
+    check("contextmenu.exclusive", rowMenuOpened && openMenus.count === 1, {
+      phase: 2,
+      expected: "one menu open",
+      actual: { rowMenuOpened, ...openMenus },
+      selector: ".history-table-row",
+      target: "src/features/history/HistoryPage.tsx",
+    }),
   );
 
   // Native confirmation instead of window.confirm.
@@ -721,7 +762,7 @@ export async function interactionsSuite(page) {
     ),
   );
 
-  // Search footer uses the same platform label as the native context menu.
+  // Search footer uses the same platform label as the context menu.
   await goRoute(page, "#/", ".app-shell");
   await openSearch(page);
   await page.fill(".search-bar input", "photo");
@@ -730,10 +771,11 @@ export async function interactionsSuite(page) {
   } catch {
     // an empty result list still renders the footer
   }
+  const searchFooter = await page.evaluate(`(function(){
+    var hint = document.querySelector('.search-footer span:nth-child(3)');
+    return hint ? hint.textContent : null;
+  })()`);
   await page.evaluate(`(function(){
-    window.__DUSTBUNNY_E2E__ = window.__DUSTBUNNY_E2E__ || {};
-    window.__DUSTBUNNY_E2E__.suppressNativeMenu = true;
-    window.__DUSTBUNNY_E2E__.lastContextMenu = null;
     var first = document.querySelector('.search-result');
     if (first) {
       first.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
@@ -741,25 +783,26 @@ export async function interactionsSuite(page) {
     return !!first;
   })()`);
   await sleep(300);
-  const searchReveal = await page.evaluate(`(function(){
-    var footer = document.querySelector('.search-footer');
-    var menu = window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.lastContextMenu : null;
-    var reveal = menu && Array.isArray(menu.items)
-      ? menu.items.find(function(item){ return item.id === 'reveal'; })
-      : null;
-    return { footer: footer ? footer.innerText : null, reveal: reveal ? reveal.label : null };
+  const searchMenu = await page.evaluate(`(function(){
+    var menu = document.querySelector('[role="menu"]');
+    if (!menu) return null;
+    return Array.prototype.map.call(
+      menu.querySelectorAll('[role="menuitem"]'),
+      function (item) { return item.textContent.trim(); },
+    );
   })()`);
+  await page.keyboard.press("Escape");
   await closeDialogs(page);
   checks.push(
     check(
       "search.reveal-label",
-      !!searchReveal.reveal &&
-        !!searchReveal.footer &&
-        searchReveal.footer.includes(searchReveal.reveal),
+      Array.isArray(searchMenu) &&
+        !!searchFooter &&
+        searchMenu.some((label) => label && searchFooter.includes(label)),
       {
         phase: 2,
-        expected: "footer reveal label equals the native context-menu label",
-        actual: searchReveal,
+        expected: "footer reveal hint contains the context-menu reveal label",
+        actual: { footer: searchFooter, items: searchMenu },
         selector: ".search-footer",
         target: "src/features/search/SearchOverlay.tsx",
       },

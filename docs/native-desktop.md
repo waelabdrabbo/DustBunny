@@ -1,7 +1,7 @@
 # Native desktop behavior
 
 DustBunny keeps the OS frame on every platform. The macOS work adds an overlay title bar,
-vibrancy, a native app menu, native context menus and alerts, and desktop density. Windows and
+vibrancy, a native app menu, in-app context menus and native alerts, and desktop density. Windows and
 Linux keep their native frames; their material/menu work is deferred while development happens
 on macOS.
 
@@ -18,6 +18,7 @@ on macOS.
 | Geometry | `window-state.json` v1 in the app data dir, saved on close/exit, restored at startup, clamped to a connected monitor |
 | Caption buttons | Never custom. Windows keeps native caption buttons/Snap Layouts; Linux keeps its GTK frame |
 | App menu | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu`; predefined items take localized labels (`About DustBunny`, `Zoom`, …) and keep their native behavior |
+| Context menu | `src/components/ContextMenu.tsx`: a Radix trigger wraps each row/card, so right-click and the keyboard context-menu key open it at the pointer; items come from the caller, styled by `.menu-content`/`.menu-item` |
 | File menu | New Scan `Cmd+N`, Open Folder… `Cmd+O` (opens the picker prefilled into the scan wizard), Close Window `Cmd+W` |
 
 ## Input and chrome defaults
@@ -30,7 +31,7 @@ on macOS.
 - Images/SVGs are not draggable as web elements; `dragover`/`drop` are guarded; Tauri's
   `onDragDropEvent` opens the scan wizard with dropped folders.
 - The webview context menu is suppressed outside text fields; rows/cards/search results open
-  native menus (`Open`, `Show in Finder`, `Copy path`, `Pin`, `Delete`, …).
+  the app's Radix context menu (`Open`, `Show in Finder`, `Copy path`, `Pin`, `Delete`, …).
 
 ## Keyboard and dialogs
 
