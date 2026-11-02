@@ -260,7 +260,7 @@ export default function App() {
   return (
     <DirectionProvider dir={dirForLocale(locale)}>
       <Routes>
-        <Route element={<AppShell />}>
+        <Route element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}>
           <Route index element={<HomePage />} />
           <Route path="scan/:scanId" element={<ScanPage />} />
           <Route path="cleanup" element={<CleanupPage />} />

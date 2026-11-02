@@ -183,6 +183,7 @@ export async function shellSuite(page) {
       pageAnimation: page ? getComputedStyle(page).animationName : null,
       pagePaddingTop: page ? parseFloat(getComputedStyle(page).paddingBlockStart) : null,
       titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
+      railVersion: document.querySelector('.rail-version') ? document.querySelector('.rail-version').textContent.trim() : null,
       radiusLg: rs.getPropertyValue('--radius-lg').trim(),
       homeHero: !!homeHero,
       homeSummary: !!homeSummary,
@@ -257,6 +258,13 @@ export async function shellSuite(page) {
       actual: data.titleSize,
       selector: ".display-title",
       target: "src/styles/app.css",
+    }),
+    check("rail.version", /^v\d+\.\d+\.\d+/.test(data.railVersion || ""), {
+      phase: 5,
+      expected: "the app version sits in the rail footer",
+      actual: data.railVersion,
+      selector: ".rail-version",
+      target: "src/app/AppShell.tsx",
     }),
     check("home.compact-summary", !data.homeHero && data.homeSummary, {
       phase: 5,

@@ -31,7 +31,11 @@ const items = [
   { to: "/settings", key: "nav.settings", icon: Settings },
 ];
 
-export default function AppShell() {
+interface Props {
+  version: string;
+}
+
+export default function AppShell({ version }: Props) {
   const { t } = useTranslation();
   const platform = useAppStore((state) => state.platform);
   const collapsed = useAppStore((state) => state.railCollapsed);
@@ -91,6 +95,7 @@ export default function AppShell() {
           <span className="kbd">{modifierLabel(platform)} K</span>
         </button>
         <div className="rail-footer">
+          <span className="rail-version">v{version}</span>
           <button
             type="button"
             className="rail-shortcuts"
