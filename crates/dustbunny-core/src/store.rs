@@ -384,6 +384,30 @@ impl SnapshotStore {
         totals: SnapshotTotals,
         live: &LiveStateMeta,
     ) -> Result<()> {
+        self.persist_live_inner(id, tree, totals, live, false)
+    }
+
+    /// [`Self::persist_live`] plus a fresh file-type catalog. The catalog walks
+    /// the whole tree, so live batches ask for it on a slower cadence than the
+    /// totals; cleanup results rebuild it because they removed entries.
+    pub fn persist_live_catalog(
+        &self,
+        id: &str,
+        tree: &Tree,
+        totals: SnapshotTotals,
+        live: &LiveStateMeta,
+    ) -> Result<()> {
+        self.persist_live_inner(id, tree, totals, live, true)
+    }
+
+    fn persist_live_inner(
+        &self,
+        id: &str,
+        tree: &Tree,
+        totals: SnapshotTotals,
+        live: &LiveStateMeta,
+        rebuild_catalog: bool,
+    ) -> Result<()> {
         let dir = self.snapshot_dir(id);
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
@@ -396,7 +420,9 @@ impl SnapshotStore {
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
         meta.totals = totals;
         meta.live = live.clone();
-        meta.catalog = Some(crate::catalog::build(tree));
+        if rebuild_catalog || meta.catalog.is_none() {
+            meta.catalog = Some(crate::catalog::build(tree));
+        }
         meta.updated_at = Some(crate::now_rfc3339());
         write_json_atomic(&meta_path, &meta)?;
         Ok(())
@@ -589,7 +615,9 @@ pub fn is_inside(path: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::EntryKind;
     use crate::scan::{PreparedScan, ScanOutcome, ScanRequest, prepare_scan, run_scan};
+    use crate::tree::NewEntry;
 
     fn temp_root(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -673,12 +701,66 @@ mod tests {
         {
             let tree = prepared.tree.read().unwrap();
             store
-                .persist_live(&meta.id, &tree, totals, &meta.live)
+                .persist_live(&meta.id, &tree, totals.clone(), &meta.live)
                 .unwrap();
         }
         let updated = store.load_meta(&meta.id).unwrap();
         assert_eq!(updated.totals.allocated, 34);
         assert!(!dir.join("tree.bin").exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn live_persist_rebuilds_the_catalog_only_when_asked() {
+        let (prepared, outcome, root) = prepared_fixture("catalog");
+        let data = temp_root("catalog-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_record(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let types = |meta: &SnapshotMeta| meta.catalog.as_ref().unwrap().types.len();
+
+        {
+            let mut tree = prepared.tree.write().unwrap();
+            let scan_root = tree.scan_roots()[0];
+            tree.insert_entry(
+                scan_root,
+                NewEntry {
+                    name: b"still.png".to_vec(),
+                    kind: EntryKind::File,
+                    flags: 0,
+                    size: 16,
+                    allocated: 4096,
+                    mtime: 1,
+                },
+            )
+            .unwrap();
+        }
+        let totals = SnapshotTotals {
+            logical: 21,
+            allocated: 6144,
+            files: 2,
+            dirs: 1,
+        };
+        {
+            let tree = prepared.tree.read().unwrap();
+            store
+                .persist_live(&meta.id, &tree, totals.clone(), &meta.live)
+                .unwrap();
+        }
+        let totals_only = store.load_meta(&meta.id).unwrap();
+        {
+            let tree = prepared.tree.read().unwrap();
+            store
+                .persist_live_catalog(&meta.id, &tree, totals, &meta.live)
+                .unwrap();
+        }
+        let with_catalog = store.load_meta(&meta.id).unwrap();
+
+        assert_eq!(types(&totals_only), types(&meta));
+        assert_eq!(with_catalog.totals.allocated, 6144);
+        assert!(types(&with_catalog) > types(&meta));
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }

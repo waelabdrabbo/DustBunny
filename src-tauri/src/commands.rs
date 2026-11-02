@@ -19,6 +19,7 @@ use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -58,6 +59,19 @@ impl From<String> for ApiError {
 }
 
 type ApiResult<T> = Result<T, ApiError>;
+
+/// Run tree or disk work off the webview's main thread. Tauri executes
+/// synchronous commands on that thread, so a slow walk or a lock wait there
+/// freezes the whole window instead of one pending view.
+async fn off_thread<T, F>(task: &'static str, work: F) -> ApiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> ApiResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| ApiError::from(format!("{task} task failed: {err}")))?
+}
 
 #[derive(Debug, Serialize)]
 pub struct AppInfo {
@@ -518,56 +532,62 @@ pub fn index_cancel(state: State<'_, AppState>) -> ApiResult<bool> {
 }
 
 #[tauri::command]
-pub fn index_clear(state: State<'_, AppState>) -> ApiResult<IndexStatus> {
-    if state.index_status().state == "building" {
-        return Err(ApiError::from("cancel the index build first".to_owned()));
-    }
-    IndexStore::open(&state.store.paths.root)?.clear()?;
-    if let Ok(mut slot) = state.index.lock() {
-        *slot = None;
-    }
-    let status = IndexStatus::empty(state.settings().index_enabled);
-    state.set_index_status(status.clone());
-    Ok(status)
+pub async fn index_clear(app: AppHandle) -> ApiResult<IndexStatus> {
+    off_thread("index clear", move || {
+        let state = app.state::<AppState>();
+        if state.index_status().state == "building" {
+            return Err(ApiError::from("cancel the index build first".to_owned()));
+        }
+        IndexStore::open(&state.store.paths.root)?.clear()?;
+        if let Ok(mut slot) = state.index.lock() {
+            *slot = None;
+        }
+        let status = IndexStatus::empty(state.settings().index_enabled);
+        state.set_index_status(status.clone());
+        Ok(status)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn index_search(
-    state: State<'_, AppState>,
+pub async fn index_search(
+    app: AppHandle,
     query: String,
     limit: Option<usize>,
 ) -> ApiResult<dustbunny_core::search::SearchResponse> {
-    if let Some(data) = state.index.lock().ok().and_then(|slot| slot.clone()) {
-        let tree = data
-            .tree
-            .read()
-            .map_err(|_| ApiError::from("index tree lock poisoned".to_owned()))?;
-        return Ok(dustbunny_core::search::search_tree(
-            &tree,
-            &query,
-            limit.unwrap_or(100).clamp(1, 500),
-        ));
-    }
-    let index_store = IndexStore::open(&state.store.paths.root)?;
-    let _meta = index_store
-        .meta()?
-        .ok_or_else(|| ApiError::from("the Dust Index has not been built".to_owned()))?;
-    let tree = index_store
-        .load_tree()?
-        .ok_or_else(|| ApiError::from("the Dust Index tree is missing".to_owned()))?;
-    let response =
-        dustbunny_core::search::search_tree(&tree, &query, limit.unwrap_or(100).clamp(1, 500));
-    if let Ok(mut slot) = state.index.lock() {
-        *slot = Some(Arc::new(IndexData {
-            tree: Arc::new(std::sync::RwLock::new(tree)),
-        }));
-    }
-    Ok(response)
+    off_thread("index search", move || {
+        let state = app.state::<AppState>();
+        let limit = limit.unwrap_or(100).clamp(1, 500);
+        if let Some(data) = state.index.lock().ok().and_then(|slot| slot.clone()) {
+            let tree = data
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("index tree lock poisoned".to_owned()))?;
+            return Ok(dustbunny_core::search::search_tree(&tree, &query, limit));
+        }
+        let index_store = IndexStore::open(&state.store.paths.root)?;
+        let _meta = index_store
+            .meta()?
+            .ok_or_else(|| ApiError::from("the Dust Index has not been built".to_owned()))?;
+        let tree = index_store
+            .load_tree()?
+            .ok_or_else(|| ApiError::from("the Dust Index tree is missing".to_owned()))?;
+        let response = dustbunny_core::search::search_tree(&tree, &query, limit);
+        if let Ok(mut slot) = state.index.lock() {
+            *slot = Some(Arc::new(IndexData {
+                tree: Arc::new(std::sync::RwLock::new(tree)),
+            }));
+        }
+        Ok(response)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn volumes_list() -> Vec<VolumeInfo> {
-    dustbunny_core::volumes::list_volumes()
+pub async fn volumes_list() -> Vec<VolumeInfo> {
+    tauri::async_runtime::spawn_blocking(dustbunny_core::volumes::list_volumes)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -587,9 +607,17 @@ pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String
 }
 
 #[tauri::command]
-pub fn scan_start(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub async fn scan_start(app: AppHandle, request: StartScanRequest) -> ApiResult<ScanSummary> {
+    off_thread("scan start", move || {
+        let state = app.state::<AppState>();
+        start_scan(&app, &state, request)
+    })
+    .await
+}
+
+fn start_scan(
+    app: &AppHandle,
+    state: &AppState,
     request: StartScanRequest,
 ) -> ApiResult<ScanSummary> {
     let roots: Vec<PathBuf> = request.roots.into_iter().map(PathBuf::from).collect();
@@ -709,36 +737,58 @@ pub fn scan_cancel(state: State<'_, AppState>, scan_id: String) -> ApiResult<boo
 }
 
 #[tauri::command]
-pub fn scan_set_live(
+pub async fn scan_set_live(
     app: AppHandle,
-    state: State<'_, AppState>,
     scan_id: String,
     enabled: bool,
 ) -> ApiResult<ScanSummary> {
-    let view = state.get_or_load(&scan_id)?;
-    if enabled {
-        let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
-        if let Some(prepared) = prepared {
-            let config = crate::live::config_from_prepared(&prepared);
-            crate::live::start(app, Arc::clone(&view), state.store.clone(), config)?;
+    off_thread("scan live", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        if enabled {
+            let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
+            if let Some(prepared) = prepared {
+                let config = crate::live::config_from_prepared(&prepared);
+                crate::live::start(app.clone(), Arc::clone(&view), state.store.clone(), config)?;
+            } else {
+                crate::live::start_loaded(app.clone(), Arc::clone(&view), state.store.clone())?;
+            }
         } else {
-            crate::live::start_loaded(app, Arc::clone(&view), state.store.clone())?;
+            view.stop_live();
         }
-    } else {
-        view.stop_live();
-    }
-    Ok(summary_from_view(&view, true))
+        Ok(summary_from_view(&view, true))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn scan_get(state: State<'_, AppState>, scan_id: String) -> ApiResult<ScanSummary> {
-    let view = state.get_or_load(&scan_id)?;
-    Ok(summary_from_view(&view, true))
+pub async fn scan_get(app: AppHandle, scan_id: String) -> ApiResult<ScanSummary> {
+    off_thread("scan read", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        Ok(summary_from_view(&view, true))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn scan_get_layout(
-    state: State<'_, AppState>,
+pub async fn scan_get_layout(
+    app: AppHandle,
+    scan_id: String,
+    focus: Option<NodeId>,
+    depth: Option<u32>,
+    max_children: Option<u32>,
+    metric: Option<String>,
+) -> ApiResult<LayoutResponse> {
+    off_thread("scan layout", move || {
+        let state = app.state::<AppState>();
+        scan_layout(&state, scan_id, focus, depth, max_children, metric)
+    })
+    .await
+}
+
+fn scan_layout(
+    state: &AppState,
     scan_id: String,
     focus: Option<NodeId>,
     depth: Option<u32>,
@@ -799,8 +849,24 @@ pub fn scan_get_layout(
 }
 
 #[tauri::command]
-pub fn scan_get_children(
-    state: State<'_, AppState>,
+pub async fn scan_get_children(
+    app: AppHandle,
+    scan_id: String,
+    node: NodeId,
+    sort: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    filter: Option<String>,
+) -> ApiResult<ChildrenPage> {
+    off_thread("scan children", move || {
+        let state = app.state::<AppState>();
+        scan_children(&state, scan_id, node, sort, offset, limit, filter)
+    })
+    .await
+}
+
+fn scan_children(
+    state: &AppState,
     scan_id: String,
     node: NodeId,
     sort: Option<String>,
@@ -813,34 +879,62 @@ pub fn scan_get_children(
         .tree
         .read()
         .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
-        return Err(ApiError::from("node no longer exists".to_owned()));
-    }
     let sort = match sort.as_deref() {
         Some("size") => ChildSort::SizeDesc,
         Some("name") => ChildSort::NameAsc,
         Some("mtime") => ChildSort::MtimeDesc,
         _ => ChildSort::AllocatedDesc,
     };
-    let mut ids = tree.children_sorted(node, sort);
-    if let Some(filter) = filter
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let needle = filter.to_lowercase();
-        ids.retain(|id| tree.name(*id).to_lowercase().contains(&needle));
+    children_page(
+        &tree,
+        &view.id,
+        node,
+        sort,
+        offset,
+        limit,
+        filter.as_deref(),
+    )
+}
+
+fn children_page(
+    tree: &Tree,
+    scan_id: &str,
+    node: NodeId,
+    sort: ChildSort,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    filter: Option<&str>,
+) -> ApiResult<ChildrenPage> {
+    if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
+        return Err(ApiError::from("node no longer exists".to_owned()));
     }
-    let total = ids.len();
-    let offset = offset.unwrap_or(0).min(total);
+    let filter = filter.map(str::trim).filter(|value| !value.is_empty());
+    let offset = offset.unwrap_or(0);
     let limit = limit.unwrap_or(200).clamp(1, 500);
+    // An unfiltered page needs the best `offset + limit` rows, not every row of
+    // the folder ordered; a filter still has to look at all of them.
+    let (ids, total) = match filter {
+        Some(filter) => {
+            let needle = filter.to_lowercase();
+            let mut ids = tree.children_sorted(node, sort);
+            ids.retain(|id| tree.name(*id).to_lowercase().contains(&needle));
+            let total = ids.len();
+            (ids, total)
+        }
+        None => {
+            let total = tree.child_count(node);
+            let end = offset.saturating_add(limit).min(total);
+            (tree.top_children(node, sort, end), total)
+        }
+    };
+    let offset = offset.min(total);
     let end = offset.saturating_add(limit).min(total);
     let rows = ids[offset..end]
         .iter()
-        .map(|id| node_row(&tree, *id))
+        .map(|id| node_row(tree, *id))
         .collect();
     Ok(ChildrenPage {
-        scan_id: view.id.clone(),
+        scan_id: scan_id.to_owned(),
         node_id: node,
         total,
         offset,
@@ -851,20 +945,24 @@ pub fn scan_get_children(
 }
 
 #[tauri::command]
-pub fn scan_get_node(
-    state: State<'_, AppState>,
+pub async fn scan_get_node(
+    app: AppHandle,
     scan_id: String,
     node: NodeId,
 ) -> ApiResult<NodeSummary> {
-    let view = state.get_or_load(&scan_id)?;
-    let tree = view
-        .tree
-        .read()
-        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
-        return Err(ApiError::from("node no longer exists".to_owned()));
-    }
-    Ok(node_summary(&tree, node))
+    off_thread("scan node", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
+            return Err(ApiError::from("node no longer exists".to_owned()));
+        }
+        Ok(node_summary(&tree, node))
+    })
+    .await
 }
 
 #[derive(Debug, Serialize)]
@@ -924,10 +1022,18 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
 }
 
 #[tauri::command]
-pub fn cleanup_preview(
-    state: State<'_, AppState>,
+pub async fn cleanup_preview(
+    app: AppHandle,
     request: CleanupPreviewRequest,
 ) -> ApiResult<CleanupPlan> {
+    off_thread("cleanup preview", move || {
+        let state = app.state::<AppState>();
+        cleanup_plan(&state, request)
+    })
+    .await
+}
+
+fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<CleanupPlan> {
     let view = state.get_or_load(&request.scan_id)?;
     let tree = view
         .tree
@@ -983,10 +1089,18 @@ pub fn cleanup_preview(
 }
 
 #[tauri::command]
-pub fn cleanup_execute(
-    state: State<'_, AppState>,
+pub async fn cleanup_execute(
+    app: AppHandle,
     request: CleanupExecuteRequest,
 ) -> ApiResult<CleanupResult> {
+    off_thread("cleanup execute", move || {
+        let state = app.state::<AppState>();
+        execute_cleanup(&state, request)
+    })
+    .await
+}
+
+fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResult<CleanupResult> {
     let plan = state
         .cleanup_plans
         .lock()
@@ -1048,7 +1162,10 @@ pub fn cleanup_execute(
             dirs: tree.total_dirs,
         };
         let live = view.live();
-        if let Err(err) = state.store.persist_live(&view.id, &tree, totals, &live) {
+        if let Err(err) = state
+            .store
+            .persist_live_catalog(&view.id, &tree, totals, &live)
+        {
             tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
         }
     }
@@ -1061,92 +1178,112 @@ pub fn cleanup_execute(
 }
 
 #[tauri::command]
-pub fn search_scan(
-    state: State<'_, AppState>,
+pub async fn search_scan(
+    app: AppHandle,
     scan_id: String,
     query: String,
     limit: Option<usize>,
 ) -> ApiResult<dustbunny_core::search::SearchResponse> {
-    let view = state.get_or_load(&scan_id)?;
-    let tree = view
-        .tree
-        .read()
-        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    Ok(dustbunny_core::search::search_tree(
-        &tree,
-        &query,
-        limit.unwrap_or(100).clamp(1, 500),
-    ))
+    off_thread("scan search", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        Ok(dustbunny_core::search::search_tree(
+            &tree,
+            &query,
+            limit.unwrap_or(100).clamp(1, 500),
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn coverage_get(state: State<'_, AppState>, scan_id: String) -> ApiResult<CoverageReport> {
-    let view = state.get_or_load(&scan_id)?;
-    if let Some(coverage) = view.coverage.lock().ok().and_then(|slot| slot.clone()) {
-        return Ok(coverage);
-    }
-    Err(ApiError::from("coverage is not available yet".to_owned()))
+pub async fn coverage_get(app: AppHandle, scan_id: String) -> ApiResult<CoverageReport> {
+    off_thread("coverage read", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        if let Some(coverage) = view.coverage.lock().ok().and_then(|slot| slot.clone()) {
+            return Ok(coverage);
+        }
+        Err(ApiError::from("coverage is not available yet".to_owned()))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn history_list(state: State<'_, AppState>) -> ApiResult<Vec<HistoryEntry>> {
-    Ok(state
-        .store
-        .list()?
-        .into_iter()
-        .map(|meta| HistoryEntry {
-            available: state.get_loaded(&meta.id).is_some(),
-            meta,
-        })
-        .collect())
+pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
+    off_thread("history list", move || {
+        let state = app.state::<AppState>();
+        Ok(state
+            .store
+            .list()?
+            .into_iter()
+            .map(|meta| HistoryEntry {
+                available: state.get_loaded(&meta.id).is_some(),
+                meta,
+            })
+            .collect())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn history_delete(state: State<'_, AppState>, scan_id: String) -> ApiResult<()> {
-    if let Some(view) = state.get_loaded(&scan_id)
-        && view.status() == ScanStatus::Scanning
-    {
-        return Err(ApiError::from(
-            "cannot delete a scan while it is running".to_owned(),
-        ));
-    }
-    state.store.delete(&scan_id)?;
-    state.remove(&scan_id);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn history_clear(state: State<'_, AppState>) -> ApiResult<usize> {
-    let metas = state.store.list()?;
-    for meta in &metas {
-        if let Some(view) = state.get_loaded(&meta.id)
+pub async fn history_delete(app: AppHandle, scan_id: String) -> ApiResult<()> {
+    off_thread("history delete", move || {
+        let state = app.state::<AppState>();
+        if let Some(view) = state.get_loaded(&scan_id)
             && view.status() == ScanStatus::Scanning
         {
             return Err(ApiError::from(
-                "cannot clear history while a scan is running".to_owned(),
+                "cannot delete a scan while it is running".to_owned(),
             ));
         }
-    }
-    let mut removed = 0;
-    for meta in metas {
-        state.store.delete(&meta.id)?;
-        state.remove(&meta.id);
-        removed += 1;
-    }
-    Ok(removed)
+        state.store.delete(&scan_id)?;
+        state.remove(&scan_id);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn history_pin(
-    state: State<'_, AppState>,
-    scan_id: String,
-    pinned: bool,
-) -> ApiResult<SnapshotMeta> {
-    let meta = state.store.set_pinned(&scan_id, pinned)?;
-    if let Some(view) = state.get_loaded(&scan_id) {
-        view.set_meta(meta.clone());
-    }
-    Ok(meta)
+pub async fn history_clear(app: AppHandle) -> ApiResult<usize> {
+    off_thread("history clear", move || {
+        let state = app.state::<AppState>();
+        let metas = state.store.list()?;
+        for meta in &metas {
+            if let Some(view) = state.get_loaded(&meta.id)
+                && view.status() == ScanStatus::Scanning
+            {
+                return Err(ApiError::from(
+                    "cannot clear history while a scan is running".to_owned(),
+                ));
+            }
+        }
+        let mut removed = 0;
+        for meta in metas {
+            state.store.delete(&meta.id)?;
+            state.remove(&meta.id);
+            removed += 1;
+        }
+        Ok(removed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn history_pin(app: AppHandle, scan_id: String, pinned: bool) -> ApiResult<SnapshotMeta> {
+    off_thread("history pin", move || {
+        let state = app.state::<AppState>();
+        let meta = state.store.set_pinned(&scan_id, pinned)?;
+        if let Some(view) = state.get_loaded(&scan_id) {
+            view.set_meta(meta.clone());
+        }
+        Ok(meta)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1292,23 +1429,29 @@ fn build_layout_node(
     let node = &tree.nodes[id as usize];
     let mut children = Vec::new();
     if depth > 0 && node.kind == EntryKind::Directory && *budget > 0 {
-        let ids = tree.children_sorted(id, sort);
-        let total = ids.len();
-        let take = if total > max_children {
+        let total = tree.child_count(id);
+        let capacity = if total > max_children {
             max_children.saturating_sub(1)
         } else {
             total
-        }
-        .min(*budget);
-        for child in ids.iter().take(take) {
+        };
+        // Rank only the children the layout draws, so a folder with tens of
+        // thousands of entries only orders the dozen rows that are shown.
+        let ranked = tree.top_children(id, sort, capacity.min(*budget).max(1));
+        let mut shown = HashSet::with_capacity(ranked.len());
+        for child in ranked {
             if *budget == 0 {
                 *truncated = true;
                 break;
             }
+            if shown.len() >= capacity {
+                break;
+            }
             *budget -= 1;
+            shown.insert(child);
             children.push(build_layout_node(
                 tree,
-                *child,
+                child,
                 depth - 1,
                 max_children,
                 sort,
@@ -1316,8 +1459,8 @@ fn build_layout_node(
                 truncated,
             ));
         }
-        if total > take {
-            let rest = &ids[take..];
+        if total > shown.len() {
+            let hidden = (total - shown.len()) as u32;
             let mut other = LayoutNode {
                 id: u32::MAX - 1,
                 name: String::new(),
@@ -1325,20 +1468,23 @@ fn build_layout_node(
                 size: 0,
                 allocated: 0,
                 mtime: 0,
-                child_count: rest.len() as u32,
+                child_count: hidden,
                 file_count: 0,
                 dir_count: 0,
                 flags: 0,
                 is_dir: false,
                 is_other: true,
-                other_count: rest.len() as u32,
+                other_count: hidden,
                 children: Vec::new(),
             };
-            for child in rest {
-                let n = &tree.nodes[*child as usize];
-                other.size = other.size.saturating_add(n.size);
-                other.allocated = other.allocated.saturating_add(n.allocated);
-                other.file_count = other.file_count.saturating_add(n.file_count);
+            for child in tree.children(id) {
+                let child_node = &tree.nodes[*child as usize];
+                if child_node.dead || shown.contains(child) {
+                    continue;
+                }
+                other.size = other.size.saturating_add(child_node.size);
+                other.allocated = other.allocated.saturating_add(child_node.allocated);
+                other.file_count = other.file_count.saturating_add(child_node.file_count);
             }
             children.push(other);
             *truncated = true;
@@ -1507,4 +1653,180 @@ pub fn app_ready(window: tauri::WebviewWindow) -> ApiResult<()> {
     })?;
     let _ = window.set_focus();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dustbunny_core::tree::NewEntry;
+
+    fn ranked_tree(count: usize) -> (Tree, NodeId) {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        for index in 0..count {
+            let allocated = (index as u64 + 1) * 100;
+            tree.insert_entry(
+                root,
+                NewEntry {
+                    name: format!("entry-{index:02}").into_bytes(),
+                    kind: EntryKind::File,
+                    flags: 0,
+                    size: allocated,
+                    allocated,
+                    mtime: 1,
+                },
+            )
+            .unwrap();
+        }
+        (tree, root)
+    }
+
+    #[test]
+    fn layout_shows_the_largest_children_and_folds_the_rest() {
+        let (tree, root) = ranked_tree(20);
+        let mut budget = 5000;
+        let mut truncated = false;
+        let node = build_layout_node(
+            &tree,
+            root,
+            1,
+            6,
+            ChildSort::AllocatedDesc,
+            &mut budget,
+            &mut truncated,
+        );
+        assert_eq!(node.children.len(), 6);
+        let shown: Vec<u64> = node.children[..5]
+            .iter()
+            .map(|child| child.allocated)
+            .collect();
+        assert_eq!(shown, [2000, 1900, 1800, 1700, 1600]);
+        let other = node.children.last().unwrap();
+        assert!(other.is_other);
+        assert_eq!(other.child_count, 15);
+        assert_eq!(other.allocated, (1..=15).sum::<u64>() * 100);
+        assert_eq!(other.size, other.allocated);
+        assert_eq!(other.file_count, 15);
+        assert!(truncated);
+
+        // The fold keeps every byte: nothing is double counted or dropped.
+        let folded: u64 = node.children.iter().map(|child| child.allocated).sum();
+        assert_eq!(folded, node.allocated);
+        assert_eq!(node.child_count, 20);
+    }
+
+    #[test]
+    fn layout_lists_every_child_when_they_fit() {
+        let (tree, root) = ranked_tree(3);
+        let mut budget = 5000;
+        let mut truncated = false;
+        let node = build_layout_node(
+            &tree,
+            root,
+            1,
+            12,
+            ChildSort::AllocatedDesc,
+            &mut budget,
+            &mut truncated,
+        );
+        assert_eq!(node.children.len(), 3);
+        assert!(node.children.iter().all(|child| !child.is_other));
+        assert!(!truncated);
+        assert_eq!(budget, 4997);
+    }
+
+    #[test]
+    fn children_page_ranks_pages_and_filters() {
+        let (tree, root) = ranked_tree(20);
+        let page = children_page(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            Some(0),
+            Some(5),
+            None,
+        )
+        .unwrap();
+        assert_eq!(page.total, 20);
+        assert_eq!(page.rows.len(), 5);
+        assert_eq!(page.rows[0].name, "entry-19");
+        assert!(page.has_more);
+
+        let page = children_page(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            Some(18),
+            Some(5),
+            None,
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.offset, 18);
+        assert!(!page.has_more);
+        assert_eq!(page.rows[0].name, "entry-01");
+
+        let page = children_page(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            None,
+            None,
+            Some("entry-1"),
+        )
+        .unwrap();
+        assert_eq!(page.total, 10);
+        assert_eq!(page.rows.len(), 10);
+
+        let page = children_page(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            Some(99),
+            Some(5),
+            None,
+        )
+        .unwrap();
+        assert!(page.rows.is_empty());
+        assert!(!page.has_more);
+
+        assert!(
+            children_page(
+                &tree,
+                "scan",
+                9_999,
+                ChildSort::AllocatedDesc,
+                None,
+                None,
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn layout_stops_at_the_budget() {
+        let (tree, root) = ranked_tree(20);
+        let mut budget = 2;
+        let mut truncated = false;
+        let node = build_layout_node(
+            &tree,
+            root,
+            1,
+            12,
+            ChildSort::AllocatedDesc,
+            &mut budget,
+            &mut truncated,
+        );
+        assert_eq!(budget, 0);
+        assert!(truncated);
+        assert_eq!(node.children.len(), 3, "two rows and the folded remainder");
+        assert!(node.children.last().unwrap().is_other);
+        let folded: u64 = node.children.iter().map(|child| child.allocated).sum();
+        assert_eq!(folded, node.allocated);
+    }
 }

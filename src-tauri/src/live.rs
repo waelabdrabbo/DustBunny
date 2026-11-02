@@ -18,12 +18,16 @@ use dustbunny_core::{Error, now_rfc3339};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+
+/// How often a live batch rebuilds the stored file-type catalog. The walk is
+/// proportional to the whole tree, so it does not run on every batch.
+const CATALOG_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct LiveConfig {
@@ -184,6 +188,7 @@ fn run(
     let mut last_event = Instant::now();
     let mut last_process = Instant::now();
     let mut last_persist = Instant::now() - Duration::from_secs(30);
+    let mut last_catalog = Instant::now() - CATALOG_INTERVAL;
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -239,10 +244,23 @@ fn run(
                 .map(|tree| tree.total_allocated)
                 .unwrap_or(0);
             for dir in collapse_dirs(dirs) {
+                // Reading the directory and its metadata is the slow part; do it
+                // before taking the tree write lock so readers (chart, inspector,
+                // status) are never parked behind a filesystem listing.
+                let known = view
+                    .tree
+                    .read()
+                    .map(|tree| tree.find_by_path(&dir).is_some_and(|id| tree.is_dir(id)))
+                    .unwrap_or(false);
+                if !known {
+                    continue;
+                }
+                let listing = list_dir(&dir, &config, &excludes, app_data.as_deref(), &roots);
                 let result = view.tree.write().map(|mut tree| {
                     refresh_dir(
                         &mut tree,
                         &dir,
+                        listing,
                         &config,
                         &excludes,
                         app_data.as_deref(),
@@ -254,6 +272,7 @@ fn run(
                         stats.added += change.added;
                         stats.removed += change.removed;
                         stats.modified += change.modified;
+                        stats.errors |= change.errors;
                     }
                     Ok(Err(err)) => {
                         stats.errors = true;
@@ -314,10 +333,23 @@ fn run(
                     }),
                 );
                 if last_persist.elapsed() >= Duration::from_secs(3) {
-                    if let Ok(tree) = view.tree.read()
-                        && let Err(err) = store.persist_live(&view.id, &tree, totals, &live)
-                    {
-                        tracing::debug!(?err, "cannot persist live scan tree");
+                    if let Ok(tree) = view.tree.read() {
+                        // The catalog is a whole-tree pass; the totals and live
+                        // counters are what every live batch has to land.
+                        let refresh_catalog = last_catalog.elapsed() >= CATALOG_INTERVAL;
+                        let persisted = if refresh_catalog {
+                            store.persist_live_catalog(&view.id, &tree, totals, &live)
+                        } else {
+                            store.persist_live(&view.id, &tree, totals, &live)
+                        };
+                        match persisted {
+                            Ok(()) => {
+                                if refresh_catalog {
+                                    last_catalog = Instant::now();
+                                }
+                            }
+                            Err(err) => tracing::debug!(?err, "cannot persist live scan tree"),
+                        }
                     }
                     last_persist = Instant::now();
                 }
@@ -370,38 +402,34 @@ fn collapse_dirs(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
-fn refresh_dir(
-    tree: &mut Tree,
+/// One entry read from a directory, before it is reconciled with the tree.
+struct ListedEntry {
+    name: Vec<u8>,
+    path: PathBuf,
+    metadata: std::fs::Metadata,
+    kind: EntryKind,
+}
+
+/// The current listing of one directory. Collected without the tree lock held.
+struct DirListing {
+    entries: Vec<ListedEntry>,
+    errors: bool,
+}
+
+fn list_dir(
     dir: &Path,
     config: &LiveConfig,
     excludes: &GlobSet,
     app_data: Option<&Path>,
     roots: &[(PathBuf, u64)],
-) -> Result<ChangeStats, Error> {
-    let Some(dir_id) = tree.find_by_path(dir) else {
-        return Ok(ChangeStats::default());
-    };
-    if !tree.is_dir(dir_id) {
-        return Ok(ChangeStats::default());
-    }
-    let mut stats = ChangeStats::default();
-    let root_device = roots
-        .iter()
-        .filter(|(root, _)| dir.starts_with(root))
-        .max_by_key(|(root, _)| root.as_os_str().len())
-        .map(|(_, device)| *device)
-        .unwrap_or(0);
-    let reader = match std::fs::read_dir(dir) {
-        Ok(reader) => reader,
-        Err(err) => {
-            tree.set_denied(dir_id);
-            return Err(Error::Io(err).with_path(dir));
-        }
-    };
-    let mut current: Vec<(Vec<u8>, PathBuf, std::fs::Metadata, EntryKind)> = Vec::new();
+) -> std::io::Result<DirListing> {
+    let root_device = root_device_for(dir, roots);
+    let reader = std::fs::read_dir(dir)?;
+    let mut entries = Vec::new();
+    let mut errors = false;
     for entry in reader {
         let Ok(entry) = entry else {
-            stats.errors = true;
+            errors = true;
             continue;
         };
         let path = entry.path();
@@ -419,7 +447,7 @@ fn refresh_dir(
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
             Err(_) => {
-                stats.errors = true;
+                errors = true;
                 continue;
             }
         };
@@ -430,57 +458,114 @@ fn refresh_dir(
         {
             continue;
         }
-        current.push((name_bytes, path, metadata, kind));
+        entries.push(ListedEntry {
+            name: name_bytes,
+            path,
+            metadata,
+            kind,
+        });
     }
+    Ok(DirListing { entries, errors })
+}
 
-    let existing: Vec<NodeId> = tree
+fn root_device_for(dir: &Path, roots: &[(PathBuf, u64)]) -> u64 {
+    roots
+        .iter()
+        .filter(|(root, _)| dir.starts_with(root))
+        .max_by_key(|(root, _)| root.as_os_str().len())
+        .map(|(_, device)| *device)
+        .unwrap_or(0)
+}
+
+fn removed_entries(node: &dustbunny_core::tree::Node) -> u64 {
+    if node.kind == EntryKind::Directory {
+        node.dir_count.saturating_sub(1) as u64 + node.file_count as u64
+    } else {
+        node.file_count as u64
+    }
+}
+
+/// Reconcile one directory's listing with the tree under the write lock. The
+/// children are indexed by name once, so the work is linear in the directory
+/// size instead of the product of its children and its listing.
+fn refresh_dir(
+    tree: &mut Tree,
+    dir: &Path,
+    listing: std::io::Result<DirListing>,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+) -> Result<ChangeStats, Error> {
+    let Some(dir_id) = tree.find_by_path(dir) else {
+        return Ok(ChangeStats::default());
+    };
+    if !tree.is_dir(dir_id) {
+        return Ok(ChangeStats::default());
+    }
+    let listing = match listing {
+        Ok(listing) => listing,
+        Err(err) => {
+            tree.set_denied(dir_id);
+            return Err(Error::Io(err).with_path(dir));
+        }
+    };
+    let mut stats = ChangeStats {
+        errors: listing.errors,
+        ..ChangeStats::default()
+    };
+    let mut existing: HashMap<Vec<u8>, NodeId> = tree
         .children(dir_id)
         .iter()
         .copied()
         .filter(|id| !tree.nodes[*id as usize].dead)
+        .map(|id| (tree.name_bytes(id).to_vec(), id))
         .collect();
-    for child in existing {
-        let name = OsBytes::from(tree.name_bytes(child).to_vec()).0;
-        if !current
-            .iter()
-            .any(|(current_name, _, _, _)| current_name == &name)
-        {
-            let node = tree.nodes[child as usize].clone();
-            stats.removed += if node.kind == EntryKind::Directory {
-                node.dir_count.saturating_sub(1) as u64 + node.file_count as u64
-            } else {
-                node.file_count as u64
-            };
-            tree.remove_subtree(child);
-        }
-    }
 
-    for (name, path, metadata, kind) in current {
-        let existing_id = tree.find_child(dir_id, &name);
-        if let Some(existing_id) = existing_id {
+    for entry in listing.entries {
+        if let Some(existing_id) = existing.remove(entry.name.as_slice()) {
             let existing_node = tree.nodes[existing_id as usize].clone();
-            if existing_node.kind != kind {
-                tree.remove_subtree(existing_id);
-                stats.removed += existing_node.file_count as u64;
-            } else if kind != EntryKind::Directory {
-                let sized = sized_meta(&metadata, &path);
-                let mtime = mtime_seconds(&metadata);
-                if existing_node.size != sized.size
-                    || existing_node.allocated != sized.allocated
-                    || existing_node.mtime != mtime
-                {
-                    tree.update_file_metadata(existing_id, sized.size, sized.allocated, mtime);
-                    stats.modified += 1;
+            if existing_node.kind == entry.kind {
+                if entry.kind != EntryKind::Directory {
+                    let sized = sized_meta(&entry.metadata, &entry.path);
+                    let mtime = mtime_seconds(&entry.metadata);
+                    if existing_node.size != sized.size
+                        || existing_node.allocated != sized.allocated
+                        || existing_node.mtime != mtime
+                    {
+                        tree.update_file_metadata(existing_id, sized.size, sized.allocated, mtime);
+                        stats.modified += 1;
+                    }
                 }
                 continue;
-            } else {
-                continue;
             }
+            tree.remove_subtree(existing_id);
+            stats.removed += removed_entries(&existing_node);
         }
         add_entry(
-            tree, dir_id, &path, &name, &metadata, kind, config, excludes, app_data, roots,
-            &mut stats, true,
+            tree,
+            dir_id,
+            &entry.path,
+            &entry.name,
+            &entry.metadata,
+            entry.kind,
+            config,
+            excludes,
+            app_data,
+            roots,
+            &mut stats,
+            true,
         )?;
+    }
+
+    // Whatever the listing no longer names is gone from the directory.
+    for (_, id) in existing {
+        let node = tree.nodes[id as usize].clone();
+        if node.dead {
+            continue;
+        }
+        stats.removed += removed_entries(&node);
+        tree.remove_subtree(id);
     }
     Ok(stats)
 }
@@ -539,12 +624,7 @@ fn add_entry(
     };
     stats.added += 1;
     if kind == EntryKind::Directory && recurse {
-        let root_device = roots
-            .iter()
-            .filter(|(root, _)| path.starts_with(root))
-            .max_by_key(|(root, _)| root.as_os_str().len())
-            .map(|(_, device)| *device)
-            .unwrap_or(0);
+        let root_device = root_device_for(path, roots);
         let reader = match std::fs::read_dir(path) {
             Ok(reader) => reader,
             Err(_) => {
@@ -598,4 +678,187 @@ fn mtime_seconds(metadata: &std::fs::Metadata) -> i64 {
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|value| value.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dustbunny_core::scan::{ScanRequest, prepare_scan, run_scan};
+    use std::fs;
+
+    struct Fixture {
+        root: PathBuf,
+        config: LiveConfig,
+        excludes: GlobSet,
+        roots: Vec<(PathBuf, u64)>,
+        tree: Arc<std::sync::RwLock<Tree>>,
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "dustbunny-live-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            for file in ["keep.txt", "gone.txt", "change.txt"] {
+                fs::write(root.join(file), b"hello").unwrap();
+            }
+            fs::write(root.join("swap"), b"before").unwrap();
+            // Scan roots are canonicalized, and on macOS /var is a symlink.
+            let root = fs::canonicalize(&root).unwrap();
+            let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+            run_scan(&prepared, |_| {}).unwrap();
+            let roots = vec![(root.clone(), 0)];
+            Self {
+                config: LiveConfig {
+                    roots: roots.clone(),
+                    options: ScanOptions::default(),
+                },
+                excludes: GlobSet::empty(),
+                roots,
+                tree: Arc::clone(&prepared.tree),
+                root,
+            }
+        }
+
+        fn refresh(&self) -> ChangeStats {
+            self.refresh_path(&self.root)
+        }
+
+        fn refresh_path(&self, dir: &Path) -> ChangeStats {
+            let listing = list_dir(dir, &self.config, &self.excludes, None, &self.roots);
+            let mut tree = self.tree.write().unwrap();
+            refresh_dir(
+                &mut tree,
+                dir,
+                listing,
+                &self.config,
+                &self.excludes,
+                None,
+                &self.roots,
+            )
+            .unwrap()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let tree = self.tree.read().unwrap();
+            let root = tree.scan_roots()[0];
+            let mut names: Vec<String> = tree
+                .children(root)
+                .iter()
+                .map(|id| tree.name(*id))
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn reconciles_an_unchanged_directory_without_touching_the_tree() {
+        let fixture = Fixture::new("unchanged");
+        let before = fixture.tree.read().unwrap().total_allocated;
+        let stats = fixture.refresh();
+        assert_eq!(stats.added, 0);
+        assert_eq!(stats.removed, 0);
+        assert_eq!(stats.modified, 0);
+        assert!(!stats.errors);
+        let tree = fixture.tree.read().unwrap();
+        assert_eq!(tree.total_allocated, before);
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn applies_additions_removals_metadata_changes_and_kind_changes() {
+        let fixture = Fixture::new("changes");
+        fs::remove_file(fixture.root.join("gone.txt")).unwrap();
+        fs::write(fixture.root.join("new.txt"), b"new file").unwrap();
+        fs::write(fixture.root.join("change.txt"), b"a longer body").unwrap();
+        fs::remove_file(fixture.root.join("swap")).unwrap();
+        fs::create_dir(fixture.root.join("swap")).unwrap();
+        fs::write(fixture.root.join("swap/child.txt"), b"nested").unwrap();
+
+        let stats = fixture.refresh();
+        assert!(!stats.errors);
+        assert_eq!(stats.removed, 2, "gone.txt and the old swap file");
+        assert_eq!(stats.added, 3, "new.txt, swap/, swap/child.txt");
+        assert_eq!(stats.modified, 1, "change.txt grew");
+
+        assert_eq!(
+            fixture.names(),
+            ["change.txt", "keep.txt", "new.txt", "swap"]
+        );
+        let tree = fixture.tree.read().unwrap();
+        assert!(tree.find_by_path(&fixture.root.join("gone.txt")).is_none());
+        assert!(tree.find_by_path(&fixture.root.join("new.txt")).is_some());
+        let swap = tree.find_by_path(&fixture.root.join("swap")).unwrap();
+        assert!(tree.is_dir(swap));
+        assert!(
+            tree.find_by_path(&fixture.root.join("swap/child.txt"))
+                .is_some()
+        );
+        assert!(tree.ensure_consistent());
+
+        // A second pass over the same listing is a no-op.
+        drop(tree);
+        let stats = fixture.refresh();
+        assert_eq!((stats.added, stats.removed, stats.modified), (0, 0, 0));
+    }
+
+    #[test]
+    fn keeps_a_large_directory_in_step() {
+        let fixture = Fixture::new("large");
+        let bulk = fixture.root.join("bulk");
+        fs::create_dir(&bulk).unwrap();
+        for index in 0..2000 {
+            fs::write(bulk.join(format!("file-{index}.txt")), b"row").unwrap();
+        }
+        fixture.refresh();
+        {
+            let tree = fixture.tree.read().unwrap();
+            let bulk_id = tree.find_by_path(&bulk).unwrap();
+            assert_eq!(tree.children(bulk_id).len(), 2000);
+            assert!(tree.ensure_consistent());
+        }
+
+        for index in (0..2000).step_by(2) {
+            fs::remove_file(bulk.join(format!("file-{index}.txt"))).unwrap();
+        }
+        let stats = fixture.refresh_path(&bulk);
+        assert_eq!(stats.removed, 1000);
+        assert_eq!(stats.added, 0);
+        let tree = fixture.tree.read().unwrap();
+        let bulk_id = tree.find_by_path(&bulk).unwrap();
+        assert_eq!(tree.children(bulk_id).len(), 1000);
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn marks_a_directory_it_cannot_list_as_denied() {
+        let fixture = Fixture::new("denied");
+        let mut tree = fixture.tree.write().unwrap();
+        let root = tree.scan_roots()[0];
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "nope");
+        let result = refresh_dir(
+            &mut tree,
+            &fixture.root,
+            Err(err),
+            &fixture.config,
+            &fixture.excludes,
+            None,
+            &fixture.roots,
+        );
+        assert!(result.is_err());
+        assert!(tree.nodes[root as usize].flags & dustbunny_core::platform::FLAG_DENIED != 0);
+    }
 }

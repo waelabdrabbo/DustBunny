@@ -395,60 +395,83 @@ impl Tree {
         self.mark_partial_up(id);
     }
 
-    pub fn children_sorted(&self, id: NodeId, sort: ChildSort) -> Vec<NodeId> {
-        let mut out: Vec<NodeId> = self
-            .children(id)
+    fn live_children(&self, id: NodeId) -> Vec<NodeId> {
+        self.children(id)
             .iter()
             .copied()
             .filter(|&child| !self.nodes[child as usize].dead)
-            .collect();
+            .collect()
+    }
+
+    /// Ordering used by both the full sort and the top-N selection, so a chart
+    /// shows the same rows either way. Names compare as bytes, so sorting does
+    /// not build a display string for every comparison.
+    fn compare_children(&self, sort: ChildSort, left: NodeId, right: NodeId) -> std::cmp::Ordering {
+        let left_node = &self.nodes[left as usize];
+        let right_node = &self.nodes[right as usize];
         match sort {
-            ChildSort::AllocatedDesc => out.sort_unstable_by(|a, b| {
-                self.nodes[*b as usize]
-                    .allocated
-                    .cmp(&self.nodes[*a as usize].allocated)
-                    .then_with(|| self.name(*a).cmp(&self.name(*b)))
-            }),
-            ChildSort::SizeDesc => out.sort_unstable_by(|a, b| {
-                self.nodes[*b as usize]
-                    .size
-                    .cmp(&self.nodes[*a as usize].size)
-                    .then_with(|| self.name(*a).cmp(&self.name(*b)))
-            }),
-            ChildSort::MtimeDesc => out.sort_unstable_by(|a, b| {
-                self.nodes[*b as usize]
-                    .mtime
-                    .cmp(&self.nodes[*a as usize].mtime)
-            }),
-            ChildSort::NameAsc => out.sort_unstable_by(|a, b| {
-                self.name(*a)
-                    .to_lowercase()
-                    .cmp(&self.name(*b).to_lowercase())
-            }),
+            ChildSort::AllocatedDesc => right_node
+                .allocated
+                .cmp(&left_node.allocated)
+                .then_with(|| self.name_bytes(left).cmp(self.name_bytes(right))),
+            ChildSort::SizeDesc => right_node
+                .size
+                .cmp(&left_node.size)
+                .then_with(|| self.name_bytes(left).cmp(self.name_bytes(right))),
+            ChildSort::MtimeDesc => right_node
+                .mtime
+                .cmp(&left_node.mtime)
+                .then_with(|| self.name_bytes(left).cmp(self.name_bytes(right))),
+            ChildSort::NameAsc => self.name_bytes(left).cmp(self.name_bytes(right)),
         }
+    }
+
+    /// Case-folded name keys. Ordering by name is the one sort that cannot
+    /// compare raw bytes: building the key once per child beats allocating a
+    /// lowercased string for every comparison.
+    fn name_keys(&self, children: Vec<NodeId>) -> Vec<(String, NodeId)> {
+        children
+            .into_iter()
+            .map(|child| (self.name(child).to_lowercase(), child))
+            .collect()
+    }
+
+    fn compare_name_keys(left: &(String, NodeId), right: &(String, NodeId)) -> std::cmp::Ordering {
+        left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+    }
+
+    pub fn children_sorted(&self, id: NodeId, sort: ChildSort) -> Vec<NodeId> {
+        let mut out = self.live_children(id);
+        if sort == ChildSort::NameAsc {
+            let mut keyed = self.name_keys(out);
+            keyed.sort_unstable_by(Self::compare_name_keys);
+            return keyed.into_iter().map(|(_, child)| child).collect();
+        }
+        out.sort_unstable_by(|left, right| self.compare_children(sort, *left, *right));
         out
     }
 
-    pub fn top_children(&self, id: NodeId, limit: usize) -> Vec<NodeId> {
-        let mut children: Vec<NodeId> = self
-            .children(id)
-            .iter()
-            .copied()
-            .filter(|&child| !self.nodes[child as usize].dead)
-            .collect();
-        if children.len() > limit {
-            children.select_nth_unstable_by(limit, |a, b| {
-                self.nodes[*b as usize]
-                    .allocated
-                    .cmp(&self.nodes[*a as usize].allocated)
+    /// The `limit` highest-ranked children, best first. Only the wanted slice is
+    /// ordered: a folder with tens of thousands of entries must not pay for a
+    /// full sort when a chart or a page needs a dozen rows.
+    pub fn top_children(&self, id: NodeId, sort: ChildSort, limit: usize) -> Vec<NodeId> {
+        let mut children = self.live_children(id);
+        if sort == ChildSort::NameAsc {
+            let mut keyed = self.name_keys(children);
+            if limit < keyed.len() {
+                keyed.select_nth_unstable_by(limit, Self::compare_name_keys);
+                keyed.truncate(limit);
+            }
+            keyed.sort_unstable_by(Self::compare_name_keys);
+            return keyed.into_iter().map(|(_, child)| child).collect();
+        }
+        if limit < children.len() {
+            children.select_nth_unstable_by(limit, |left, right| {
+                self.compare_children(sort, *left, *right)
             });
             children.truncate(limit);
         }
-        children.sort_unstable_by(|a, b| {
-            self.nodes[*b as usize]
-                .allocated
-                .cmp(&self.nodes[*a as usize].allocated)
-        });
+        children.sort_unstable_by(|left, right| self.compare_children(sort, *left, *right));
         children
     }
 
@@ -707,5 +730,41 @@ mod tests {
         tree.set_denied(protected);
         assert!(tree.nodes[protected as usize].flags & FLAG_DENIED != 0);
         assert!(tree.nodes[root as usize].flags & FLAG_PARTIAL != 0);
+    }
+
+    #[test]
+    fn top_children_matches_the_full_sort() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        // Equal sizes exercise the name tie-break; differing sizes exercise the
+        // ranking. Insertion order is deliberately unrelated to both.
+        for (index, name) in ["m", "c", "z", "a", "Q", "b", "y"].iter().enumerate() {
+            let allocated = if index % 3 == 0 { 8192 } else { 4096 };
+            tree.insert_entry(root, file(name, allocated, allocated))
+                .unwrap();
+        }
+        for sort in [
+            ChildSort::AllocatedDesc,
+            ChildSort::SizeDesc,
+            ChildSort::MtimeDesc,
+            ChildSort::NameAsc,
+        ] {
+            let all = tree.children_sorted(root, sort);
+            for limit in 1..=all.len() {
+                let top = tree.top_children(root, sort, limit);
+                assert_eq!(top, all[..limit].to_vec(), "sort {sort:?} limit {limit}");
+            }
+            assert_eq!(tree.top_children(root, sort, all.len() + 5), all);
+        }
+        assert!(
+            tree.top_children(root, ChildSort::AllocatedDesc, 0)
+                .is_empty()
+        );
+        let names: Vec<String> = tree
+            .children_sorted(root, ChildSort::NameAsc)
+            .into_iter()
+            .map(|id| tree.name(id))
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "m", "Q", "y", "z"]);
     }
 }

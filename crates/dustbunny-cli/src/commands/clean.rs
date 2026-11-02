@@ -163,7 +163,7 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
             files: tree.total_files,
             dirs: tree.total_dirs,
         };
-        if let Err(err) = store.persist_live(&scan_id, &tree, totals, &snapshot.meta.live) {
+        if let Err(err) = store.persist_live_catalog(&scan_id, &tree, totals, &snapshot.meta.live) {
             eprintln!("warning: cleanup succeeded but the snapshot could not be updated: {err}");
         }
     }
