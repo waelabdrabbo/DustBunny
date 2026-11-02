@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
+  CleanupScan,
   LayoutNode,
   LayoutResponse,
   ScanProgress,
@@ -14,15 +15,27 @@ import type {
 import ScanPage from "./ScanPage";
 
 vi.mock("@/charts/SunburstCanvas", () => ({
-  default: () => <div data-testid="sunburst" />,
+  default: ({ onReveal }: { onReveal?: (id: number) => void }) => (
+    <div data-testid="sunburst">
+      <button type="button" onClick={() => onReveal?.(99)}>
+        reveal-chart-file
+      </button>
+    </div>
+  ),
 }));
 vi.mock("@/charts/TreemapCanvas", () => ({
   default: () => <div data-testid="treemap" />,
 }));
 
+const nodeMock = vi.hoisted(() => ({
+  scanNode: vi.fn(),
+  revealPath: vi.fn(),
+}));
+
 const feed = vi.hoisted(() => ({
   summary: null as unknown as ScanSummary,
   layout: null as unknown as LayoutResponse,
+  cleanup: null as unknown as CleanupScan,
   volumes: [] as VolumeInfo[],
 }));
 
@@ -34,7 +47,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       scanGet: async () => feed.summary,
+      scanNode: nodeMock.scanNode,
+      revealPath: nodeMock.revealPath,
       scanLayout: async () => feed.layout,
+      cleanupScan: async () => feed.cleanup,
       volumes: async () => feed.volumes,
       scanChildren: async () => ({
         scan_id: "scan-1",
@@ -170,6 +186,17 @@ function renderScanPage() {
 describe("ScanPage header", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    nodeMock.scanNode.mockReset().mockResolvedValue({
+      id: 99,
+      path: "/fixture/file.bin",
+    });
+    nodeMock.revealPath.mockReset().mockResolvedValue(undefined);
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+    };
     feed.volumes = [];
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -209,6 +236,82 @@ describe("ScanPage header", () => {
     expect(
       document.querySelector(".scan-head-controls .scan-actions"),
     ).not.toBeNull();
+  });
+
+  it("reveals a file clicked in the chart instead of focusing it", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    const file = await screen.findByRole("button", {
+      name: "reveal-chart-file",
+    });
+    fireEvent.click(file);
+
+    await waitFor(() =>
+      expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 99),
+    );
+    await waitFor(() =>
+      expect(nodeMock.revealPath).toHaveBeenCalledWith("/fixture/file.bin"),
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "fixture" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the reclaimable total as soon as the scan completes", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [
+        {
+          category: "caches",
+          label: "Application caches",
+          count: 2,
+          bytes: 982 * 1024 ** 2,
+          safe_bytes: 982 * 1024 ** 2,
+        },
+      ],
+      items: [],
+      truncated: false,
+    };
+    renderScanPage();
+
+    const chip = await screen.findByRole("button", {
+      name: /reclaimable/,
+    });
+
+    expect(chip.closest(".scan-rail")).not.toBeNull();
+  });
+
+  it("keeps the status, live updates and scan actions in one control rail", async () => {
+    feed.summary = {
+      ...makeSummary("complete"),
+      live: {
+        enabled: true,
+        state: "watching",
+        added: 0,
+        removed: 0,
+        modified: 0,
+        net_allocated: 0,
+        updated_at: null,
+      },
+    };
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    const status = await screen.findByText("Scan complete");
+    const openRoot = screen.getByRole("button", { name: "Open scan root" });
+    const rescan = screen.getByRole("button", { name: "Scan again" });
+    const live = screen.getByRole("switch", { name: "Live updates" });
+
+    const controlRail = document.querySelector(".scan-rail");
+    expect(document.querySelectorAll(".scan-rail")).toHaveLength(1);
+    expect(controlRail).toContainElement(status);
+    expect(controlRail).toContainElement(openRoot);
+    expect(controlRail).toContainElement(rescan);
+    expect(controlRail).toContainElement(live);
   });
 
   it("leaves no progress card once the scan completes", async () => {

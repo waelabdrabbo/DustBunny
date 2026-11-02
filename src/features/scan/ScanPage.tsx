@@ -130,11 +130,11 @@ export default function ScanPage() {
     enabled: isTauri(),
   });
 
-  // The Cleanup tab owns the tree walk; the header only reads its cached total.
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId!),
-    enabled: false,
+    enabled: Boolean(scanId) && summary.data?.status === "complete",
+    staleTime: 60_000,
   });
 
   const layout = useQuery({
@@ -246,6 +246,15 @@ export default function ScanPage() {
 
   if (!scanId) return null;
 
+  const revealNode = async (id: number) => {
+    try {
+      const node = await api.scanNode(scanId, id);
+      await reveal(node.path);
+    } catch (error) {
+      toast({ title: t("errors.pathMissing"), message: String(error), tone: "danger" });
+    }
+  };
+
   if (summary.isLoading) {
     return (
       <div className="page loading-page">
@@ -332,25 +341,28 @@ export default function ScanPage() {
               </h1>
             </div>
             <div className="scan-head-controls">
-              <div className="scan-head-status">
-                <span className="scan-status" data-tone={data.status}>
-                  <span className="status-dot" />
-                  {statusLabel}
-                </span>
-                {showSaving ? (
-                  <span className="scan-saving">
-                    <Loader2 size={12} className="spin" />
-                    {t("scan.saving")}
+              <div className="scan-rail">
+                <div className="scan-head-status">
+                  <span className="scan-status" data-tone={data.status}>
+                    <span className="status-dot" />
+                    {statusLabel}
                   </span>
-                ) : null}
-                {data.live.updated_at && !scanning ? (
-                  <span className="scan-updated">
-                    {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
-                  </span>
-                ) : null}
+                  {showSaving ? (
+                    <span className="scan-saving">
+                      <Loader2 size={12} className="spin" />
+                      {t("scan.saving")}
+                    </span>
+                  ) : null}
+                  {data.live.updated_at && !scanning ? (
+                    <span className="scan-updated">
+                      {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
+                    </span>
+                  ) : null}
+                </div>
                 {liveEnabled ? (
                   <div className="live-control">
                     <Switch.Root
+                      id="scan-live"
                       className="switch"
                       checked={!livePaused}
                       onCheckedChange={(checked) => {
@@ -369,7 +381,9 @@ export default function ScanPage() {
                     >
                       <Switch.Thumb className="switch-thumb" />
                     </Switch.Root>
-                    <span className="live-control-label">{t("scan.liveUpdates")}</span>
+                    <label className="live-control-label" htmlFor="scan-live">
+                      {t("scan.liveUpdates")}
+                    </label>
                     {livePaused ? (
                       <span className="live-control-state">{t("common.paused")}</span>
                     ) : null}
@@ -386,33 +400,33 @@ export default function ScanPage() {
                     {t("scan.reclaimable", { size: formatBytes(reclaimable, locale) })}
                   </button>
                 ) : null}
-              </div>
-              <div className="scan-actions">
-                <button type="button" className="button ghost" onClick={() => reveal(primaryRoot)}>
-                  <FolderOpen size={15} />
-                  {t("scan.openRoot")}
-                </button>
-                {scanning ? (
-                  <button
-                    type="button"
-                    className="button danger-ghost"
-                    onClick={() => cancel.mutate()}
-                    disabled={cancel.isPending}
-                  >
-                    <Square size={14} />
-                    {t("scan.stop")}
+                <div className="scan-actions">
+                  <button type="button" className="button ghost" onClick={() => reveal(primaryRoot)}>
+                    <FolderOpen size={15} />
+                    {t("scan.openRoot")}
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="button subtle"
-                    onClick={() => rescan.mutate()}
-                    disabled={rescan.isPending}
-                  >
-                    {rescan.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-                    {t("scan.rescan")}
-                  </button>
-                )}
+                  {scanning ? (
+                    <button
+                      type="button"
+                      className="button danger-ghost"
+                      onClick={() => cancel.mutate()}
+                      disabled={cancel.isPending}
+                    >
+                      <Square size={14} />
+                      {t("scan.stop")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button subtle scan-again"
+                      onClick={() => rescan.mutate()}
+                      disabled={rescan.isPending}
+                    >
+                      {rescan.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                      {t("scan.rescan")}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -575,6 +589,7 @@ export default function ScanPage() {
                     locale={locale}
                     theme={theme}
                     onFocus={setFocusId}
+                    onReveal={revealNode}
                     onUp={
                       parentId === null ? undefined : () => setFocusId(parentId)
                     }
@@ -593,6 +608,7 @@ export default function ScanPage() {
                     locale={locale}
                     theme={theme}
                     onFocus={setFocusId}
+                    onReveal={revealNode}
                   />
                 )
               ) : null}
@@ -624,7 +640,6 @@ export default function ScanPage() {
               <Inspector
                 scanId={scanId}
                 focus={focusDisplay}
-                isRoot={focusId === null}
                 locale={locale}
                 onFocus={setFocusId}
                 onReveal={reveal}

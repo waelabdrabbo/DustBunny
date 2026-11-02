@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blendOver, chartPalettes, contrastRatio, hexToRgb, inkFor } from "./colors";
+import { blendOver, brighten, chartPalettes, contrastRatio, hexToRgb, inkFor } from "./colors";
 
 describe("chart fill labels", () => {
   it.each(["light", "dark"] as const)("keep every %s palette label at 4.5:1", (theme) => {
@@ -15,6 +15,24 @@ describe("chart fill labels", () => {
       expect(chosen).toBeGreaterThanOrEqual(contrastRatio(fill, other));
     }
   });
+});
+
+describe("chart hover", () => {
+  it("brightens a fill by 120% and clamps at white", () => {
+    expect(brighten("#7900ff")).toBe("#9100ff");
+    expect(brighten("#7ac7c4")).toBe("#92efeb");
+    expect(brighten("#ffffff")).toBe("#ffffff");
+  });
+
+  it.each(["light", "dark"] as const)(
+    "keeps every %s brightened hover fill at 4.5:1",
+    (theme) => {
+      for (const fill of chartPalettes[theme]) {
+        const hover = brighten(fill);
+        expect(contrastRatio(hover, inkFor(hover))).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
 });
 
 describe("chart palette", () => {

@@ -28,6 +28,7 @@ function buildGroups(mod: string) {
       { keys: ["L"], key: "shortcuts.live" },
       { keys: ["Backspace"], key: "shortcuts.zoomOut" },
       { keys: [mod, "Shift", "C"], key: "shortcuts.copyPath" },
+      { keys: ["Delete"], key: "shortcuts.trashRow" },
     ],
   },
   {

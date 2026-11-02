@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { inkFor, paletteFor, rgb } from "./colors";
+import { brighten, inkFor, paletteFor, rgb } from "./colors";
 import { labelRoom } from "./labels";
 import {
   layoutSunburst,
@@ -17,6 +17,8 @@ interface Props {
   locale: string;
   theme: string;
   onFocus: (id: number) => void;
+  /** Reveal a file in the system file browser instead of drilling into it. */
+  onReveal?: (id: number) => void;
   /** Reveal the entries a remainder stands for, starting at this list row. */
   onGroup?: (from: number) => void;
   /** Leave the focused folder for its parent; absent at the top of the tree. */
@@ -36,6 +38,7 @@ export default function SunburstCanvas({
   locale,
   theme,
   onFocus,
+  onReveal,
   onGroup,
   onUp,
   className,
@@ -106,10 +109,8 @@ export default function SunburstCanvas({
       if (span <= 0) continue;
       const base = branchColor(layout.branchOf(node), palette);
       const isHovered = hovered?.data === node.data;
-      // Hovering dims the slice under the pointer, not the rest of the chart:
-      // the surrounding slices keep the opacities they settled with.
       const settled = node.data.is_other ? 0.9 : 1;
-      const alpha = isHovered ? 0.32 : settled;
+      const fill = isHovered ? brighten(base) : base;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
       // arc the long way round — one hairline becomes a huge accidental wedge.
@@ -127,10 +128,10 @@ export default function SunburstCanvas({
       ctx.arc(cx, cy, r1, a0, a1);
       ctx.arc(cx, cy, r0, a1, a0, true);
       ctx.closePath();
-      ctx.fillStyle = rgb(base, alpha);
+      ctx.fillStyle = rgb(fill, settled);
       ctx.fill();
       // The slices are separated by the angular gap above, so every slice keeps
-      // the same hairline edge. Hovering is signalled by the dimmed fill alone;
+      // the same hairline edge. Hovering is signalled by the brighter fill alone;
       // an outline heavier than the hairline reads as a border on the slice.
       ctx.lineWidth = 0.8;
       ctx.strokeStyle = "rgba(16,19,25,0.32)";
@@ -182,14 +183,9 @@ export default function SunburstCanvas({
       const y = cy + Math.sin(mid) * radius;
       const base = branchColor(layout.branchOf(node), palette);
       ctx.direction = "ltr";
-      // A dimmed slice is paler than its solid colour, so the ink is chosen for
-      // the surface it actually sits on rather than for the base fill.
-      ctx.fillStyle =
-        hover?.node.data === node.data
-          ? theme === "light"
-            ? "#1A1F24"
-            : "#F7F7F7"
-          : inkFor(base);
+      ctx.fillStyle = inkFor(
+        hover?.node.data === node.data ? brighten(base) : base,
+      );
       ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
       ctx.textAlign = "center";
       const room = labelRoom(span, thickness, radius);
@@ -259,7 +255,8 @@ export default function SunburstCanvas({
             }
             return;
           }
-          onFocus(hit.node.data.id);
+          if (hit.node.data.is_dir) onFocus(hit.node.data.id);
+          else onReveal?.(hit.node.data.id);
         }}
       />
       {onUp && layout ? (

@@ -241,7 +241,12 @@
     "sortAllocated": "On disk",
     "sortSize": "Logical size",
     "sortName": "Name",
-    "sortMtime": "Modified"
+    "sortMtime": "Modified",
+    "trash": "Move to Trash",
+    "trashTitle": "Move to Trash?",
+    "trashBody": "“{{name}}” ({{size}}) will move to Trash. You can restore it from the Trash.",
+    "trashFolderBody": "“{{name}}” ({{size}}) and everything inside it will move to Trash. You can restore it from the Trash.",
+    "trashed": "Moved to Trash"
   },
   "coverage": {
     "title": "Coverage",
@@ -533,6 +538,7 @@
     "navigateResults": "Move through results",
     "openResult": "Open the highlighted result",
     "reviewCleanup": "Review selected cleanup items",
+    "trashRow": "Move the focused row to Trash",
     "newScan": "New scan",
     "openFolder": "Open folder"
   },

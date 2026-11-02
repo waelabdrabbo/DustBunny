@@ -37,6 +37,15 @@ export function rgb(hex: string, alpha = 1): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+export function brighten(hex: string, factor = 1.2): string {
+  const channels = hexToRgb(hex).map((channel) =>
+    Math.min(255, Math.round(channel * factor)),
+  );
+  return `#${channels
+    .map((channel) => channel.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
 export function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex).map((channel) => {
     const value = channel / 255;

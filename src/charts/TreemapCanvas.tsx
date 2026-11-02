@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatPercent } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { inkFor, paletteFor, rgb } from "./colors";
+import { brighten, inkFor, paletteFor, rgb } from "./colors";
 
 type LaidNode = HierarchyRectangularNode<LayoutNode>;
 
@@ -18,6 +18,7 @@ interface Props {
   locale: string;
   theme: string;
   onFocus: (id: number) => void;
+  onReveal?: (id: number) => void;
   className?: string;
 }
 
@@ -33,6 +34,7 @@ export default function TreemapCanvas({
   locale,
   theme,
   onFocus,
+  onReveal,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -104,26 +106,17 @@ export default function TreemapCanvas({
       const branch = branchIndex(node, laid);
       const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
       const isHovered = hovered?.data.id === node.data.id;
-      const related =
-        hovered &&
-        (node.ancestors().some((ancestor) => ancestor.data.id === hovered.data.id) ||
-          hovered.ancestors().some((ancestor) => ancestor.data.id === node.data.id));
-      const alpha = hovered ? (isHovered ? 1 : related ? 0.96 : 0.46) : node.children ? 0.72 : 1;
+      const alpha = node.children ? 0.72 : 1;
       // Inset fills leave the parent fill showing as a 1px seam instead of
       // drawing an outline around every nested box.
-      ctx.fillStyle = rgb(base, alpha);
-      const inset = isHovered ? 0 : 0.7;
+      ctx.fillStyle = rgb(isHovered ? brighten(base) : base, alpha);
+      const inset = 0.7;
       ctx.fillRect(
         node.x0 + inset,
         node.y0 + inset,
         Math.max(0, width - inset * 2),
         Math.max(0, height - inset * 2),
       );
-      if (isHovered) {
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "rgba(255,255,255,0.92)";
-        ctx.strokeRect(node.x0 + 1, node.y0 + 1, width - 2, height - 2);
-      }
     }
 
     // Labels are a second pass so a parent fill can never cover its child's
@@ -134,15 +127,6 @@ export default function TreemapCanvas({
       const isLeaf = !node.children || node.children.length === 0;
       const isBranchHeader = false;
       if (!isLeaf && !isBranchHeader) continue;
-      // A dimmed neighbour is not a label surface; its text would drop under
-      // the contrast floor while the pointer is elsewhere.
-      if (hovered) {
-        const isHovered = hovered.data.id === node.data.id;
-        const related =
-          node.ancestors().some((ancestor) => ancestor.data.id === hovered.data.id) ||
-          hovered.ancestors().some((ancestor) => ancestor.data.id === node.data.id);
-        if (!isHovered && !related) continue;
-      }
       if (width < 54 || height < 24) continue;
       const branch = branchIndex(node, laid);
       const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
@@ -156,7 +140,9 @@ export default function TreemapCanvas({
       ctx.rect(node.x0 + 1, node.y0 + 1, Math.max(0, width - 2), Math.max(0, height - 2));
       ctx.clip();
       ctx.direction = "ltr";
-      ctx.fillStyle = inkFor(base);
+      ctx.fillStyle = inkFor(
+        hovered?.data.id === node.data.id ? brighten(base) : base,
+      );
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       ctx.font = `${isBranchHeader ? "650 13px" : "600 11px"} "Geist Variable", "IBM Plex Sans Arabic", sans-serif`;
@@ -179,7 +165,7 @@ export default function TreemapCanvas({
     }
   }, [focus, hover, locale, metric, palette, root, size, t, theme]);
 
-  const hitTest = (event: React.PointerEvent<HTMLCanvasElement>): Hover | null => {
+  const hitTest = (event: { clientX: number; clientY: number }): Hover | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -211,9 +197,11 @@ export default function TreemapCanvas({
         )}`}
         onPointerMove={(event) => setHover(hitTest(event))}
         onPointerLeave={() => setHover(null)}
-        onClick={() => {
-          if (!hover || hover.node.data.is_other) return;
-          onFocus(hover.node.data.id);
+        onClick={(event) => {
+          const hit = hitTest(event);
+          if (!hit || hit.node.data.is_other) return;
+          if (hit.node.data.is_dir) onFocus(hit.node.data.id);
+          else onReveal?.(hit.node.data.id);
         }}
       />
       {hover ? (

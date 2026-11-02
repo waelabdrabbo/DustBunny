@@ -1958,7 +1958,7 @@ export async function densitySuite(page) {
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
         upButton: !!document.querySelector('.explorer-controls .icon-button'),
-        figureLabels: Array.prototype.map.call(document.querySelectorAll('.focus-figures small'), function (e) { return e.textContent; })
+        figureLabels: Array.prototype.map.call(document.querySelectorAll('.inspector-stats small'), function (e) { return e.textContent; })
       };
     })()`);
     checks.push(
@@ -1987,6 +1987,123 @@ export async function densitySuite(page) {
           actual: scanHeaderState,
           selector: ".inspector",
           target: "src/features/scan/Inspector.tsx",
+        },
+      ),
+    );
+
+    const scanHeaderRail = await page.evaluate(`(function(){
+      var rail = document.querySelector('.scan-head-controls > .scan-rail');
+      var status = document.querySelector('.scan-head-status');
+      var live = document.querySelector('.live-control');
+      var actions = document.querySelector('.scan-actions');
+      var box = rail ? rail.getBoundingClientRect() : null;
+      return {
+        rail: !!rail,
+        cells: rail ? rail.children.length : 0,
+        statusInRail: !!rail && !!status && rail.contains(status),
+        liveInRail: !!rail && !!live && rail.contains(live),
+        actionsInRail: !!rail && !!actions && rail.contains(actions),
+        height: box ? Math.round(box.height) : null,
+        statusBorder: status ? getComputedStyle(status).borderTopWidth : null,
+        actionButtons: document.querySelectorAll('.scan-head .scan-actions .button').length
+      };
+    })()`);
+    const scanInspector = await page.evaluate(`(function(){
+      var toolbar = document.querySelector('.inspector-toolbar');
+      var select = document.querySelector('.inspector-toolbar #child-sort');
+      var stats = document.querySelector('.inspector-stats');
+      var list = document.querySelector('.child-list');
+      return {
+        inToolbar: !!toolbar && !!select && toolbar.contains(select),
+        selectInStats: !!stats && !!select && stats.contains(select),
+        sortLabel: !!document.querySelector('.inspector-sort-label'),
+        text: select ? select.textContent.trim() : null,
+        statsAfterList: !!list && !!stats && list.nextElementSibling === stats,
+        statsInHead: !!document.querySelector('.inspector-head .inspector-stats'),
+        statsLabels: stats ? Array.prototype.map.call(stats.querySelectorAll('small'), function (e) { return e.textContent; }) : []
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.scan-header-rail",
+        scanHeaderRail.rail &&
+          scanHeaderRail.cells >= 3 &&
+          scanHeaderRail.statusInRail &&
+          scanHeaderRail.liveInRail &&
+          scanHeaderRail.actionsInRail &&
+          scanHeaderRail.height >= 30 &&
+          scanHeaderRail.statusBorder === "0px" &&
+          scanHeaderRail.actionButtons === 2,
+        {
+          phase: 5,
+          expected: "status, live updates, and both scan actions share one segmented rail",
+          actual: scanHeaderRail,
+          selector: ".scan-rail",
+          target: "src/styles/app.css",
+        },
+      ),
+      check(
+        "density.scan-inspector-tools",
+        scanInspector.inToolbar &&
+          !scanInspector.selectInStats &&
+          !scanInspector.sortLabel &&
+          scanInspector.text === "On disk",
+        {
+          phase: 5,
+          expected: "sort dropdown sits beside the folder list label with no Sort label",
+          actual: scanInspector,
+          selector: ".inspector-toolbar",
+          target: "src/features/scan/Inspector.tsx",
+        },
+      ),
+      check(
+        "density.scan-inspector-stats",
+        scanInspector.statsAfterList &&
+          !scanInspector.statsInHead &&
+          scanInspector.statsLabels.includes("On disk") &&
+          scanInspector.statsLabels.includes("Logical size") &&
+          scanInspector.statsLabels.includes("Items"),
+        {
+          phase: 5,
+          expected: "folder totals sit below the list, not in the header",
+          actual: scanInspector,
+          selector: ".inspector-stats",
+          target: "src/features/scan/Inspector.tsx",
+        },
+      ),
+    );
+
+    let preloadedReclaim = null;
+    try {
+      await page.waitForSelector(".reclaim-chip", 8000);
+      preloadedReclaim = await page.evaluate(`(function(){
+        var chip = document.querySelector('.reclaim-chip');
+        var rail = document.querySelector('.scan-rail');
+        var style = chip ? getComputedStyle(chip) : null;
+        return chip ? {
+          text: chip.textContent.trim(),
+          button: chip.tagName,
+          inRail: !!rail && rail.contains(chip),
+          separator: document.documentElement.dir === 'rtl' ? style.borderRightWidth : style.borderLeftWidth
+        } : null;
+      })()`);
+    } catch {
+      // the cleanup total below reports a missing preload
+    }
+    checks.push(
+      check(
+        "density.scan-reclaim-preload",
+        preloadedReclaim != null &&
+          preloadedReclaim.button === "BUTTON" &&
+          preloadedReclaim.inRail &&
+          preloadedReclaim.separator === "1px" &&
+          /\d/.test(preloadedReclaim.text),
+        {
+          phase: 5,
+          expected: "reclaimable total appears once the scan finishes, before Cleanup is opened",
+          actual: preloadedReclaim,
+          selector: ".reclaim-chip",
+          target: "src/features/scan/ScanPage.tsx",
         },
       ),
     );
@@ -2036,15 +2153,23 @@ export async function densitySuite(page) {
     await sleep(450);
     const reclaim = await page.evaluate(`(function(){
       var chip = document.querySelector('.reclaim-chip');
-      return chip ? { text: chip.textContent.trim(), button: chip.tagName } : null;
+      var style = chip ? getComputedStyle(chip) : null;
+      return chip ? {
+        text: chip.textContent.trim(),
+        button: chip.tagName,
+        separator: document.documentElement.dir === 'rtl' ? style.borderRightWidth : style.borderLeftWidth
+      } : null;
     })()`);
     checks.push(
       check(
         "density.scan-reclaim",
-        reclaim != null && /\d/.test(reclaim.text) && reclaim.button === "BUTTON",
+        reclaim != null &&
+          /\d/.test(reclaim.text) &&
+          reclaim.button === "BUTTON" &&
+          reclaim.separator === "1px",
         {
           phase: 5,
-          expected: "reclaimable total appears from the cached cleanup scan",
+          expected: "reclaimable total remains visible after visiting Cleanup",
           actual: reclaim,
           selector: ".reclaim-chip",
           target: "src/features/scan/ScanPage.tsx",
@@ -2080,7 +2205,11 @@ export async function densitySuite(page) {
       chartStages.push({ label, metrics: await scanPaneMetrics(page) });
     }
     try {
-      await page.selectOption(".explorer-controls select", "6");
+      await page.click(".explorer-controls .select-trigger");
+      await page.waitForSelector('.select-content [role="option"]', 4000);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
       await sleep(900);
       chartStages.push({ label: "depth-6", metrics: await scanPaneMetrics(page) });
     } catch (error) {
@@ -2139,8 +2268,7 @@ export async function densitySuite(page) {
           shareBox.top >= footerBox.top - 1 &&
           shareBox.bottom <= footerBox.bottom + 1,
         shareOverlapsTotal: overlaps,
-        inspectorKicker: !!document.querySelector('.focus-kicker'),
-        inspectorPath: !!document.querySelector('.inspector-path')
+        inspectorHead: !!document.querySelector('.inspector-head')
       };
     })()`);
     checks.push(
@@ -2164,18 +2292,15 @@ export async function densitySuite(page) {
         },
       ),
       check(
-        "density.scan-inspector-head",
-        !!scanResultsLayout &&
-          !scanResultsLayout.inspectorKicker &&
-          !scanResultsLayout.inspectorPath,
+        "density.scan-inspector-no-title",
+        !!scanResultsLayout && !scanResultsLayout.inspectorHead,
         {
           phase: 5,
-          expected: "inspector header carries the folder name and figures only",
+          expected: "inspector starts with the folder list; no folder title",
           actual: scanResultsLayout && {
-            kicker: scanResultsLayout.inspectorKicker,
-            path: scanResultsLayout.inspectorPath,
+            head: scanResultsLayout.inspectorHead,
           },
-          selector: ".inspector-head",
+          selector: ".inspector",
           target: "src/features/scan/Inspector.tsx",
         },
       ),
