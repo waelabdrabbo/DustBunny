@@ -98,6 +98,7 @@ export const api = {
   coverage: (scanId: string) => invoke<CoverageReport>("coverage_get", { scanId }),
   historyList: () => invoke<import("./types").HistoryEntry[]>("history_list"),
   historyDelete: (scanId: string) => invoke<void>("history_delete", { scanId }),
+  historyClear: () => invoke<number>("history_clear"),
   historyPin: (scanId: string, pinned: boolean) =>
     invoke<SnapshotMeta>("history_pin", { scanId, pinned }),
   historyCompare: (baseId: string, targetId: string) =>

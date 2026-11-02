@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureDir } from "./lib/paths.mjs";
 
@@ -25,6 +25,11 @@ write("logs/today.log", 256 * 1024, 47);
 write("logs/old.log", 512 * 1024, 53);
 write("downloads/installer.dmg", 3 * 1024 * 1024, 59);
 write("old-downloads/archive.zip", 900 * 1024, 61);
+const duplicateOne = write("dupes/archive-copy-a.mov", 12 * 1024 * 1024, 61);
+const duplicateTwo = write("dupes/archive-copy-b.mov", 12 * 1024 * 1024, 61);
+const stale = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+utimesSync(duplicateOne, stale, stale);
+utimesSync(duplicateTwo, stale, stale);
 write("projects/web/node_modules/left-pad/index.js", 4 * 1024, 67);
 write("projects/web/node_modules/left-pad/package.json", 512, 71);
 write("projects/web/src/app.ts", 3 * 1024, 73);

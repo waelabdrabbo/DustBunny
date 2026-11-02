@@ -21,6 +21,7 @@ export default function CleanupPage() {
   return (
     <Page
       className="cleanup-page"
+      mode="fill"
       header={
         <header className="page-head">
           <div>
@@ -30,65 +31,69 @@ export default function CleanupPage() {
         </header>
       }
     >
-      {history.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={18} className="spin" />
-          {t("common.loading")}
-        </div>
-      ) : null}
+      <div className="cleanup-page-main">
+        {history.isLoading ? (
+          <div className="inline-loading">
+            <Loader2 size={18} className="spin" />
+            {t("common.loading")}
+          </div>
+        ) : null}
 
-      {!latest && !history.isLoading ? (
-        <CleanupStart
-          title={t("cleanup.noScan")}
-          body={t("cleanup.noScanBody")}
-          onStart={() => openWizard()}
-        />
-      ) : null}
+        {!latest && !history.isLoading ? (
+          <CleanupStart
+            title={t("cleanup.noScan")}
+            body={t("cleanup.noScanBody")}
+            onStart={() => openWizard()}
+          />
+        ) : null}
+
+        {latest ? (
+          <>
+            <section className="cleanup-overview">
+              <div>
+                <h2 dir="auto">{latest.roots.map((root) => root.display_path).join(", ")}</h2>
+                <p>
+                  {formatBytes(latest.totals.allocated, i18n.language)} ·{" "}
+                  {formatDate(latest.created_at, i18n.language)}
+                </p>
+              </div>
+              {latest.available ? (
+                <button
+                  type="button"
+                  className="button subtle"
+                  onClick={() => navigate(`/scan/${latest.id}`)}
+                >
+                  {t("common.open")}
+                  <ArrowUpRight size={15} className="rtl-flip" />
+                </button>
+              ) : null}
+            </section>
+
+            {latest.available ? (
+              <CleanupPanel scanId={latest.id} />
+            ) : (
+              <CleanupStart
+                title={t("cleanup.recordTitle")}
+                body={t("cleanup.recordBody")}
+                startLabel={t("scan.rescan")}
+                onStart={() =>
+                  rescan({
+                    roots: latest.roots.map((root) => root.display_path),
+                    options: latest.options,
+                    tab: "cleanup",
+                  })
+                }
+              />
+            )}
+          </>
+        ) : null}
+      </div>
 
       {latest ? (
-        <>
-          <section className="cleanup-overview">
-            <div>
-              <h2 dir="auto">{latest.roots.map((root) => root.display_path).join(", ")}</h2>
-              <p>
-                {formatBytes(latest.totals.allocated, i18n.language)} ·{" "}
-                {formatDate(latest.created_at, i18n.language)}
-              </p>
-            </div>
-            {latest.available ? (
-              <button
-                type="button"
-                className="button subtle"
-                onClick={() => navigate(`/scan/${latest.id}`)}
-              >
-                {t("common.open")}
-                <ArrowUpRight size={15} className="rtl-flip" />
-              </button>
-            ) : null}
-          </section>
-
-          {latest.available ? (
-            <CleanupPanel scanId={latest.id} />
-          ) : (
-            <CleanupStart
-              title={t("cleanup.recordTitle")}
-              body={t("cleanup.recordBody")}
-              startLabel={t("scan.rescan")}
-              onStart={() =>
-                rescan({
-                  roots: latest.roots.map((root) => root.display_path),
-                  options: latest.options,
-                  tab: "cleanup",
-                })
-              }
-            />
-          )}
-
-          <section className="cleanup-safety-note">
-            <ShieldCheck size={18} />
-            <p>{t("cleanup.safetyShort")}</p>
-          </section>
-        </>
+        <section className="cleanup-safety-note">
+          <ShieldCheck size={18} />
+          <p>{t("cleanup.safetyShort")}</p>
+        </section>
       ) : null}
     </Page>
   );
@@ -130,6 +135,14 @@ function CleanupStart({
         <li>
           <strong>{t("cleanup.catOldDownloads")}</strong>
           <span>{t("cleanup.defDownloads")}</span>
+        </li>
+        <li>
+          <strong>{t("cleanup.catOldFiles")}</strong>
+          <span>{t("cleanup.defOldFiles")}</span>
+        </li>
+        <li>
+          <strong>{t("cleanup.catDuplicates")}</strong>
+          <span>{t("cleanup.defDuplicates")}</span>
         </li>
       </ul>
     </section>

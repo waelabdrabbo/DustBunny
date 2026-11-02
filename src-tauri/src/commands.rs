@@ -3,9 +3,9 @@ use crate::state::{AppState, IndexData, IndexStatus, ScanView};
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, SafetyLevel,
-    delete_paths_permanently, plan_from_nodes, scan_tree_for_cleanup, trash_paths,
-    validate_path_for_cleanup,
+    CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, DuplicateOptions, SafetyLevel,
+    apply_duplicates, collect_duplicate_candidates, delete_paths_permanently, find_duplicates,
+    plan_from_nodes, scan_tree_for_cleanup, trash_paths, validate_path_for_cleanup,
 };
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
@@ -904,11 +904,20 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
-        let tree = view
-            .tree
-            .read()
-            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-        Ok(scan_tree_for_cleanup(&tree, &view.id))
+        let options = DuplicateOptions::default();
+        let (mut scan, candidates) = {
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            (
+                scan_tree_for_cleanup(&tree, &view.id),
+                collect_duplicate_candidates(&tree, options.min_bytes),
+            )
+        };
+        let duplicates = find_duplicates(candidates, &view.id, &options);
+        apply_duplicates(&mut scan, duplicates);
+        Ok(scan)
     })
     .await
     .map_err(|err| ApiError::from(format!("cleanup scan task failed: {err}")))?
@@ -1104,6 +1113,27 @@ pub fn history_delete(state: State<'_, AppState>, scan_id: String) -> ApiResult<
     state.store.delete(&scan_id)?;
     state.remove(&scan_id);
     Ok(())
+}
+
+#[tauri::command]
+pub fn history_clear(state: State<'_, AppState>) -> ApiResult<usize> {
+    let metas = state.store.list()?;
+    for meta in &metas {
+        if let Some(view) = state.get_loaded(&meta.id)
+            && view.status() == ScanStatus::Scanning
+        {
+            return Err(ApiError::from(
+                "cannot clear history while a scan is running".to_owned(),
+            ));
+        }
+    }
+    let mut removed = 0;
+    for meta in metas {
+        state.store.delete(&meta.id)?;
+        state.remove(&meta.id);
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 #[tauri::command]

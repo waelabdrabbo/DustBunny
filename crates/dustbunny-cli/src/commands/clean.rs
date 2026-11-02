@@ -1,13 +1,14 @@
 use clap::Args;
 use dustbunny_core::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
-    delete_paths_permanently, plan_from_nodes, scan_tree_for_cleanup, trash_paths,
-    validate_path_for_cleanup,
+    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, DuplicateOptions, SafetyLevel,
+    delete_paths_permanently, plan_from_nodes, scan_tree_for_cleanup,
+    scan_tree_for_cleanup_with_duplicates, trash_paths, validate_path_for_cleanup,
 };
 use dustbunny_core::paths::OsBytes;
 use dustbunny_core::store::SnapshotStore;
 use dustbunny_core::{Error, format_bytes};
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Args)]
@@ -86,24 +87,42 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
             .as_deref()
             .ok_or_else(|| Error::InvalidPath("use --category or --path".into()))?;
         let category = parse_category(category)?;
-        let candidates = scan_tree_for_cleanup(&snapshot.tree, &scan_id);
-        let node_ids: Vec<u32> = candidates
+        let candidates = if category == CleanupCategory::Duplicates {
+            scan_tree_for_cleanup_with_duplicates(
+                &snapshot.tree,
+                &scan_id,
+                &DuplicateOptions::default(),
+            )
+        } else {
+            scan_tree_for_cleanup(&snapshot.tree, &scan_id)
+        };
+        let selected: Vec<_> = candidates
             .items
             .iter()
             .filter(|item| item.category == category)
-            .map(|item| item.node_id)
             .collect();
-        if node_ids.is_empty() {
+        if selected.is_empty() {
             println!("No items found in category {}.", category.as_str());
             return Ok(0);
         }
-        plan_from_nodes(
+        let selection: HashMap<u32, (CleanupCategory, SafetyLevel)> = selected
+            .iter()
+            .map(|item| (item.node_id, (item.category, item.safety)))
+            .collect();
+        let mut plan = plan_from_nodes(
             &snapshot.tree,
             &scan_id,
-            node_ids,
+            selected.iter().map(|item| item.node_id).collect(),
             &roots,
             &store.paths.root,
-        )?
+        )?;
+        for item in &mut plan.items {
+            if let Some((category, safety)) = selection.get(&item.node_id) {
+                item.category = *category;
+                item.safety = *safety;
+            }
+        }
+        plan
     };
 
     if args.dry_run || !destructive {
@@ -174,6 +193,8 @@ fn parse_category(value: &str) -> dustbunny_core::Result<CleanupCategory> {
         "logs" => Ok(CleanupCategory::Logs),
         "temp" => Ok(CleanupCategory::Temp),
         "old_downloads" | "downloads" => Ok(CleanupCategory::OldDownloads),
+        "old_files" | "old" => Ok(CleanupCategory::OldFiles),
+        "duplicates" | "duplicate" => Ok(CleanupCategory::Duplicates),
         "large_files" | "large" => Ok(CleanupCategory::LargeFiles),
         "trash" => Ok(CleanupCategory::Trash),
         other => Err(Error::InvalidPath(format!(

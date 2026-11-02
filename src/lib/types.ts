@@ -361,6 +361,8 @@ export type CleanupCategory =
   | "logs"
   | "temp"
   | "old_downloads"
+  | "old_files"
+  | "duplicates"
   | "large_files"
   | "trash";
 
@@ -378,7 +380,20 @@ export interface CleanupItem {
   allocated: number;
   mtime: number;
   is_dir: boolean;
+  file_type: FileType;
   reason: string;
+  duplicate?: DuplicateInfo;
+}
+
+export interface DuplicateInfo {
+  kept_name: string;
+  kept_path: string;
+  kept_node_id: number;
+  kept_allocated: number;
+  kept_mtime: number;
+  kept_file_type: FileType;
+  copies: number;
+  kept?: boolean;
 }
 
 export interface CategorySummary {
@@ -394,6 +409,7 @@ export interface CleanupScan {
   categories: CategorySummary[];
   items: CleanupItem[];
   truncated: boolean;
+  duplicates_truncated: boolean;
 }
 
 export interface CleanupPlanItem {

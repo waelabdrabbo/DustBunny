@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { FileWarning, Folder } from "lucide-react";
+import { ChevronDown, Copy, FileWarning, Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -8,12 +8,26 @@ import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
 import type { CleanupItem, SafetyLevel } from "@/lib/types";
 
+export type CleanupListRow =
+  | { kind: "item"; item: CleanupItem; nested?: boolean }
+  | {
+      kind: "group";
+      key: number;
+      name: string;
+      copies: number;
+      allocated: number;
+      selected: number;
+      expanded: boolean;
+    };
+
 interface Props {
-  items: CleanupItem[];
+  rows: CleanupListRow[];
   selected: Set<number>;
   locale: string;
   truncated: boolean;
+  emptyLabel?: string;
   onToggle: (nodeId: number) => void;
+  onToggleGroup: (key: number) => void;
   menuItems: (item: CleanupItem, checked: boolean) => ContextMenuEntry[];
 }
 
@@ -21,27 +35,30 @@ interface RowProps {
   item: CleanupItem;
   index: number;
   checked: boolean;
+  nested: boolean;
   locale: string;
   onToggle: (nodeId: number) => void;
   menuItems: (item: CleanupItem, checked: boolean) => ContextMenuEntry[];
 }
 
-const ROW_HEIGHT = 45;
+const ROW_HEIGHT = 53;
 
 export default function CleanupItemList({
-  items,
+  rows,
   selected,
   locale,
   truncated,
+  emptyLabel,
   onToggle,
+  onToggleGroup,
   menuItems,
 }: Props) {
   const { t } = useTranslation();
   const scrollToIndex = useRef<(index: number) => void>(() => {});
 
   const { containerRef, onKeyDown } = useListNavigation<HTMLDivElement>({
-    itemSelector: ".cleanup-item-main",
-    count: items.length,
+    itemSelector: ".cleanup-row-button",
+    count: rows.length,
     onActivate: (index) => scrollToIndex.current(index),
   });
 
@@ -49,11 +66,15 @@ export default function CleanupItemList({
   // return value, and this component does not rely on that.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: rows.length,
     getScrollElement: () => containerRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
-    getItemKey: (index) => items[index]?.node_id ?? index,
+    getItemKey: (index) => {
+      const row = rows[index];
+      if (!row) return index;
+      return row.kind === "group" ? `group-${row.key}` : row.item.node_id;
+    },
   });
 
   useEffect(() => {
@@ -61,7 +82,7 @@ export default function CleanupItemList({
       virtualizer.scrollToIndex(index, { align: "auto" });
   }, [virtualizer]);
 
-  const rows = virtualizer.getVirtualItems();
+  const virtualRows = virtualizer.getVirtualItems();
 
   return (
     <div className="cleanup-items" role="list" ref={containerRef} onKeyDown={onKeyDown}>
@@ -69,33 +90,92 @@ export default function CleanupItemList({
         className="cleanup-items-inner"
         style={{ height: `${virtualizer.getTotalSize()}px` }}
       >
-        {rows.map((row) => {
-          const item = items[row.index];
-          if (!item) return null;
+        {virtualRows.map((row) => {
+          const entry = rows[row.index];
+          if (!entry) return null;
           return (
             <div
               key={row.key}
               className="cleanup-item-slot"
               role="listitem"
               aria-posinset={row.index + 1}
-              aria-setsize={items.length}
+              aria-setsize={rows.length}
               style={{ transform: `translateY(${row.start}px)` }}
             >
-              <CleanupRow
-                item={item}
-                index={row.index}
-                checked={selected.has(item.node_id)}
-                locale={locale}
-                onToggle={onToggle}
-                menuItems={menuItems}
-              />
+              {entry.kind === "group" ? (
+                <GroupRow
+                  row={entry}
+                  index={row.index}
+                  locale={locale}
+                  onToggleGroup={onToggleGroup}
+                />
+              ) : (
+                <CleanupRow
+                  item={entry.item}
+                  index={row.index}
+                  checked={selected.has(entry.item.node_id)}
+                  nested={Boolean(entry.nested)}
+                  locale={locale}
+                  onToggle={onToggle}
+                  menuItems={menuItems}
+                />
+              )}
             </div>
           );
         })}
       </div>
-      {items.length === 0 ? <div className="empty-inline">{t("cleanup.noItems")}</div> : null}
-      {truncated ? <div className="empty-inline">{t("chart.truncated")}</div> : null}
+      {rows.length === 0 ? (
+        <div className="empty-inline">{emptyLabel ?? t("cleanup.noItems")}</div>
+      ) : null}
+      {truncated ? <div className="empty-inline">{t("cleanup.truncated")}</div> : null}
     </div>
+  );
+}
+
+function GroupRow({
+  row,
+  index,
+  locale,
+  onToggleGroup,
+}: {
+  row: Extract<CleanupListRow, { kind: "group" }>;
+  index: number;
+  locale: string;
+  onToggleGroup: (key: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className="cleanup-item-main cleanup-group-main cleanup-row-button"
+      data-index={index}
+      aria-expanded={row.expanded}
+      onClick={() => onToggleGroup(row.key)}
+    >
+      <span className="cleanup-item-icon">
+        <Copy size={15} />
+      </span>
+      <span className="cleanup-item-copy">
+        <span className="cleanup-item-title">
+          <span className="cleanup-item-name" dir="auto">
+            {row.name}
+          </span>
+          <span className="cleanup-item-tag">
+            {t("cleanup.groupCopies", { count: row.copies })}
+          </span>
+        </span>
+        <span className="cleanup-group-note">
+          {t("cleanup.selectedCount", { count: row.selected })}
+        </span>
+      </span>
+      <span className="cleanup-item-figures">
+        <strong>{formatBytes(row.allocated, locale)}</strong>
+      </span>
+      <ChevronDown
+        size={15}
+        className={cn("cleanup-group-chevron", row.expanded && "is-open")}
+      />
+    </button>
   );
 }
 
@@ -103,6 +183,7 @@ const CleanupRow = memo(function CleanupRow({
   item,
   index,
   checked,
+  nested,
   locale,
   onToggle,
   menuItems,
@@ -112,18 +193,32 @@ const CleanupRow = memo(function CleanupRow({
   const date = item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
   return (
     <ContextMenu items={menuItems(item, checked)}>
-      <div className={cn("cleanup-item", checked && "is-selected")}>
+      <div
+        className={cn(
+          "cleanup-item",
+          checked && "is-selected",
+          nested && "is-nested",
+        )}
+      >
         <label className="cleanup-check">
           <input
             type="checkbox"
             checked={checked}
             onChange={() => onToggle(item.node_id)}
-            aria-label={`${t("cleanup.select")} ${item.name}`}
+            aria-label={`${t("cleanup.select")} ${item.name}${
+              item.duplicate
+                ? ` (${t(
+                    item.duplicate.kept
+                      ? "cleanup.duplicateKeptBadge"
+                      : "cleanup.duplicateExtraBadge",
+                  )})`
+                : ""
+            }`}
           />
         </label>
         <button
           type="button"
-          className="cleanup-item-main"
+          className="cleanup-item-main cleanup-row-button"
           data-index={index}
           onClick={() => onToggle(item.node_id)}
         >
@@ -131,8 +226,26 @@ const CleanupRow = memo(function CleanupRow({
             <Icon size={15} />
           </span>
           <span className="cleanup-item-copy">
-            <span className="cleanup-item-name" dir="auto">
-              {item.name}
+            <span className="cleanup-item-title">
+              <span className="cleanup-item-name" dir="auto">
+                {item.name}
+              </span>
+              {item.duplicate ? (
+                <span
+                  className={cn("cleanup-item-tag", item.duplicate.kept && "kept")}
+                  title={
+                    item.duplicate.kept
+                      ? t("cleanup.duplicateKeptSelf")
+                      : t("cleanup.duplicateKept", { name: item.duplicate.kept_name })
+                  }
+                >
+                  {t(
+                    item.duplicate.kept
+                      ? "cleanup.duplicateKeptBadge"
+                      : "cleanup.duplicateExtraBadge",
+                  )}
+                </span>
+              ) : null}
             </span>
             <span className="cleanup-item-path" dir="ltr" title={item.path}>
               {item.path}

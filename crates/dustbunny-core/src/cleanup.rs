@@ -5,10 +5,15 @@
 //! refuses paths outside the scan scope or in protected system locations.
 
 use crate::error::{Error, Result};
+use crate::filetypes::{FileType, classify as classify_file_type};
 use crate::paths::OsBytes;
 use crate::platform::EntryKind;
 use crate::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +25,8 @@ pub enum CleanupCategory {
     Logs,
     Temp,
     OldDownloads,
+    OldFiles,
+    Duplicates,
     LargeFiles,
     Trash,
 }
@@ -32,6 +39,8 @@ impl CleanupCategory {
             Self::Logs => "logs",
             Self::Temp => "temp",
             Self::OldDownloads => "old_downloads",
+            Self::OldFiles => "old_files",
+            Self::Duplicates => "duplicates",
             Self::LargeFiles => "large_files",
             Self::Trash => "trash",
         }
@@ -59,7 +68,23 @@ pub struct CleanupItem {
     pub allocated: u64,
     pub mtime: i64,
     pub is_dir: bool,
+    pub file_type: FileType,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<DuplicateInfo>,
+}
+
+/// Why an item is redundant. The kept copy is never listed as a duplicate
+/// itself, so removing every reported copy still leaves one file behind.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DuplicateInfo {
+    pub kept_name: String,
+    pub kept_path: String,
+    pub kept_node_id: NodeId,
+    pub kept_allocated: u64,
+    pub kept_mtime: i64,
+    pub kept_file_type: FileType,
+    pub copies: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +102,10 @@ pub struct CleanupScan {
     pub categories: Vec<CategorySummary>,
     pub items: Vec<CleanupItem>,
     pub truncated: bool,
+    /// True when duplicate detection stopped at its hash budget or its own
+    /// item cap, so the duplicates category is a subset of the real ones.
+    #[serde(default)]
+    pub duplicates_truncated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -118,6 +147,15 @@ pub struct CleanupResult {
 const MAX_CLEANUP_ITEMS: usize = 2500;
 const LARGE_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const OLD_SECONDS: i64 = 30 * 24 * 60 * 60;
+const OLD_FILE_SECONDS: i64 = 365 * 24 * 60 * 60;
+const OLD_FILE_MIN_BYTES: u64 = 10 * 1024 * 1024;
+const DUPLICATE_MIN_BYTES: u64 = 64 * 1024;
+const DUPLICATE_MAX_FILES: usize = 4000;
+const DUPLICATE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const DUPLICATE_MAX_ITEMS: usize = 1000;
+/// Duplicates are merged on top of the structural cap, so a scan that already
+/// filled its item budget still surfaces its redundant copies.
+const MAX_MERGED_CLEANUP_ITEMS: usize = MAX_CLEANUP_ITEMS + DUPLICATE_MAX_ITEMS;
 const DEV_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -162,7 +200,10 @@ pub fn scan_tree_for_cleanup(tree: &Tree, scan_id: &str) -> CleanupScan {
     let mut stack: Vec<(NodeId, Descend)> = tree
         .scan_roots()
         .into_iter()
-        .map(|id| (id, Descend::default()))
+        .map(|id| {
+            let in_downloads = is_downloads_root(tree, id);
+            (id, Descend { in_downloads })
+        })
         .collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -193,7 +234,9 @@ pub fn scan_tree_for_cleanup(tree: &Tree, scan_id: &str) -> CleanupScan {
                     allocated: node.allocated,
                     mtime: node.mtime,
                     is_dir: node.kind == EntryKind::Directory,
+                    file_type: cleanup_file_type(tree.name_bytes(id), node.kind),
                     reason: reason.to_owned(),
+                    duplicate: None,
                 });
                 if let Some(summary) = categories
                     .iter_mut()
@@ -237,6 +280,7 @@ pub fn scan_tree_for_cleanup(tree: &Tree, scan_id: &str) -> CleanupScan {
         categories,
         items,
         truncated,
+        duplicates_truncated: false,
     }
 }
 
@@ -247,6 +291,8 @@ fn category_label(category: CleanupCategory) -> &'static str {
         CleanupCategory::Logs => "Old logs",
         CleanupCategory::Temp => "Temporary files",
         CleanupCategory::OldDownloads => "Old downloads",
+        CleanupCategory::OldFiles => "Old files",
+        CleanupCategory::Duplicates => "Duplicate files",
         CleanupCategory::LargeFiles => "Large files",
         CleanupCategory::Trash => "Trash",
     }
@@ -303,6 +349,13 @@ fn classify(
                 "This log is older than 30 days.",
             ));
         }
+        if allocated >= OLD_FILE_MIN_BYTES && age_seconds > OLD_FILE_SECONDS {
+            return Some((
+                CleanupCategory::OldFiles,
+                SafetyLevel::Review,
+                "This file has not changed in over a year.",
+            ));
+        }
         if allocated >= LARGE_FILE_BYTES {
             return Some((
                 CleanupCategory::LargeFiles,
@@ -312,6 +365,22 @@ fn classify(
         }
     }
     None
+}
+
+/// A scan root stores its whole path as the node name, so the inherited
+/// `Downloads` marker has to look at the final path component.
+fn is_downloads_root(tree: &Tree, id: NodeId) -> bool {
+    tree.path(id)
+        .file_name()
+        .is_some_and(|name| name == OsStr::new("Downloads"))
+}
+
+fn cleanup_file_type(name: &[u8], kind: EntryKind) -> FileType {
+    if kind == EntryKind::Directory {
+        FileType::Other
+    } else {
+        classify_file_type(name)
+    }
 }
 
 fn is_named(name: &[u8], candidates: &[&str]) -> bool {
@@ -339,6 +408,342 @@ fn has_log_name(name: &[u8]) -> bool {
         || LOG_NAMES
             .iter()
             .any(|candidate| name.eq_ignore_ascii_case(candidate.as_bytes()))
+}
+
+/// A regular file considered for duplicate detection. Collecting candidates
+/// does not read file contents, so the caller can release the scan-tree lock
+/// before hashing.
+#[derive(Clone, Debug)]
+pub struct DuplicateCandidate {
+    pub node_id: NodeId,
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    pub allocated: u64,
+    pub mtime: i64,
+}
+
+/// Caps for the content pass. Hashing is bounded so opening the cleanup panel
+/// never turns into a full-disk read.
+#[derive(Clone, Copy, Debug)]
+pub struct DuplicateOptions {
+    pub min_bytes: u64,
+    pub max_files: usize,
+    pub max_bytes: u64,
+    pub max_items: usize,
+}
+
+impl Default for DuplicateOptions {
+    fn default() -> Self {
+        Self {
+            min_bytes: DUPLICATE_MIN_BYTES,
+            max_files: DUPLICATE_MAX_FILES,
+            max_bytes: DUPLICATE_MAX_BYTES,
+            max_items: DUPLICATE_MAX_ITEMS,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DuplicateScan {
+    pub items: Vec<CleanupItem>,
+    pub truncated: bool,
+}
+
+/// Files eligible for a content comparison. Matched cleanup directories such
+/// as `node_modules` or `Caches` are skipped as a whole, because deleting the
+/// directory already covers everything below it.
+pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<DuplicateCandidate> {
+    let mut candidates = Vec::new();
+    let mut stack: Vec<NodeId> = tree.scan_roots();
+    while let Some(id) = stack.pop() {
+        let node = &tree.nodes[id as usize];
+        if node.dead || id == tree.root_id {
+            continue;
+        }
+        if node.kind == EntryKind::Directory {
+            if !tree.is_root(id)
+                && classify(tree.name_bytes(id), Descend::default(), node.kind, 0, 0).is_some()
+            {
+                continue;
+            }
+            for child in tree.children(id).iter().copied() {
+                if !tree.nodes[child as usize].dead {
+                    stack.push(child);
+                }
+            }
+            continue;
+        }
+        if node.kind != EntryKind::File || node.allocated == 0 || node.size < min_bytes {
+            continue;
+        }
+        candidates.push(DuplicateCandidate {
+            node_id: id,
+            name: tree.name(id),
+            path: tree.path(id),
+            size: node.size,
+            allocated: node.allocated,
+            mtime: node.mtime,
+        });
+    }
+    candidates
+}
+
+/// Compare file contents and report every copy except the oldest one in each
+/// group. Sizes are only the first filter: a CRC pass narrows the candidates,
+/// and a byte-for-byte check confirms each reported pair.
+pub fn find_duplicates(
+    candidates: Vec<DuplicateCandidate>,
+    scan_id: &str,
+    options: &DuplicateOptions,
+) -> DuplicateScan {
+    let mut by_size: HashMap<u64, Vec<DuplicateCandidate>> = HashMap::new();
+    for candidate in candidates {
+        if candidate.size < options.min_bytes || candidate.allocated == 0 {
+            continue;
+        }
+        by_size.entry(candidate.size).or_default().push(candidate);
+    }
+    let mut groups: Vec<(u64, Vec<DuplicateCandidate>)> = by_size
+        .into_iter()
+        .filter(|(_, files)| files.len() > 1)
+        .collect();
+    for (_, files) in &mut groups {
+        files.sort_by(|left, right| left.path.cmp(&right.path));
+    }
+    groups.sort_by(|(left_size, left), (right_size, right)| {
+        let left_savings = (left.len() as u64 - 1).saturating_mul(*left_size);
+        let right_savings = (right.len() as u64 - 1).saturating_mul(*right_size);
+        right_savings
+            .cmp(&left_savings)
+            .then_with(|| right.len().cmp(&left.len()))
+            .then_with(|| right_size.cmp(left_size))
+            .then_with(|| left[0].path.cmp(&right[0].path))
+    });
+
+    let mut items = Vec::new();
+    let mut truncated = false;
+    let mut hashed_files = 0usize;
+    let mut hashed_bytes = 0u64;
+
+    'groups: for (_, files) in groups {
+        if items.len() >= options.max_items {
+            truncated = true;
+            break;
+        }
+        let remaining_bytes = options.max_bytes.saturating_sub(hashed_bytes);
+        let remaining_files = options.max_files.saturating_sub(hashed_files);
+        let file_size = files[0].size.max(1);
+        let budget_files = usize::try_from(remaining_bytes / file_size).unwrap_or(usize::MAX);
+        let available = files.len().min(remaining_files).min(budget_files);
+        if available < 2 {
+            truncated = true;
+            continue;
+        }
+        if available < files.len() {
+            truncated = true;
+        }
+
+        let mut buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
+        for file in files.into_iter().take(available) {
+            let hash = hash_file(&file.path);
+            hashed_files += 1;
+            hashed_bytes = hashed_bytes.saturating_add(file_size);
+            if let Ok(hash) = hash {
+                buckets.entry(hash).or_default().push(file);
+            }
+        }
+        let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets.into_values().collect();
+        buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
+        for bucket in buckets {
+            for mut group in verify_bucket(bucket) {
+                group.sort_by(|left, right| {
+                    left.mtime
+                        .cmp(&right.mtime)
+                        .then_with(|| left.path.cmp(&right.path))
+                });
+                let kept = &group[0];
+                let copies = group.len();
+                let kept_name = kept.name.clone();
+                let kept_path = kept.path.display().to_string();
+                let kept_node_id = kept.node_id;
+                let kept_allocated = kept.allocated;
+                let kept_mtime = kept.mtime;
+                let kept_file_type = classify_file_type(kept.name.as_bytes());
+                for duplicate in group.iter().skip(1) {
+                    if items.len() >= options.max_items {
+                        truncated = true;
+                        break 'groups;
+                    }
+                    items.push(CleanupItem {
+                        node_id: duplicate.node_id,
+                        scan_id: scan_id.to_owned(),
+                        category: CleanupCategory::Duplicates,
+                        safety: SafetyLevel::Review,
+                        name: duplicate.name.clone(),
+                        path: duplicate.path.display().to_string(),
+                        path_b64: encode_path(&duplicate.path),
+                        size: duplicate.size,
+                        allocated: duplicate.allocated,
+                        mtime: duplicate.mtime,
+                        is_dir: false,
+                        file_type: classify_file_type(duplicate.name.as_bytes()),
+                        reason: format!("An identical copy is kept at {kept_path}."),
+                        duplicate: Some(DuplicateInfo {
+                            kept_name: kept_name.clone(),
+                            kept_path: kept_path.clone(),
+                            kept_node_id,
+                            kept_allocated,
+                            kept_mtime,
+                            kept_file_type,
+                            copies,
+                        }),
+                    });
+                }
+            }
+        }
+    }
+
+    DuplicateScan { items, truncated }
+}
+
+fn verify_bucket(bucket: Vec<DuplicateCandidate>) -> Vec<Vec<DuplicateCandidate>> {
+    let mut groups = Vec::new();
+    let mut used = vec![false; bucket.len()];
+    for index in 0..bucket.len() {
+        if used[index] {
+            continue;
+        }
+        used[index] = true;
+        let mut group = vec![bucket[index].clone()];
+        for candidate in index + 1..bucket.len() {
+            if used[candidate] {
+                continue;
+            }
+            if files_equal(&bucket[index].path, &bucket[candidate].path) {
+                used[candidate] = true;
+                group.push(bucket[candidate].clone());
+            }
+        }
+        if group.len() > 1 {
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+fn hash_file(path: &Path) -> std::io::Result<u32> {
+    let mut file = File::open(path)?;
+    let mut hasher = crc32fast::Hasher::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize())
+}
+
+fn files_equal(left: &Path, right: &Path) -> bool {
+    let (Ok(left), Ok(right)) = (File::open(left), File::open(right)) else {
+        return false;
+    };
+    let mut left = BufReader::new(left);
+    let mut right = BufReader::new(right);
+    loop {
+        let (left_buf, right_buf) = match (left.fill_buf(), right.fill_buf()) {
+            (Ok(left_buf), Ok(right_buf)) => (left_buf, right_buf),
+            _ => return false,
+        };
+        if left_buf.is_empty() || right_buf.is_empty() {
+            return left_buf.is_empty() && right_buf.is_empty();
+        }
+        let compared = left_buf.len().min(right_buf.len());
+        if left_buf[..compared] != right_buf[..compared] {
+            return false;
+        }
+        left.consume(compared);
+        right.consume(compared);
+    }
+}
+
+/// Replace structural entries for redundant copies with their duplicate
+/// entries and recompute the category totals.
+pub fn apply_duplicates(scan: &mut CleanupScan, duplicates: DuplicateScan) {
+    scan.duplicates_truncated |= duplicates.truncated;
+    if duplicates.items.is_empty() {
+        if duplicates.truncated
+            && !scan
+                .categories
+                .iter()
+                .any(|summary| summary.category == CleanupCategory::Duplicates)
+        {
+            scan.categories.push(CategorySummary {
+                category: CleanupCategory::Duplicates,
+                label: category_label(CleanupCategory::Duplicates).to_owned(),
+                count: 0,
+                bytes: 0,
+                safe_bytes: 0,
+            });
+        }
+        return;
+    }
+    let replaced: HashSet<NodeId> = duplicates.items.iter().map(|item| item.node_id).collect();
+    scan.items.retain(|item| !replaced.contains(&item.node_id));
+    let room = MAX_MERGED_CLEANUP_ITEMS.saturating_sub(scan.items.len());
+    let mut items = duplicates.items;
+    if items.len() > room {
+        items.truncate(room);
+        scan.truncated = true;
+        scan.duplicates_truncated = true;
+    }
+    scan.items.extend(items);
+    scan.categories = summarize_categories(&scan.items);
+}
+
+fn summarize_categories(items: &[CleanupItem]) -> Vec<CategorySummary> {
+    let mut categories: Vec<CategorySummary> = Vec::new();
+    for item in items {
+        if let Some(summary) = categories
+            .iter_mut()
+            .find(|summary| summary.category == item.category)
+        {
+            summary.count += 1;
+            summary.bytes = summary.bytes.saturating_add(item.allocated);
+            if item.safety == SafetyLevel::Safe {
+                summary.safe_bytes = summary.safe_bytes.saturating_add(item.allocated);
+            }
+        } else {
+            categories.push(CategorySummary {
+                category: item.category,
+                label: category_label(item.category).to_owned(),
+                count: 1,
+                bytes: item.allocated,
+                safe_bytes: if item.safety == SafetyLevel::Safe {
+                    item.allocated
+                } else {
+                    0
+                },
+            });
+        }
+    }
+    categories.sort_by_key(|summary| std::cmp::Reverse(summary.bytes));
+    categories
+}
+
+/// Structural cleanup candidates plus a bounded content pass for duplicates.
+pub fn scan_tree_for_cleanup_with_duplicates(
+    tree: &Tree,
+    scan_id: &str,
+    options: &DuplicateOptions,
+) -> CleanupScan {
+    let mut scan = scan_tree_for_cleanup(tree, scan_id);
+    let candidates = collect_duplicate_candidates(tree, options.min_bytes);
+    let duplicates = find_duplicates(candidates, scan_id, options);
+    apply_duplicates(&mut scan, duplicates);
+    scan
 }
 
 /// Reject paths that are outside all scan roots, equal to a scan root, or in
@@ -853,5 +1258,347 @@ mod tests {
             .find(|summary| summary.category == CleanupCategory::DeveloperArtifacts)
             .unwrap();
         assert_eq!(summary.count, MAX_CLEANUP_ITEMS);
+    }
+
+    #[test]
+    fn classifies_large_files_that_are_a_year_old() {
+        let now = now_seconds();
+        let stale = now - 400 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        fixture.file(root, "archive.mov", 20 * 1024 * 1024, stale);
+        fixture.file(root, "recent.mov", 20 * 1024 * 1024, now);
+        fixture.file(root, "tiny-old.txt", 1024, stale);
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        assert_eq!(
+            item(&scan, "archive.mov").map(|item| item.category),
+            Some(CleanupCategory::OldFiles)
+        );
+        assert_eq!(
+            item(&scan, "archive.mov").map(|item| item.safety),
+            Some(SafetyLevel::Review)
+        );
+        assert!(item(&scan, "recent.mov").is_none());
+        assert!(item(&scan, "tiny-old.txt").is_none());
+    }
+
+    fn temp_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dustbunny-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn insert_file(tree: &mut Tree, parent: NodeId, name: &str, size: u64, mtime: i64) -> NodeId {
+        tree.insert_entry(
+            parent,
+            NewEntry {
+                name: name.as_bytes().to_vec(),
+                kind: EntryKind::File,
+                flags: 0,
+                size,
+                allocated: size,
+                mtime,
+            },
+        )
+        .expect("file entry")
+    }
+
+    fn write_sparse(path: &Path, size: u64) {
+        let file = File::create(path).unwrap();
+        file.set_len(size).unwrap();
+    }
+
+    #[test]
+    fn finds_identical_files_and_keeps_the_oldest() {
+        let root = temp_root("dupes");
+        fs::create_dir_all(&root).unwrap();
+        for name in ["copy-a.bin", "copy-b.bin", "copy-c.bin"] {
+            fs::write(root.join(name), [7u8; 4096]).unwrap();
+        }
+        fs::write(root.join("different.bin"), [8u8; 4096]).unwrap();
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        insert_file(&mut tree, scan_root, "copy-a.bin", 4096, 1_600_000_000);
+        insert_file(&mut tree, scan_root, "copy-b.bin", 4096, 1_650_000_000);
+        insert_file(&mut tree, scan_root, "copy-c.bin", 4096, 1_700_000_000);
+        insert_file(&mut tree, scan_root, "different.bin", 4096, 1_700_000_000);
+
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_files: 100,
+            max_bytes: 1 << 20,
+            max_items: 100,
+        };
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let duplicates: Vec<&CleanupItem> = scan
+            .items
+            .iter()
+            .filter(|item| item.category == CleanupCategory::Duplicates)
+            .collect();
+        assert_eq!(duplicates.len(), 2);
+        assert!(duplicates.iter().all(|item| item.name != "copy-a.bin"));
+        assert!(scan.items.iter().all(|item| item.name != "different.bin"));
+
+        let info = duplicates[0].duplicate.as_ref().unwrap();
+        assert_eq!(info.kept_name, "copy-a.bin");
+        assert_eq!(info.copies, 3);
+        assert!(info.kept_path.ends_with("copy-a.bin"));
+        assert_eq!(
+            info.kept_node_id,
+            tree.find_by_path(&root.join("copy-a.bin")).unwrap()
+        );
+        assert_eq!(info.kept_allocated, 4096);
+        assert_eq!(info.kept_mtime, 1_600_000_000);
+        assert_eq!(duplicates[0].safety, SafetyLevel::Review);
+        let summary = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::Duplicates)
+            .unwrap();
+        assert_eq!(summary.count, 2);
+        assert_eq!(summary.bytes, 4096 * 2);
+        assert!(!scan.duplicates_truncated);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_floor_includes_small_duplicates() {
+        let root = temp_root("dupes-small");
+        fs::create_dir_all(&root).unwrap();
+        let size = 300 * 1024;
+        for name in ["photo.jpg", "photo (1).jpg"] {
+            fs::write(root.join(name), vec![6u8; size]).unwrap();
+        }
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        for name in ["photo.jpg", "photo (1).jpg"] {
+            insert_file(&mut tree, scan_root, name, size as u64, 1_700_000_000);
+        }
+
+        let scan =
+            scan_tree_for_cleanup_with_duplicates(&tree, "scan", &DuplicateOptions::default());
+        let duplicates: Vec<&CleanupItem> = scan
+            .items
+            .iter()
+            .filter(|item| item.category == CleanupCategory::Duplicates)
+            .collect();
+        assert_eq!(duplicates.len(), 1);
+        assert_eq!(duplicates[0].file_type, FileType::Image);
+        assert_eq!(
+            duplicates[0].duplicate.as_ref().unwrap().kept_file_type,
+            FileType::Image
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn duplicate_pass_skips_matched_directories() {
+        let root = temp_root("dupes-modules");
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        for name in ["node_modules/pkg/a.js", "node_modules/pkg/b.js"] {
+            fs::write(root.join(name), [3u8; 4096]).unwrap();
+        }
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        let modules = tree
+            .insert_entry(
+                scan_root,
+                NewEntry {
+                    name: b"node_modules".to_vec(),
+                    kind: EntryKind::Directory,
+                    flags: 0,
+                    size: 0,
+                    allocated: 0,
+                    mtime: 1_700_000_000,
+                },
+            )
+            .unwrap();
+        let package = tree
+            .insert_entry(
+                modules,
+                NewEntry {
+                    name: b"pkg".to_vec(),
+                    kind: EntryKind::Directory,
+                    flags: 0,
+                    size: 0,
+                    allocated: 0,
+                    mtime: 1_700_000_000,
+                },
+            )
+            .unwrap();
+        insert_file(&mut tree, package, "a.js", 4096, 1_700_000_000);
+        insert_file(&mut tree, package, "b.js", 4096, 1_700_000_000);
+
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_files: 100,
+            max_bytes: 1 << 20,
+            max_items: 100,
+        };
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        assert!(
+            scan.items
+                .iter()
+                .all(|item| item.category != CleanupCategory::Duplicates)
+        );
+        assert_eq!(
+            item(&scan, "node_modules").map(|item| item.category),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn duplicate_budget_marks_the_scan_as_partial() {
+        let root = temp_root("dupes-budget");
+        fs::create_dir_all(&root).unwrap();
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            fs::write(root.join(name), [5u8; 4096]).unwrap();
+        }
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            insert_file(&mut tree, scan_root, name, 4096, 1_700_000_000);
+        }
+
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_files: 100,
+            max_bytes: 4096,
+            max_items: 100,
+        };
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        assert!(scan.duplicates_truncated);
+        assert!(
+            scan.items
+                .iter()
+                .all(|item| item.category != CleanupCategory::Duplicates)
+        );
+        assert!(
+            scan.categories.iter().any(
+                |summary| summary.category == CleanupCategory::Duplicates && summary.count == 0
+            )
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn duplicates_replace_old_file_entries() {
+        let root = temp_root("dupes-old");
+        fs::create_dir_all(&root).unwrap();
+        for name in ["one.iso", "two.iso", "three.iso"] {
+            write_sparse(&root.join(name), 11 * 1024 * 1024);
+        }
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        for name in ["one.iso", "two.iso", "three.iso"] {
+            insert_file(&mut tree, scan_root, name, 11 * 1024 * 1024, 1_600_000_000);
+        }
+
+        let options = DuplicateOptions::default();
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let old_files: Vec<&CleanupItem> = scan
+            .items
+            .iter()
+            .filter(|item| item.category == CleanupCategory::OldFiles)
+            .collect();
+        let duplicates: Vec<&CleanupItem> = scan
+            .items
+            .iter()
+            .filter(|item| item.category == CleanupCategory::Duplicates)
+            .collect();
+        assert_eq!(old_files.len(), 1);
+        assert_eq!(duplicates.len(), 2);
+        assert!(old_files[0].duplicate.is_none());
+        assert_eq!(
+            duplicates[0].duplicate.as_ref().unwrap().kept_name,
+            old_files[0].name
+        );
+        assert_eq!(scan.items.len(), 3);
+        let old_summary = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::OldFiles)
+            .unwrap();
+        assert_eq!(old_summary.count, 1);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn treats_a_downloads_scan_root_as_downloads() {
+        let now = now_seconds();
+        let stale = now - 40 * 24 * 60 * 60;
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/fixture/Downloads"), 0, 0, 1_700_000_000);
+        insert_file(&mut tree, root, "old.iso", 1024, stale);
+        insert_file(&mut tree, root, "new.iso", 1024, now);
+
+        let scan = scan_tree_for_cleanup(&tree, "scan");
+        assert_eq!(
+            item(&scan, "old.iso").map(|item| item.category),
+            Some(CleanupCategory::OldDownloads)
+        );
+        assert!(item(&scan, "new.iso").is_none());
+    }
+
+    #[test]
+    fn keeps_duplicates_when_the_structural_cap_is_full() {
+        let root = temp_root("dupes-cap");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.bin"), [4u8; 4096]).unwrap();
+        fs::write(root.join("b.bin"), [4u8; 4096]).unwrap();
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        for _ in 0..=MAX_CLEANUP_ITEMS {
+            tree.insert_entry(
+                scan_root,
+                NewEntry {
+                    name: b"target".to_vec(),
+                    kind: EntryKind::Directory,
+                    flags: 0,
+                    size: 0,
+                    allocated: 0,
+                    mtime: 1_700_000_000,
+                },
+            )
+            .unwrap();
+        }
+        insert_file(&mut tree, scan_root, "a.bin", 4096, 1_700_000_000);
+        insert_file(&mut tree, scan_root, "b.bin", 4096, 1_700_000_000);
+
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_files: 100,
+            max_bytes: 1 << 20,
+            max_items: 100,
+        };
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        assert!(scan.truncated);
+        assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS + 1);
+        let summary = scan
+            .categories
+            .iter()
+            .find(|summary| summary.category == CleanupCategory::Duplicates)
+            .unwrap();
+        assert_eq!(summary.count, 1);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

@@ -121,6 +121,7 @@ fn main() {
             commands::coverage_get,
             commands::history_list,
             commands::history_delete,
+            commands::history_clear,
             commands::history_pin,
             commands::history_compare,
             commands::settings_get,

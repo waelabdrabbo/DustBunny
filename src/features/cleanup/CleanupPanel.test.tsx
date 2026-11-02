@@ -1,0 +1,261 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import type { CleanupItem, CleanupPlan, CleanupScan } from "@/lib/types";
+import CleanupPanel from "./CleanupPanel";
+
+const apiMock = vi.hoisted(() => ({
+  cleanupScan: vi.fn(),
+  cleanupPreview: vi.fn(),
+  cleanupExecute: vi.fn(),
+  revealPath: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      cleanupScan: apiMock.cleanupScan,
+      cleanupPreview: apiMock.cleanupPreview,
+      cleanupExecute: apiMock.cleanupExecute,
+      revealPath: apiMock.revealPath,
+    },
+  };
+});
+
+function item(overrides: Partial<CleanupItem> & Pick<CleanupItem, "node_id">): CleanupItem {
+  return {
+    scan_id: "scan-1",
+    category: "old_files",
+    safety: "review",
+    name: "file",
+    path: "/fixture/file",
+    path_b64: "",
+    size: 12,
+    allocated: 12,
+    mtime: 1_700_000_000,
+    is_dir: false,
+    file_type: "video",
+    reason: "",
+    ...overrides,
+  };
+}
+
+const kept = item({
+  node_id: 1,
+  category: "old_files",
+  name: "archive-a.mov",
+  path: "/fixture/dupes/archive-a.mov",
+});
+const copy = item({
+  node_id: 2,
+  category: "duplicates",
+  name: "archive-b.mov",
+  path: "/fixture/dupes/archive-b.mov",
+  duplicate: {
+    kept_name: "archive-a.mov",
+    kept_path: "/fixture/dupes/archive-a.mov",
+    kept_node_id: 1,
+    kept_allocated: 12,
+    kept_mtime: 1_700_000_000,
+    kept_file_type: "video",
+    copies: 2,
+  },
+});
+
+function scan(overrides: Partial<CleanupScan> = {}): CleanupScan {
+  return {
+    scan_id: "scan-1",
+    categories: [
+      { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 0 },
+      { category: "duplicates", label: "Duplicate files", count: 1, bytes: 12, safe_bytes: 0 },
+    ],
+    items: [kept, copy],
+    truncated: false,
+    duplicates_truncated: false,
+    ...overrides,
+  };
+}
+
+const plan: CleanupPlan = {
+  token: "token",
+  scan_id: "scan-1",
+  items: [kept, copy].map((entry) => ({
+    node_id: entry.node_id,
+    path: entry.path,
+    path_b64: entry.path_b64,
+    category: entry.category,
+    safety: entry.safety,
+    allocated: entry.allocated,
+    is_dir: entry.is_dir,
+  })),
+  total_allocated: 24,
+  warnings: [],
+};
+
+function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <CleanupPanel scanId="scan-1" />
+    </QueryClientProvider>,
+  );
+}
+
+describe("CleanupPanel", () => {
+  beforeEach(async () => {
+    // jsdom has no layout; give the item list a viewport so its virtualizer
+    // renders a window instead of nothing.
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
+    await i18n.changeLanguage("en");
+    apiMock.cleanupScan.mockResolvedValue(scan());
+    apiMock.cleanupPreview.mockResolvedValue(plan);
+    apiMock.revealPath.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("groups the copies, leaves them unselected, and expands on click", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+
+    const group = await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(group).toHaveTextContent("0 selected");
+    expect(
+      screen.queryByLabelText("Select for cleanup archive-b.mov (Extra copy)"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(group);
+    await waitFor(() => expect(group).toHaveAttribute("aria-expanded", "true"));
+
+    const keptCheckbox = await screen.findByLabelText(
+      "Select for cleanup archive-a.mov (Kept)",
+    );
+    const extraCheckbox = screen.getByLabelText(
+      "Select for cleanup archive-b.mov (Extra copy)",
+    );
+    expect(keptCheckbox).not.toBeChecked();
+    expect(extraCheckbox).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Select extra copies" }));
+    await waitFor(() => expect(extraCheckbox).toBeChecked());
+    expect(keptCheckbox).not.toBeChecked();
+
+    fireEvent.click(keptCheckbox);
+    expect(keptCheckbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
+    expect(
+      await screen.findByText(/Every copy in a duplicate group is selected/),
+    ).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Kept")).toBeInTheDocument();
+    expect(within(dialog).getByText("Extra copy")).toBeInTheDocument();
+  });
+
+  it("hides safe selection in a review-only category without a message", async () => {
+    renderPanel();
+    await screen.findByRole("button", { name: /Duplicate files/ });
+    expect(
+      screen.queryByRole("button", { name: "Select safe items" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/No safe items/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Only safe items are selected by default."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters by file type and searches names and paths", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Images" }));
+    expect(
+      screen.queryByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("No items match this filter.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Videos" }));
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+
+    const search = screen.getByLabelText(/Search files/);
+    fireEvent.change(search, { target: { value: "nope" } });
+    expect(
+      screen.queryByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("No items match this filter.")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "archive-b.mov" } });
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(search, { target: { value: "" } });
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("notes when the duplicate pass stopped at its budget", async () => {
+    apiMock.cleanupScan.mockResolvedValue(scan({ duplicates_truncated: true }));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    expect(
+      await screen.findByText(/Duplicate scanning stopped at its size budget/),
+    ).toBeInTheDocument();
+  });
+
+  it("does not warn when only the kept copy is selected", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }));
+
+    const extraCheckbox = await screen.findByLabelText(
+      "Select for cleanup archive-b.mov (Extra copy)",
+    );
+    expect(extraCheckbox).not.toBeChecked();
+
+    fireEvent.click(
+      await screen.findByLabelText("Select for cleanup archive-a.mov (Kept)"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).queryByText(/Every copy in a duplicate group is selected/),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Kept")).toBeInTheDocument();
+  });
+
+  it("keeps the duplicate category visible when a partial pass found nothing", async () => {
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 0 },
+          { category: "duplicates", label: "Duplicate files", count: 0, bytes: 0, safe_bytes: 0 },
+        ],
+        items: [kept],
+        duplicates_truncated: true,
+      }),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    expect(
+      await screen.findByText(/Duplicate scanning stopped at its size budget/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No reclaimable items in this category.")).toBeInTheDocument();
+  });
+});

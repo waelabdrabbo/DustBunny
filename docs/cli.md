@@ -32,6 +32,8 @@ dustbunny index build ~/Developer ~/Downloads
 dustbunny search "node_modules" --source index --limit 50
 dustbunny clean --category developer_artifacts --dry-run
 dustbunny clean --category caches --trash --yes
+dustbunny clean --category duplicates --dry-run
+dustbunny clean --category old_files --trash --yes
 dustbunny clean --path ~/Downloads/old.iso --delete --yes
 ```
 

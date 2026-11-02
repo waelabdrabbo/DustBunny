@@ -821,6 +821,202 @@ export async function interactionsSuite(page) {
     checks.push(skipped("shortcut.cleanup-review", { phase: 2, target: "src/features/cleanup/CleanupPanel.tsx" }));
   }
 
+  if (scanId) {
+    const duplicateCategories = await page.evaluate(`(function(){
+      var target = document.querySelector('.cleanup-cat[data-cleanup-category="duplicates"]');
+      if (!target) return { categories: [], found: false };
+      target.click();
+      return {
+        categories: Array.prototype.map.call(document.querySelectorAll('.cleanup-cat'), function (button) {
+          return button.getAttribute('data-cleanup-category');
+        }),
+        found: true
+      };
+    })()`);
+    await sleep(350);
+    const duplicateGroup = await page.evaluate(`(function(){
+      var group = document.querySelector('.cleanup-group-main');
+      if (!group) return { found: false };
+      var tag = group.querySelector('.cleanup-item-tag');
+      var note = group.querySelector('.cleanup-group-note');
+      var collapsedRows = document.querySelectorAll('.cleanup-item').length;
+      group.click();
+      return {
+        found: true,
+        copies: tag ? tag.textContent.trim() : null,
+        note: note ? note.textContent.trim() : null,
+        collapsedRows: collapsedRows,
+        expanded: group.getAttribute('aria-expanded'),
+        action: !!document.querySelector('.cleanup-ledger-actions .text-button')
+      };
+    })()`);
+    await sleep(300);
+    const duplicateChildren = await page.evaluate(`(function(){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.cleanup-item'));
+      var boxes = Array.prototype.map.call(rows, function (row) {
+        return row.querySelector('input[type=checkbox]');
+      });
+      var group = document.querySelector('.cleanup-group-main');
+      var note = group ? group.querySelector('.cleanup-group-note') : null;
+      return {
+        rows: rows.length,
+        tags: Array.prototype.map.call(rows, function (row) {
+          var tag = row.querySelector('.cleanup-item-tag');
+          return tag ? tag.textContent.trim() : null;
+        }),
+        checked: boxes.filter(function (input) { return input && input.checked; }).length,
+        keptChecked: boxes.length ? Boolean(boxes[0] && boxes[0].checked) : null,
+        expanded: group ? group.getAttribute('aria-expanded') : null,
+        note: note ? note.textContent.trim() : null
+      };
+    })()`);
+    await page.evaluate(`(function(){
+      var action = document.querySelector('.cleanup-ledger-actions .text-button');
+      if (action) action.click();
+    })()`);
+    await sleep(300);
+    const duplicateSelected = await page.evaluate(`(function(){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.cleanup-item'));
+      var boxes = Array.prototype.map.call(rows, function (row) {
+        return row.querySelector('input[type=checkbox]');
+      });
+      var group = document.querySelector('.cleanup-group-main');
+      var note = group ? group.querySelector('.cleanup-group-note') : null;
+      return {
+        checked: boxes.filter(function (input) { return input && input.checked; }).length,
+        keptChecked: boxes.length ? Boolean(boxes[0] && boxes[0].checked) : null,
+        note: note ? note.textContent.trim() : null
+      };
+    })()`);
+    checks.push(
+      check(
+        "cleanup.duplicate-category",
+        duplicateCategories.found &&
+          duplicateCategories.categories.indexOf("duplicates") >= 0 &&
+          duplicateCategories.categories.indexOf("old_files") >= 0 &&
+          duplicateGroup.found &&
+          duplicateGroup.copies === "2 copies" &&
+          duplicateGroup.note === "0 selected" &&
+          duplicateGroup.collapsedRows === 0 &&
+          duplicateGroup.expanded === "false" &&
+          duplicateGroup.action &&
+          duplicateChildren.rows === 2 &&
+          duplicateChildren.tags[0] === "Kept" &&
+          duplicateChildren.tags[1] === "Extra copy" &&
+          duplicateChildren.checked === 0 &&
+          duplicateChildren.keptChecked === false &&
+          duplicateChildren.expanded === "true" &&
+          duplicateChildren.note === "0 selected" &&
+          duplicateSelected.checked === 1 &&
+          duplicateSelected.keptChecked === false &&
+          duplicateSelected.note === "1 selected",
+        {
+          phase: 2,
+          expected:
+            "duplicate groups stay collapsed and unselected; expanding lists the kept and extra copies, and Select extra copies checks only the extra",
+          actual: {
+            ...duplicateCategories,
+            ...duplicateGroup,
+            ...duplicateChildren,
+            ...duplicateSelected,
+          },
+          selector: '.cleanup-group-main',
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
+
+    await page.evaluate(`(function(){
+      var button = document.querySelector('[data-cleanup-filter="image"]');
+      if (button) button.click();
+    })()`);
+    await sleep(250);
+    const filterImages = await page.evaluate(`(function(){
+      var images = document.querySelector('[data-cleanup-filter="image"]');
+      return {
+        groups: document.querySelectorAll('.cleanup-group-main').length,
+        empty: !!document.querySelector('.cleanup-items .empty-inline'),
+        pressed: images ? images.getAttribute('aria-pressed') : null
+      };
+    })()`);
+    await page.evaluate(`(function(){
+      var button = document.querySelector('[data-cleanup-filter="video"]');
+      if (button) button.click();
+    })()`);
+    await sleep(250);
+    const filterVideos = await page.evaluate(
+      `document.querySelectorAll('.cleanup-group-main').length`,
+    );
+    await page.fill(".cleanup-search input", "zzz");
+    await sleep(250);
+    const searchMiss = await page.evaluate(`(function(){
+      return {
+        groups: document.querySelectorAll('.cleanup-group-main').length,
+        empty: !!document.querySelector('.cleanup-items .empty-inline')
+      };
+    })()`);
+    await page.fill(".cleanup-search input", "");
+    await page.evaluate(`(function(){
+      var button = document.querySelector('[data-cleanup-filter="all"]');
+      if (button) button.click();
+    })()`);
+    await sleep(250);
+    const filterReset = await page.evaluate(
+      `document.querySelectorAll('.cleanup-group-main').length`,
+    );
+    checks.push(
+      check(
+        "cleanup.duplicate-filter",
+        filterImages.groups === 0 &&
+          filterImages.empty &&
+          filterImages.pressed === "true" &&
+          filterVideos === 1 &&
+          searchMiss.groups === 0 &&
+          searchMiss.empty &&
+          filterReset === 1,
+        {
+          phase: 2,
+          expected:
+            "type filters hide/show duplicate groups, the filter state is pressed, and the internal search narrows the list",
+          actual: { filterImages, filterVideos, searchMiss, filterReset },
+          selector: ".cleanup-list-tools",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
+
+    await page.evaluate(`(function(){
+      var target = document.querySelector('.cleanup-cat[data-cleanup-category="developer_artifacts"]');
+      if (target) target.click();
+    })()`);
+    await sleep(350);
+    const rowSpacing = await page.evaluate(`(function(){
+      var slots = Array.prototype.slice.call(document.querySelectorAll('.cleanup-item-slot'));
+      if (slots.length < 2) return { slots: slots.length };
+      var first = slots[0].getBoundingClientRect();
+      var second = slots[1].getBoundingClientRect();
+      var row = slots[0].querySelector('.cleanup-item').getBoundingClientRect();
+      return {
+        slots: slots.length,
+        gap: Math.round(second.top - first.top),
+        rowHeight: Math.round(row.height)
+      };
+    })()`);
+    checks.push(
+      check(
+        "cleanup.row-spacing",
+        rowSpacing.slots >= 2 && Math.abs(rowSpacing.gap - rowSpacing.rowHeight) <= 1,
+        {
+          phase: 5,
+          expected: "virtualized cleanup rows are spaced by their measured height, with no overlap",
+          actual: rowSpacing,
+          selector: ".cleanup-item-slot",
+          target: "src/features/cleanup/CleanupItemList.tsx",
+        },
+      ),
+    );
+  }
+
   // Folder drops open the scan wizard with the dropped roots.
   const dragState = await page.evaluate(`(function(){
     var state = window.__DUSTBUNNY_E2E__;
@@ -2535,7 +2731,6 @@ export async function densitySuite(page) {
     { hash: "#/settings", selector: ".settings-page" },
     { hash: "#/help", selector: ".help-page" },
     { hash: "#/", selector: ".home-page" },
-    { hash: "#/cleanup", selector: ".cleanup-page" },
   ]) {
     await goRoute(page, route.hash, route.selector);
     await sleep(300);
@@ -2549,10 +2744,60 @@ export async function densitySuite(page) {
         documentPages.slice(0, 2).every((pageInfo) => pageInfo.overflow > 0),
       {
         phase: 5,
-        expected: "Settings and Help keep the body scroller; Home and Cleanup stay scroll pages",
+        expected: "Settings, Help, and Home keep the body scroller",
         actual: documentPages,
         selector: ".page-scroll",
         target: "src/app/Page.tsx",
+      },
+    ),
+  );
+
+  await goRoute(page, "#/cleanup", ".cleanup-page");
+  await sleep(300);
+  const cleanupFill = await page.evaluate(`(function(){
+    var page = document.querySelector('.cleanup-page .page-scroll');
+    var main = document.querySelector('.cleanup-page-main');
+    var items = document.querySelector('.cleanup-page .cleanup-items');
+    var note = document.querySelector('.cleanup-safety-note');
+    var viewport = window.innerHeight;
+    if (!note) return { note: false };
+    var before = note.getBoundingClientRect();
+    if (page) page.scrollTop = 400;
+    var pageScrolled = page ? page.scrollTop : null;
+    if (items) items.scrollTop = items.scrollHeight;
+    var after = note.getBoundingClientRect();
+    return {
+      note: true,
+      noteVisible: before.top >= 0 && before.bottom <= viewport + 1,
+      noteBottomGap: Math.round(viewport - before.bottom),
+      pageOverflow: page ? getComputedStyle(page).overflowY : null,
+      mainOverflow: main ? getComputedStyle(main).overflowY : null,
+      pageScrolled: pageScrolled,
+      itemsOverflow: items ? getComputedStyle(items).overflowY : null,
+      itemsScrolls: items ? items.scrollHeight > items.clientHeight : null,
+      pinned: Math.abs(after.bottom - before.bottom) <= 1
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.cleanup-fill-footer",
+      cleanupFill.note &&
+        cleanupFill.noteVisible &&
+        cleanupFill.noteBottomGap <= 40 &&
+        cleanupFill.pageOverflow === "hidden" &&
+        cleanupFill.mainOverflow === "hidden" &&
+        cleanupFill.pageScrolled === 0 &&
+        (cleanupFill.itemsOverflow == null ||
+          cleanupFill.itemsOverflow === "auto" ||
+          cleanupFill.itemsOverflow === "scroll") &&
+        cleanupFill.pinned,
+      {
+        phase: 5,
+        expected:
+          "the cleanup page does not scroll; its list owns the scrollbar and the safety note stays pinned at the bottom",
+        actual: cleanupFill,
+        selector: ".cleanup-page-main",
+        target: "src/features/cleanup/CleanupPage.tsx",
       },
     ),
   );
@@ -2812,14 +3057,14 @@ export async function densitySuite(page) {
   checks.push(
     check(
       "density.cleanup-start",
-      (cleanupState.start ? cleanupState.definitions === 3 : true) &&
+      (cleanupState.start ? cleanupState.definitions === 5 : true) &&
         cleanupState.primaries === 1 &&
         cleanupState.rescan <= 1 &&
         cleanupState.noteSize != null &&
         cleanupState.noteSize >= 13,
       {
         phase: 5,
-        expected: "one primary action, three category definitions when summary-only, readable safety line",
+        expected: "one primary action, five category definitions when summary-only, readable safety line",
         actual: cleanupState,
         selector: ".cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",

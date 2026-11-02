@@ -196,6 +196,7 @@ describe("ScanPage header", () => {
       categories: [],
       items: [],
       truncated: false,
+      duplicates_truncated: false,
     };
     feed.volumes = [];
     window.matchMedia = ((query: string) => ({
@@ -275,6 +276,7 @@ describe("ScanPage header", () => {
       ],
       items: [],
       truncated: false,
+      duplicates_truncated: false,
     };
     renderScanPage();
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
-import CleanupItemList from "./CleanupItemList";
+import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import type { CleanupItem } from "@/lib/types";
 
 function makeItems(count: number): CleanupItem[] {
@@ -17,12 +17,14 @@ function makeItems(count: number): CleanupItem[] {
     allocated: 1024,
     mtime: 1_700_000_000,
     is_dir: true,
+    file_type: "other",
     reason: "fixture",
   }));
 }
 
-function renderList(items: CleanupItem[], selected = new Set<number>()) {
+function renderRows(rows: CleanupListRow[], selected = new Set<number>()) {
   const onToggle = vi.fn();
+  const onToggleGroup = vi.fn();
   const menuItems = vi.fn((item: CleanupItem, checked: boolean) => [
     {
       label: checked ? "Deselect" : "Select",
@@ -31,15 +33,23 @@ function renderList(items: CleanupItem[], selected = new Set<number>()) {
   ]);
   render(
     <CleanupItemList
-      items={items}
+      rows={rows}
       selected={selected}
       locale="en"
       truncated={false}
       onToggle={onToggle}
+      onToggleGroup={onToggleGroup}
       menuItems={menuItems}
     />,
   );
-  return { onToggle, menuItems };
+  return { onToggle, onToggleGroup, menuItems };
+}
+
+function renderList(items: CleanupItem[], selected = new Set<number>()) {
+  return renderRows(
+    items.map((item): CleanupListRow => ({ kind: "item", item })),
+    selected,
+  );
 }
 
 describe("CleanupItemList", () => {
@@ -81,6 +91,88 @@ describe("CleanupItemList", () => {
     expect(menuItems).toHaveBeenCalledWith(items[0], true);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Deselect" }));
     expect(onToggle).toHaveBeenCalledWith(1);
+  });
+
+  it("marks redundant copies with the copy count", () => {
+    const items = makeItems(1);
+    items[0]!.name = "archive-b.mov";
+    items[0]!.duplicate = {
+      kept_name: "archive-a.mov",
+      kept_path: "/fixture/archive-a.mov",
+      kept_node_id: 9,
+      kept_allocated: 1024,
+      kept_mtime: 1_700_000_000,
+      kept_file_type: "other",
+      copies: 3,
+    };
+    renderList(items);
+    const badge = screen.getByText("Extra copy");
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveAttribute("title", "Identical copy kept at archive-a.mov");
+    expect(
+      screen.getByLabelText("Select for cleanup archive-b.mov (Extra copy)"),
+    ).toBeInTheDocument();
+  });
+
+  it("marks the kept copy and its own checkbox", () => {
+    const items = makeItems(1);
+    items[0]!.name = "archive-a.mov";
+    items[0]!.duplicate = {
+      kept_name: "archive-a.mov",
+      kept_path: "/fixture/archive-a.mov",
+      kept_node_id: 1,
+      kept_allocated: 1024,
+      kept_mtime: 1_700_000_000,
+      kept_file_type: "other",
+      copies: 2,
+      kept: true,
+    };
+    renderList(items);
+    const badge = screen.getByText("Kept");
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveAttribute("title", "This copy stays unless you select it.");
+    expect(
+      screen.getByLabelText("Select for cleanup archive-a.mov (Kept)"),
+    ).toBeInTheDocument();
+  });
+
+  it("expands a group row from the keyboard", () => {
+    const rows: CleanupListRow[] = [
+      {
+        kind: "group",
+        key: 7,
+        name: "archive.mov",
+        copies: 2,
+        allocated: 4096,
+        selected: 1,
+        expanded: false,
+      },
+    ];
+    const { onToggleGroup } = renderRows(rows);
+    const group = screen.getByRole("button", { name: /archive.mov.*2 copies/ });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(group);
+    expect(onToggleGroup).toHaveBeenCalledWith(7);
+  });
+
+  it("renders expanded group children as nested rows", () => {
+    const items = makeItems(2);
+    const rows: CleanupListRow[] = [
+      {
+        kind: "group",
+        key: 7,
+        name: "archive.mov",
+        copies: 2,
+        allocated: 2048,
+        selected: 1,
+        expanded: true,
+      },
+      { kind: "item", item: items[0]!, nested: true },
+      { kind: "item", item: items[1]!, nested: true },
+    ];
+    renderRows(rows);
+    const nested = document.querySelectorAll(".cleanup-item.is-nested");
+    expect(nested).toHaveLength(2);
   });
 
   it("shows the empty message when there are no items", () => {
