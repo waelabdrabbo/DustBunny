@@ -120,6 +120,75 @@ pub fn is_cloud_placeholder(_metadata: &Metadata) -> bool {
     false
 }
 
+/// Capacity and allocation of the filesystem mounted at a path.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MountUsage {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+}
+
+/// Capacity and used bytes of the filesystem mounted at `path`.
+#[cfg(unix)]
+pub fn mount_usage(path: &Path) -> Option<MountUsage> {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `raw` is a NUL-terminated path and the kernel fills the buffer.
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(raw.as_ptr(), &mut fs) } != 0 {
+        return None;
+    }
+    let block = fs.f_bsize as u64;
+    let total = (fs.f_blocks as u64).saturating_mul(block);
+    let free = (fs.f_bavail as u64).saturating_mul(block);
+    #[cfg(target_os = "macos")]
+    let used = volume_used(&raw).unwrap_or_else(|| total.saturating_sub(free));
+    #[cfg(not(target_os = "macos"))]
+    let used = total.saturating_sub(free);
+    Some(MountUsage {
+        total_bytes: total,
+        used_bytes: used,
+    })
+}
+
+#[cfg(windows)]
+pub fn mount_usage(_path: &Path) -> Option<MountUsage> {
+    None
+}
+
+/// Bytes one APFS volume has allocated.
+///
+/// `statfs` answers with the container's figures for every volume in it, so the
+/// per-volume number comes from `ATTR_VOL_SPACEUSED` instead.
+#[cfg(target_os = "macos")]
+fn volume_used(path: &std::ffi::CStr) -> Option<u64> {
+    const ATTR_BIT_MAP_COUNT: u16 = 5;
+    const ATTR_VOL_INFO: libc::attrgroup_t = 0x8000_0000;
+    const ATTR_VOL_SPACEUSED: libc::attrgroup_t = 0x0080_0000;
+
+    let mut list: libc::attrlist = unsafe { std::mem::zeroed() };
+    list.bitmapcount = ATTR_BIT_MAP_COUNT;
+    list.volattr = ATTR_VOL_INFO | ATTR_VOL_SPACEUSED;
+    let mut buffer = [0u8; 32];
+    // SAFETY: the buffer length is passed to the kernel, which writes no more.
+    let result = unsafe {
+        libc::getattrlist(
+            path.as_ptr(),
+            (&raw mut list).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            0,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    let length = u32::from_ne_bytes(buffer[0..4].try_into().ok()?);
+    if length < 12 {
+        return None;
+    }
+    Some(u64::from_ne_bytes(buffer[4..12].try_into().ok()?))
+}
+
 /// Device identity for mount-boundary detection. Returns 0 when unavailable.
 #[cfg(unix)]
 pub fn device_id(metadata: &Metadata) -> u64 {

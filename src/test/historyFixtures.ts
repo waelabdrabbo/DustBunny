@@ -9,7 +9,7 @@ import type {
   TypeTotal,
 } from "@/lib/types";
 
-export const GB = 1024 ** 3;
+export const GB = 1000 ** 3;
 
 export function root(display_path: string): RootCoverage {
   return { display_path, path_b64: "", volume_id: null, is_volume_root: false };
@@ -23,6 +23,7 @@ export function historyEntry({
   allocated = GB,
   available = true,
   catalog = null,
+  volumeUsed = 0,
 }: {
   id: string;
   created_at: string;
@@ -31,6 +32,8 @@ export function historyEntry({
   available?: boolean;
   /** Records written by older builds carry no catalog. */
   catalog?: ScanCatalog | null;
+  /** Used bytes of the volume a whole-volume run covered. */
+  volumeUsed?: number;
 }): HistoryEntry {
   const coverage = roots.map(root);
   return {
@@ -63,6 +66,7 @@ export function historyEntry({
     coverage: {
       scope_completeness: 1,
       volume_coverage: null,
+      volume_used_bytes: volumeUsed,
       confidence: "high",
       issue_count: 0,
       canceled: false,

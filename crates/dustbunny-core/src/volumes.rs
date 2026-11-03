@@ -2,6 +2,7 @@
 
 use crate::paths::{OsBytes, path_key};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -148,6 +149,32 @@ pub fn is_volume_root(path: &Path, volume: &VolumeInfo) -> bool {
     path_key(path) == path_key(Path::new(&volume.mount))
 }
 
+/// Every mounted filesystem, keyed the same way as other path lookups.
+///
+/// The volume list leaves out the APFS system volumes, but the walk still needs
+/// them: `/System/Volumes/Data` is a mount point that shares its device with
+/// `/`, so a device comparison cannot recognise it as a boundary.
+pub fn mount_points() -> HashSet<Vec<u8>> {
+    Disks::new_with_refreshed_list()
+        .list()
+        .iter()
+        .map(|disk| path_key(disk.mount_point()))
+        .collect()
+}
+
+/// Whether the walk should stop at a directory instead of descending.
+///
+/// A mount whose device is the one already being walked does not add space: it
+/// is a second name for a subtree the walk can also reach directly, as with
+/// APFS firmlinks and `/System/Volumes/Data`, or a bind mount. Those are always
+/// skipped. A mount of a different device follows `cross_filesystems`.
+pub fn skips_mount(is_mount: bool, device_changed: bool, crosses_filesystems: bool) -> bool {
+    if is_mount && !device_changed {
+        return true;
+    }
+    device_changed && !crosses_filesystems
+}
+
 pub fn refresh_volume(mount: &str) -> Option<VolumeInfo> {
     list_volumes()
         .into_iter()
@@ -257,5 +284,20 @@ mod tests {
         assert!(is_network_filesystem("nfs4"));
         assert!(is_network_filesystem("SMB3"));
         assert!(!is_network_filesystem("apfs"));
+    }
+
+    #[test]
+    fn same_device_mounts_are_always_skipped() {
+        assert!(skips_mount(true, false, false));
+        assert!(skips_mount(true, false, true));
+    }
+
+    #[test]
+    fn other_mounts_follow_the_option() {
+        assert!(skips_mount(true, true, false));
+        assert!(!skips_mount(true, true, true));
+        assert!(skips_mount(false, true, false));
+        assert!(!skips_mount(false, true, true));
+        assert!(!skips_mount(false, false, false));
     }
 }

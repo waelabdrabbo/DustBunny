@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -26,11 +26,12 @@ import {
   shortName,
   percentOf,
 } from "@/lib/format";
+import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
 import * as Switch from "@radix-ui/react-switch";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
-import type { ChartMetric } from "@/lib/types";
+import type { ChartMetric, LayoutNode } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
@@ -60,6 +61,7 @@ export default function ScanPage() {
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
   const [focusId, setFocusId] = useState<number | null>(null);
+  const [hiddenFocus, setHiddenFocus] = useState(false);
   const [groupReveal, setGroupReveal] = useState<{
     from: number;
     token: number;
@@ -137,6 +139,29 @@ export default function ScanPage() {
     staleTime: 60_000,
   });
 
+  const coverageReport = useQuery({
+    queryKey: ["coverage", scanId],
+    queryFn: () => api.coverage(scanId!),
+    enabled: Boolean(scanId) && summary.data?.status !== "scanning",
+    retry: 0,
+  });
+
+  const hiddenSlice = useMemo(() => {
+    if (chartMetric !== "allocated") return null;
+    const rows = coverageReport.data?.hidden ?? [];
+    if (!rows.length) return null;
+    return buildHiddenNode(
+      t("coverage.hiddenTitle"),
+      rows.map((row) => ({
+        name:
+          row.kind === "system_volume"
+            ? t("coverage.hiddenSystemVolume", { name: row.name })
+            : t("coverage.hiddenUnreadable"),
+        bytes: row.bytes,
+      })),
+    );
+  }, [coverageReport.data, chartMetric, t]);
+
   const layout = useQuery({
     queryKey: ["layout", scanId, focusId, chartDepth, maxChildren, chartMetric],
     queryFn: () =>
@@ -151,6 +176,10 @@ export default function ScanPage() {
       setFocusId(layout.data.focus.id);
     }
   }, [layout.data, focusId]);
+
+  useEffect(() => {
+    setHiddenFocus(false);
+  }, [focusId]);
 
   const data = summary.data;
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
@@ -297,6 +326,24 @@ export default function ScanPage() {
   const focusDisplay =
     focus && volumeLabel && ancestors.length === 0 ? { ...focus, name: volumeLabel } : focus;
   const focusLabel = shortName(focusDisplay?.name ?? "") || rootLabel;
+  const chartFocus =
+    hiddenFocus && hiddenSlice
+      ? hiddenSlice
+      : hiddenSlice && ancestors.length === 0 && focusDisplay
+        ? {
+            ...focusDisplay,
+            size: focusDisplay.size + hiddenSlice.size,
+            allocated: focusDisplay.allocated + hiddenSlice.allocated,
+            children: [...focusDisplay.children, hiddenSlice],
+          }
+        : focusDisplay;
+  const focusChartNode = (id: number) => {
+    if (id === HIDDEN_NODE_ID) {
+      setHiddenFocus(true);
+      return;
+    }
+    setFocusId(id);
+  };
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
   const coverageIssues = coverage?.issue_count ?? 0;
@@ -462,7 +509,26 @@ export default function ScanPage() {
       <TabPanel value="results" active={tab === "results"} className="results-tab">
         <div className="explorer-toolbar">
           <nav className="breadcrumb" aria-label={t("scan.scope")}>
-            {ancestors.map((ancestor) => (
+            {hiddenFocus ? (
+              <>
+                <span className="crumb-wrap">
+                  <button
+                    type="button"
+                    className="crumb"
+                    onClick={() => setHiddenFocus(false)}
+                    title={rootPath}
+                    dir="auto"
+                  >
+                    {rootLabel}
+                  </button>
+                  <span className="crumb-sep">/</span>
+                </span>
+                <button type="button" className={cn("crumb current")} dir="auto">
+                  {t("coverage.hiddenTitle")}
+                </button>
+              </>
+            ) : null}
+            {hiddenFocus ? null : ancestors.map((ancestor) => (
               <span className="crumb-wrap" key={ancestor.id}>
                 <button
                   type="button"
@@ -476,16 +542,18 @@ export default function ScanPage() {
                 <span className="crumb-sep">/</span>
               </span>
             ))}
-            <button type="button" className={cn("crumb current")} onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
-              {focusLabel}
-            </button>
+            {hiddenFocus ? null : (
+              <button type="button" className={cn("crumb current")} onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
+                {focusLabel}
+              </button>
+            )}
           </nav>
           <div className="explorer-controls">
-            {parentId !== null ? (
+            {hiddenFocus || parentId !== null ? (
               <button
                 type="button"
                 className="icon-button"
-                onClick={() => setFocusId(parentId)}
+                onClick={() => (hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!))}
                 aria-label={t("chart.backToParent")}
                 title={t("chart.backToParent")}
               >
@@ -584,14 +652,18 @@ export default function ScanPage() {
                   </div>
                 ) : chart === "sunburst" ? (
                   <SunburstCanvas
-                    focus={focusDisplay}
+                    focus={chartFocus ?? focusDisplay}
                     metric={chartMetric}
                     locale={locale}
                     theme={theme}
-                    onFocus={setFocusId}
+                    onFocus={focusChartNode}
                     onReveal={revealNode}
                     onUp={
-                      parentId === null ? undefined : () => setFocusId(parentId)
+                      hiddenFocus
+                        ? () => setHiddenFocus(false)
+                        : parentId === null
+                          ? undefined
+                          : () => setFocusId(parentId)
                     }
                     onGroup={(from) =>
                       setGroupReveal({
@@ -603,11 +675,11 @@ export default function ScanPage() {
                   />
                 ) : (
                   <TreemapCanvas
-                    focus={focusDisplay}
+                    focus={chartFocus ?? focusDisplay}
                     metric={chartMetric}
                     locale={locale}
                     theme={theme}
-                    onFocus={setFocusId}
+                    onFocus={focusChartNode}
                     onReveal={revealNode}
                   />
                 )
@@ -637,14 +709,22 @@ export default function ScanPage() {
                 onChange={setInspectorWidth}
                 onReset={() => setInspectorWidth(340)}
               />
-              <Inspector
-                scanId={scanId}
-                focus={focusDisplay}
-                locale={locale}
-                onFocus={setFocusId}
-                onReveal={reveal}
-                revealGroup={groupReveal}
-              />
+              {hiddenFocus && hiddenSlice ? (
+                <HiddenInspector
+                  focus={hiddenSlice}
+                  locale={locale}
+                  onBack={() => setHiddenFocus(false)}
+                />
+              ) : (
+                <Inspector
+                  scanId={scanId}
+                  focus={focusDisplay}
+                  locale={locale}
+                  onFocus={setFocusId}
+                  onReveal={reveal}
+                  revealGroup={groupReveal}
+                />
+              )}
             </>
           ) : null}
         </div>
@@ -696,5 +776,43 @@ function TabPanel({
     >
       {active ? children : null}
     </div>
+  );
+}
+
+/** The rows behind the hidden-space slice: named, sized, and not openable. */
+function HiddenInspector({
+  focus,
+  locale,
+  onBack,
+}: {
+  focus: LayoutNode;
+  locale: string;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <aside className="inspector hidden-inspector" aria-label={t("coverage.hiddenTitle")}>
+      <div className="inspector-toolbar">
+        <h3>{t("coverage.hiddenTitle")}</h3>
+        <span className="section-count">{formatBytes(focus.allocated, locale)}</span>
+      </div>
+      <div className="hidden-inspector-body">
+        <p className="coverage-copy">{t("coverage.hiddenHint")}</p>
+        <dl className="hidden-breakdown">
+          {focus.children.map((row) => (
+            <div key={row.id}>
+              <dt>
+                <span className="hidden-dot" aria-hidden="true" />
+                {row.name}
+              </dt>
+              <dd>{formatBytes(row.allocated, locale)}</dd>
+            </div>
+          ))}
+        </dl>
+        <button type="button" className="button subtle small" onClick={onBack}>
+          {t("chart.backToParent")}
+        </button>
+      </div>
+    </aside>
   );
 }

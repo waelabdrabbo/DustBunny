@@ -4,6 +4,14 @@ export type ChartMetric = "allocated" | "logical";
 export type DeleteMode = "trash" | "permanent";
 export type ScanStatus = "scanning" | "complete" | "canceled" | "failed";
 export type Confidence = "high" | "medium" | "low" | "unknown";
+
+/** One part of the used space that no scanned file accounts for. */
+export interface HiddenSpace {
+  kind: "system_volume" | "unreadable";
+  name: string;
+  mount: string | null;
+  bytes: number;
+}
 export type SortKey = "allocated" | "size" | "name" | "mtime";
 
 export interface AppInfo {
@@ -126,6 +134,7 @@ export interface ScanCatalog {
 export interface CoverageSummary {
   scope_completeness: number;
   volume_coverage: number | null;
+  volume_used_bytes: number;
   confidence: Confidence;
   issue_count: number;
   canceled: boolean;
@@ -289,6 +298,7 @@ export interface CoverageCounts {
   placeholders: number;
   excluded_entries: number;
   skipped_mounts: number;
+  mount_aliases: number;
   errors: number;
 }
 
@@ -314,6 +324,8 @@ export interface CoverageReport {
   bytes: { logical: number; allocated: number };
   scope_completeness: number;
   volume_coverage: number | null;
+  volume_used_bytes: number;
+  hidden: HiddenSpace[];
   confidence: Confidence;
   issues: CoverageIssue[];
   issue_count: number;

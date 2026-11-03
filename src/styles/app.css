@@ -2686,7 +2686,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .coverage-facts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 16px;
   margin-block-start: 22px;
   padding-block-start: 18px;
@@ -2725,6 +2725,58 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-radius: var(--radius-md);
   background: var(--surface);
   padding: 18px;
+}
+
+.hidden-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  overflow: auto;
+}
+
+.hidden-inspector-body .hidden-breakdown {
+  margin-block-start: 0;
+}
+
+.hidden-inspector-body .button {
+  align-self: flex-start;
+}
+
+.hidden-breakdown {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: 10px;
+}
+
+.hidden-breakdown div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--border);
+}
+
+.hidden-breakdown dt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+}
+
+.hidden-breakdown dd {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.hidden-dot {
+  flex: none;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
 }
 
 .coverage-counts {

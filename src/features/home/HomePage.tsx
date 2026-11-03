@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { compactPath, formatBytes, formatDate, formatPercent } from "@/lib/format";
+import { accounting } from "@/lib/accounting";
 import { useAppStore } from "@/lib/store";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -308,6 +309,7 @@ function RecentRow({
   const path = roots.join(", ");
   const action = scan.available ? t("common.open") : t("scan.rescan");
   const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
+  const space = accounting(scan.totals.allocated, scan.coverage.volume_used_bytes);
   const coverage = formatPercent(scan.coverage.scope_completeness, locale);
 
   return (
@@ -337,10 +339,19 @@ function RecentRow({
                 {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
               </span>
             ) : null}
-            <span>{t("home.coverageLabel", { percent: coverage })}</span>
-            {scan.coverage.confidence === "high" ? null : (
-              <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
+            {space.share === null ? (
+              <span>{t("home.coverageLabel", { percent: coverage })}</span>
+            ) : (
+              <span title={t("home.accountedHint")}>
+                {t("home.accounted", {
+                  percent: formatPercent(space.share, locale, 0),
+                  used: formatBytes(space.used, locale),
+                })}
+              </span>
             )}
+            {scan.coverage.issue_count > 0 ? (
+              <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
+            ) : null}
           </span>
         </span>
         <span className="recent-figures">

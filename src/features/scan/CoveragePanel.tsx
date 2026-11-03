@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, HardDrive, Loader2, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  HardDrive,
+  Loader2,
+  ShieldAlert,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { accounting } from "@/lib/accounting";
 import { formatBytes, formatDuration, formatPercent } from "@/lib/format";
 import type { Confidence } from "@/lib/types";
 
@@ -35,7 +42,11 @@ export default function CoveragePanel({
       <div className="tab-placeholder danger">
         <ShieldAlert size={18} />
         <span>{t("errors.coverage")}</span>
-        <button type="button" className="button subtle small" onClick={() => coverage.refetch()}>
+        <button
+          type="button"
+          className="button subtle small"
+          onClick={() => coverage.refetch()}
+        >
           {t("common.retry")}
         </button>
       </div>
@@ -44,10 +55,13 @@ export default function CoveragePanel({
 
   const report = coverage.data;
   const confidenceLabel = t(`coverage.${report.confidence}`);
-  const confidenceCopy = t(`coverage.confidence${capitalize(report.confidence)}`);
+  const confidenceCopy = t(
+    `coverage.confidence${capitalize(report.confidence)}`,
+  );
   const issues = report.issues;
   const hasIssues = issues.length > 0;
-  const showVolume = report.volume_coverage !== null;
+  const volume = accounting(report.bytes.allocated, report.volume_used_bytes);
+  const showVolume = volume.share !== null;
   const advice = [
     report.counts.dirs_denied > 0 ? t("coverage.adviceFda") : null,
     report.counts.errors > 0 ? t("coverage.advicePermissions") : null,
@@ -60,7 +74,11 @@ export default function CoveragePanel({
       <div className="coverage-top">
         <div
           className={`coverage-gauge confidence-${report.confidence}`}
-          style={{ "--value": `${Math.max(2, report.scope_completeness * 100)}%` } as React.CSSProperties}
+          style={
+            {
+              "--value": `${Math.max(2, report.scope_completeness * 100)}%`,
+            } as React.CSSProperties
+          }
           aria-label={`${t("coverage.scopeCompleteness")} ${formatPercent(report.scope_completeness, locale)}`}
         >
           <div className="coverage-gauge-inner">
@@ -80,10 +98,10 @@ export default function CoveragePanel({
               <strong>{formatBytes(report.bytes.allocated, locale)}</strong>
             </div>
             <div>
-              <span>{t("coverage.volumeCoverage")}</span>
+              <span>{t("coverage.volumeUsed")}</span>
               <strong className={showVolume ? undefined : "fact-missing"}>
                 {showVolume
-                  ? formatPercent(report.volume_coverage ?? 0, locale)
+                  ? formatBytes(volume.used, locale)
                   : t("coverage.notRecorded")}
               </strong>
             </div>
@@ -99,20 +117,89 @@ export default function CoveragePanel({
         </div>
       </div>
 
+      {report.hidden.length > 0 ? (
+        <section className="coverage-card hidden-card">
+          <div className="section-heading compact">
+            <h3>{t("coverage.hiddenTitle")}</h3>
+            <span className="section-count">
+              {formatBytes(
+                report.hidden.reduce((total, row) => total + row.bytes, 0),
+                locale,
+              )}
+            </span>
+          </div>
+          <p className="coverage-copy">{t("coverage.hiddenHint")}</p>
+          <dl className="hidden-breakdown">
+            {report.hidden.map((row) => (
+              <div key={`${row.kind}-${row.name}-${row.mount ?? ""}`}>
+                <dt>
+                  <span className="hidden-dot" aria-hidden="true" />
+                  {row.kind === "system_volume"
+                    ? t("coverage.hiddenSystemVolume", { name: row.name })
+                    : t("coverage.hiddenUnreadable")}
+                </dt>
+                <dd>{formatBytes(row.bytes, locale)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
+
       <section className="coverage-card coverage-read">
         <div className="section-heading compact">
           <h3>{t("coverage.counts")}</h3>
         </div>
         <dl className="coverage-counts">
-          <Count label={t("coverage.dirsVisited")} value={report.counts.dirs_visited} locale={locale} />
-          <Count label={t("coverage.files")} value={report.counts.files} locale={locale} />
-          <Count label={t("coverage.denied")} value={report.counts.dirs_denied} locale={locale} />
-          <Count label={t("coverage.errors")} value={report.counts.errors} locale={locale} />
-          <Count label={t("coverage.symlinks")} value={report.counts.symlinks} locale={locale} />
-          <Count label={t("coverage.hardlinks")} value={report.counts.hardlinks} locale={locale} />
-          <Count label={t("coverage.placeholders")} value={report.counts.placeholders} locale={locale} />
-          <Count label={t("coverage.excluded")} value={report.counts.excluded_entries} locale={locale} />
-          <Count label={t("coverage.mounts")} value={report.counts.skipped_mounts} locale={locale} />
+          <Count
+            label={t("coverage.dirsVisited")}
+            value={report.counts.dirs_visited}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.files")}
+            value={report.counts.files}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.denied")}
+            value={report.counts.dirs_denied}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.errors")}
+            value={report.counts.errors}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.symlinks")}
+            value={report.counts.symlinks}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.hardlinks")}
+            value={report.counts.hardlinks}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.placeholders")}
+            value={report.counts.placeholders}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.excluded")}
+            value={report.counts.excluded_entries}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.mounts")}
+            value={report.counts.skipped_mounts}
+            locale={locale}
+          />
+          <Count
+            label={t("coverage.mountAliases")}
+            value={report.counts.mount_aliases ?? 0}
+            locale={locale}
+          />
         </dl>
         <div className="volume-note">
           <HardDrive size={14} />
@@ -137,7 +224,10 @@ export default function CoveragePanel({
           <div className="section-heading compact">
             <h3>{t("coverage.issues")}</h3>
             <span className="section-count">
-              {t("coverage.showingIssues", { shown: issues.length, total: report.issue_count })}
+              {t("coverage.showingIssues", {
+                shown: issues.length,
+                total: report.issue_count,
+              })}
             </span>
           </div>
           {advice.length ? (
@@ -149,13 +239,27 @@ export default function CoveragePanel({
           ) : null}
           <div className="issue-list">
             {issues.slice(0, 100).map((issue) => (
-              <div className="issue-row" key={`${issue.path_b64}-${issue.kind}`}>
-                <AlertTriangle size={14} className={`issue-icon ${issue.kind}`} />
-                <span className="issue-kind">{issue.kind.replaceAll("_", " ")}</span>
-                <span className="issue-path" dir="ltr" title={issue.display_path}>
+              <div
+                className="issue-row"
+                key={`${issue.path_b64}-${issue.kind}`}
+              >
+                <AlertTriangle
+                  size={14}
+                  className={`issue-icon ${issue.kind}`}
+                />
+                <span className="issue-kind">
+                  {issue.kind.replaceAll("_", " ")}
+                </span>
+                <span
+                  className="issue-path"
+                  dir="ltr"
+                  title={issue.display_path}
+                >
                   {issue.display_path}
                 </span>
-                {issue.message ? <span className="issue-message">{issue.message}</span> : null}
+                {issue.message ? (
+                  <span className="issue-message">{issue.message}</span>
+                ) : null}
               </div>
             ))}
           </div>
@@ -186,7 +290,15 @@ function ConfidenceIcon({ confidence }: { confidence: Confidence }) {
   return <AlertTriangle size={13} />;
 }
 
-function Count({ label, value, locale }: { label: string; value: number; locale: string }) {
+function Count({
+  label,
+  value,
+  locale,
+}: {
+  label: string;
+  value: number;
+  locale: string;
+}) {
   return (
     <div>
       <dt>{label}</dt>

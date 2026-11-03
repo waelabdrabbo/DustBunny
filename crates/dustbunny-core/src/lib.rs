@@ -58,17 +58,17 @@ pub fn default_data_dir() -> PathBuf {
     root.join(name)
 }
 
-/// Human-readable binary-ish byte formatting used by CLI and error messages.
+/// Human-readable byte formatting used by CLI and error messages.
 /// The GUI uses locale-aware formatting instead.
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
-    if bytes < 1024 {
+    if bytes < 1000 {
         return format!("{bytes} B");
     }
     let mut value = bytes as f64;
     let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
+    while value >= 1000.0 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
         unit += 1;
     }
     if value >= 100.0 {

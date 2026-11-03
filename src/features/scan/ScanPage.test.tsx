@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
   CleanupScan,
+  CoverageReport,
   LayoutNode,
   LayoutResponse,
   ScanProgress,
@@ -15,11 +16,27 @@ import type {
 import ScanPage from "./ScanPage";
 
 vi.mock("@/charts/SunburstCanvas", () => ({
-  default: ({ onReveal }: { onReveal?: (id: number) => void }) => (
+  default: ({
+    focus,
+    onFocus,
+    onReveal,
+  }: {
+    focus: LayoutNode;
+    onFocus: (id: number) => void;
+    onReveal?: (id: number) => void;
+  }) => (
     <div data-testid="sunburst">
       <button type="button" onClick={() => onReveal?.(99)}>
         reveal-chart-file
       </button>
+      <span data-testid="chart-children">
+        {focus.children.map((child) => `${child.name}:${child.allocated}`).join("|")}
+      </span>
+      {focus.children.some((child) => child.id === -1) ? (
+        <button type="button" onClick={() => onFocus(-1)}>
+          open-hidden
+        </button>
+      ) : null}
     </div>
   ),
 }));
@@ -37,6 +54,7 @@ const feed = vi.hoisted(() => ({
   layout: null as unknown as LayoutResponse,
   cleanup: null as unknown as CleanupScan,
   volumes: [] as VolumeInfo[],
+  coverage: null as unknown as CoverageReport,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -50,6 +68,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanNode: nodeMock.scanNode,
       revealPath: nodeMock.revealPath,
       scanLayout: async () => feed.layout,
+      coverage: async () => feed.coverage,
       cleanupScan: async () => feed.cleanup,
       volumes: async () => feed.volumes,
       scanChildren: async () => ({
@@ -105,6 +124,7 @@ function makeSummary(status: ScanStatus): ScanSummary {
     coverage_summary: {
       scope_completeness: 1,
       volume_coverage: null,
+      volume_used_bytes: 0,
       confidence: "high",
       issue_count: 0,
       canceled: false,
@@ -182,6 +202,92 @@ function renderScanPage() {
     </QueryClientProvider>,
   );
 }
+
+describe("ScanPage hidden space", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    feed.coverage = {
+      format: 1,
+      scope: {
+        roots: [],
+        exclude_patterns: [],
+        include_hidden: true,
+        cross_filesystems: false,
+        follow_symlinks: false,
+      },
+      volumes: [],
+      counts: {
+        dirs_visited: 1,
+        dirs_denied: 0,
+        dirs_errored: 0,
+        files: 1,
+        symlinks: 0,
+        special: 0,
+        hardlinks: 0,
+        placeholders: 0,
+        excluded_entries: 0,
+        skipped_mounts: 1,
+        mount_aliases: 0,
+        errors: 0,
+      },
+      bytes: { logical: 4096, allocated: 2048 },
+      scope_completeness: 1,
+      volume_coverage: 0.5,
+      volume_used_bytes: 4096,
+      hidden: [
+        {
+          kind: "system_volume",
+          name: "Preboot",
+          mount: "/System/Volumes/Preboot",
+          bytes: 1024,
+        },
+        { kind: "unreadable", name: "", mount: null, bytes: 1024 },
+      ],
+      confidence: "high",
+      issues: [],
+      issue_count: 0,
+      duration_ms: 1000,
+      finished_at: "2026-11-02T21:15:50Z",
+      canceled: false,
+      live: {
+        enabled: false,
+        state: "off",
+        added: 0,
+        removed: 0,
+        modified: 0,
+        net_allocated: 0,
+        updated_at: null,
+      },
+    };
+  });
+
+  it("adds the hidden space to the chart and opens its rows", async () => {
+    renderScanPage();
+
+    const children = await screen.findByTestId("chart-children");
+    expect(children).toHaveTextContent("Hidden space:2048");
+
+    fireEvent.click(screen.getByRole("button", { name: "open-hidden" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Hidden space" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Preboot (system volume)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Unreadable folders and file system data"),
+    ).toBeInTheDocument();
+  });
+});
 
 describe("ScanPage header", () => {
   beforeEach(async () => {

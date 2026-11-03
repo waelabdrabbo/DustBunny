@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatPercent } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { brighten, inkFor, paletteFor, rgb } from "./colors";
+import { brighten, familyFill, hiddenFill, inkFor, paletteFor, rgb } from "./colors";
 
 type LaidNode = HierarchyRectangularNode<LayoutNode>;
 
@@ -104,12 +104,16 @@ export default function TreemapCanvas({
       const height = node.y1 - node.y0;
       if (width < 0.5 || height < 0.5) continue;
       const branch = branchIndex(node, laid);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
+      const base =
+        node.data.id < 0
+          ? hiddenFill(theme)
+          : (palette[branch % palette.length] ?? palette[0] ?? "#7900FF");
+      const tone = familyFill(base, Math.max(0, node.depth - 1), theme);
       const isHovered = hovered?.data.id === node.data.id;
       const alpha = node.children ? 0.72 : 1;
       // Inset fills leave the parent fill showing as a 1px seam instead of
       // drawing an outline around every nested box.
-      ctx.fillStyle = rgb(isHovered ? brighten(base) : base, alpha);
+      ctx.fillStyle = rgb(isHovered ? brighten(tone) : tone, alpha);
       const inset = 0.7;
       ctx.fillRect(
         node.x0 + inset,
@@ -129,7 +133,11 @@ export default function TreemapCanvas({
       if (!isLeaf && !isBranchHeader) continue;
       if (width < 54 || height < 24) continue;
       const branch = branchIndex(node, laid);
-      const base = palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
+      const base =
+        node.data.id < 0
+          ? hiddenFill(theme)
+          : (palette[branch % palette.length] ?? palette[0] ?? "#7900FF");
+      const tone = familyFill(base, Math.max(0, node.depth - 1), theme);
       const label = node.data.name || t("chart.otherShort", { count: node.data.other_count });
       const value = formatBytes(
         metric === "logical" ? node.data.size : node.data.allocated,
@@ -141,7 +149,7 @@ export default function TreemapCanvas({
       ctx.clip();
       ctx.direction = "ltr";
       ctx.fillStyle = inkFor(
-        hovered?.data.id === node.data.id ? brighten(base) : base,
+        hovered?.data.id === node.data.id ? brighten(tone) : tone,
       );
       ctx.textAlign = "left";
       ctx.textBaseline = "top";

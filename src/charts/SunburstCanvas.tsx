@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { brighten, inkFor, paletteFor, rgb } from "./colors";
+import { brighten, familyFill, hiddenFill, inkFor, paletteFor, rgb } from "./colors";
 import { labelRoom } from "./labels";
 import {
   layoutSunburst,
@@ -107,10 +107,15 @@ export default function SunburstCanvas({
       const x1 = node.x1;
       const span = x1 - x0;
       if (span <= 0) continue;
-      const base = branchColor(layout.branchOf(node), palette);
+      const hidden = node.data.id < 0;
+      const base = hidden
+        ? hiddenFill(theme)
+        : branchColor(layout.branchOf(node), palette);
+      const level = Math.max(0, node.depth - 1);
+      const tone = familyFill(base, level, theme);
       const isHovered = hovered?.data === node.data;
       const settled = node.data.is_other ? 0.9 : 1;
-      const fill = isHovered ? brighten(base) : base;
+      const fill = isHovered ? brighten(tone) : tone;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
       // arc the long way round — one hairline becomes a huge accidental wedge.

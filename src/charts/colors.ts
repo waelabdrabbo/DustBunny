@@ -1,23 +1,44 @@
+/**
+ * One hue per category. Slot zero is the app's accent, so the largest branch
+ * always reads as DustBunny rather than as a random chart colour.
+ */
+export const chartPalette = [
+  "#7900FF",
+  "#FD4DD1",
+  "#2FEB77",
+  "#56E1D2",
+  "#00C8F0",
+  "#4A7DFF",
+  "#F2A65A",
+] as const;
+
 export const chartPalettes = {
-  dark: [
-    "#7900FF",
-    "#7AC7C4",
-    "#E0A458",
-    "#F28C7E",
-    "#A8A29A",
-    "#6F6A62",
-  ],
-  light: [
-    "#7900FF",
-    "#1D7A78",
-    "#9E5F00",
-    "#B4493C",
-    "#6F6A62",
-    "#9A948B",
-  ],
+  dark: chartPalette,
+  light: chartPalette,
 } as const;
 
-export type ChartTheme = keyof typeof chartPalettes;
+/** Used space no file accounts for is never given a hue of its own. */
+export const hiddenFills = {
+  dark: "#4A4358",
+  light: "#C9C3D6",
+} as const;
+
+export function hiddenFill(theme: string): string {
+  return theme === "light" ? hiddenFills.light : hiddenFills.dark;
+}
+
+/**
+ * A branch's hue as it appears at a given depth.
+ *
+ * Children are brighter variations of their parent, never a new category and
+ * never darker: each ring steps one shade toward white so the eye can follow a
+ * family inward without re-reading the legend.
+ */
+export function familyFill(base: string, level: number, theme: string): string {
+  if (level <= 0) return base;
+  const step = theme === "light" ? 0.12 : 0.16;
+  return blendOver("#FFFFFF", base, Math.min(0.55, step * level));
+}
 
 export function paletteFor(theme: string): readonly string[] {
   return theme === "light" ? chartPalettes.light : chartPalettes.dark;

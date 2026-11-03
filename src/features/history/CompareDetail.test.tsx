@@ -76,7 +76,7 @@ describe("CompareDetail", () => {
     expect(plain(folderRows[0]!)).toContain("0 B → 2.5 GB");
     expect(plain(folderRows[1]!)).toContain("Renders");
     expect(plain(folderRows[1]!)).toContain("−1.5 GB");
-    expect(plain(folderRows[1]!)).toContain("2 GB → 512 MB");
+    expect(plain(folderRows[1]!)).toContain("2 GB → 500 MB");
 
     const files = screen.getByRole("region", { name: "Files that changed" });
     const fileRows = within(files).getAllByRole("listitem");

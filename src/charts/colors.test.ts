@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { blendOver, brighten, chartPalettes, contrastRatio, hexToRgb, inkFor } from "./colors";
+import {
+  blendOver,
+  brighten,
+  chartPalette,
+  chartPalettes,
+  contrastRatio,
+  familyFill,
+  hexToRgb,
+  hiddenFill,
+  inkFor,
+  luminance,
+} from "./colors";
 
 describe("chart fill labels", () => {
   it.each(["light", "dark"] as const)("keep every %s palette label at 4.5:1", (theme) => {
@@ -35,15 +46,74 @@ describe("chart hover", () => {
   );
 });
 
+function hue(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((channel) => channel / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta === 0) return 0;
+  const base =
+    max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return (base * 60 + 360) % 360;
+}
+
+function hueDistance(left: number, right: number): number {
+  const raw = Math.abs(left - right) % 360;
+  return raw > 180 ? 360 - raw : raw;
+}
+
 describe("chart palette", () => {
-  it("keeps at most four chromatic hues in either theme", () => {
-    for (const theme of ["light", "dark"] as const) {
-      const chromatic = chartPalettes[theme].filter((hex) => {
-        const [r, g, b] = hexToRgb(hex);
-        return Math.max(r, g, b) - Math.min(r, g, b) > 30;
-      });
-      expect(chromatic.length).toBeLessThanOrEqual(4);
+  it.each(["light", "dark"] as const)("gives every %s slot its own hue", (theme) => {
+    const hues = chartPalettes[theme].map(hue);
+    for (let left = 0; left < hues.length; left += 1) {
+      for (let right = left + 1; right < hues.length; right += 1) {
+        expect(hueDistance(hues[left]!, hues[right]!)).toBeGreaterThanOrEqual(15);
+      }
     }
+  });
+
+  it.each(["light", "dark"] as const)("keeps the %s last slot warm for remainders", (theme) => {
+    const last = hue(chartPalettes[theme][chartPalettes[theme].length - 1]!);
+    expect(last).toBeGreaterThan(15);
+    expect(last).toBeLessThan(50);
+  });
+});
+
+describe("color families", () => {
+  it("starts with the app accent", () => {
+    expect(chartPalette[0]).toBe("#7900FF");
+  });
+
+  it.each(["light", "dark"] as const)("keeps %s children inside the parent hue", (theme) => {
+    for (const base of chartPalette) {
+      for (const level of [1, 2, 3]) {
+        const fill = familyFill(base, level, theme);
+        expect(fill).not.toBe(base);
+        expect(hueDistance(hue(fill), hue(base))).toBeLessThan(12);
+      }
+    }
+  });
+
+  it.each(["light", "dark"] as const)("brightens every child on the %s surface", (theme) => {
+    const parent = luminance(familyFill("#7900FF", 0, theme));
+    const child = luminance(familyFill("#7900FF", 1, theme));
+    const grandchild = luminance(familyFill("#7900FF", 2, theme));
+    expect(child).toBeGreaterThan(parent);
+    expect(grandchild).toBeGreaterThan(child);
+  });
+
+  it("stops varying before a family turns white or black", () => {
+    const deep = familyFill("#7900FF", 9, "dark");
+    expect(contrastRatio(deep, "#FFFFFF")).toBeGreaterThan(1.4);
+  });
+});
+
+describe("hidden space fill", () => {
+  it.each(["light", "dark"] as const)("keeps the %s fill neutral and readable", (theme) => {
+    const fill = hiddenFill(theme);
+    expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
+    const [r, g, b] = hexToRgb(fill);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(40);
   });
 });
 

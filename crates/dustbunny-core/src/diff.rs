@@ -511,6 +511,7 @@ mod tests {
             coverage: CoverageSummary {
                 scope_completeness: 1.0,
                 volume_coverage: None,
+                volume_used_bytes: 0,
                 confidence: crate::coverage::Confidence::High,
                 issue_count: 0,
                 canceled: false,

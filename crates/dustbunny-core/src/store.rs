@@ -70,6 +70,8 @@ pub struct SnapshotTotals {
 pub struct CoverageSummary {
     pub scope_completeness: f64,
     pub volume_coverage: Option<f64>,
+    #[serde(default)]
+    pub volume_used_bytes: u64,
     pub confidence: Confidence,
     pub issue_count: u64,
     pub canceled: bool,
@@ -224,6 +226,7 @@ impl SnapshotStore {
                 coverage: CoverageSummary {
                     scope_completeness: outcome.coverage.scope_completeness,
                     volume_coverage: outcome.coverage.volume_coverage,
+                    volume_used_bytes: outcome.coverage.volume_used_bytes,
                     confidence: outcome.coverage.confidence,
                     issue_count: outcome.coverage.issue_count,
                     canceled: outcome.coverage.canceled,

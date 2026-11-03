@@ -14,9 +14,9 @@ const plain = (value: string) => value.replace(/[\u2066\u2069]/g, "");
 describe("format", () => {
   it("formats byte sizes at useful precisions", () => {
     expect(plain(formatBytes(0, "en"))).toBe("0 B");
-    expect(plain(formatBytes(1024, "en"))).toBe("1 KB");
-    expect(plain(formatBytes(1024 * 1024 * 2.5, "en"))).toBe("2.5 MB");
-    expect(plain(formatBytes(1024 ** 3 * 804, "en"))).toContain("GB");
+    expect(plain(formatBytes(1000, "en"))).toBe("1 KB");
+    expect(plain(formatBytes(2_621_440, "en"))).toBe("2.62 MB");
+    expect(plain(formatBytes(804 * 1000 ** 3, "en"))).toBe("804 GB");
   });
 
   it("formats percentages with Intl", () => {

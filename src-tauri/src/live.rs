@@ -14,6 +14,7 @@ use dustbunny_core::platform::{
 use dustbunny_core::scan::{PreparedScan, ScanOptions};
 use dustbunny_core::store::{SnapshotMeta, SnapshotStore, SnapshotTotals};
 use dustbunny_core::tree::{NewEntry, NodeId, Tree};
+use dustbunny_core::volumes::{mount_points, skips_mount};
 use dustbunny_core::{Error, now_rfc3339};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -33,6 +34,7 @@ const CATALOG_INTERVAL: Duration = Duration::from_secs(60);
 pub struct LiveConfig {
     pub roots: Vec<(PathBuf, u64)>,
     pub options: ScanOptions,
+    pub mounts: Arc<HashSet<Vec<u8>>>,
 }
 
 pub fn config_from_prepared(prepared: &PreparedScan) -> LiveConfig {
@@ -43,6 +45,7 @@ pub fn config_from_prepared(prepared: &PreparedScan) -> LiveConfig {
             .map(|root| (root.path.clone(), root.device))
             .collect(),
         options: prepared.options.clone(),
+        mounts: Arc::clone(&prepared.mounts),
     }
 }
 
@@ -58,6 +61,7 @@ fn config_from_meta(meta: &SnapshotMeta) -> LiveConfig {
     LiveConfig {
         roots,
         options: meta.options.clone(),
+        mounts: Arc::new(mount_points()),
     }
 }
 
@@ -453,8 +457,11 @@ fn list_dir(
         };
         let kind = entry_kind(metadata.file_type());
         if kind == EntryKind::Directory
-            && !config.options.cross_filesystems
-            && crosses_filesystem(root_device, &metadata)
+            && skips_mount(
+                config.mounts.contains(&path_key(&path)),
+                crosses_filesystem(root_device, &metadata),
+                config.options.cross_filesystems,
+            )
         {
             continue;
         }
@@ -647,8 +654,11 @@ fn add_entry(
             };
             let child_kind = entry_kind(child_meta.file_type());
             if child_kind == EntryKind::Directory
-                && !config.options.cross_filesystems
-                && crosses_filesystem(root_device, &child_meta)
+                && skips_mount(
+                    config.mounts.contains(&path_key(&child_path)),
+                    crosses_filesystem(root_device, &child_meta),
+                    config.options.cross_filesystems,
+                )
             {
                 continue;
             }
@@ -718,6 +728,7 @@ mod tests {
                 config: LiveConfig {
                     roots: roots.clone(),
                     options: ScanOptions::default(),
+                    mounts: Arc::clone(&prepared.mounts),
                 },
                 excludes: GlobSet::empty(),
                 roots,
@@ -776,6 +787,22 @@ mod tests {
         let tree = fixture.tree.read().unwrap();
         assert_eq!(tree.total_allocated, before);
         assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn ignores_content_reached_through_a_mount_alias() {
+        let mut fixture = Fixture::new("alias");
+        let mirror = fixture.root.join("mirror");
+        fs::create_dir(&mirror).unwrap();
+        let mut mounts = HashSet::new();
+        mounts.insert(path_key(&mirror));
+        fixture.config.mounts = Arc::new(mounts);
+        fs::write(mirror.join("payload.txt"), b"counted once elsewhere").unwrap();
+
+        let stats = fixture.refresh();
+        assert_eq!(stats.added, 0);
+        assert!(!fixture.names().contains(&"mirror".to_owned()));
+        assert!(fixture.tree.read().unwrap().ensure_consistent());
     }
 
     #[test]

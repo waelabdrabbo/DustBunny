@@ -2,18 +2,18 @@
 
 use crate::coverage::{
     CoverageBytes, CoverageCounts, CoverageIssue, CoverageReport, IssueKind, LiveCoverage,
-    RootCoverage, ScanScope, compute_confidence, scope_completeness,
+    RootCoverage, ScanScope, compute_confidence, hidden_space, scope_completeness, volume_share,
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
     EntryKind, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK,
     SizedMeta, crosses_filesystem, device_id, entry_kind, hidden_flag, is_cloud_placeholder,
-    sized_meta,
+    mount_usage, sized_meta,
 };
 use crate::tree::{NewEntry, NodeId, Tree};
 use crate::volumes::{
-    VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, refresh_volume,
-    snapshot_volumes,
+    VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, mount_points,
+    refresh_volume, skips_mount, snapshot_volumes,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -152,6 +152,7 @@ pub struct PreparedScan {
     pub progress: Arc<Mutex<ScanProgress>>,
     pub cancel: Arc<AtomicBool>,
     pub volumes: Vec<VolumeInfo>,
+    pub mounts: Arc<HashSet<Vec<u8>>>,
     pub scope: ScanScope,
     pub started_at: OffsetDateTime,
 }
@@ -211,6 +212,7 @@ struct WorkerResult {
     issues: Vec<WorkerIssue>,
     read_error: bool,
     excluded_entries: u64,
+    mount_aliases: u64,
     current_path: String,
 }
 
@@ -226,6 +228,8 @@ struct ScanAccumulator {
     hardlinks_seen: HashSet<(u64, u64)>,
     issues: Vec<CoverageIssue>,
     issue_count: u64,
+    mount_aliases: u64,
+    skipped_mounts: Vec<PathBuf>,
     started: Instant,
     last_emit: Instant,
 }
@@ -238,6 +242,8 @@ impl ScanAccumulator {
             hardlinks_seen: HashSet::new(),
             issues: Vec::new(),
             issue_count: 0,
+            mount_aliases: 0,
+            skipped_mounts: Vec::new(),
             started: now,
             last_emit: now - Duration::from_secs(1),
         }
@@ -254,6 +260,13 @@ impl ScanAccumulator {
 /// Validate and prepare a scan. This is cheap enough to call before spawning a
 /// worker thread and gives the UI an immediate tree/roots to display.
 pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
+    prepare_scan_with_mounts(request, mount_points())
+}
+
+fn prepare_scan_with_mounts(
+    request: ScanRequest,
+    mount_set: HashSet<Vec<u8>>,
+) -> crate::Result<PreparedScan> {
     if request.roots.is_empty() {
         return Err(crate::Error::InvalidPath("no scan root selected".into()));
     }
@@ -287,6 +300,7 @@ pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
     let mut options = request.options;
     options.workers = options.workers.clamp(1, 32);
     let volumes = list_volumes();
+    let mounts = Arc::new(mount_set);
     let mut tree = Tree::new();
     let mut prepared_roots = Vec::new();
     let mut root_coverages = Vec::new();
@@ -360,6 +374,7 @@ pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
         progress,
         cancel: Arc::new(AtomicBool::new(false)),
         volumes,
+        mounts,
         scope,
         started_at: OffsetDateTime::now_utc(),
     };
@@ -405,27 +420,24 @@ where
     let (job_tx, job_rx): (Sender<Job>, Receiver<Job>) = unbounded();
     let (result_tx, result_rx): (Sender<WorkerResult>, Receiver<WorkerResult>) = unbounded();
 
+    let worker_context = WorkerContext {
+        cancel: Arc::clone(&prepared.cancel),
+        globs: Arc::clone(&globs),
+        mounts: Arc::clone(&prepared.mounts),
+        app_data,
+        include_hidden: prepared.options.include_hidden,
+        cross_filesystems: prepared.options.cross_filesystems,
+    };
+
     let mut worker_handles = Vec::with_capacity(workers);
     for index in 0..workers {
         let job_rx = job_rx.clone();
         let result_tx = result_tx.clone();
-        let cancel = Arc::clone(&prepared.cancel);
-        let globs = Arc::clone(&globs);
-        let app_data = app_data.clone();
-        let include_hidden = prepared.options.include_hidden;
-        let cross_filesystems = prepared.options.cross_filesystems;
+        let context = worker_context.clone();
         let handle = thread::Builder::new()
             .name(format!("dustbunny-scan-{index}"))
             .spawn(move || {
-                scan_worker(
-                    job_rx,
-                    result_tx,
-                    cancel,
-                    globs,
-                    app_data,
-                    include_hidden,
-                    cross_filesystems,
-                );
+                scan_worker(job_rx, result_tx, context);
             })
             .map_err(crate::Error::Io)?;
         worker_handles.push(handle);
@@ -469,9 +481,11 @@ where
         }
 
         accumulator.progress.excluded_entries += result.excluded_entries;
+        accumulator.mount_aliases += result.mount_aliases;
         for issue in &result.issues {
             if issue.kind == IssueKind::MountSkipped {
                 accumulator.progress.skipped_mounts += 1;
+                accumulator.skipped_mounts.push(issue.path.clone());
             } else {
                 accumulator.progress.errors += 1;
             }
@@ -629,41 +643,54 @@ where
             }
         }
     }
-    let volume_coverage = if volume_coverage_numerators.is_empty() {
-        None
+    let mut scanned_sum = 0u64;
+    let mut used_sum = 0u64;
+    let mut counted_volume = false;
+    for (volume_id, allocated) in &volume_coverage_numerators {
+        if let Some(volume) = prepared
+            .volumes
+            .iter()
+            .find(|volume| &volume.id == volume_id)
+        {
+            counted_volume = true;
+            let volume_used = refresh_volume(&volume.mount)
+                .map(|refreshed| refreshed.used_bytes)
+                .unwrap_or(volume.used_bytes);
+            scanned_sum = scanned_sum.saturating_add(*allocated);
+            used_sum = used_sum.saturating_add(volume_used);
+        }
+    }
+    let volume_coverage = if counted_volume {
+        volume_share(scanned_sum, used_sum)
     } else {
-        let mut used_sum = 0u64;
-        let mut scanned_sum = 0u64;
-        for (volume_id, allocated) in &volume_coverage_numerators {
-            if let Some(volume) = prepared
-                .volumes
-                .iter()
-                .find(|volume| &volume.id == volume_id)
-            {
-                let used = refresh_volume(&volume.mount)
-                    .map(|volume| volume.used_bytes)
-                    .unwrap_or(volume.used_bytes);
-                used_sum = used_sum.saturating_add(used);
-                scanned_sum = scanned_sum.saturating_add(*allocated);
-            }
-        }
-        if used_sum == 0 {
-            None
-        } else {
-            Some((scanned_sum as f64 / used_sum as f64).min(1.0))
-        }
+        None
     };
     let completeness = scope_completeness(
         accumulator.progress.dirs_visited,
         accumulator.progress.dirs_denied,
         accumulator.progress.dirs_errored,
     );
-    let confidence = compute_confidence(
-        completeness,
-        volume_coverage,
-        canceled,
-        accumulator.progress.dirs_visited,
-    );
+    let confidence = compute_confidence(completeness, canceled, accumulator.progress.dirs_visited);
+
+    let pool_totals: HashSet<u64> = prepared.volumes.iter().map(|v| v.total_bytes).collect();
+    let mut hidden_mounts: Vec<(String, String, u64)> = Vec::new();
+    let mut seen_mounts = HashSet::new();
+    for path in &accumulator.skipped_mounts {
+        if !seen_mounts.insert(path_key(path)) {
+            continue;
+        }
+        if let Some(usage) = mount_usage(path)
+            && pool_totals.contains(&usage.total_bytes)
+            && usage.used_bytes > 0
+        {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            hidden_mounts.push((name, path.display().to_string(), usage.used_bytes));
+        }
+    }
+    let hidden = hidden_space(used_sum, tree_allocated, &hidden_mounts);
 
     let mut volumes = snapshot_volumes(&prepared.volumes);
     for volume in &mut volumes {
@@ -689,6 +716,7 @@ where
             placeholders: accumulator.progress.placeholders,
             excluded_entries: accumulator.progress.excluded_entries,
             skipped_mounts: accumulator.progress.skipped_mounts,
+            mount_aliases: accumulator.mount_aliases,
             errors: accumulator.progress.errors,
         },
         bytes: CoverageBytes {
@@ -697,6 +725,8 @@ where
         },
         scope_completeness: completeness,
         volume_coverage,
+        volume_used_bytes: used_sum,
+        hidden,
         confidence,
         issues: accumulator.issues,
         issue_count: accumulator.issue_count,
@@ -740,17 +770,19 @@ fn current_progress(prepared: &PreparedScan, accumulator: &ScanAccumulator) -> S
     progress
 }
 
-fn scan_worker(
-    job_rx: Receiver<Job>,
-    result_tx: Sender<WorkerResult>,
+#[derive(Clone)]
+struct WorkerContext {
     cancel: Arc<AtomicBool>,
     globs: Arc<GlobSet>,
+    mounts: Arc<HashSet<Vec<u8>>>,
     app_data: Option<PathBuf>,
     include_hidden: bool,
     cross_filesystems: bool,
-) {
+}
+
+fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: WorkerContext) {
     while let Ok(job) = job_rx.recv() {
-        if cancel.load(Ordering::Relaxed) {
+        if context.cancel.load(Ordering::Relaxed) {
             break;
         }
         let parent = job.path.clone();
@@ -758,11 +790,12 @@ fn scan_worker(
         let mut issues = Vec::new();
         let mut read_error = false;
         let mut excluded_entries = 0u64;
+        let mut mount_aliases = 0u64;
         let mut current_path = parent.display().to_string();
         match fs::read_dir(&parent) {
             Ok(reader) => {
                 for entry in reader {
-                    if cancel.load(Ordering::Relaxed) {
+                    if context.cancel.load(Ordering::Relaxed) {
                         break;
                     }
                     let entry = match entry {
@@ -782,7 +815,7 @@ fn scan_worker(
                     let name = entry.file_name();
                     let name_bytes = OsBytes::from_os(&name).0;
                     current_path = path.display().to_string();
-                    if let Some(app_data) = &app_data {
+                    if let Some(app_data) = &context.app_data {
                         let app_key = path_key(app_data);
                         let path_key = path_key(&path);
                         if path_key.starts_with(&app_key) {
@@ -790,11 +823,11 @@ fn scan_worker(
                             continue;
                         }
                     }
-                    if globs.is_match(&path) {
+                    if context.globs.is_match(&path) {
                         excluded_entries += 1;
                         continue;
                     }
-                    if !include_hidden {
+                    if !context.include_hidden {
                         let name_display = name.to_string_lossy();
                         if name_display.starts_with('.') {
                             excluded_entries += 1;
@@ -822,15 +855,23 @@ fn scan_worker(
                     let mut child_device = 0;
                     match kind {
                         EntryKind::Directory => {
-                            if crosses_filesystem(job.device, &metadata) && !cross_filesystems {
-                                issues.push(WorkerIssue {
-                                    path: path.clone(),
-                                    kind: IssueKind::MountSkipped,
-                                    message: Some(
-                                        "different filesystem, skipped by scan policy".to_owned(),
-                                    ),
-                                    is_dir_denied: false,
-                                });
+                            let device_changed = crosses_filesystem(job.device, &metadata);
+                            let is_mount = !context.mounts.is_empty()
+                                && context.mounts.contains(&path_key(&path));
+                            if skips_mount(is_mount, device_changed, context.cross_filesystems) {
+                                if is_mount && !device_changed {
+                                    mount_aliases += 1;
+                                } else {
+                                    issues.push(WorkerIssue {
+                                        path: path.clone(),
+                                        kind: IssueKind::MountSkipped,
+                                        message: Some(
+                                            "different filesystem, skipped by scan policy"
+                                                .to_owned(),
+                                        ),
+                                        is_dir_denied: false,
+                                    });
+                                }
                                 continue;
                             }
                             child_path = Some(path.clone());
@@ -897,6 +938,7 @@ fn scan_worker(
                 issues,
                 read_error,
                 excluded_entries,
+                mount_aliases,
                 current_path,
             })
             .is_err()
@@ -1010,6 +1052,25 @@ mod tests {
         fs::create_dir_all(&child).unwrap();
         let prepared = prepare_scan(ScanRequest::new(vec![root.clone(), child.clone()])).unwrap();
         assert_eq!(prepared.roots.len(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skips_mount_aliases_of_the_walked_device() {
+        let root = fs::canonicalize(temp_root("alias")).unwrap();
+        let mirror = root.join("mirror");
+        fs::create_dir_all(&mirror).unwrap();
+        fs::write(mirror.join("payload.bin"), vec![0u8; 8192]).unwrap();
+        fs::write(root.join("own.bin"), vec![0u8; 4096]).unwrap();
+        let mut mounts = HashSet::new();
+        mounts.insert(path_key(&mirror));
+        let prepared =
+            prepare_scan_with_mounts(ScanRequest::new(vec![root.clone()]), mounts).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.coverage.counts.mount_aliases, 1);
+        assert_eq!(outcome.coverage.counts.skipped_mounts, 0);
+        assert!(outcome.progress.allocated < 16 * 1024);
+        assert_eq!(outcome.progress.files, 1);
         let _ = fs::remove_dir_all(root);
     }
 }

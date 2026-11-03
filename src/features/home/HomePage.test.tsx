@@ -200,6 +200,25 @@ describe("HomePage recent scans", () => {
     expect(rows[0]).toHaveTextContent("1 GB");
   });
 
+  it("reads a run against the used space its volume reported", async () => {
+    feed.history = [
+      historyEntry({
+        id: "disk",
+        created_at: "2026-11-02T21:13:00+00:00",
+        roots: ["/Users/me"],
+        allocated: 338 * GB,
+        volumeUsed: 420 * GB,
+        available: false,
+      }),
+    ];
+    const rows = await renderRecentRows();
+
+    expect(rows[0]).toHaveTextContent("338 GB");
+    expect(rows[0]).toHaveTextContent(/80%/);
+    expect(rows[0]).toHaveTextContent(/420 GB/);
+    expect(rows[0]).toHaveTextContent(/accounted/);
+  });
+
   it("keeps a folder scanned alone separate from one scanned with another", async () => {
     const mixed = scan(
       "mixed",
