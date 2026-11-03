@@ -8,7 +8,15 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatPercent } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { brighten, familyFill, hiddenFill, inkFor, paletteFor, rgb } from "./colors";
+import {
+  brighten,
+  chartBase,
+  familyFill,
+  inkFor,
+  paletteFor,
+  REMAINDER_ALPHA,
+  rgb,
+} from "./colors";
 
 type LaidNode = HierarchyRectangularNode<LayoutNode>;
 
@@ -103,14 +111,10 @@ export default function TreemapCanvas({
       const width = node.x1 - node.x0;
       const height = node.y1 - node.y0;
       if (width < 0.5 || height < 0.5) continue;
-      const branch = branchIndex(node, laid);
-      const base =
-        node.data.id < 0
-          ? hiddenFill(theme)
-          : (palette[branch % palette.length] ?? palette[0] ?? "#7900FF");
+      const base = chartBase(node.data, branchIndex(node, laid), palette, theme);
       const tone = familyFill(base, Math.max(0, node.depth - 1), theme);
       const isHovered = hovered?.data.id === node.data.id;
-      const alpha = node.children ? 0.72 : 1;
+      const alpha = node.data.is_other ? REMAINDER_ALPHA : node.children ? 0.72 : 1;
       // Inset fills leave the parent fill showing as a 1px seam instead of
       // drawing an outline around every nested box.
       ctx.fillStyle = rgb(isHovered ? brighten(tone) : tone, alpha);
@@ -132,11 +136,7 @@ export default function TreemapCanvas({
       const isBranchHeader = false;
       if (!isLeaf && !isBranchHeader) continue;
       if (width < 54 || height < 24) continue;
-      const branch = branchIndex(node, laid);
-      const base =
-        node.data.id < 0
-          ? hiddenFill(theme)
-          : (palette[branch % palette.length] ?? palette[0] ?? "#7900FF");
+      const base = chartBase(node.data, branchIndex(node, laid), palette, theme);
       const tone = familyFill(base, Math.max(0, node.depth - 1), theme);
       const label = node.data.name || t("chart.otherShort", { count: node.data.other_count });
       const value = formatBytes(

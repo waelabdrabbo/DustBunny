@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   blendOver,
   brighten,
+  chartBase,
   chartPalette,
   chartPalettes,
   contrastRatio,
@@ -11,6 +12,8 @@ import {
   inkFor,
   luminance,
 } from "./colors";
+
+const ACCENT = "#26825C";
 
 describe("chart fill labels", () => {
   it.each(["light", "dark"] as const)("keep every %s palette label at 4.5:1", (theme) => {
@@ -22,7 +25,7 @@ describe("chart fill labels", () => {
   it("picks the ink with more contrast on a mid tone", () => {
     for (const fill of ["#7AC7C4", "#B8A1F0", "#9E5F00", "#786650"]) {
       const chosen = contrastRatio(fill, inkFor(fill));
-      const other = inkFor(fill) === "#101319" ? "#F7F7F7" : "#101319";
+      const other = inkFor(fill) === "#000000" ? "#FFFFFF" : "#000000";
       expect(chosen).toBeGreaterThanOrEqual(contrastRatio(fill, other));
     }
   });
@@ -30,7 +33,7 @@ describe("chart fill labels", () => {
 
 describe("chart hover", () => {
   it("brightens a fill by 120% and clamps at white", () => {
-    expect(brighten("#7900ff")).toBe("#9100ff");
+    expect(brighten("#3fa37a")).toBe("#4cc492");
     expect(brighten("#7ac7c4")).toBe("#92efeb");
     expect(brighten("#ffffff")).toBe("#ffffff");
   });
@@ -62,26 +65,44 @@ function hueDistance(left: number, right: number): number {
   return raw > 180 ? 360 - raw : raw;
 }
 
+function lab(hex: string): [number, number, number] {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const curve = (value: number) =>
+    value > 0.008856 ? Math.cbrt(value) : 7.787 * value + 16 / 116;
+  const x = curve((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
+  const y = curve(r * 0.2126 + g * 0.7152 + b * 0.0722);
+  const z = curve((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+function deltaE(left: string, right: string): number {
+  const [firstL, firstA, firstB] = lab(left);
+  const [secondL, secondA, secondB] = lab(right);
+  return Math.hypot(firstL - secondL, firstA - secondA, firstB - secondB);
+}
+
 describe("chart palette", () => {
-  it.each(["light", "dark"] as const)("gives every %s slot its own hue", (theme) => {
-    const hues = chartPalettes[theme].map(hue);
-    for (let left = 0; left < hues.length; left += 1) {
-      for (let right = left + 1; right < hues.length; right += 1) {
-        expect(hueDistance(hues[left]!, hues[right]!)).toBeGreaterThanOrEqual(15);
+  it.each(["light", "dark"] as const)("keeps every %s pair of slots apart", (theme) => {
+    const palette = chartPalettes[theme];
+    for (let left = 0; left < palette.length; left += 1) {
+      for (let right = left + 1; right < palette.length; right += 1) {
+        expect(deltaE(palette[left]!, palette[right]!)).toBeGreaterThanOrEqual(12);
       }
     }
   });
 
   it.each(["light", "dark"] as const)("keeps the %s last slot warm for remainders", (theme) => {
     const last = hue(chartPalettes[theme][chartPalettes[theme].length - 1]!);
-    expect(last).toBeGreaterThan(15);
-    expect(last).toBeLessThan(50);
+    expect(last < 50 || last > 330).toBe(true);
   });
 });
 
 describe("color families", () => {
   it("starts with the app accent", () => {
-    expect(chartPalette[0]).toBe("#7900FF");
+    expect(chartPalette[0]).toBe(ACCENT);
   });
 
   it.each(["light", "dark"] as const)("keeps %s children inside the parent hue", (theme) => {
@@ -95,16 +116,46 @@ describe("color families", () => {
   });
 
   it.each(["light", "dark"] as const)("brightens every child on the %s surface", (theme) => {
-    const parent = luminance(familyFill("#7900FF", 0, theme));
-    const child = luminance(familyFill("#7900FF", 1, theme));
-    const grandchild = luminance(familyFill("#7900FF", 2, theme));
+    const parent = luminance(familyFill(ACCENT, 0, theme));
+    const child = luminance(familyFill(ACCENT, 1, theme));
+    const grandchild = luminance(familyFill(ACCENT, 2, theme));
     expect(child).toBeGreaterThan(parent);
     expect(grandchild).toBeGreaterThan(child);
   });
 
   it("stops varying before a family turns white or black", () => {
-    const deep = familyFill("#7900FF", 9, "dark");
+    const deep = familyFill(ACCENT, 9, "dark");
     expect(contrastRatio(deep, "#FFFFFF")).toBeGreaterThan(1.4);
+  });
+});
+
+describe("chart fill source", () => {
+  const remainder = { id: -1, is_other: true };
+  const branch = { id: 7, is_other: false };
+
+  it.each(["light", "dark"] as const)(
+    "paints %s hidden space with the neutral and a remainder with the warm slot",
+    (theme) => {
+      expect(chartBase({ id: -1, is_other: false }, 3, chartPalette, theme)).toBe(
+        hiddenFill(theme),
+      );
+      expect(chartBase(remainder, -1, chartPalette, theme)).toBe(
+        chartPalette[chartPalette.length - 1],
+      );
+    },
+  );
+
+  it("paints the server's remainder like a folded one", () => {
+    expect(chartBase({ id: 4294967294, is_other: true }, 4, chartPalette, "light")).toBe(
+      chartPalette[chartPalette.length - 1],
+    );
+  });
+
+  it("gives every other node its branch hue, wrapping past the palette", () => {
+    expect(chartBase(branch, 2, chartPalette, "dark")).toBe(chartPalette[2]);
+    expect(chartBase(branch, chartPalette.length + 1, chartPalette, "dark")).toBe(
+      chartPalette[1],
+    );
   });
 });
 

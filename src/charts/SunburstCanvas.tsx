@@ -2,7 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
-import { brighten, familyFill, hiddenFill, inkFor, paletteFor, rgb } from "./colors";
+import {
+  brighten,
+  chartBase,
+  familyFill,
+  inkFor,
+  paletteFor,
+  REMAINDER_ALPHA,
+  rgb,
+} from "./colors";
 import { labelRoom } from "./labels";
 import {
   layoutSunburst,
@@ -107,14 +115,16 @@ export default function SunburstCanvas({
       const x1 = node.x1;
       const span = x1 - x0;
       if (span <= 0) continue;
-      const hidden = node.data.id < 0;
-      const base = hidden
-        ? hiddenFill(theme)
-        : branchColor(layout.branchOf(node), palette);
+      const base = chartBase(
+        node.data,
+        layout.branchOf(node),
+        palette,
+        theme,
+      );
       const level = Math.max(0, node.depth - 1);
       const tone = familyFill(base, level, theme);
       const isHovered = hovered?.data === node.data;
-      const settled = node.data.is_other ? 0.9 : 1;
+      const settled = node.data.is_other ? REMAINDER_ALPHA : 1;
       const fill = isHovered ? brighten(tone) : tone;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
@@ -186,10 +196,14 @@ export default function SunburstCanvas({
       const radius = (entry.y0 + entry.y1) / 2;
       const x = cx + Math.cos(mid) * radius;
       const y = cy + Math.sin(mid) * radius;
-      const base = branchColor(layout.branchOf(node), palette);
+      const tone = familyFill(
+        chartBase(node.data, layout.branchOf(node), palette, theme),
+        Math.max(0, node.depth - 1),
+        theme,
+      );
       ctx.direction = "ltr";
       ctx.fillStyle = inkFor(
-        hover?.node.data === node.data ? brighten(base) : base,
+        hover?.node.data === node.data ? brighten(tone) : tone,
       );
       ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
       ctx.textAlign = "center";
@@ -321,15 +335,6 @@ export default function SunburstCanvas({
       ) : null}
     </div>
   );
-}
-
-function branchColor(branch: number, palette: readonly string[]): string {
-  if (branch < 0) {
-    // A generated remainder has no branch of its own; the last slot is the
-    // palette's warm neutral, so it reads as a summary rather than a folder.
-    return palette[palette.length - 1] ?? "#6F6A62";
-  }
-  return palette[branch % palette.length] ?? palette[0] ?? "#7900FF";
 }
 
 function truncate(

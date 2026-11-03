@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LayoutNode } from "@/lib/types";
 import {
-  MIN_SLICE_ARC_PX,
   MIN_SLICE_THICKNESS_PX,
   layoutSunburst,
   sliceAt,
@@ -84,7 +83,7 @@ function remainder(layout: ReturnType<typeof layoutSunburst>) {
 }
 
 describe("layoutSunburst", () => {
-  it("folds siblings below the clickable floor into one remainder", () => {
+  it("draws every sibling the server returned, however thin", () => {
     const tiny = Array.from({ length: 10 }, (_, index) =>
       leaf(`tiny-${index}`, 9_000),
     );
@@ -92,17 +91,15 @@ describe("layoutSunburst", () => {
     const layout = layoutSunburst(focus, "allocated", 800, 800);
 
     expect(layout).not.toBeNull();
-    for (const item of tiny) expect(named(layout, item.name)).toBeUndefined();
+    for (const item of tiny) expect(named(layout, item.name)).toBeDefined();
+    expect(remainder(layout)).toBeUndefined();
 
-    const group = remainder(layout);
-    expect(group).toBeDefined();
-    expect(group?.data.other_count).toBe(10);
-    expect(group?.data.size).toBe(90_000);
-    expect(group?.depth).toBe(1);
-    expect(layout?.branchOf(group!)).toBe(-1);
+    const ring = layout!.nodes.filter((node) => node.depth === 1);
+    const total = ring.reduce((sum, node) => sum + node.data.allocated, 0);
+    expect(total).toBe(focus.allocated);
   });
 
-  it("keeps a slice that clears the floor even when a sibling is much larger", () => {
+  it("keeps a slice much smaller than its sibling", () => {
     const focus = rootOf([leaf("big", 800_000), leaf("medium", 200_000)]);
     const layout = layoutSunburst(focus, "allocated", 800, 800);
 
@@ -110,7 +107,7 @@ describe("layoutSunburst", () => {
     expect(remainder(layout)).toBeUndefined();
   });
 
-  it("never draws an individual slice below the hit floor", () => {
+  it("keeps thin slices so the ring's counts match the treemap's", () => {
     const sizes = [
       500_000, 200_000, 100_000, 90_000, 80_000, 20_000, 9_000, 1_000,
     ];
@@ -119,17 +116,11 @@ describe("layoutSunburst", () => {
     );
     const layout = layoutSunburst(focus, "allocated", 640, 640);
 
-    expect(layout?.nodes.length).toBeGreaterThan(1);
-    for (const node of layout!.nodes) {
-      const arc = (node.x1 - node.x0) * (node.y0 + 1);
-      expect(arc).toBeGreaterThanOrEqual(MIN_SLICE_ARC_PX - 1e-6);
-      expect(node.y1 - node.y0).toBeGreaterThanOrEqual(
-        MIN_SLICE_THICKNESS_PX - 1e-6,
-      );
-    }
+    expect(layout?.nodes).toHaveLength(sizes.length);
+    expect(named(layout, "item-7")).toBeDefined();
   });
 
-  it("folds the server's remainder and small siblings into one group", () => {
+  it("aggregates only the server's remainder", () => {
     const focus = rootOf([
       leaf("big", 900_000),
       other(99_000, 7),
@@ -139,9 +130,10 @@ describe("layoutSunburst", () => {
     const groups = layout!.nodes.filter((node) => node.data.is_other);
 
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.data.other_count).toBe(8);
-    expect(groups[0]?.data.size).toBe(100_000);
-    expect(groups[0]?.data.id).toBeLessThan(0);
+    expect(groups[0]?.data.other_count).toBe(7);
+    expect(groups[0]?.data.size).toBe(99_000);
+    expect(named(layout, "tiny")).toBeDefined();
+    expect(layout?.branchOf(groups[0]!)).toBe(-1);
   });
 
   it("caps the rings at the pane's clickable thickness", () => {
@@ -169,10 +161,11 @@ describe("layoutSunburst", () => {
   });
 
   it("keeps branch colours tied to the focused folder's order", () => {
-    const tiny = Array.from({ length: 10 }, (_, index) =>
-      leaf(`tiny-${index}`, 4_000),
-    );
-    const focus = rootOf([leaf("b", 400_000), leaf("c", 560_000), ...tiny]);
+    const focus = rootOf([
+      leaf("b", 400_000),
+      leaf("c", 560_000),
+      other(40_000, 10),
+    ]);
     const layout = layoutSunburst(focus, "allocated", 800, 800);
 
     expect(layout?.branchOf(named(layout, "b")!)).toBe(0);
@@ -193,17 +186,17 @@ describe("layoutSunburst", () => {
     expect(group?.data.other_count).toBe(40);
   });
 
-  it("does not paint a remainder too thin to see or click", () => {
-    const focus = rootOf([leaf("big", 999_000), leaf("tiny", 1_000)]);
+  it("paints a server remainder even when it is the smallest slice", () => {
+    const focus = rootOf([leaf("big", 999_000), other(1_000, 3)]);
     const layout = layoutSunburst(focus, "allocated", 800, 800);
 
     expect(layout?.root.children?.some((child) => child.data.is_other)).toBe(
       true,
     );
-    expect(layout?.nodes.some((node) => node.data.is_other)).toBe(false);
+    expect(remainder(layout)).toBeDefined();
   });
 
-  it("keeps every parent's bytes when it folds", () => {
+  it("keeps every parent's bytes when it draws its children", () => {
     const focus = rootOf([
       dir("big", [
         leaf("one", 400_000),

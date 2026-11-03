@@ -3,13 +3,13 @@
  * always reads as DustBunny rather than as a random chart colour.
  */
 export const chartPalette = [
-  "#7900FF",
-  "#FD4DD1",
-  "#2FEB77",
-  "#56E1D2",
-  "#00C8F0",
-  "#4A7DFF",
-  "#F2A65A",
+  "#26825C",
+  "#BE4FA1",
+  "#E3BA2D",
+  "#FF8C6E",
+  "#FF3659",
+  "#408596",
+  "#C6241D",
 ] as const;
 
 export const chartPalettes = {
@@ -19,13 +19,16 @@ export const chartPalettes = {
 
 /** Used space no file accounts for is never given a hue of its own. */
 export const hiddenFills = {
-  dark: "#4A4358",
-  light: "#C9C3D6",
+  dark: "#46514B",
+  light: "#C3CBC6",
 } as const;
 
 export function hiddenFill(theme: string): string {
   return theme === "light" ? hiddenFills.light : hiddenFills.dark;
 }
+
+/** A remainder is dimmed so it still reads as a summary beside a shared hue. */
+export const REMAINDER_ALPHA = 0.9;
 
 /**
  * A branch's hue as it appears at a given depth.
@@ -38,6 +41,26 @@ export function familyFill(base: string, level: number, theme: string): string {
   if (level <= 0) return base;
   const step = theme === "light" ? 0.12 : 0.16;
   return blendOver("#FFFFFF", base, Math.min(0.55, step * level));
+}
+
+/**
+ * The base hue a chart node is painted with, before depth is applied.
+ *
+ * Hidden space stays neutral because no file accounts for it, and a generated
+ * remainder borrows the palette's last slot so it reads as a summary instead of
+ * as another folder. Only real branches get their own hue.
+ */
+export function chartBase(
+  node: { id: number; is_other: boolean },
+  branch: number,
+  palette: readonly string[],
+  theme: string,
+): string {
+  if (node.id < 0 && !node.is_other) return hiddenFill(theme);
+  if (node.is_other || branch < 0) {
+    return palette[palette.length - 1] ?? palette[0] ?? "#26825C";
+  }
+  return palette[branch % palette.length] ?? palette[0] ?? "#26825C";
 }
 
 export function paletteFor(theme: string): readonly string[] {
@@ -90,8 +113,8 @@ export function blendOver(hex: string, surface: string, alpha: number): string {
   return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-const CHART_INK_DARK = "#101319";
-const CHART_INK_LIGHT = "#F7F7F7";
+const CHART_INK_DARK = "#000000";
+const CHART_INK_LIGHT = "#FFFFFF";
 
 /** The label ink with the higher contrast on a fill, not a luminance guess. */
 export function inkFor(hex: string): string {

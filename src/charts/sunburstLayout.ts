@@ -8,13 +8,6 @@ import type { ChartMetric, LayoutNode } from "@/lib/types";
 
 export type LaidNode = HierarchyRectangularNode<LayoutNode>;
 
-/**
- * The narrowest arc, in CSS pixels, a slice may have and still be a pointer
- * target. Siblings below it are folded into their parent's remainder instead of
- * being painted as hairlines nobody can hit.
- */
-export const MIN_SLICE_ARC_PX = 12;
-
 /** The thinnest ring, in CSS pixels, a slice may have and still be a target. */
 export const MIN_SLICE_THICKNESS_PX = 8;
 
@@ -93,16 +86,11 @@ export interface SunburstLayout {
 /**
  * Lays out one sunburst at the pane's current size.
  *
- * An individual slice is only drawn when a pointer can land on it: it must be
- * at least `MIN_SLICE_ARC_PX` wide at its inner edge and
- * `MIN_SLICE_THICKNESS_PX` thick. Everything smaller is folded into one truthful
- * remainder per parent, and a remainder too thin to see is left off rather than
- * painted as a hairline. Depth is capped by the same thickness, so a seven-ring
- * setting in a short pane draws fewer, usable rings rather than skimming
- * everything away.
- *
- * Folding never changes a parent's angle: hidden siblings are replaced by one
- * slice holding exactly their bytes, so every visible proportion stays true.
+ * Every child the server returned is drawn, however thin, so a ring reports the
+ * same counts as the treemap. Only the server's own remainder is aggregated, and
+ * it stays a labelled summary. Depth is capped by the ring thickness, so a
+ * seven-ring setting in a short pane draws fewer rings; entries below the cap
+ * keep their bytes in the slice that holds them.
  */
 export function layoutSunburst(
   focus: LayoutNode,
@@ -124,8 +112,8 @@ export function layoutSunburst(
   const source = measure(hierarchy(focus), metric);
 
   // Rings share one thickness, so the pane can only hold so many of them before
-  // the outer ones stop being targets. Deeper entries are not dropped: they are
-  // part of the slice that holds them and stay in the remainder below.
+  // the outer ones stop being targets. Deeper entries are not dropped: they keep
+  // their bytes in the slice that holds them.
   const radiiFor = (rings: number): number[] => {
     const weights = Array.from({ length: rings }, (_, index) =>
       Math.pow(RING_FALLOFF, index),
@@ -148,96 +136,23 @@ export function layoutSunburst(
     radii = radiiFor(depth);
   }
 
-  // First pass: the geometry each slice would have if nothing were folded.
-  // Folding replaces hidden siblings with a slice of their exact total, so a
-  // slice that is too small here stays too small after the fold, and one that
-  // is large enough only grows when the rings are recalculated for the capped
-  // depth.
-  const preview = partition<LayoutNode>().size([Math.PI * 2, maxRadius])(
-    source,
-  );
-  const kept = new Set<HierarchyNode<LayoutNode>>();
-  preview.each((node) => {
-    if (node.depth === 0) {
-      kept.add(node);
-      return;
-    }
-    if (node.depth > depth || !node.parent || !kept.has(node.parent)) return;
-    // The preview's own radii belong to the uncapped tree; use the radii the
-    // capped tree will actually draw, or a deep setting would fold ring one
-    // away before the cap had a chance to widen it.
-    const ringStart = radii[node.depth - 1] ?? innerRadius;
-    const ringEnd = radii[node.depth] ?? maxRadius;
-    const arc = (node.x1 - node.x0) * (ringStart + 1);
-    if (
-      arc >= MIN_SLICE_ARC_PX &&
-      ringEnd - ringStart >= MIN_SLICE_THICKNESS_PX
-    ) {
-      kept.add(node);
-    }
-  });
-
   const branches = new WeakMap<LayoutNode, number>();
-  let syntheticId = -1;
 
-  const build = (
-    node: HierarchyNode<LayoutNode>,
-    branch: number,
-  ): LayoutNode => {
+  const build = (node: HierarchyNode<LayoutNode>, branch: number): LayoutNode => {
     const data: LayoutNode = { ...node.data, children: [] };
     branches.set(data, branch);
     if (node.depth >= depth) return data;
 
-    const shown: LayoutNode[] = [];
-    let hiddenSize = 0;
-    let hiddenAllocated = 0;
-    let hiddenValue = 0;
-    let hiddenCount = 0;
-    let hiddenFiles = 0;
-    let hiddenDirs = 0;
-
-    for (const child of node.children ?? []) {
-      if (!child.data.is_other && kept.has(child)) {
-        const childBranch =
-          node.depth === 0 ? branchOfChild(focus, child.data.id) : branch;
-        shown.push(build(child, childBranch));
-        continue;
+    data.children = (node.children ?? []).map((child) => {
+      if (child.data.is_other) {
+        const summary: LayoutNode = { ...child.data, children: [] };
+        branches.set(summary, -1);
+        return summary;
       }
-      // A remainder the server already drew, or a slice too small to hit, is
-      // folded into this parent's single remainder.
-      hiddenSize += child.data.size;
-      hiddenAllocated += child.data.allocated;
-      hiddenValue += metricValue(child.data, metric);
-      hiddenCount += child.data.is_other
-        ? Math.max(child.data.other_count, 1)
-        : 1;
-      hiddenFiles += child.data.file_count;
-      hiddenDirs += child.data.dir_count;
-    }
-
-    if (hiddenCount > 0 && hiddenValue > 0) {
-      const aggregate: LayoutNode = {
-        id: syntheticId,
-        name: "",
-        kind: "other",
-        size: hiddenSize,
-        allocated: hiddenAllocated,
-        mtime: 0,
-        child_count: hiddenCount,
-        file_count: hiddenFiles,
-        dir_count: hiddenDirs,
-        flags: 0,
-        is_dir: false,
-        is_other: true,
-        other_count: hiddenCount,
-        children: [],
-      };
-      syntheticId -= 1;
-      branches.set(aggregate, -1);
-      shown.push(aggregate);
-    }
-
-    data.children = shown;
+      const childBranch =
+        node.depth === 0 ? branchOfChild(focus, child.data.id) : branch;
+      return build(child, childBranch);
+    });
     return data;
   };
 
@@ -253,11 +168,9 @@ export function layoutSunburst(
     node.y0 = drawRadii[node.depth - 1] ?? innerRadius;
     node.y1 = drawRadii[node.depth] ?? maxRadius;
   });
-  const nodes = root.descendants().filter((node) => {
-    if (node.depth === 0 || (node.value ?? 0) <= 0) return false;
-    const arc = (node.x1 - node.x0) * (node.y0 + 1);
-    return arc >= MIN_SLICE_ARC_PX;
-  }) as LaidNode[];
+  const nodes = root.descendants().filter(
+    (node) => node.depth > 0 && (node.value ?? 0) > 0,
+  ) as LaidNode[];
 
   return {
     root,

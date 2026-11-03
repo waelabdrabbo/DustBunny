@@ -12,18 +12,16 @@
   --text: #edf0f4;
   --text-soft: #d7dde6;
   --muted: #a3adbc;
-  --accent: #7900ff;
-  --accent-strong: #8f33ff;
+  --accent: #26825c;
+  --accent-strong: #1f7a56;
   --accent-ink: #ffffff;
-  /* The accent as ink: #7900ff is only 2.88:1 on --bg, so text and icons
-     that must stay readable use the lifted tint instead. */
-  --accent-text: #b47aff;
+  --accent-text: #48ac83;
   --positive: #8bd3b4;
   --negative: #f07c6c;
   --negative-soft: #4a2725;
   --warning: #f2c46d;
   --info: #7fa7f5;
-  --focus: #b47aff;
+  --focus: #48ac83;
   --shadow-soft: 0 18px 60px rgba(0, 0, 0, 0.28);
   --shadow-dialog: 0 30px 100px rgba(0, 0, 0, 0.55);
   --radius-sm: 4px;
@@ -59,16 +57,16 @@
   --text: #181d22;
   --text-soft: #2b333b;
   --muted: #5c6670;
-  --accent: #7900ff;
-  --accent-strong: #6200d1;
+  --accent: #26825c;
+  --accent-strong: #1f7a56;
   --accent-ink: #ffffff;
-  --accent-text: #7900ff;
+  --accent-text: #1a6f4d;
   --positive: #2f7d5f;
   --negative: #ae3b2d;
   --negative-soft: #f7e3de;
   --warning: #8a5a00;
   --info: #315ca8;
-  --focus: #6200d1;
+  --focus: #1a6f4d;
   --shadow-soft: 0 18px 50px rgba(20, 20, 20, 0.08);
   --shadow-dialog: 0 30px 90px rgba(20, 20, 20, 0.2);
   color-scheme: light;
