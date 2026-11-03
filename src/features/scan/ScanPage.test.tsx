@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
   CleanupScan,
@@ -32,6 +32,15 @@ vi.mock("@/charts/SunburstCanvas", () => ({
       <span data-testid="chart-children">
         {focus.children.map((child) => `${child.name}:${child.allocated}`).join("|")}
       </span>
+      {focus.children.map((child) => (
+        <button
+          key={child.id}
+          type="button"
+          onClick={() => onFocus(child.id)}
+        >
+          drill-{child.name}
+        </button>
+      ))}
       {focus.children.some((child) => child.id === -1) ? (
         <button type="button" onClick={() => onFocus(-1)}>
           open-hidden
@@ -47,6 +56,10 @@ vi.mock("@/charts/TreemapCanvas", () => ({
 const nodeMock = vi.hoisted(() => ({
   scanNode: vi.fn(),
   revealPath: vi.fn(),
+}));
+
+const layoutGate = vi.hoisted(() => ({
+  pending: new Map<number | null, Promise<LayoutResponse>>(),
 }));
 
 const feed = vi.hoisted(() => ({
@@ -67,7 +80,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanGet: async () => feed.summary,
       scanNode: nodeMock.scanNode,
       revealPath: nodeMock.revealPath,
-      scanLayout: async () => feed.layout,
+      scanLayout: async (_scanId: string, focusId: number | null) =>
+        layoutGate.pending.get(focusId) ?? feed.layout,
       coverage: async () => feed.coverage,
       cleanupScan: async () => feed.cleanup,
       volumes: async () => feed.volumes,
@@ -286,6 +300,90 @@ describe("ScanPage hidden space", () => {
     expect(
       screen.getByText("Unreadable folders and file system data"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ScanPage chart transitions", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    layoutGate.pending.clear();
+  });
+
+  afterEach(() => {
+    layoutGate.pending.clear();
+  });
+
+  it("keeps the chart mounted while the next focus loads", async () => {
+    let release!: (layout: LayoutResponse) => void;
+    layoutGate.pending.set(
+      2,
+      new Promise<LayoutResponse>((resolve) => {
+        release = resolve;
+      }),
+    );
+
+    renderScanPage();
+    expect(await screen.findByTestId("chart-children")).toHaveTextContent(
+      "bulk:2048",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "drill-bulk" }));
+
+    expect(screen.getByTestId("sunburst")).toBeInTheDocument();
+    expect(screen.getByTestId("chart-children")).toHaveTextContent("bulk:2048");
+
+    release({
+      ...makeLayout("complete"),
+      focus: {
+        id: 2,
+        name: "bulk",
+        kind: "dir",
+        size: 2048,
+        allocated: 2048,
+        mtime: 1_700_000_000,
+        child_count: 1,
+        file_count: 2,
+        dir_count: 0,
+        flags: 0,
+        is_dir: true,
+        is_other: false,
+        other_count: 0,
+        children: [
+          {
+            id: 3,
+            name: "inside",
+            kind: "file",
+            size: 1024,
+            allocated: 1024,
+            mtime: 1_700_000_000,
+            child_count: 0,
+            file_count: 1,
+            dir_count: 0,
+            flags: 0,
+            is_dir: false,
+            is_other: false,
+            other_count: 0,
+            children: [],
+          },
+        ],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("chart-children")).toHaveTextContent(
+        "inside:1024",
+      ),
+    );
   });
 });
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -167,15 +167,18 @@ export default function ScanPage() {
     queryFn: () =>
       api.scanLayout(scanId!, focusId, chartDepth, maxChildren, chartMetric),
     enabled: Boolean(scanId) && summary.isSuccess,
+    // A drill keeps the chart mounted on the layout it is leaving, so the new
+    // focus morphs out of it instead of arriving as a fresh entrance.
+    placeholderData: keepPreviousData,
     refetchInterval: summary.data?.status === "scanning" ? 1000 : false,
   });
 
   useEffect(() => {
-    if (!layout.data) return;
+    if (!layout.data || layout.isPlaceholderData) return;
     if (focusId !== null && layout.data.focus.id !== focusId) {
       setFocusId(layout.data.focus.id);
     }
-  }, [layout.data, focusId]);
+  }, [layout.data, layout.isPlaceholderData, focusId]);
 
   useEffect(() => {
     setHiddenFocus(false);
