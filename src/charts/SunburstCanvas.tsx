@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
 import {
   brighten,
@@ -11,13 +12,20 @@ import {
   REMAINDER_ALPHA,
   rgb,
 } from "./colors";
-import { labelRoom } from "./labels";
+import { chordWidth, fitsHorizontally, labelAngle, wrapLines } from "./labels";
 import {
   layoutSunburst,
   sliceAt,
   type DrawnSlice,
   type LaidNode,
+  type SunburstLayout,
 } from "./sunburstLayout";
+import {
+  sunburstEase,
+  SunburstAnimator,
+  wedgeTargets,
+  type SunburstAnimatedWedge,
+} from "./sunburstMotion";
 
 interface Props {
   focus: LayoutNode;
@@ -35,9 +43,23 @@ interface Props {
 }
 
 interface Hover {
+  key: string;
   node: LaidNode;
   x: number;
   y: number;
+}
+
+interface HitSlice extends DrawnSlice {
+  key: string;
+}
+
+interface LabelTarget {
+  wedge: SunburstAnimatedWedge;
+  tone: string;
+  x0: number;
+  x1: number;
+  r0: number;
+  r1: number;
 }
 
 export default function SunburstCanvas({
@@ -56,7 +78,15 @@ export default function SunburstCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hover, setHover] = useState<Hover | null>(null);
-  const nodesRef = useRef<DrawnSlice[]>([]);
+  const nodesRef = useRef<HitSlice[]>([]);
+  const reducedMotion = useReducedMotion();
+  const animatorRef = useRef<SunburstAnimator | null>(null);
+  if (animatorRef.current === null)
+    animatorRef.current = new SunburstAnimator();
+  const [animating, setAnimating] = useState(false);
+  const drawRef = useRef<() => void>(() => {});
+  const targetedLayoutRef = useRef<SunburstLayout | null>(null);
+  const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   const layout = useMemo(
     () => layoutSunburst(focus, metric, size.width, size.height),
@@ -89,8 +119,64 @@ export default function SunburstCanvas({
   }, []);
 
   useEffect(() => {
+    const animator = animatorRef.current;
+    if (!animator) return;
+    if (!layout) {
+      animator.reset();
+      targetedLayoutRef.current = null;
+      lastSizeRef.current = null;
+      nodesRef.current = [];
+      setAnimating(false);
+      return;
+    }
+    if (targetedLayoutRef.current === layout) return;
+    // A pane or window resize re-divides the same rings; adopting it keeps the
+    // picture attached to the pointer instead of sliding under it.
+    const previous = lastSizeRef.current;
+    lastSizeRef.current = { width: size.width, height: size.height };
+    targetedLayoutRef.current = layout;
+    const sizeChanged =
+      previous !== null &&
+      (previous.width !== size.width || previous.height !== size.height);
+    animator.setTarget(
+      wedgeTargets(layout),
+      !reducedMotion && !sizeChanged,
+      !reducedMotion,
+    );
+    setAnimating(!animator.isSettled);
+  }, [layout, reducedMotion, size]);
+
+  useEffect(() => {
+    if (!reducedMotion) return;
+    const animator = animatorRef.current;
+    if (!animator || animator.isSettled) return;
+    animator.settle();
+    setAnimating(false);
+    drawRef.current();
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    if (!animating) return;
+    const animator = animatorRef.current;
+    if (!animator) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const elapsed = Math.min(Math.max((now - last) / 1000, 1 / 240), 0.1);
+      last = now;
+      const settled = animator.step(elapsed);
+      drawRef.current();
+      if (settled) setAnimating(false);
+      else raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [animating]);
+
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !layout) return;
+    const animator = animatorRef.current;
+    if (!canvas || !layout || !animator) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(size.width * dpr);
     canvas.height = Math.floor(size.height * dpr);
@@ -104,27 +190,27 @@ export default function SunburstCanvas({
     const cx = size.width / 2;
     const cy = size.height / 2;
     const innerRadius = layout.innerRadius;
-    const drawn: DrawnSlice[] = [];
-    const hovered = hover?.node ?? null;
+    const drawn: HitSlice[] = [];
+    const labels: LabelTarget[] = [];
+    const hoverKey = hover?.key ?? null;
 
-    for (const node of layout.nodes) {
+    for (const wedge of animator.drawn) {
+      if (wedge.alpha <= 0.001 || wedge.grow <= 0) continue;
       // Keep the partition's angles (zero at twelve o'clock, clockwise) for hit
       // testing; canvas arcs start at three o'clock, so the drawing shifts only
       // here. Testing against shifted angles would be a quarter turn off.
-      const x0 = node.x0;
-      const x1 = node.x1;
-      const span = x1 - x0;
+      const span = wedge.x1 - wedge.x0;
       if (span <= 0) continue;
-      const base = chartBase(
-        node.data,
-        layout.branchOf(node),
-        palette,
-        theme,
-      );
-      const level = Math.max(0, node.depth - 1);
+      const outer = wedge.y0 + (wedge.y1 - wedge.y0) * sunburstEase(wedge.grow);
+      if (outer - wedge.y0 < 1) continue;
+      const r0 = Math.max(innerRadius + 2, wedge.y0 + 1);
+      const r1 = Math.max(r0 + 1, outer - 1);
+      if (r1 - r0 < 1) continue;
+      const base = chartBase(wedge.node.data, wedge.branch, palette, theme);
+      const level = Math.max(0, wedge.depth - 1);
       const tone = familyFill(base, level, theme);
-      const isHovered = hovered?.data === node.data;
-      const settled = node.data.is_other ? REMAINDER_ALPHA : 1;
+      const isHovered = hoverKey === wedge.key;
+      const settled = wedge.node.data.is_other ? REMAINDER_ALPHA : 1;
       const fill = isHovered ? brighten(tone) : tone;
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
@@ -133,12 +219,11 @@ export default function SunburstCanvas({
         span * 0.25,
         Math.min(0.006, Math.max(0.0012, span * 0.035)),
       );
-      const a0 = x0 - Math.PI / 2 + gap;
-      const a1 = x1 - Math.PI / 2 - gap;
+      const a0 = wedge.x0 - Math.PI / 2 + gap;
+      const a1 = wedge.x1 - Math.PI / 2 - gap;
       if (a1 <= a0) continue;
-      const r0 = Math.max(innerRadius + 2, node.y0 + 1);
-      const r1 = Math.max(r0 + 1, node.y1 - 1);
 
+      ctx.globalAlpha = wedge.alpha;
       ctx.beginPath();
       ctx.arc(cx, cy, r1, a0, a1);
       ctx.arc(cx, cy, r0, a1, a0, true);
@@ -151,7 +236,27 @@ export default function SunburstCanvas({
       ctx.lineWidth = 0.8;
       ctx.strokeStyle = "rgba(16,19,25,0.32)";
       ctx.stroke();
-      drawn.push({ node, x0, x1, y0: r0, y1: r1 });
+      ctx.globalAlpha = 1;
+
+      if (wedge.alpha >= 0.3) {
+        drawn.push({
+          key: wedge.key,
+          node: wedge.node,
+          x0: wedge.x0,
+          x1: wedge.x1,
+          y0: r0,
+          y1: r1,
+        });
+      }
+      const thickness = r1 - r0;
+      if (
+        wedge.depth <= 3 &&
+        wedge.alpha > 0.5 &&
+        span >= 0.12 &&
+        thickness >= 20
+      ) {
+        labels.push({ wedge, tone, x0: wedge.x0, x1: wedge.x1, r0, r1 });
+      }
     }
     nodesRef.current = drawn;
 
@@ -182,42 +287,70 @@ export default function SunburstCanvas({
       cy - innerRadius * 0.14,
     );
     ctx.fillStyle = theme === "light" ? "#5C6670" : "#A3ADBC";
-    ctx.font = '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
+    ctx.font =
+      '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
     ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);
 
-    // labels on the outer rings and any large arcs
-    for (const entry of drawn) {
-      const { node } = entry;
-      if (node.depth > 3) continue;
-      const span = entry.x1 - entry.x0;
-      const thickness = entry.y1 - entry.y0;
-      if (span < 0.12 || thickness < 20) continue;
-      const mid = (entry.x0 + entry.x1) / 2 - Math.PI / 2;
-      const radius = (entry.y0 + entry.y1) / 2;
-      const x = cx + Math.cos(mid) * radius;
-      const y = cy + Math.sin(mid) * radius;
-      const tone = familyFill(
-        chartBase(node.data, layout.branchOf(node), palette, theme),
-        Math.max(0, node.depth - 1),
-        theme,
+    // Labels sit in the middle of their ring: across it where the words fit
+    // upright, along the arc where they do not, wrapped rather than clipped.
+    const lineHeight = 13;
+    ctx.direction = "ltr";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
+    for (const { wedge, tone, x0, x1, r0, r1 } of labels) {
+      const span = x1 - x0;
+      const mid = (x0 + x1) / 2;
+      const radius = (r0 + r1) / 2;
+      const thickness = r1 - r0;
+      const label =
+        wedge.node.data.name ||
+        t("chart.otherShort", { count: wedge.node.data.other_count });
+      const upright = fitsHorizontally(
+        mid,
+        radius,
+        span,
+        r0,
+        r1,
+        ctx.measureText(label).width,
+        11,
       );
-      ctx.direction = "ltr";
-      ctx.fillStyle = inkFor(
-        hover?.node.data === node.data ? brighten(tone) : tone,
+      const room = Math.min(chordWidth(span, radius) * 0.88, 150);
+      if (!upright && room < 40) continue;
+      const maxLines = Math.max(
+        1,
+        Math.min(3, Math.floor((thickness - 6) / lineHeight)),
       );
-      ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
-      ctx.textAlign = "center";
-      const room = labelRoom(span, thickness, radius);
-      if (room < 36) continue;
-      const label = truncate(
-        ctx,
-        node.data.name ||
-          t("chart.otherShort", { count: node.data.other_count }),
-        room,
-      );
-      if (label.replace("…", "").length >= 5) ctx.fillText(label, x, y);
+      const lines = upright
+        ? [label]
+        : wrapLines(
+            (text) => ctx.measureText(text).width,
+            label,
+            room,
+            maxLines,
+          );
+      if (lines.length === 0) continue;
+      if (lines.join(" ").replace(/…/g, "").length < 5) continue;
+      const x = cx + Math.cos(mid - Math.PI / 2) * radius;
+      const y = cy + Math.sin(mid - Math.PI / 2) * radius;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(upright ? 0 : labelAngle(mid));
+      ctx.globalAlpha = wedge.alpha;
+      ctx.fillStyle = inkFor(hoverKey === wedge.key ? brighten(tone) : tone);
+      const top = -((lines.length - 1) * lineHeight) / 2;
+      lines.forEach((line, index) => {
+        ctx.fillText(line, 0, top + index * lineHeight);
+      });
+      ctx.restore();
     }
+    ctx.globalAlpha = 1;
   }, [focus, hover, layout, locale, metric, palette, size, t, theme]);
+
+  useEffect(() => {
+    drawRef.current = draw;
+    draw();
+  }, [draw]);
 
   const hitTest = (event: {
     clientX: number;
@@ -235,13 +368,12 @@ export default function SunburstCanvas({
       size.width / 2,
       size.height / 2,
     );
-    return hit ? { node: hit.node, x, y } : null;
+    return hit ? { key: hit.key, node: hit.node, x, y } : null;
   };
 
   // Only slices the click handler would actually act on read as clickable.
   const clickable = Boolean(
-    hover &&
-      (!hover.node.data.is_other || (hover.node.depth === 1 && onGroup)),
+    hover && (!hover.node.data.is_other || (hover.node.depth === 1 && onGroup)),
   );
 
   return (

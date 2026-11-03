@@ -20,13 +20,6 @@ const PANE_PADDING_PX = 10;
  */
 const CENTER_FRACTION = 0.2;
 
-/**
- * Each ring is this fraction of the width of the one inside it. Inner rings are
- * where a folder's own children live, so they get the room; the outer rings
- * still reach the edge and stay thick enough to hit.
- */
-const RING_FALLOFF = 0.45;
-
 /** One slice as drawn: partition angles and the radii the band was painted at. */
 export interface DrawnSlice {
   node: LaidNode;
@@ -42,31 +35,36 @@ export interface DrawnSlice {
  * o'clock, clockwise), which is also what the canvas is told after shifting:
  * hit testing and drawing must use one convention or a click lands a quarter
  * turn away from the slice it names.
+ *
+ * The slices arrive in paint order, so the last one that contains the point is
+ * the one the pointer sees. While a chart rebuilds, that is what keeps a moving
+ * wedge from answering for the fading one underneath it.
  */
-export function sliceAt(
-  slices: readonly DrawnSlice[],
+export function sliceAt<T extends DrawnSlice>(
+  slices: readonly T[],
   x: number,
   y: number,
   cx: number,
   cy: number,
-): DrawnSlice | null {
+): T | null {
   const dx = x - cx;
   const dy = y - cy;
   const radius = Math.hypot(dx, dy);
   let angle = Math.atan2(dy, dx) + Math.PI / 2;
   if (angle < 0) angle += Math.PI * 2;
-  let best: DrawnSlice | null = null;
-  for (const slice of slices) {
+  for (let index = slices.length - 1; index >= 0; index -= 1) {
+    const slice = slices[index];
+    if (!slice) continue;
     if (
       angle >= slice.x0 &&
       angle <= slice.x1 &&
       radius >= slice.y0 &&
       radius <= slice.y1
     ) {
-      if (!best || slice.node.depth > best.node.depth) best = slice;
+      return slice;
     }
   }
-  return best;
+  return null;
 }
 
 export interface SunburstLayout {
@@ -88,9 +86,11 @@ export interface SunburstLayout {
  *
  * Every child the server returned is drawn, however thin, so a ring reports the
  * same counts as the treemap. Only the server's own remainder is aggregated, and
- * it stays a labelled summary. Depth is capped by the ring thickness, so a
- * seven-ring setting in a short pane draws fewer rings; entries below the cap
- * keep their bytes in the slice that holds them.
+ * it stays a labelled summary. Every ring is the same width, from the centre
+ * disc to the outermost edge, so a ring's depth reads as a band of one size.
+ * Depth is capped by that thickness, so a seven-ring setting in a short pane
+ * draws fewer rings; entries below the cap keep their bytes in the slice that
+ * holds them.
  */
 export function layoutSunburst(
   focus: LayoutNode,
@@ -114,27 +114,11 @@ export function layoutSunburst(
   // Rings share one thickness, so the pane can only hold so many of them before
   // the outer ones stop being targets. Deeper entries are not dropped: they keep
   // their bytes in the slice that holds them.
-  const radiiFor = (rings: number): number[] => {
-    const weights = Array.from({ length: rings }, (_, index) =>
-      Math.pow(RING_FALLOFF, index),
-    );
-    const total = weights.reduce((sum, weight) => sum + weight, 0);
-    const radii = [innerRadius];
-    for (const weight of weights) {
-      const previous = radii[radii.length - 1] ?? innerRadius;
-      radii.push(previous + (available * weight) / total);
-    }
-    return radii;
-  };
-  let depth = Math.max(1, source.height);
-  let radii = radiiFor(depth);
-  while (
-    depth > 1 &&
-    (radii[depth] ?? 0) - (radii[depth - 1] ?? 0) < MIN_SLICE_THICKNESS_PX
-  ) {
-    depth -= 1;
-    radii = radiiFor(depth);
-  }
+  const ringsThatFit = Math.max(
+    1,
+    Math.floor(available / MIN_SLICE_THICKNESS_PX),
+  );
+  const depth = Math.max(1, Math.min(source.height, ringsThatFit));
 
   const branches = new WeakMap<LayoutNode, number>();
 
@@ -160,13 +144,14 @@ export function layoutSunburst(
   const display = measure(hierarchy(displayRoot), metric);
   const root = partition<LayoutNode>().size([Math.PI * 2, maxRadius])(display);
   // The tree's own height decides how many rings are drawn; the pane's radius
-  // is then shared evenly between the small centre and those rings, so the
-  // deepest ring always reaches the edge.
-  const drawRadii = radiiFor(Math.max(1, root.height));
+  // is then shared equally between the small centre and those rings, so every
+  // band is as wide as the next and the deepest one reaches the edge.
+  const rings = Math.max(1, root.height);
+  const thickness = available / rings;
   root.each((node) => {
     if (node.depth === 0) return;
-    node.y0 = drawRadii[node.depth - 1] ?? innerRadius;
-    node.y1 = drawRadii[node.depth] ?? maxRadius;
+    node.y0 = innerRadius + thickness * (node.depth - 1);
+    node.y1 = innerRadius + thickness * node.depth;
   });
   const nodes = root.descendants().filter(
     (node) => node.depth > 0 && (node.value ?? 0) > 0,

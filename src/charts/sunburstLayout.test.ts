@@ -136,6 +136,30 @@ describe("layoutSunburst", () => {
     expect(layout?.branchOf(groups[0]!)).toBe(-1);
   });
 
+  it("gives every ring the same width", () => {
+    const focus = rootOf([
+      dir("a", [dir("a1", [leaf("a1x", 100_000)]), leaf("a2", 200_000)]),
+      leaf("b", 300_000),
+    ]);
+    const layout = layoutSunburst(focus, "allocated", 800, 800);
+    const bands = new Map<number, { y0: number; y1: number }>();
+
+    for (const node of layout!.nodes) {
+      const band = { y0: node.y0, y1: node.y1 };
+      const known = bands.get(node.depth);
+      if (known) {
+        expect(band.y0).toBeCloseTo(known.y0, 6);
+        expect(band.y1).toBeCloseTo(known.y1, 6);
+      } else {
+        bands.set(node.depth, band);
+      }
+    }
+
+    const width = [...bands.values()].map((band) => band.y1 - band.y0);
+    expect(width.length).toBeGreaterThan(1);
+    for (const item of width) expect(item).toBeCloseTo(width[0]!, 6);
+  });
+
   it("caps the rings at the pane's clickable thickness", () => {
     let deep = leaf("leaf", 1_000);
     for (let level = 0; level < 6; level += 1)
@@ -144,7 +168,7 @@ describe("layoutSunburst", () => {
 
     const tiny = layoutSunburst(focus, "allocated", 120, 120);
     expect(tiny?.nodes.length).toBeGreaterThan(0);
-    expect(Math.max(...tiny!.nodes.map((node) => node.depth))).toBe(2);
+    expect(Math.max(...tiny!.nodes.map((node) => node.depth))).toBe(5);
     for (const node of tiny!.nodes) {
       expect(node.y1 - node.y0).toBeGreaterThanOrEqual(
         MIN_SLICE_THICKNESS_PX - 1e-6,
@@ -152,7 +176,7 @@ describe("layoutSunburst", () => {
     }
 
     const roomy = layoutSunburst(focus, "allocated", 200, 200);
-    expect(Math.max(...roomy!.nodes.map((node) => node.depth))).toBe(3);
+    expect(Math.max(...roomy!.nodes.map((node) => node.depth))).toBe(7);
     for (const node of roomy!.nodes) {
       expect(node.y1 - node.y0).toBeGreaterThanOrEqual(
         MIN_SLICE_THICKNESS_PX - 1e-6,
@@ -242,7 +266,7 @@ describe("sliceAt", () => {
     expect(sliceAt([quadrant], 0, -50, 0, 0)).toBeNull();
   });
 
-  it("prefers the deeper slice when two overlap", () => {
+  it("returns the slice painted last when two overlap", () => {
     const full: DrawnSlice = {
       node: fake(1),
       x0: 0,
