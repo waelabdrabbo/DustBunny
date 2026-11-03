@@ -2123,13 +2123,21 @@ export async function densitySuite(page) {
       var controls = document.querySelector('.scan-head-controls');
       var status = document.querySelector('.scan-head-status');
       var actions = document.querySelector('.scan-actions');
-      var path = document.querySelector('.scan-title-row');
+      var title = document.querySelector('.scan-head-title');
       function box(el) {
         if (!el) return null;
         var r = el.getBoundingClientRect();
         return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
       }
-      return { top: box(top), controls: box(controls), status: box(status), actions: box(actions), path: box(path) };
+      return {
+        top: box(top),
+        controls: box(controls),
+        status: box(status),
+        actions: box(actions),
+        nativeTitle: title ? title.hasAttribute('title') : null,
+        tooltipTrigger: title ? title.getAttribute('data-state') !== null : false,
+        pathLine: document.querySelectorAll('.scan-root-path').length
+      };
     })()`);
     checks.push(
       check(
@@ -2137,15 +2145,16 @@ export async function densitySuite(page) {
         !!scanHeaderRow.top &&
           !!scanHeaderRow.status &&
           !!scanHeaderRow.actions &&
-          !!scanHeaderRow.path &&
           scanHeaderRow.actions.top >= scanHeaderRow.top.top - 1 &&
           scanHeaderRow.actions.bottom <= scanHeaderRow.top.bottom + 1 &&
           scanHeaderRow.status.top >= scanHeaderRow.top.top - 1 &&
           Math.abs(scanHeaderRow.actions.top - scanHeaderRow.status.top) <= 8 &&
-          scanHeaderRow.path.top >= scanHeaderRow.top.bottom - 1,
+          scanHeaderRow.pathLine === 0 &&
+          scanHeaderRow.nativeTitle === false &&
+          scanHeaderRow.tooltipTrigger,
         {
           phase: 5,
-          expected: "status line and scan actions share the top row; the root path sits below",
+          expected: "status line and scan actions share the top row; the root path opens from the title as a tooltip",
           actual: scanHeaderRow,
           selector: ".scan-head-top",
           target: "src/features/scan/ScanPage.tsx",
@@ -2161,8 +2170,7 @@ export async function densitySuite(page) {
         liveLabel: liveLabel ? liveLabel.textContent : null,
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
-        upButton: !!document.querySelector('.explorer-controls .icon-button'),
-        figureLabels: Array.prototype.map.call(document.querySelectorAll('.inspector-stats small'), function (e) { return e.textContent; })
+        upButton: !!document.querySelector('.explorer-controls .icon-button')
       };
     })()`);
     checks.push(
@@ -2183,11 +2191,10 @@ export async function densitySuite(page) {
         "density.scan-inspector",
         scanHeaderState.inspectorTitle === null &&
           scanHeaderState.childDates === 0 &&
-          scanHeaderState.upButton === false &&
-          scanHeaderState.figureLabels.includes("Items"),
+          scanHeaderState.upButton === false,
         {
           phase: 5,
-          expected: "no duplicate title, no repeated row dates, no dead up button, counts labelled Items",
+          expected: "no duplicate title, no repeated row dates, no dead up button",
           actual: scanHeaderState,
           selector: ".inspector",
           target: "src/features/scan/Inspector.tsx",
@@ -2215,16 +2222,20 @@ export async function densitySuite(page) {
     const scanInspector = await page.evaluate(`(function(){
       var toolbar = document.querySelector('.inspector-toolbar');
       var select = document.querySelector('.inspector-toolbar #child-sort');
-      var stats = document.querySelector('.inspector-stats');
+      var aside = document.querySelector('.inspector');
       var list = document.querySelector('.child-list');
+      var bar = document.querySelector('.child-bar');
+      var barRow = bar ? bar.closest('.child-row') : null;
+      var rowBox = barRow ? barRow.getBoundingClientRect() : null;
+      var barBox = bar ? bar.getBoundingClientRect() : null;
       return {
         inToolbar: !!toolbar && !!select && toolbar.contains(select),
-        selectInStats: !!stats && !!select && stats.contains(select),
         sortLabel: !!document.querySelector('.inspector-sort-label'),
         text: select ? select.textContent.trim() : null,
-        statsAfterList: !!list && !!stats && list.nextElementSibling === stats,
-        statsInHead: !!document.querySelector('.inspector-head .inspector-stats'),
-        statsLabels: stats ? Array.prototype.map.call(stats.querySelectorAll('small'), function (e) { return e.textContent; }) : []
+        stats: document.querySelectorAll('.inspector-stats').length,
+        listEndsPanel: !!aside && !!list && list.parentElement === aside && !list.nextElementSibling,
+        barStartsRow: !!rowBox && !!barBox &&
+          (Math.abs(barBox.left - rowBox.left) <= 1 || Math.abs(barBox.right - rowBox.right) <= 1)
       };
     })()`);
     checks.push(
@@ -2249,9 +2260,8 @@ export async function densitySuite(page) {
       check(
         "density.scan-inspector-tools",
         scanInspector.inToolbar &&
-          !scanInspector.selectInStats &&
           !scanInspector.sortLabel &&
-          scanInspector.text === "On disk",
+          scanInspector.text === "Size",
         {
           phase: 5,
           expected: "sort dropdown sits beside the folder list label with no Sort label",
@@ -2261,15 +2271,22 @@ export async function densitySuite(page) {
         },
       ),
       check(
-        "density.scan-inspector-stats",
-        scanInspector.statsAfterList &&
-          !scanInspector.statsInHead &&
-          scanInspector.statsLabels.includes("On disk") &&
-          scanInspector.statsLabels.includes("Logical size") &&
-          scanInspector.statsLabels.includes("Items"),
+        "density.scan-inspector-bar",
+        scanInspector.barStartsRow,
         {
           phase: 5,
-          expected: "folder totals sit below the list, not in the header",
+          expected: "a row's share bar starts at the row's leading edge",
+          actual: scanInspector,
+          selector: ".child-bar",
+          target: "src/styles/app.css",
+        },
+      ),
+      check(
+        "density.scan-inspector-stats",
+        scanInspector.stats === 0 && scanInspector.listEndsPanel,
+        {
+          phase: 5,
+          expected: "the list ends the panel, with no folder totals repeated under it",
           actual: scanInspector,
           selector: ".inspector-stats",
           target: "src/features/scan/Inspector.tsx",

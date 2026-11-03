@@ -37,6 +37,7 @@ import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
 import SplitResizer from "@/components/SplitResizer";
 import Select from "@/components/Select";
+import Tooltip from "@/components/Tooltip";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import Page from "@/app/Page";
 import "./scan.css";
@@ -65,7 +66,6 @@ export default function ScanPage() {
   const [groupReveal, setGroupReveal] = useState<{
     from: number;
     token: number;
-    sort: "allocated" | "size";
   } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
@@ -315,9 +315,11 @@ export default function ScanPage() {
   }
 
   const singleRoot = data.roots.length === 1 ? data.roots[0] : null;
-  // A scanned volume is named like the volume, not by its mount path ("/").
+  // A mount point is named like its volume, not by its mount path ("/").
+  const volumeName = (path: string) =>
+    volumes.data?.find((volume) => volume.mount === path)?.name;
   const volumeLabel = singleRoot?.is_volume_root
-    ? volumes.data?.find((volume) => volume.mount === singleRoot.display_path)?.name
+    ? volumeName(singleRoot.display_path)
     : undefined;
   const rootLabel = singleRoot
     ? volumeLabel || shortName(singleRoot.display_path)
@@ -329,10 +331,17 @@ export default function ScanPage() {
   const focusDisplay =
     focus && volumeLabel && ancestors.length === 0 ? { ...focus, name: volumeLabel } : focus;
   const focusLabel = shortName(focusDisplay?.name ?? "") || rootLabel;
+  // At a volume's root the chart also paints the space no file accounts for, so
+  // it stands for the whole volume rather than for the scan.
+  const foldsHidden =
+    Boolean(hiddenSlice) &&
+    !hiddenFocus &&
+    ancestors.length === 0 &&
+    Boolean(focusDisplay);
   const chartFocus =
     hiddenFocus && hiddenSlice
       ? hiddenSlice
-      : hiddenSlice && ancestors.length === 0 && focusDisplay
+      : foldsHidden && hiddenSlice && focusDisplay
         ? {
             ...focusDisplay,
             size: focusDisplay.size + hiddenSlice.size,
@@ -340,6 +349,7 @@ export default function ScanPage() {
             children: [...focusDisplay.children, hiddenSlice],
           }
         : focusDisplay;
+  const centerCaption = foldsHidden ? t("chart.inUse") : undefined;
   const focusChartNode = (id: number) => {
     if (id === HIDDEN_NODE_ID) {
       setHiddenFocus(true);
@@ -349,8 +359,38 @@ export default function ScanPage() {
   };
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
+  const usedBytes = coverage?.volume_used_bytes ?? 0;
+  const atVolumeRoot = !hiddenFocus && ancestors.length === 0;
+  // The strip describes the chart it sits under, so it follows the size metric.
+  const metricBytes =
+    chartMetric === "logical" ? data.totals.logical : data.totals.allocated;
+  const focusBytes =
+    chartMetric === "logical"
+      ? (focusDisplay?.size ?? 0)
+      : (focusDisplay?.allocated ?? 0);
+  const focusShare = percentOf(focusBytes, metricBytes);
+  const volumeShare =
+    atVolumeRoot && usedBytes > 0
+      ? percentOf(data.totals.allocated, usedBytes)
+      : null;
+  // Beside the totals: the volume's accounting at its root, the focus's share
+  // of the scan below it, nothing where neither applies.
+  const footerFigure = hiddenFocus
+    ? null
+    : chartMetric === "allocated" && volumeShare !== null
+      ? {
+          value: formatPercent(volumeShare, locale, 0),
+          label: t("coverage.shareOfUsed", {
+            used: formatBytes(usedBytes, locale),
+          }),
+        }
+      : atVolumeRoot
+        ? null
+        : {
+            value: formatPercent(focusShare, locale),
+            label: t("coverage.ofScanned"),
+          };
   const coverageIssues = coverage?.issue_count ?? 0;
-  const coverageFraction = coverage?.scope_completeness ?? 1;
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
   const reclaimable =
     cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
@@ -386,9 +426,17 @@ export default function ScanPage() {
               <button type="button" className="icon-button" onClick={() => navigate("/")} aria-label={t("scan.backHome")}>
                 <ArrowLeft size={17} className="rtl-flip" />
               </button>
-              <h1 className="display-title scan-head-title" dir="auto">
-                {rootLabel}
-              </h1>
+              {rootPath ? (
+                <Tooltip label={t("scan.root")} value={rootPath}>
+                  <h1 className="display-title scan-head-title" dir="auto">
+                    {rootLabel}
+                  </h1>
+                </Tooltip>
+              ) : (
+                <h1 className="display-title scan-head-title" dir="auto">
+                  {rootLabel}
+                </h1>
+              )}
             </div>
             <div className="scan-head-controls">
               <div className="scan-rail">
@@ -480,11 +528,6 @@ export default function ScanPage() {
               </div>
             </div>
           </div>
-          <div className="scan-title-row">
-            <p className="scan-root-path" dir="ltr" title={rootPath}>
-              {rootPath}
-            </p>
-          </div>
         </div>
         </header>
       }
@@ -540,7 +583,7 @@ export default function ScanPage() {
                   title={ancestor.path}
                   dir="auto"
                 >
-                  {shortName(ancestor.name)}
+                  {volumeName(ancestor.path) ?? shortName(ancestor.name)}
                 </button>
                 <span className="crumb-sep">/</span>
               </span>
@@ -657,6 +700,7 @@ export default function ScanPage() {
                   <SunburstCanvas
                     focus={chartFocus ?? focusDisplay}
                     metric={chartMetric}
+                    centerCaption={centerCaption}
                     locale={locale}
                     theme={theme}
                     onFocus={focusChartNode}
@@ -669,11 +713,7 @@ export default function ScanPage() {
                           : () => setFocusId(parentId)
                     }
                     onGroup={(from) =>
-                      setGroupReveal({
-                        from,
-                        token: Date.now(),
-                        sort: chartMetric === "logical" ? "size" : "allocated",
-                      })
+                      setGroupReveal({ from, token: Date.now() })
                     }
                   />
                 ) : (
@@ -689,19 +729,18 @@ export default function ScanPage() {
               ) : null}
             </div>
             <footer className="chart-stage-totals">
-              <Total label={t("inspector.allocated")} value={formatBytes(data.totals.allocated, locale)} />
-              <Total label={t("inspector.logical")} value={formatBytes(data.totals.logical, locale)} />
+              <Total
+                label={chartMetric === "logical" ? t("chart.logical") : t("chart.allocated")}
+                value={formatBytes(metricBytes, locale)}
+              />
               <Total label={t("inspector.files")} value={formatCount(data.totals.files, locale)} />
               <Total label={t("inspector.folders")} value={formatCount(data.totals.dirs, locale)} />
-              <Total
-                label={t("coverage.scopeCompleteness")}
-                value={coverage ? formatPercent(coverageFraction, locale) : "—"}
-                tone={coverage && coverageFraction < 0.95 ? "warn" : "ok"}
-              />
-              <div className="chart-stage-figures">
-                <span>{formatPercent(percentOf(focusDisplay?.allocated ?? 0, data.totals.allocated || 1), locale)}</span>
-                <small>{t("coverage.allocated")}</small>
-              </div>
+              {footerFigure ? (
+                <div className="chart-stage-figures">
+                  <span>{footerFigure.value}</span>
+                  <small>{footerFigure.label}</small>
+                </div>
+              ) : null}
             </footer>
           </section>
           {focusDisplay ? (
@@ -722,9 +761,18 @@ export default function ScanPage() {
                 <Inspector
                   scanId={scanId}
                   focus={focusDisplay}
+                  metric={chartMetric}
                   locale={locale}
                   onFocus={setFocusId}
                   onReveal={reveal}
+                  hiddenSpace={
+                    foldsHidden && hiddenSlice
+                      ? {
+                          bytes: hiddenSlice.allocated,
+                          onOpen: () => setHiddenFocus(true),
+                        }
+                      : null
+                  }
                   revealGroup={groupReveal}
                 />
               )}

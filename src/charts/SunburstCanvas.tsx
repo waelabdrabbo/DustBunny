@@ -30,6 +30,8 @@ import {
 interface Props {
   focus: LayoutNode;
   metric: ChartMetric;
+  /** Names what the centre figure counts when it is more than the focus itself. */
+  centerCaption?: string;
   locale: string;
   theme: string;
   onFocus: (id: number) => void;
@@ -65,6 +67,7 @@ interface LabelTarget {
 export default function SunburstCanvas({
   focus,
   metric,
+  centerCaption,
   locale,
   theme,
   onFocus,
@@ -290,6 +293,14 @@ export default function SunburstCanvas({
     ctx.font =
       '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
     ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);
+    if (centerCaption && innerRadius >= 34) {
+      ctx.font = `500 ${Math.max(9, Math.min(11, innerRadius * 0.07))}px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace`;
+      ctx.fillText(
+        truncate(ctx, centerCaption, innerRadius * 1.7),
+        cx,
+        cy + innerRadius * 0.44,
+      );
+    }
 
     // Labels sit in the middle of their ring: across it where the words fit
     // upright, along the arc where they do not, wrapped rather than clipped.
@@ -345,7 +356,18 @@ export default function SunburstCanvas({
       ctx.restore();
     }
     ctx.globalAlpha = 1;
-  }, [focus, hover, layout, locale, metric, palette, size, t, theme]);
+  }, [
+    centerCaption,
+    focus,
+    hover,
+    layout,
+    locale,
+    metric,
+    palette,
+    size,
+    t,
+    theme,
+  ]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -386,7 +408,7 @@ export default function SunburstCanvas({
         aria-label={`${t("chart.sunburst")}: ${focus.name || t("inspector.allLocations")}, ${formatBytes(
           metric === "logical" ? focus.size : focus.allocated,
           locale,
-        )}`}
+        )}${centerCaption ? ` ${centerCaption}` : ""}`}
         onPointerMove={(event) => setHover(hitTest(event))}
         onPointerLeave={() => setHover(null)}
         onClick={(event) => {

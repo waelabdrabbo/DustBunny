@@ -11,6 +11,7 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   ChevronRight,
+  CircleAlert,
   File,
   Folder,
   Link2,
@@ -20,7 +21,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatPercent, percentOf } from "@/lib/format";
-import type { LayoutNode, NodeRow, SortKey } from "@/lib/types";
+import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { confirmDestructive } from "@/lib/confirm";
@@ -32,15 +33,23 @@ import Select from "@/components/Select";
 interface Props {
   scanId: string;
   focus: LayoutNode;
+  /** The chart's size metric: the list reads and orders by the same bytes. */
+  metric: ChartMetric;
   locale: string;
   onFocus: (id: number) => void;
   onReveal: (path: string) => void;
+  /** Space in use that no child accounts for; only a volume root has it. */
+  hiddenSpace?: { bytes: number; onOpen: () => void } | null;
   revealGroup?: {
     from: number;
     token: number;
-    sort: "allocated" | "size";
   } | null;
 }
+
+type SortOption = "size" | "name" | "mtime";
+
+const rowBytes = (row: NodeRow, metric: ChartMetric) =>
+  metric === "logical" ? row.size : row.allocated;
 
 const SWIPE_LIMIT = 72;
 const SWIPE_COMMIT = 48;
@@ -50,6 +59,8 @@ type ItemProps = { tabIndex?: number; onFocus?: () => void };
 
 interface ChildRowProps {
   row: NodeRow;
+  /** The row's size in the chart's metric. */
+  bytes: number;
   itemProps: ItemProps;
   fraction: number;
   locale: string;
@@ -61,23 +72,27 @@ interface ChildRowProps {
 export default function Inspector({
   scanId,
   focus,
+  metric,
   locale,
   onFocus,
   onReveal,
+  hiddenSpace,
   revealGroup,
 }: Props) {
   const { t } = useTranslation();
-  const [sort, setSort] = useState<SortKey>("allocated");
+  const [sort, setSort] = useState<SortOption>("size");
+  const sortParam: SortKey =
+    sort === "size" ? (metric === "logical" ? "size" : "allocated") : sort;
   const [limit, setLimit] = useState(120);
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const openWizard = useAppStore((state) => state.openWizard);
   const children = useQuery({
-    queryKey: ["children", scanId, focus.id, sort, limit],
-    queryFn: () => api.scanChildren(scanId, focus.id, sort, 0, limit),
+    queryKey: ["children", scanId, focus.id, sortParam, limit],
+    queryFn: () => api.scanChildren(scanId, focus.id, sortParam, 0, limit),
     staleTime: 3_000,
   });
-  const total = focus.allocated || 1;
+  const total = (metric === "logical" ? focus.size : focus.allocated) || 1;
   const revealLabel = useRevealLabel();
   const revealedToken = useRef(0);
   const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
@@ -128,7 +143,7 @@ export default function Inspector({
         title: t("inspector.trashTitle"),
         message: t(row.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody", {
           name: row.name,
-          size: formatBytes(row.allocated, locale),
+          size: formatBytes(rowBytes(row, metric), locale),
         }),
         okLabel: t("inspector.trash"),
         cancelLabel: t("common.cancel"),
@@ -136,15 +151,15 @@ export default function Inspector({
       });
       if (confirmed) trash.mutate(row);
     },
-    [locale, t, trash],
+    [locale, metric, t, trash],
   );
 
   useEffect(() => {
     if (!revealGroup || revealGroup.token === revealedToken.current) return;
     // The chart's group is the tail in its metric's order; putting the list in
     // that order first is what makes row `from` the first grouped entry.
-    if (sort !== revealGroup.sort) {
-      setSort(revealGroup.sort);
+    if (sort !== "size") {
+      setSort("size");
       return;
     }
     const rows = containerRef.current?.querySelectorAll<HTMLElement>(".child-row");
@@ -166,11 +181,10 @@ export default function Inspector({
             id="child-sort"
             className="compact"
             value={sort}
-            onValueChange={(value) => setSort(value as SortKey)}
+            onValueChange={(value) => setSort(value as SortOption)}
             aria-label={t("inspector.sort")}
             options={[
-              { value: "allocated", label: t("inspector.sortAllocated") },
-              { value: "size", label: t("inspector.sortSize") },
+              { value: "size", label: t("inspector.size") },
               { value: "name", label: t("inspector.sortName") },
               { value: "mtime", label: t("inspector.sortMtime") },
             ]}
@@ -187,7 +201,7 @@ export default function Inspector({
         ) : null}
         {children.isError ? <p className="form-error">{String(children.error)}</p> : null}
         {(children.data?.rows ?? []).map((row, index) => {
-          const fraction = percentOf(row.allocated, total);
+          const fraction = percentOf(rowBytes(row, metric), total);
           const menuItems: ContextMenuEntry[] = [
             {
               label: t("common.open"),
@@ -221,6 +235,7 @@ export default function Inspector({
             <ChildRow
               key={row.id}
               row={row}
+              bytes={rowBytes(row, metric)}
               itemProps={getItemProps(index)}
               fraction={fraction}
               locale={locale}
@@ -238,27 +253,33 @@ export default function Inspector({
             {t("inspector.showMore")}
           </button>
         ) : null}
-      </div>
-
-      <div className="inspector-stats">
-        <div>
-          <span>{formatBytes(focus.allocated, locale)}</span>
-          <small>{t("inspector.allocated")}</small>
-        </div>
-        <div>
-          <span>{formatBytes(focus.size, locale)}</span>
-          <small>{t("inspector.logical")}</small>
-        </div>
-        <div>
-          <span>{focus.child_count}</span>
-          <small>{t("inspector.items")}</small>
-        </div>
+        {hiddenSpace ? (
+          <div className="child-row is-hidden-space" role="listitem">
+            <button
+              type="button"
+              className="child-main"
+              onClick={hiddenSpace.onOpen}
+              title={t("coverage.hiddenHint")}
+            >
+              <span className="child-icon">
+                <CircleAlert size={15} />
+              </span>
+              <span className="child-copy">
+                <span className="child-name">{t("coverage.hiddenTitle")}</span>
+              </span>
+              <span className="child-figures">
+                <strong>{formatBytes(hiddenSpace.bytes, locale)}</strong>
+              </span>
+              <ChevronRight size={14} className="rtl-flip child-chevron" />
+            </button>
+          </div>
+        ) : null}
       </div>
     </aside>
   );
 }
 
-function ChildRow({ row, itemProps, fraction, locale, menuItems, onOpen, onTrash }: ChildRowProps) {
+function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, onTrash }: ChildRowProps) {
   const { t } = useTranslation();
   const Icon = row.is_dir ? Folder : row.kind === "symlink" ? Link2 : File;
   const [offset, setOffset] = useState(0);
@@ -379,7 +400,7 @@ function ChildRow({ row, itemProps, fraction, locale, menuItems, onOpen, onTrash
             </span>
           </span>
           <span className="child-figures">
-            <strong>{formatBytes(row.allocated, locale)}</strong>
+            <strong>{formatBytes(bytes, locale)}</strong>
             <small>{formatPercent(fraction, locale)}</small>
           </span>
           {row.is_dir ? (

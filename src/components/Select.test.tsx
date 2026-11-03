@@ -3,12 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import Select from "./Select";
 
-// Radix Select measures and captures the pointer; jsdom implements neither.
-Element.prototype.hasPointerCapture ??= () => false;
-Element.prototype.setPointerCapture ??= () => {};
-Element.prototype.releasePointerCapture ??= () => {};
-Element.prototype.scrollIntoView ??= () => {};
-
 const options = [
   { value: "allocated", label: "Allocated" },
   { value: "logical", label: "Logical" },

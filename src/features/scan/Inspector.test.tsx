@@ -1,15 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { LayoutNode, NodeRow } from "@/lib/types";
+import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
 import { useAppStore } from "@/lib/store";
 import { useConfirmStore } from "@/lib/confirm";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -54,7 +48,7 @@ const row: NodeRow = {
   name: "Screen_Studio.dmg",
   path: "/fixture/Screen_Studio.dmg",
   kind: "file",
-  size: 90 * 1024,
+  size: 120 * 1024,
   allocated: 90 * 1024,
   mtime: 1_700_000_000,
   child_count: 0,
@@ -75,7 +69,10 @@ function childrenPage(rows: NodeRow[]) {
   };
 }
 
-function renderInspector() {
+function renderInspector(
+  metric: ChartMetric = "allocated",
+  hiddenSpace: { bytes: number; onOpen: () => void } | null = null,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -84,6 +81,8 @@ function renderInspector() {
       <Inspector
         scanId="scan-1"
         focus={focus}
+        metric={metric}
+        hiddenSpace={hiddenSpace}
         locale="en"
         onFocus={() => {}}
         onReveal={() => {}}
@@ -143,22 +142,74 @@ describe("Inspector", () => {
     );
   });
 
-  it("puts the folder figures below the list", async () => {
+  it("ends the panel with the list, without a totals strip", async () => {
     renderInspector();
 
     await screen.findByRole("button", { name: /Screen_Studio\.dmg/ });
-    const stats = document.querySelector(".inspector-stats");
     const list = document.querySelector(".child-list");
 
-    expect(stats).not.toBeNull();
-    expect(list?.nextElementSibling).toBe(stats);
-    expect(
-      within(stats as HTMLElement).getByText("On disk"),
-    ).toBeInTheDocument();
-    expect(
-      within(stats as HTMLElement).getByText("Logical size"),
-    ).toBeInTheDocument();
-    expect(within(stats as HTMLElement).getByText("Items")).toBeInTheDocument();
+    expect(document.querySelector(".inspector-stats")).toBeNull();
+    expect(list?.parentElement).toBe(document.querySelector(".inspector"));
+    expect(list?.nextElementSibling).toBeNull();
+  });
+
+  it("offers one size order rather than the two metrics", async () => {
+    const user = userEvent.setup();
+    renderInspector();
+
+    await user.click(await screen.findByRole("combobox", { name: "Sort" }));
+
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "Size",
+      "Name",
+      "Modified",
+    ]);
+  });
+
+  it("reads the rows in the chart's metric", async () => {
+    renderInspector("logical");
+
+    const item = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+
+    expect(item).toHaveTextContent("123 KB");
+    expect(apiMock.scanChildren).toHaveBeenCalledWith(
+      "scan-1",
+      1,
+      "size",
+      0,
+      120,
+    );
+  });
+
+  it("lists the space no child accounts for", async () => {
+    const onOpen = vi.fn();
+    renderInspector("allocated", { bytes: 2048, onOpen });
+
+    const entry = await screen.findByRole("button", { name: /Hidden space/ });
+    fireEvent.click(entry);
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(entry).toHaveTextContent("2.05 KB");
+  });
+
+  it("reads on-disk bytes while the chart does", async () => {
+    renderInspector();
+
+    const item = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+
+    expect(item).toHaveTextContent("92.2 KB");
+    expect(apiMock.scanChildren).toHaveBeenCalledWith(
+      "scan-1",
+      1,
+      "allocated",
+      0,
+      120,
+    );
   });
 
   it("asks before moving a dragged row to Trash", async () => {

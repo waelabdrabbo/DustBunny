@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useAppStore } from "@/lib/store";
 import type {
   CleanupScan,
   CoverageReport,
@@ -18,10 +19,12 @@ import ScanPage from "./ScanPage";
 vi.mock("@/charts/SunburstCanvas", () => ({
   default: ({
     focus,
+    centerCaption,
     onFocus,
     onReveal,
   }: {
     focus: LayoutNode;
+    centerCaption?: string;
     onFocus: (id: number) => void;
     onReveal?: (id: number) => void;
   }) => (
@@ -29,6 +32,9 @@ vi.mock("@/charts/SunburstCanvas", () => ({
       <button type="button" onClick={() => onReveal?.(99)}>
         reveal-chart-file
       </button>
+      {centerCaption ? (
+        <span data-testid="chart-caption">{centerCaption}</span>
+      ) : null}
       <span data-testid="chart-children">
         {focus.children.map((child) => `${child.name}:${child.allocated}`).join("|")}
       </span>
@@ -228,7 +234,9 @@ describe("ScanPage hidden space", () => {
       truncated: false,
       duplicates_truncated: false,
     };
+    useAppStore.setState({ chartMetric: "allocated" });
     feed.summary = makeSummary("complete");
+    feed.summary.coverage_summary!.volume_used_bytes = 20_000;
     feed.layout = makeLayout("complete");
     feed.coverage = {
       format: 1,
@@ -300,6 +308,81 @@ describe("ScanPage hidden space", () => {
     expect(
       screen.getByText("Unreadable folders and file system data"),
     ).toBeInTheDocument();
+  });
+
+  it("reaches the hidden space from the list as well as the chart", async () => {
+    renderScanPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Hidden space/ }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Hidden space" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names the volume total in the centre and the scan's share of it", async () => {
+    renderScanPage();
+
+    expect(await screen.findByTestId("chart-caption")).toHaveTextContent(
+      "in use",
+    );
+    const figures = document.querySelector(
+      ".chart-stage-figures",
+    ) as HTMLElement;
+    // Every formatted number carries bidi isolates.
+    const text = (figures.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
+    expect(text).toContain("20%");
+    expect(text).toContain("of 20 KB accounted");
+  });
+
+  it("counts only the size the chart is drawn by", async () => {
+    feed.summary.totals.logical = 20_000;
+    feed.summary.coverage_summary!.volume_used_bytes = 0;
+    useAppStore.setState({ chartMetric: "logical" });
+    renderScanPage();
+
+    await screen.findByTestId("chart-children");
+    const footer = document.querySelector(
+      ".chart-stage-totals",
+    ) as HTMLElement;
+    const text = (footer.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
+    expect(text).toContain("Logical size");
+    expect(text).toContain("20 KB");
+    expect(text).not.toContain("On disk");
+    expect(text).not.toContain("Scope completeness");
+  });
+
+  it("reports a folder's share of the scan once the chart drills in", async () => {
+    const layout = makeLayout("complete");
+    layout.ancestors = [
+      {
+        id: 1,
+        parent_id: 0,
+        name: "fixture",
+        path: "/fixture",
+        kind: "dir",
+        size: 4096,
+        allocated: 4096,
+        mtime: 1_700_000_000,
+        child_count: 1,
+        file_count: 4,
+        dir_count: 2,
+        flags: 0,
+        is_dir: true,
+        is_root: true,
+      },
+    ];
+    feed.layout = layout;
+    renderScanPage();
+
+    await screen.findByTestId("chart-children");
+    const figures = document.querySelector(
+      ".chart-stage-figures",
+    ) as HTMLElement;
+    const text = (figures.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
+    expect(text).toContain("of scanned");
   });
 });
 
@@ -427,7 +510,53 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-head .chart-scan-overlay")).toBeNull();
   });
 
-  it("keeps the scan actions on the status row, above the root path", async () => {
+  it("names a volume root in the breadcrumb instead of a bare slash", async () => {
+    feed.summary = makeSummary("complete");
+    feed.volumes = [
+      {
+        id: "vol-1",
+        name: "Macintosh HD",
+        mount: "/",
+        file_system: "apfs",
+        total_bytes: 1000,
+        available_bytes: 500,
+        used_bytes: 500,
+        removable: false,
+        network: false,
+        kind: "internal",
+        is_home: false,
+      },
+    ];
+    const layout = makeLayout("complete");
+    layout.ancestors = [
+      {
+        id: 1,
+        parent_id: 0,
+        name: "/",
+        path: "/",
+        kind: "dir",
+        size: 4096,
+        allocated: 4096,
+        mtime: 1_700_000_000,
+        child_count: 1,
+        file_count: 4,
+        dir_count: 2,
+        flags: 0,
+        is_dir: true,
+        is_root: true,
+      },
+    ];
+    feed.layout = layout;
+    renderScanPage();
+
+    await waitFor(() =>
+      expect(document.querySelectorAll(".breadcrumb .crumb")).toHaveLength(2),
+    );
+    const crumbs = document.querySelectorAll(".breadcrumb .crumb");
+    expect(crumbs[0]).toHaveTextContent("Macintosh HD");
+  });
+
+  it("keeps the scan actions on the status row and the path in a tooltip", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     renderScanPage();
@@ -437,10 +566,18 @@ describe("ScanPage header", () => {
     });
 
     expect(actions.closest(".scan-head-top")).not.toBeNull();
-    expect(actions.closest(".scan-title-row")).toBeNull();
     expect(
       document.querySelector(".scan-head-controls .scan-actions"),
     ).not.toBeNull();
+    expect(document.querySelector(".scan-root-path")).toBeNull();
+    const heading = document.querySelector(".scan-head-title") as HTMLElement;
+    expect(heading.tagName).toBe("H1");
+    expect(heading).not.toHaveAttribute("title");
+    expect(heading).not.toHaveAttribute("role");
+    fireEvent.pointerMove(heading, { pointerType: "mouse" });
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Scan root");
+    expect(tip).toHaveTextContent("/fixture");
   });
 
   it("reveals a file clicked in the chart instead of focusing it", async () => {
