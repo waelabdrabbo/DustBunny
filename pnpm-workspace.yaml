@@ -1,6 +1,3 @@
-# The content-addressable store lives with the installed dependencies.
-storeDir: node_modules/.pnpm-store
-
 minimumReleaseAgeExclude:
   - lucide-react@1.63.0
   - react-router-dom@7.18.5
