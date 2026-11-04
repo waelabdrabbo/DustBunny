@@ -6,6 +6,7 @@ import type { ChartMetric, LayoutNode } from "@/lib/types";
 import {
   brighten,
   chartBase,
+  chartSurface,
   familyFill,
   inkFor,
   paletteFor,
@@ -233,11 +234,10 @@ export default function SunburstCanvas({
       ctx.closePath();
       ctx.fillStyle = rgb(fill, settled);
       ctx.fill();
-      // The slices are separated by the angular gap above, so every slice keeps
-      // the same hairline edge. Hovering is signalled by the brighter fill alone;
-      // an outline heavier than the hairline reads as a border on the slice.
-      ctx.lineWidth = 0.8;
-      ctx.strokeStyle = "rgba(16,19,25,0.32)";
+      // The slices are separated by the angular gap above; the stroke closes
+      // that gap with the card colour so a slice has no outline of its own.
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = chartSurface(theme);
       ctx.stroke();
       ctx.globalAlpha = 1;
 

@@ -8,6 +8,7 @@ import {
   blendOver,
   brighten,
   chartBase,
+  chartSurface,
   familyFill,
   inkFor,
   paletteFor,
@@ -210,11 +211,11 @@ export default function TreemapCanvas({
 
     const labels: LabelTarget[] = [];
     const hoverKey = hover?.key ?? null;
-    const inset = 0.7;
+    const inset = 1;
     // The canvas is transparent over the chart surface, so a folder's fill is
     // composited with what lies under it; its header ink has to be chosen from
     // that colour, not from the translucent tone alone.
-    const backdrop = theme === "light" ? "#fafafa" : "#161c26";
+    const backdrop = chartSurface(theme);
     const surfaces = new Map<TreemapNode, string>();
 
     for (const tile of animator.drawn) {
@@ -238,7 +239,7 @@ export default function TreemapCanvas({
       // so a label does not flip between dark and light as it fades in.
       const rendered = blendOver(fill, parentSurface ?? backdrop, alpha);
       surfaces.set(tile.node, rendered);
-      // Inset fills leave the parent fill showing as a 1px seam instead of
+      // Inset fills leave the parent fill showing as a 2px seam instead of
       // drawing an outline around every nested box.
       ctx.globalAlpha = tile.alpha;
       ctx.fillStyle = rgb(fill, alpha);
