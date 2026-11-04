@@ -4452,8 +4452,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-radius: var(--radius-md);
   background: var(--surface);
   padding: 10px;
-  position: sticky;
-  inset-block-start: 16px;
 }
 
 .cleanup-rail-head {
@@ -5054,7 +5052,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   }
 
   .cleanup-rail {
-    position: static;
     display: flex;
     gap: 4px;
     overflow-x: auto;

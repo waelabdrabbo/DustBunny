@@ -144,6 +144,18 @@ async function cleanupFillMetrics(page, scope) {
     var railBox = rail.getBoundingClientRect();
     var rowBox = lastRow ? lastRow.getBoundingClientRect() : null;
     var categoryBox = lastCategory ? lastCategory.getBoundingClientRect() : null;
+    var scroller = ledger.closest('.page-scroll, .scan-tabpanel');
+    var stacked = railBox.bottom <= ledgerBox.top + 1;
+    var columnDelta = stacked ? 0 : Math.round(railBox.top - ledgerBox.top);
+    var scrolledDelta = null;
+    if (!stacked && scroller && scroller.scrollHeight > scroller.clientHeight + 20) {
+      var previous = scroller.scrollTop;
+      scroller.scrollTop = scroller.scrollHeight;
+      var railScrolled = rail.getBoundingClientRect();
+      var ledgerScrolled = ledger.getBoundingClientRect();
+      scrolledDelta = Math.round(railScrolled.top - ledgerScrolled.top);
+      scroller.scrollTop = previous;
+    }
     return {
       rows: slots.length,
       categories: categories.length,
@@ -153,7 +165,10 @@ async function cleanupFillMetrics(page, scope) {
       itemsScrolls: items.scrollHeight > items.clientHeight + 1,
       itemsHeight: Math.round(itemsBox.height),
       railHeight: Math.round(railBox.height),
-      railVoid: categoryBox ? Math.round(railBox.bottom - categoryBox.bottom) : null
+      railVoid: categoryBox ? Math.round(railBox.bottom - categoryBox.bottom) : null,
+      stacked: stacked,
+      columnDelta: columnDelta,
+      scrolledDelta: scrolledDelta
     };
   })(${JSON.stringify(scope)})`);
 }
@@ -166,7 +181,9 @@ function cleanupFillPass(metrics) {
     metrics.footerGap <= 1 &&
     (metrics.itemsScrolls || (metrics.ledgerVoid != null && metrics.ledgerVoid <= 64)) &&
     metrics.railVoid != null &&
-    metrics.railVoid <= 64
+    metrics.railVoid <= 64 &&
+    Math.abs(metrics.columnDelta) <= 1 &&
+    (metrics.scrolledDelta == null || Math.abs(metrics.scrolledDelta) <= 1)
   );
 }
 
@@ -3300,15 +3317,26 @@ export async function densitySuite(page) {
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(700);
   const pageCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
+  await setWindowSize(page, 1440, 500);
+  await sleep(400);
+  const scrollingCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
+  await setWindowSize(page, 1440, 900);
+  await sleep(400);
   checks.push(
     check(
       "layout.cleanup-fill",
-      cleanupFillPass(embeddedCleanupFill) && cleanupFillPass(pageCleanupFill),
+      cleanupFillPass(embeddedCleanupFill) &&
+        cleanupFillPass(pageCleanupFill) &&
+        cleanupFillPass(scrollingCleanupFill),
       {
         phase: 2,
         expected:
-          "cleanup rows end at the footer and the category rail ends with its last row",
-        actual: { embedded: embeddedCleanupFill, page: pageCleanupFill },
+          "cleanup rows end at the footer, the category rail ends with its last row, and the rail keeps its top edge with the ledger while the page scrolls",
+        actual: {
+          embedded: embeddedCleanupFill,
+          page: pageCleanupFill,
+          scrolling: scrollingCleanupFill,
+        },
         selector: ".cleanup-ledger, .cleanup-rail",
         target: "src/styles/app.css",
       },
