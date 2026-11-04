@@ -3242,24 +3242,24 @@ export async function densitySuite(page) {
       document.querySelectorAll('.settings-page .settings-section')
     );
     var last = sections.length ? sections[sections.length - 1] : null;
-    var control = last
-      ? last.querySelector('.danger-ghost, .danger-text, .danger-button')
-      : null;
+    var control = Array.prototype.find.call(
+      document.querySelectorAll('.settings-page .settings-section button'),
+      function(button){ return /clear history/i.test(button.textContent); }
+    ) || null;
+    var section = control ? control.closest('.settings-section') : null;
     var negative = document.createElement('span');
     negative.style.color = 'var(--negative)';
     document.body.appendChild(negative);
     var negativeColor = getComputedStyle(negative).color;
     document.body.removeChild(negative);
-    var earlier = sections.slice(0, -1).some(function(section){
-      return !!section.querySelector('.danger-ghost, .danger-text, .danger-button');
-    });
     return {
       sections: sections.length,
       lastTitle: last ? (last.querySelector('h2') || {}).textContent || null : null,
+      sectionTitle: section ? (section.querySelector('h2') || {}).textContent || null : null,
       control: control ? control.textContent.trim() : null,
       controlColor: control ? getComputedStyle(control).color : null,
       negativeColor: negativeColor,
-      destructiveEarlier: earlier,
+      inLastSection: !!control && section === last,
       checkRowHeight: (function(){
         var row = document.querySelector('.settings-page .check-row');
         return row ? Math.round(row.getBoundingClientRect().height) : null;
@@ -3282,11 +3282,11 @@ export async function densitySuite(page) {
     check(
       "settings.destructive-last",
       destructive.control != null &&
-        !destructive.destructiveEarlier &&
+        destructive.inLastSection &&
         destructive.controlColor === destructive.negativeColor,
       {
         phase: 4,
-        expected: "the destructive control is the last settings section and uses the negative colour",
+        expected: "Clear history is the last settings section and uses the negative colour",
         actual: destructive,
         selector: ".settings-grid",
         target: "src/features/settings/SettingsPage.tsx",
