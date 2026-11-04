@@ -42,7 +42,10 @@ import { useStartScan } from "@/features/scan/useStartScan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import EmptyState from "@/components/EmptyState";
 import { LiveMark } from "@/components/LiveMark";
+import { PayoffPanel, StartPanel } from "./HomeHero";
+import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
 /** The home panel is a glance: a handful of places, each with its latest run. */
@@ -55,9 +58,14 @@ export default function HomePage() {
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo, enabled: isTauri() });
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
+  const summary = useQuery({
+    queryKey: ["cleanupSummary"],
+    queryFn: api.cleanupLastSummary,
+    enabled: isTauri(),
+  });
   const locale = i18n.language;
   const rescan = useRescan();
-  const { choose, choosing } = useStartScan();
+  const { scan, choose, choosing } = useStartScan();
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
   const recent = useMemo(() => {
@@ -98,11 +106,31 @@ export default function HomePage() {
   const newestCleanup = latest?.available
     ? queryClient.getQueryData<CleanupScan>(["cleanupScan", latest.id])
     : undefined;
-  const newestReclaimable =
+  const newestCached =
     newestCleanup?.categories.reduce(
       (sum, category) => sum + category.bytes,
       0,
     ) ?? 0;
+  const summaryRecord = summary.data ?? null;
+  const newestReclaimable =
+    newestCached > 0
+      ? newestCached
+      : summaryRecord && latest && summaryRecord.scan_id === latest.id
+        ? summaryRecord.bytes
+        : 0;
+
+  const firstRun = !history.isLoading && scans.length === 0;
+  const homeVolume = useMemo(
+    () => allVolumes.find((volume) => volume.is_home) ?? allVolumes[0] ?? null,
+    [allVolumes],
+  );
+  const sinceLast = useMemo(() => {
+    const newest = recent[0];
+    if (!newest?.previous) return null;
+    const delta = newest.scan.totals.allocated - newest.previous.totals.allocated;
+    const floor = Math.max(100 * 1024 * 1024, newest.previous.totals.allocated * 0.01);
+    return delta > floor ? delta : null;
+  }, [recent]);
 
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
@@ -154,139 +182,70 @@ export default function HomePage() {
 
   const hasRuns = recent.length > 0;
   const showHeaderScan = history.isLoading || hasRuns;
+  const subtitle = firstRun
+    ? t("home.firstRunBody")
+    : sinceLast != null
+      ? `${summaryLine} · ${t("home.sinceLastInline", { size: formatBytes(sinceLast, locale) })}`
+      : summaryLine;
 
-  return (
-    <Page
-      className="home-page"
-      header={
-        <header className="page-head home-head">
-          <div>
-            <h1 className="display-title">{t("home.overview")}</h1>
-            <p className="page-subtitle">{summaryLine}</p>
-          </div>
-          <div className="head-actions">
-            <ScanSettingsDialog
-              trigger={
-                <button type="button" className="button ghost">
-                  <SlidersHorizontal size={16} />
-                  {t("home.scanSettings")}
-                </button>
-              }
-            />
-            {showHeaderScan ? (
-              <button
-                type="button"
-                className="button primary"
-                disabled={choosing}
-                onClick={() => void choose()}
-              >
-                {choosing ? (
-                  <Loader2 size={16} className="spin" />
-                ) : (
-                  <FolderOpen size={16} />
-                )}
-                {t("common.chooseFolder")}
-              </button>
-            ) : null}
-          </div>
-        </header>
-      }
-    >
-      {!isTauri() ? (
-        <section className="panel unavailable-panel">
-          <HardDrive size={22} />
-          <div>
-            <h2>{t("errors.notTauri")}</h2>
-            <p>
-              Run <code>pnpm tauri:dev</code> to open the desktop app. This browser preview has no
-              access to the scanner.
-            </p>
-          </div>
-        </section>
-      ) : null}
+  const disksSection = isTauri() ? (
+    <section className="home-disks" aria-labelledby="home-disks-heading">
+      <div className="section-heading">
+        <h2 id="home-disks-heading">{t("home.disks")}</h2>
+        {totals.totalBytes ? (
+          <span className="disk-total">
+            {t("home.totalUsed", {
+              used: formatBytes(totals.usedBytes, locale),
+              total: formatBytes(totals.totalBytes, locale),
+            })}
+          </span>
+        ) : null}
+      </div>
 
-      {isTauri() ? (
-        <section className="home-disks" aria-labelledby="home-disks-heading">
-          <div className="section-heading">
-            <h2 id="home-disks-heading">{t("home.disks")}</h2>
-            {totals.totalBytes ? (
-              <span className="disk-total">
-                {t("home.totalUsed", {
-                  used: formatBytes(totals.usedBytes, locale),
-                  total: formatBytes(totals.totalBytes, locale),
-                })}
-              </span>
-            ) : null}
-          </div>
-
-          {volumes.isLoading ? (
-            <div className="inline-loading">
-              <Loader2 size={16} className="spin" />
-              {t("common.loading")}
-            </div>
-          ) : null}
-
-          {!volumes.isLoading && allVolumes.length === 0 ? (
-            <div className="empty-panel">
-              <h3>{t("home.noDisks")}</h3>
-              <p>{t("home.noDisksBody")}</p>
-              <button
-                type="button"
-                className="button small"
-                onClick={() => void volumes.refetch()}
-              >
-                <RefreshCw size={14} />
-                {t("home.refreshDisks")}
-              </button>
-            </div>
-          ) : null}
-
-          <ul className="disk-list">
-            {groups.map((group) => (
-              <DiskCard
-                key={group.id}
-                group={group}
-                locale={locale}
-                onScan={scanVolume}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <section className="home-recent">
-        <div className="section-heading">
-          <h2>{t("home.recent")}</h2>
-          <button type="button" className="text-button" onClick={() => navigate("/history")}>
-            {t("nav.history")} <span aria-hidden="true">→</span>
-          </button>
+      {volumes.isLoading ? (
+        <div className="inline-loading">
+          <Loader2 size={16} className="spin" />
+          {t("common.loading")}
         </div>
+      ) : null}
 
-        {history.isLoading ? (
-          <div className="inline-loading">
-            <Loader2 size={16} className="spin" />
-            {t("common.loading")}
-          </div>
-        ) : null}
-        {scans.length === 0 && !history.isLoading ? (
-          <div className="empty-panel">
-            <h3>{t("home.noScans")}</h3>
-            <p>{t("home.noScansBody")}</p>
-            <button
-              type="button"
-              className="button primary small"
-              disabled={choosing}
-              onClick={() => void choose()}
-            >
-              {choosing ? (
-                <Loader2 size={15} className="spin" />
-              ) : (
-                <FolderOpen size={15} />
-              )}
-              {t("common.chooseFolder")}
-            </button>
-          </div>
-        ) : null}
+      {!volumes.isLoading && allVolumes.length === 0 ? (
+        <EmptyState
+          icon={HardDrive}
+          title={t("home.noDisks")}
+          body={t("home.noDisksBody")}
+          action={{
+            label: t("home.refreshDisks"),
+            icon: RefreshCw,
+            onClick: () => void volumes.refetch(),
+          }}
+        />
+      ) : null}
+
+      <ul className="disk-list">
+        {groups.map((group) => (
+          <DiskCard key={group.id} group={group} locale={locale} onScan={scanVolume} />
+        ))}
+      </ul>
+    </section>
+  ) : null;
+
+  const recentSection = (
+    <section className="home-recent">
+      <div className="section-heading">
+        <h2>{t("home.recent")}</h2>
+        <button type="button" className="text-button" onClick={() => navigate("/history")}>
+          {t("nav.history")} <span aria-hidden="true">→</span>
+        </button>
+      </div>
+
+      {history.isLoading ? (
+        <div className="inline-loading">
+          <Loader2 size={16} className="spin" />
+          {t("common.loading")}
+        </div>
+      ) : null}
+
 
         <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
           {recent.map(({ scan, previous }, index) => {
@@ -323,6 +282,97 @@ export default function HomePage() {
           })}
         </div>
       </section>
+  );
+
+  const reviewCleanup = () => {
+    if (summaryRecord && summaryRecord.bytes > 0) navigate("/cleanup");
+    else if (latest?.available) navigate(`/scan/${latest.id}?tab=cleanup`);
+    else navigate("/cleanup");
+  };
+
+  const scanAgain = () => {
+    if (latest) {
+      rescan({ roots: latest.roots.map((root) => root.display_path), options: latest.options });
+    } else {
+      void choose();
+    }
+  };
+
+  return (
+    <Page
+      className="home-page"
+      header={
+        <header className="page-head home-head">
+          <div>
+            <h1 className="display-title">
+              {firstRun ? t("home.firstRunTitle") : t("home.overview")}
+            </h1>
+            <p className="page-subtitle">{subtitle}</p>
+          </div>
+          <div className="head-actions">
+            <ScanSettingsDialog
+              trigger={
+                <button type="button" className="button ghost">
+                  <SlidersHorizontal size={16} />
+                  {t("home.scanSettings")}
+                </button>
+              }
+            />
+            {showHeaderScan ? (
+              <button
+                type="button"
+                className="button ghost"
+                disabled={choosing}
+                onClick={() => void choose()}
+              >
+                {choosing ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
+                {t("common.chooseFolder")}
+              </button>
+            ) : null}
+          </div>
+        </header>
+      }
+    >
+      {!isTauri() ? (
+        <section className="panel unavailable-panel">
+          <HardDrive size={22} />
+          <div>
+            <h2>{t("errors.notTauri")}</h2>
+            <p>
+              Run <code>pnpm tauri:dev</code> to open the desktop app. This browser preview has no
+              access to the scanner.
+            </p>
+          </div>
+        </section>
+      ) : null}
+
+      {isTauri() ? (
+        firstRun ? (
+          <StartPanel
+            homeDir={info.data?.home_dir ?? null}
+            commonDirs={info.data?.common_dirs ?? []}
+            volume={homeVolume}
+            locale={locale}
+            choosing={choosing}
+            onScan={(path) => scan([path])}
+            onChoose={() => void choose()}
+          />
+        ) : (
+          <PayoffPanel
+            summary={summaryRecord}
+            latestSize={latest?.totals.allocated ?? null}
+            latestWhen={latest?.created_at ?? null}
+            volume={homeVolume}
+            locale={locale}
+            busy={choosing}
+            onReview={reviewCleanup}
+            onScanAgain={scanAgain}
+          />
+        )
+      ) : null}
+
+      {disksSection}
+      {firstRun ? null : recentSection}
 
       {isTauri() ? (
         <p className="home-hint">
@@ -333,6 +383,7 @@ export default function HomePage() {
     </Page>
   );
 }
+
 
 function DiskCard({
   group,
@@ -445,8 +496,10 @@ function VolumeRow({
           <span>
             {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
           </span>
-          <span className="disk-usage-free">
-            {t("home.free", { size: formatBytes(usage.freeBytes, locale) })}
+          <span className={level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight"}>
+            {level === "ok"
+              ? t("home.free", { size: formatBytes(usage.freeBytes, locale) })
+              : t("home.diskPressure", { free: formatBytes(usage.freeBytes, locale) })}
           </span>
         </div>
       </div>

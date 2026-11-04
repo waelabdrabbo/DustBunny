@@ -14,11 +14,19 @@ export interface HiddenSpace {
 }
 export type SortKey = "allocated" | "size" | "name" | "mtime";
 
+/** A well-known folder the home screen can scan without a picker. */
+export interface CommonDir {
+  kind: "downloads" | "desktop" | "documents";
+  path: string;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
   data_dir: string;
   home_dir: string | null;
+  /** Well-known folders that exist on this machine, for one-click scans. */
+  common_dirs: CommonDir[];
   startup_scan: string | null;
   startup_path: string | null;
   startup_tab: string | null;
@@ -443,6 +451,23 @@ export interface CleanupScan {
   items: CleanupItem[];
   truncated: boolean;
   duplicates_truncated: boolean;
+}
+
+/** The last measured reclaimable total, kept between launches. */
+export interface CleanupSummaryRecord {
+  scan_id: string;
+  scope: string[];
+  computed_at: string;
+  bytes: number;
+  items: number;
+  categories: CleanupSummaryCategory[];
+  duplicates_included: boolean;
+}
+
+export interface CleanupSummaryCategory {
+  category: CleanupCategory;
+  bytes: number;
+  items: number;
 }
 
 export interface CleanupPlanItem {

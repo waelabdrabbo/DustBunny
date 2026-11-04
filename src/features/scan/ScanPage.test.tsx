@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -807,5 +807,107 @@ describe("ScanPage header", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Macintosh HD" }),
     ).toBeInTheDocument();
+  });
+});
+
+const bare = (element: HTMLElement) =>
+  (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
+
+function mountScanPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const tree = (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/scan/scan-1"]}>
+        <Routes>
+          <Route path="/scan/:scanId" element={<ScanPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const view = render(tree);
+  return { client, view };
+}
+
+describe("ScanPage payoff", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    localStorage.clear();
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [
+        {
+          category: "caches",
+          label: "Caches",
+          count: 1,
+          bytes: 2048,
+          safe_bytes: 2048,
+        },
+      ],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("scanning");
+    feed.layout = makeLayout("scanning");
+  });
+
+  it("names the largest item found while the scan runs", async () => {
+    mountScanPage();
+
+    const line = await screen.findByText(/Largest so far/);
+    expect(bare(line)).toContain("bulk");
+    expect(bare(line)).toContain("2.05 KB");
+  });
+
+  it("announces the reclaimable total when the scan finishes", async () => {
+    const { client } = mountScanPage();
+    await screen.findByText(/Largest so far/);
+
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["scan"] });
+    });
+
+    const banner = await screen.findByRole("status");
+    expect(bare(banner)).toContain("Scan complete");
+    expect(bare(banner)).toContain("2.05 KB reclaimable");
+  });
+
+  it("keeps a dismissed payoff away on the next visit", async () => {
+    const { client } = mountScanPage();
+    await screen.findByText(/Largest so far/);
+
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["scan"] });
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("status")).not.toBeInTheDocument(),
+    );
+    expect(localStorage.getItem("dustbunny.payoffSeen")).toContain("scan-1");
+  });
+
+  it("teaches the chart once and stops after the first drill", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    mountScanPage();
+
+    expect(
+      await screen.findByText(/Click a slice to zoom/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "drill-bulk" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/Click a slice to zoom/)).not.toBeInTheDocument(),
+    );
   });
 });

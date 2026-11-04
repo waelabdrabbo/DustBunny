@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Sparkles,
   Square,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -32,6 +33,7 @@ import {
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveState } from "@/lib/live";
+import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -68,6 +70,9 @@ export default function ScanPage() {
   const toast = useAppStore((state) => state.toast);
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
+  const [payoffOpen, setPayoffOpen] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(false);
+  const lastStatus = useRef<string | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
   const [groupReveal, setGroupReveal] = useState<{
@@ -229,8 +234,29 @@ export default function ScanPage() {
   const scanning = data?.status === "scanning";
   const progress = data?.progress;
   const focus = layout.data?.focus;
+  const biggest = layout.data?.focus.children?.[0] ?? null;
   const ancestors = layout.data?.ancestors ?? [];
   const parentId = ancestors.length > 0 ? ancestors[ancestors.length - 1]!.id : null;
+
+  const showHint =
+    !scanning &&
+    !hiddenFocus &&
+    focusId === null &&
+    Boolean(layout.data) &&
+    !hintDismissed &&
+    !hasSeen("dustbunny.chartHintSeen", "v1");
+
+  useEffect(() => {
+    if (focusId !== null) markSeen("dustbunny.chartHintSeen", "v1");
+  }, [focusId]);
+
+  useEffect(() => {
+    const status = summary.data?.status ?? null;
+    if (lastStatus.current === "scanning" && status === "complete" && scanId) {
+      setPayoffOpen(!hasSeen("dustbunny.payoffSeen", scanId));
+    }
+    lastStatus.current = status;
+  }, [summary.data?.status, scanId]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -594,6 +620,34 @@ export default function ScanPage() {
       </div>
 
       <TabPanel value="results" active={tab === "results"} className="results-tab">
+        {payoffOpen && reclaimable > 0 && data ? (
+          <div className="scan-payoff" role="status">
+            <Sparkles size={16} className="scan-payoff-mark" aria-hidden="true" />
+            <div className="scan-payoff-copy">
+              <strong>{t("scan.payoffTitle")}</strong>
+              <span>
+                {t("scan.payoffBody", {
+                  size: formatBytes(data.totals.allocated, locale),
+                  reclaimable: formatBytes(reclaimable, locale),
+                })}
+              </span>
+            </div>
+            <button type="button" className="button primary small" onClick={() => setTab("cleanup")}>
+              {t("home.reviewCleanup")}
+            </button>
+            <button
+              type="button"
+              className="icon-button scan-payoff-close"
+              aria-label={t("scan.payoffDismiss")}
+              onClick={() => {
+                setPayoffOpen(false);
+                markSeen("dustbunny.payoffSeen", scanId);
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
         <div className="explorer-toolbar">
           <nav className="breadcrumb" aria-label={t("scan.scope")}>
             {hiddenFocus ? (
@@ -712,9 +766,33 @@ export default function ScanPage() {
                   <span>{t("scan.dirsScanned", { count: formatCount(progress.dirs_visited, locale) })}</span>
                   {progress.errors > 0 ? <span className="warn">{t("scan.errors", { count: progress.errors })}</span> : null}
                 </div>
+                {biggest ? (
+                  <p className="scan-progress-find">
+                    {t("scan.biggestSoFar", {
+                      name: biggest.name,
+                      size: formatBytes(biggest.allocated, locale),
+                    })}
+                  </p>
+                ) : null}
               </div>
             ) : null}
             <div className="chart-stage-canvas">
+            {showHint ? (
+              <p className="chart-hint">
+                <span>{t("chart.hint")}</span>
+                <button
+                  type="button"
+                  className="chart-hint-close"
+                  aria-label={t("chart.hintDismiss")}
+                  onClick={() => {
+                    setHintDismissed(true);
+                    markSeen("dustbunny.chartHintSeen", "v1");
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </p>
+            ) : null}
               {layout.isLoading ? (
                 <div className="chart-loading">
                   <Loader2 size={18} className="spin" />

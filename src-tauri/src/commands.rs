@@ -3,9 +3,10 @@ use crate::state::{AppState, IndexData, IndexStatus, ScanView};
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, DuplicateOptions, SafetyLevel,
-    apply_duplicates, collect_duplicate_candidates, delete_paths_permanently, find_duplicates,
-    plan_from_nodes, scan_tree_for_cleanup, trash_paths, validate_path_for_cleanup,
+    CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, CleanupSummaryRecord,
+    DuplicateOptions, SafetyLevel, apply_duplicates, clear_summary, collect_duplicate_candidates,
+    delete_paths_permanently, find_duplicates, plan_from_nodes, read_summary,
+    scan_tree_for_cleanup, trash_paths, validate_path_for_cleanup, write_summary,
 };
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
@@ -80,6 +81,7 @@ pub struct AppInfo {
     pub version: String,
     pub data_dir: String,
     pub home_dir: Option<String>,
+    pub common_dirs: Vec<dustbunny_core::volumes::CommonDir>,
     pub startup_scan: Option<String>,
     pub startup_path: Option<String>,
     pub startup_tab: Option<String>,
@@ -334,6 +336,7 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
         version: dustbunny_core::APP_VERSION.to_owned(),
         data_dir: state.store.paths.root.display().to_string(),
         home_dir: dustbunny_core::volumes::home_dir().map(|path| path.display().to_string()),
+        common_dirs: dustbunny_core::volumes::common_dirs(),
         startup_scan: state.startup_scan.clone(),
         startup_path: state.startup_path.clone(),
         startup_tab: state.startup_tab.clone(),
@@ -1037,10 +1040,45 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
         };
         let duplicates = find_duplicates(candidates, &view.id, &options);
         apply_duplicates(&mut scan, duplicates);
+        let scope = view
+            .meta
+            .lock()
+            .ok()
+            .and_then(|meta| {
+                meta.as_ref().map(|meta| {
+                    meta.roots
+                        .iter()
+                        .map(|root| root.display_path.clone())
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let record = CleanupSummaryRecord::from_scan(&scan, scope);
+        if let Err(err) = write_summary(&cleanup_summary_path(&state), &record) {
+            tracing::warn!(?err, scan_id = %scan.scan_id, "cannot write cleanup summary");
+        }
         Ok(scan)
     })
     .await
     .map_err(|err| ApiError::from(format!("cleanup scan task failed: {err}")))?
+}
+
+#[tauri::command]
+pub async fn cleanup_last_summary(app: AppHandle) -> ApiResult<Option<CleanupSummaryRecord>> {
+    off_thread("cleanup summary", move || {
+        let state = app.state::<AppState>();
+        Ok(read_summary(&cleanup_summary_path(&state)))
+    })
+    .await
+}
+
+fn cleanup_summary_path(state: &AppState) -> PathBuf {
+    state
+        .store
+        .paths
+        .root
+        .join("cleanup")
+        .join("last-summary.json")
 }
 
 #[tauri::command]
@@ -1191,6 +1229,7 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
     if let Err(err) = append_cleanup_journal(&state.store.paths.root, &plan, &result) {
         tracing::warn!(?err, "cannot write cleanup journal");
     }
+    clear_summary(&cleanup_summary_path(state));
     let _ = (&plan, &result);
     Ok(result)
 }

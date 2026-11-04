@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes } from "@/lib/format";
+import { cleanupCategoryKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
@@ -58,21 +59,6 @@ const categoryOrder: CleanupCategory[] = [
   "large_files",
   "trash",
 ];
-
-const categoryKey: Record<CleanupCategory, string> = {
-  developer_artifacts: "catDeveloperArtifacts",
-  caches: "catCaches",
-  temp: "catTemp",
-  logs: "catLogs",
-  ai_tools: "catAiTools",
-  app_leftovers: "catAppLeftovers",
-  system_data: "catSystemData",
-  old_downloads: "catOldDownloads",
-  old_files: "catOldFiles",
-  duplicates: "catDuplicates",
-  large_files: "catLargeFiles",
-  trash: "catTrash",
-};
 
 const categoryDefinitionKey: Record<CleanupCategory, string> = {
   developer_artifacts: "defDeveloper",
@@ -514,7 +500,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             .map((value) => {
               const summary = summaries.get(value)!;
               const Icon = categoryIcon[value];
-              const label = t(`cleanup.${categoryKey[value]}`);
+              const label = t(`cleanup.${cleanupCategoryKey[value]}`);
               const selectedForCategory = selectedBytesByCategory.get(value) ?? 0;
               return (
                 <button
@@ -544,7 +530,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         <section className="cleanup-ledger">
           <div className="cleanup-ledger-head">
             <div>
-              <h2>{category ? t(`cleanup.${categoryKey[category]}`) : t("cleanup.items")}</h2>
+              <h2>{category ? t(`cleanup.${cleanupCategoryKey[category]}`) : t("cleanup.items")}</h2>
               <p>
                 {category === "duplicates"
                   ? `${t("cleanup.duplicateSummary", {

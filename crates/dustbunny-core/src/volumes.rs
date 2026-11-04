@@ -85,6 +85,41 @@ pub fn home_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
 }
 
+/// A well-known folder the home screen can scan without a folder picker.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommonDir {
+    pub kind: String,
+    pub path: String,
+}
+
+/// Well-known folders that exist on this machine.
+///
+/// A folder the platform reports but that is absent from disk is dropped: a
+/// one-click scan target that fails on click is worse than no target at all.
+pub fn common_dirs() -> Vec<CommonDir> {
+    let Some(dirs) = directories::UserDirs::new() else {
+        return Vec::new();
+    };
+    keep_existing([
+        ("downloads", dirs.download_dir().map(Path::to_path_buf)),
+        ("desktop", dirs.desktop_dir().map(Path::to_path_buf)),
+        ("documents", dirs.document_dir().map(Path::to_path_buf)),
+    ])
+}
+
+fn keep_existing(candidates: [(&str, Option<PathBuf>); 3]) -> Vec<CommonDir> {
+    candidates
+        .into_iter()
+        .filter_map(|(kind, path)| {
+            let path = path.filter(|path| path.is_dir())?;
+            Some(CommonDir {
+                kind: kind.to_owned(),
+                path: path.display().to_string(),
+            })
+        })
+        .collect()
+}
+
 pub fn list_volumes() -> Vec<VolumeInfo> {
     let home = home_dir();
     let home_key = home.as_deref().map(path_key);
@@ -698,6 +733,26 @@ mod tests {
     fn prefix_boundary_is_respected() {
         assert!(is_within(b"/Users/me", b"/Users/me/Documents"));
         assert!(!is_within(b"/Users/me", b"/Users/meow"));
+    }
+
+    #[test]
+    fn keeps_only_common_dirs_that_exist() {
+        let root =
+            std::env::temp_dir().join(format!("dustbunny-common-dirs-{}", std::process::id()));
+        let downloads = root.join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let found = keep_existing([
+            ("downloads", Some(downloads.clone())),
+            ("desktop", Some(root.join("Desktop"))),
+            ("documents", None),
+        ]);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, "downloads");
+        assert_eq!(found[0].path, downloads.display().to_string());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

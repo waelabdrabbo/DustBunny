@@ -119,6 +119,7 @@ fn main() {
             commands::scan_get_node,
             commands::search_scan,
             commands::cleanup_scan,
+            commands::cleanup_last_summary,
             commands::cleanup_preview,
             commands::cleanup_execute,
             commands::coverage_get,

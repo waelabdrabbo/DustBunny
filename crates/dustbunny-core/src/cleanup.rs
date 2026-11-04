@@ -116,6 +116,72 @@ pub struct CleanupScan {
     pub duplicates_truncated: bool,
 }
 
+/// What the last cleanup scan found, kept so a screen can show a reclaimable
+/// figure without walking a tree again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CleanupSummaryRecord {
+    pub scan_id: String,
+    pub scope: Vec<String>,
+    pub computed_at: String,
+    pub bytes: u64,
+    pub items: usize,
+    pub categories: Vec<CleanupSummaryCategory>,
+    pub duplicates_included: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CleanupSummaryCategory {
+    pub category: CleanupCategory,
+    pub bytes: u64,
+    pub items: usize,
+}
+
+impl CleanupSummaryRecord {
+    /// Categories whose bytes were measured, including the duplicate pass.
+    pub fn from_scan(scan: &CleanupScan, scope: Vec<String>) -> Self {
+        let categories: Vec<CleanupSummaryCategory> = scan
+            .categories
+            .iter()
+            .filter(|summary| summary.bytes > 0)
+            .map(|summary| CleanupSummaryCategory {
+                category: summary.category,
+                bytes: summary.bytes,
+                items: summary.count,
+            })
+            .collect();
+        Self {
+            scan_id: scan.scan_id.clone(),
+            scope,
+            computed_at: crate::now_rfc3339(),
+            bytes: categories.iter().map(|category| category.bytes).sum(),
+            items: categories.iter().map(|category| category.items).sum(),
+            categories,
+            duplicates_included: true,
+        }
+    }
+}
+
+/// Write the last-summary record, replacing any earlier one.
+pub fn write_summary(path: &Path, record: &CleanupSummaryRecord) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(record)?;
+    std::fs::write(path, json)?;
+    Ok(())
+}
+
+/// The last-summary record, or `None` when it is absent or unreadable.
+pub fn read_summary(path: &Path) -> Option<CleanupSummaryRecord> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Forget the last-summary record; a removed file is not an error.
+pub fn clear_summary(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CleanupPlanItem {
     pub node_id: NodeId,
@@ -1442,6 +1508,65 @@ mod tests {
 
     fn structural() -> CleanupEnvironment {
         CleanupEnvironment::empty()
+    }
+
+    fn summary_scan() -> CleanupScan {
+        CleanupScan {
+            scan_id: "scan-1".to_owned(),
+            categories: vec![
+                CategorySummary {
+                    category: CleanupCategory::Caches,
+                    label: "Application caches".to_owned(),
+                    count: 4,
+                    bytes: 4096,
+                    safe_bytes: 4096,
+                },
+                CategorySummary {
+                    category: CleanupCategory::Logs,
+                    label: "Old logs".to_owned(),
+                    count: 2,
+                    bytes: 0,
+                    safe_bytes: 0,
+                },
+            ],
+            items: Vec::new(),
+            truncated: false,
+            duplicates_truncated: false,
+        }
+    }
+
+    #[test]
+    fn summary_record_skips_empty_categories_and_totals_the_rest() {
+        let record = CleanupSummaryRecord::from_scan(&summary_scan(), vec!["/Users/me".to_owned()]);
+        assert_eq!(record.bytes, 4096);
+        assert_eq!(record.items, 4);
+        assert_eq!(record.categories.len(), 1);
+        assert_eq!(record.categories[0].category, CleanupCategory::Caches);
+        assert!(!record.computed_at.is_empty());
+    }
+
+    #[test]
+    fn summary_record_round_trips_and_clears() {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-summary-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("last-summary.json");
+        let record = CleanupSummaryRecord::from_scan(&summary_scan(), Vec::new());
+
+        write_summary(&path, &record).unwrap();
+        let read = read_summary(&path).expect("record");
+        assert_eq!(read.scan_id, "scan-1");
+        assert_eq!(read.bytes, 4096);
+
+        clear_summary(&path);
+        assert!(read_summary(&path).is_none());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn fake_home(label: &str) -> PathBuf {

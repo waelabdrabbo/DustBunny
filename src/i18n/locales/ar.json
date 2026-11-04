@@ -147,7 +147,34 @@
     "coverageLabel": "تغطية {{percent}}",
     "changeVsPrevious": "مقارنة بالفحص السابق",
     "capacityRest": "مستخدم من {{total}} ({{percent}}) · {{free}} متاح",
-    "dropHint": "اسحب مجلدًا إلى هذه النافذة لبدء الفحص."
+    "dropHint": "اسحب مجلدًا إلى هذه النافذة لبدء الفحص.",
+    "firstRunTitle": "اعرف ما يستهلك مساحة قرصك.",
+    "firstRunBody": "امسح بنقرة واحدة، وراجع كل مسار قبل تحريكه.",
+    "startTitle": "ابدأ بمسح",
+    "startHome": "المجلد الرئيسي",
+    "startHomeMeta": "يشمل المجلدات المخفية",
+    "startDownloads": "التنزيلات",
+    "startDownloadsMeta": "تنزيلات حديثة وقديمة",
+    "startDesktop": "سطح المكتب",
+    "startDesktopMeta": "ملفات سطح المكتب",
+    "startDocuments": "المستندات",
+    "startDocumentsMeta": "المستندات والمشاريع",
+    "startVolumeMeta": "{{used}} مستخدمة من {{total}}",
+    "reclaimableTitle": "جاهز للاسترجاع",
+    "reclaimableBody": "من {{categories}}.",
+    "reclaimableUnknownTitle": "اعرف ما يمكن تنظيفه بأمان",
+    "reclaimableUnknownBody": "عُثر على {{size}} في {{when}}. راجعها، أو امسح مرة أخرى للأرقام الحالية.",
+    "nothingToCleanTitle": "لا شيء لتنظيفه الآن",
+    "nothingToCleanBody": "لم يعثر الفحص الأخير على ما يمكن حذفه. امسح مرة أخرى للبحث عن ذاكرات وسجلات جديدة.",
+    "reviewCleanup": "مراجعة التنظيف",
+    "scanAgain": "امسح مرة أخرى",
+    "safetyLine": "إلى سلة المهملات أولًا · يُعاد فحص كل مسار قبل نقله",
+    "localOnly": "كل شيء يبقى على هذا الجهاز. بلا قياسات استخدام.",
+    "reclaimedTotal": "تم استرجاع {{size}} في {{count}} عمليات تنظيف",
+    "sinceLastInline": "{{size}} إضافية منذ آخر مسح",
+    "diskPressure": "{{free}} فقط متاحة",
+    "diskFullNotice": "{{name}} ممتلئ بنسبة {{percent}}",
+    "checkedWhen": "فُحص {{when}}"
   },
   "volumes": {
     "connected": "تم توصيل وحدة تخزين",
@@ -196,7 +223,11 @@
     "reviewSize": "مراجعة {{size}}",
     "nothingToClean": "لا شيء لتنظيفه",
     "moreActions": "إجراءات الفحص الإضافية",
-    "saved": "محفوظ في السجل"
+    "saved": "محفوظ في السجل",
+    "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}",
+    "payoffTitle": "اكتمل المسح",
+    "payoffBody": "{{size}} موجودة · {{reclaimable}} قابلة للاسترجاع",
+    "payoffDismiss": "إغلاق"
   },
   "chart": {
     "sunburst": "شمسي",
@@ -216,7 +247,9 @@
     "truncated": "جُمّعت بعض الفروع لإبقاء المخطط مقروءًا.",
     "backToParent": "مستوى أعلى",
     "inUse": "قيد الاستخدام",
-    "legend": "ألوان المخطط"
+    "legend": "ألوان المخطط",
+    "hint": "انقر شريحة للتكبير · مفتاح Backspace للرجوع",
+    "hintDismiss": "إخفاء التلميح"
   },
   "inspector": {
     "resize": "تغيير حجم لوحة التفاصيل",

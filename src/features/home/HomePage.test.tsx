@@ -1,16 +1,22 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
+import type {
+  CleanupScan,
+  CleanupSummaryRecord,
+  HistoryEntry,
+  VolumeInfo,
+} from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
 import HomePage from "./HomePage";
 
 const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
+  cleanup: null as CleanupSummaryRecord | null,
   startScan: vi.fn(),
   pickFolder: vi.fn(),
   isTauri: true,
@@ -28,6 +34,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         version: "test",
         data_dir: "/tmp",
         home_dir: "/Users/me",
+        common_dirs: [{ kind: "downloads", path: "/Users/me/Downloads" }],
         startup_scan: null,
         startup_path: null,
         startup_tab: null,
@@ -43,6 +50,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       }),
       volumes: async () => feed.volumes,
       historyList: async () => feed.history,
+      cleanupLastSummary: async () => feed.cleanup,
       startScan: feed.startScan,
       pickFolder: feed.pickFolder,
     },
@@ -80,6 +88,11 @@ const volume = (
 const plain = (element: HTMLElement) =>
   (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
 
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location">{location.pathname + location.search}</span>;
+}
+
 function renderHome(cleanup?: CleanupScan) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -89,14 +102,11 @@ function renderHome(cleanup?: CleanupScan) {
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <HomePage />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const section = screen
-    .getByRole("heading", { name: /Recent scans/i })
-    .closest("section");
-  if (!section) throw new Error("recent section not found");
-  return section;
+  return document.body;
 }
 
 /** Recent rows in render order; the section also holds its "History" link. */
@@ -118,6 +128,7 @@ describe("HomePage scan actions", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
     feed.pickFolder.mockReset();
@@ -144,7 +155,7 @@ describe("HomePage scan actions", () => {
     feed.startScan.mockResolvedValue({ id: "picked-scan" });
     renderHome();
 
-    await screen.findByRole("heading", { name: "Nothing scanned yet." });
+    await screen.findByRole("button", { name: /Home folder/ });
     await userEvent.click(
       screen.getByRole("button", { name: "Choose a folder" }),
     );
@@ -190,12 +201,9 @@ describe("HomePage drop hint", () => {
     renderHome();
 
     const hint = await screen.findByText(/Drag a folder onto this window/i);
-    const recent = screen
-      .getByRole("heading", { name: /Recent scans/i })
-      .closest("section");
-    expect(recent).not.toBeNull();
+    const start = await screen.findByRole("region", { name: "Start with a scan" });
     expect(
-      recent!.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
+      start.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -214,6 +222,7 @@ describe("HomePage disks", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
   });
@@ -549,5 +558,146 @@ describe("HomePage recent scans", () => {
       "/Users/me/Downloads, /Users/me/Documents",
     );
     expect(rows[1]).toHaveTextContent("/Users/me/Downloads");
+  });
+});
+
+const summaryRecord = (bytes: number, scanId = "newest"): CleanupSummaryRecord => ({
+  scan_id: scanId,
+  scope: ["/Users/me/Downloads"],
+  computed_at: new Date().toISOString(),
+  bytes,
+  items: 3,
+  categories: [{ category: "caches", bytes, items: 3 }],
+  duplicates_included: true,
+});
+
+describe("HomePage first run", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.cleanup = null;
+    feed.isTauri = true;
+    feed.startScan.mockReset();
+    feed.pickFolder.mockReset();
+  });
+
+  it("starts a scan from the home folder without opening a picker", async () => {
+    feed.startScan.mockResolvedValue({ id: "home-scan" });
+    renderHome();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Home folder/ }));
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/Users/me"], save: true }),
+      ),
+    );
+    expect(feed.pickFolder).not.toHaveBeenCalled();
+  });
+
+  it("offers the folders it already knows and drops the empty recent list", async () => {
+    renderHome();
+
+    expect(
+      await screen.findByRole("button", { name: /Downloads/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Recent scans/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing scanned yet/i)).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".button.primary")).toHaveLength(0);
+  });
+});
+
+describe("HomePage payoff", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.cleanup = null;
+    feed.isTauri = true;
+    feed.startScan.mockReset();
+    feed.pickFolder.mockReset();
+  });
+
+  it("leads with the measured total and when it was checked", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: false,
+      }),
+    ];
+    feed.cleanup = summaryRecord(32 * GB);
+    renderHome();
+
+    const heading = await screen.findByRole("heading", {
+      level: 2,
+      name: /Ready to reclaim/i,
+    });
+    const panel = heading.closest("section") as HTMLElement;
+    expect(plain(panel)).toContain("32 GB");
+    expect(plain(panel)).toContain("Application caches");
+    expect(plain(panel)).toMatch(/Checked/i);
+  });
+
+  it("keeps one primary action", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: false,
+      }),
+    ];
+    feed.cleanup = summaryRecord(32 * GB);
+    renderHome();
+
+    await screen.findByRole("button", { name: "Review cleanup" });
+    expect(document.querySelectorAll(".button.primary")).toHaveLength(1);
+  });
+
+  it("sends the review action to the cleanup page", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: false,
+      }),
+    ];
+    feed.cleanup = summaryRecord(32 * GB);
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review cleanup" }),
+    );
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/cleanup");
+  });
+
+  it("asks for a scan when nothing was measured yet", async () => {
+    feed.history = [
+      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
+    ];
+    renderHome();
+
+    expect(
+      await screen.findByText(/Find what is safe to clean/i),
+    ).toBeInTheDocument();
+  });
+
+  it("says how much the newest location grew since its previous run", async () => {
+    feed.history = [
+      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
+      scan("older", "2026-10-20T12:00:00+00:00", "/Users/me/Downloads", GB),
+    ];
+    renderHome();
+
+    await waitFor(() =>
+      expect(plain(document.body)).toMatch(/2 GB more since your last scan/),
+    );
   });
 });

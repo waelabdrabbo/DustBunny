@@ -147,7 +147,34 @@
     "coverageLabel": "{{percent}} coverage",
     "changeVsPrevious": "vs previous run",
     "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free",
-    "dropHint": "Drag a folder onto this window to start a scan."
+    "dropHint": "Drag a folder onto this window to start a scan.",
+    "firstRunTitle": "See what is using your disk.",
+    "firstRunBody": "Scan in one click. Review every path before it moves.",
+    "startTitle": "Start with a scan",
+    "startHome": "Home folder",
+    "startHomeMeta": "Hidden folders included",
+    "startDownloads": "Downloads",
+    "startDownloadsMeta": "Recent and old downloads",
+    "startDesktop": "Desktop",
+    "startDesktopMeta": "Files on your desktop",
+    "startDocuments": "Documents",
+    "startDocumentsMeta": "Documents and projects",
+    "startVolumeMeta": "{{used}} used of {{total}}",
+    "reclaimableTitle": "Ready to reclaim",
+    "reclaimableBody": "Across {{categories}}.",
+    "reclaimableUnknownTitle": "Find what is safe to clean",
+    "reclaimableUnknownBody": "{{size}} found {{when}}. Review it, or scan again for current numbers.",
+    "nothingToCleanTitle": "Nothing to clean right now",
+    "nothingToCleanBody": "The last check found nothing to remove. Scan again to look for new caches and logs.",
+    "reviewCleanup": "Review cleanup",
+    "scanAgain": "Scan again",
+    "safetyLine": "Trash first · every path is checked again before it moves",
+    "localOnly": "Everything stays on this Mac. No telemetry.",
+    "reclaimedTotal": "{{size}} reclaimed in {{count}} cleanups",
+    "sinceLastInline": "{{size}} more since your last scan",
+    "diskPressure": "Only {{free}} free",
+    "diskFullNotice": "{{name}} is {{percent}} full",
+    "checkedWhen": "Checked {{when}}"
   },
   "volumes": {
     "connected": "Volume connected",
@@ -196,7 +223,11 @@
     "reviewSize": "Review {{size}}",
     "nothingToClean": "Nothing to clean",
     "moreActions": "More scan actions",
-    "saved": "Saved to history"
+    "saved": "Saved to history",
+    "biggestSoFar": "Largest so far: {{name}} · {{size}}",
+    "payoffTitle": "Scan complete",
+    "payoffBody": "{{size}} found · {{reclaimable}} reclaimable",
+    "payoffDismiss": "Dismiss"
   },
   "chart": {
     "sunburst": "Sunburst",
@@ -216,7 +247,9 @@
     "truncated": "Some branches are grouped to keep the chart readable.",
     "backToParent": "Up one level",
     "inUse": "in use",
-    "legend": "Chart colors"
+    "legend": "Chart colors",
+    "hint": "Click a slice to zoom · Backspace to go up",
+    "hintDismiss": "Hide tip"
   },
   "inspector": {
     "resize": "Resize details panel",

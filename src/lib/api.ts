@@ -81,6 +81,8 @@ export const api = {
     invoke<import("./types").SearchResponse>("index_search", { query, limit }),
   cleanupScan: (scanId: string) =>
     invoke<import("./types").CleanupScan>("cleanup_scan", { scanId }),
+  cleanupLastSummary: () =>
+    invoke<import("./types").CleanupSummaryRecord | null>("cleanup_last_summary"),
   cleanupPreview: (
     scanId: string,
     items: Array<{
