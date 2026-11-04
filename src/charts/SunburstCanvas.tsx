@@ -215,7 +215,7 @@ export default function SunburstCanvas({
         const branch = layout.branchOf(node);
         if (branch < 0) return;
         const color = familyFill(palette[branch] ?? palette[0]!, level, theme);
-        const sheen = familyFill(palette[branch] ?? palette[0]!, level + 0.9, theme);
+        const sheen = familyFill(palette[branch] ?? palette[0]!, level + 0.5, theme);
         const start = node.x0 / (Math.PI * 2);
         const end = node.x1 / (Math.PI * 2);
         if (stops.length === 0) stops.push({ offset: 0, color });

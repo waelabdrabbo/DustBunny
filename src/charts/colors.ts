@@ -15,13 +15,13 @@ const gradientStops = [
 ] as const;
 
 /** Contrast against the card, brightest allowed per stop (light) or minimum (dark). */
-const lightTargets = [4.25, 3.7, 3.45, 3.35, 3.3, 3.25, 3.2] as const;
+const lightTargets = [5.15, 5.05, 5.0, 4.95, 4.95, 4.95, 4.95] as const;
 const darkTargets = [7.0, 7.4, 7.8, 8.2, 8.5, 8.2, 7.8] as const;
 
 /** Two cool neutrals: a folded remainder and space no file accounts for. */
 export const chartNeutrals = {
   dark: { other: "#7A8494", hidden: "#626B78" },
-  light: { other: "#7A828D", hidden: "#858D97" },
+  light: { other: "#5A6270", hidden: "#68707C" },
 } as const;
 
 /** The card the chart is painted on; seams close against it, never darken it. */

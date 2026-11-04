@@ -97,6 +97,18 @@ describe("chart gradient", () => {
   it("reuses the sampled palette for a theme and count", () => {
     expect(paletteFor("light", 7)).toBe(paletteFor("light", 7));
   });
+
+  it("takes white labels on light and black labels on dark", () => {
+    for (const fill of paletteFor("light", 12)) {
+      expect(inkFor(fill)).toBe("#FFFFFF");
+    }
+    for (const fill of paletteFor("dark", 12)) {
+      expect(inkFor(fill)).toBe("#000000");
+    }
+    for (const slot of ["other", "hidden"] as const) {
+      expect(inkFor(neutralFill("light", slot))).toBe("#FFFFFF");
+    }
+  });
 });
 
 describe("chart labels and hover", () => {
