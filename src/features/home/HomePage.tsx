@@ -51,7 +51,7 @@ export default function HomePage() {
 
   const allVolumes = useMemo(() => volumes.data ?? [], [volumes.data]);
   const capacityData = useMemo(() => capacity(allVolumes), [allVolumes]);
-  const palette = paletteFor(theme);
+  const palette = paletteFor(theme, capacityData.slices.length);
   const percent = capacityData.totalBytes
     ? formatPercent(capacityData.usedPercent / 100, locale)
     : null;

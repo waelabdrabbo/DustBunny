@@ -115,7 +115,7 @@ export default function TreemapCanvas({
     return { root: laid, nodes, headers };
   }, [root, size.height, size.width]);
 
-  const palette = paletteFor(theme);
+  const palette = paletteFor(theme, focus.children?.length ?? 1);
 
   useEffect(() => {
     // A drill changes the boxes under the pointer; a leftover hover would name

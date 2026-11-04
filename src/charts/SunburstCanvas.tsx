@@ -96,7 +96,7 @@ export default function SunburstCanvas({
     () => layoutSunburst(focus, metric, size.width, size.height),
     [focus, metric, size.height, size.width],
   );
-  const palette = paletteFor(theme);
+  const palette = paletteFor(theme, focus.children?.length ?? 1);
 
   useEffect(() => {
     // A drill changes every slice under the pointer; a leftover hover would name

@@ -1,16 +1,27 @@
 /**
- * Three muted branch hues per theme. Slot zero is the app's accent, so the
- * largest branch always reads as DustBunny rather than as a random chart colour.
+ * The chart's colour is a position, not a category: a cool gradient sampled
+ * across the visible branches. It starts at the brand green, runs through
+ * mint, cyan and blue, and ends at lavender, so a scan with many folders
+ * never repeats a colour and the largest branch still reads as DustBunny.
  */
-export const chartPalettes = {
-  dark: ["#3FA37A", "#C29A45", "#5AA4B3"],
-  light: ["#26825C", "#A8791C", "#3E7C8A"],
-} as const;
+const gradientStops = [
+  { hue: 164, chroma: 0.115 },
+  { hue: 186, chroma: 0.105 },
+  { hue: 210, chroma: 0.115 },
+  { hue: 232, chroma: 0.12 },
+  { hue: 252, chroma: 0.115 },
+  { hue: 270, chroma: 0.105 },
+  { hue: 288, chroma: 0.09 },
+] as const;
 
-/** Two neutrals: a folded remainder and space no file accounts for. */
+/** Contrast against the card, brightest allowed per stop (light) or minimum (dark). */
+const lightTargets = [4.25, 3.7, 3.45, 3.35, 3.3, 3.25, 3.2] as const;
+const darkTargets = [7.0, 7.4, 7.8, 8.2, 8.5, 8.2, 7.8] as const;
+
+/** Two cool neutrals: a folded remainder and space no file accounts for. */
 export const chartNeutrals = {
-  dark: { other: "#646C66", hidden: "#767E78" },
-  light: { other: "#7E847D", hidden: "#8A8F88" },
+  dark: { other: "#7A8494", hidden: "#626B78" },
+  light: { other: "#7A828D", hidden: "#858D97" },
 } as const;
 
 /** The card the chart is painted on; seams close against it, never darken it. */
@@ -43,15 +54,13 @@ export const REMAINDER_ALPHA = 0.9;
 /**
  * A branch's hue as it appears at a given depth.
  *
- * Children recede toward the card: light children step toward white, dark
- * children step toward the dark surface. Each ring stays in its family, so the
- * eye can follow a branch inward without re-reading the legend.
+ * Every child steps toward white so the rings read as one family getting
+ * lighter outward, the way a sunburst's nested detail is usually drawn.
  */
 export function familyFill(base: string, level: number, theme: string): string {
   if (level <= 0) return base;
-  const surface = theme === "light" ? "#FFFFFF" : chartSurface(theme);
-  const step = theme === "light" ? 0.12 : 0.16;
-  return blendOver(surface, base, Math.min(0.55, step * level));
+  const step = theme === "light" ? 0.12 : 0.14;
+  return blendOver("#FFFFFF", base, Math.min(0.5, step * level));
 }
 
 /**
@@ -68,12 +77,105 @@ export function chartBase(
 ): string {
   if (node.id < 0 && !node.is_other) return hiddenFill(theme);
   if (node.is_other || branch < 0) return neutralFill(theme, "other");
-  const slot = Math.abs(branch) % palette.length;
-  return palette[slot] ?? palette[0] ?? "#26825C";
+  return palette[branch] ?? palette[palette.length - 1] ?? "#26825C";
 }
 
-export function paletteFor(theme: string): readonly string[] {
-  return theme === "light" ? chartPalettes.light : chartPalettes.dark;
+const gradientCache = new Map<string, readonly string[]>();
+
+/**
+ * Sample the gradient once per branch count. Branch zero is the largest
+ * folder, so it takes the green end; the tail walks toward lavender.
+ */
+export function paletteFor(theme: string, count: number): readonly string[] {
+  const size = Math.max(1, Math.round(count));
+  const key = `${theme}:${size}`;
+  const cached = gradientCache.get(key);
+  if (cached) return cached;
+  const palette = Array.from({ length: size }, (_, index) =>
+    gradientSample(theme, size === 1 ? 0 : index / (size - 1)),
+  );
+  gradientCache.set(key, palette);
+  return palette;
+}
+
+function gradientSample(theme: string, t: number): string {
+  const position = t * (gradientStops.length - 1);
+  const left = Math.min(Math.floor(position), gradientStops.length - 2);
+  const fraction = position - left;
+  const start = gradientStops[left]!;
+  const end = gradientStops[left + 1]!;
+  const hue = start.hue + (end.hue - start.hue) * fraction;
+  const chroma = start.chroma + (end.chroma - start.chroma) * fraction;
+  const targets = theme === "light" ? lightTargets : darkTargets;
+  const target = targets[left]! + (targets[left + 1]! - targets[left]!) * fraction;
+  return fitToCard(theme, hue, chroma, target);
+}
+
+/**
+ * Find the lightness whose fill meets the card's contrast target, pulling
+ * chroma back into gamut first. Light takes the brightest passing value,
+ * dark the dimmest, so neither theme washes out.
+ */
+function fitToCard(theme: string, hue: number, chroma: number, target: number): string {
+  let width = chroma;
+  const card = chartSurface(theme);
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    let lower = 0.3;
+    let upper = 0.95;
+    for (let step = 0; step < 36; step += 1) {
+      const middle = (lower + upper) / 2;
+      const ratio = contrastRatio(oklchToHex(middle, width, hue), card);
+      if (theme === "light" ? ratio > target : ratio < target) {
+        lower = middle;
+      } else {
+        upper = middle;
+      }
+    }
+    const lightness = theme === "light" ? lower : upper;
+    if (inGamut(lightness, width, hue) || width <= 0.02) {
+      return oklchToHex(lightness, width, hue);
+    }
+    width -= 0.004;
+  }
+  return oklchToHex(0.6, 0.02, hue);
+}
+
+function oklchToHex(lightness: number, chroma: number, hue: number): string {
+  const radians = (hue * Math.PI) / 180;
+  return oklabToHex(lightness, chroma * Math.cos(radians), chroma * Math.sin(radians));
+}
+
+function oklabToHex(lightness: number, a: number, b: number): string {
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  const channels = linear.map((value) => {
+    const clipped = Math.max(0, Math.min(1, value));
+    return clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055;
+  });
+  return `#${channels
+    .map((value) => Math.round(value * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+function inGamut(lightness: number, chroma: number, hue: number): boolean {
+  const radians = (hue * Math.PI) / 180;
+  const a = chroma * Math.cos(radians);
+  const b = chroma * Math.sin(radians);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return linear.every((value) => value >= -0.002 && value <= 1.002);
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
