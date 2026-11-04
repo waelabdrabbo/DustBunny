@@ -132,6 +132,16 @@ describe("HistoryPage", () => {
     expect(shown.closest(".history-table-row")).not.toHaveTextContent("/");
   });
 
+  it("leaves the table header out while no location has a saved run", async () => {
+    renderHistory();
+
+    expect(await screen.findByText("No saved scans yet.")).toBeInTheDocument();
+    expect(screen.queryByText("Location")).not.toBeInTheDocument();
+    expect(screen.queryByText("Size")).not.toBeInTheDocument();
+    expect(screen.queryByText("Change")).not.toBeInTheDocument();
+    expect(screen.queryByText("State")).not.toBeInTheDocument();
+  });
+
   it("shows one row per location with its latest run and no compare bar", async () => {
     feed.history = [
       historyEntry({
@@ -157,6 +167,7 @@ describe("HistoryPage", () => {
     const rows = await historyRows();
 
     expect(rows).toHaveLength(2);
+    expect(screen.getByText("Location")).toBeInTheDocument();
     expect(rows[0]).toHaveTextContent("/Users/me/Downloads");
     expect(rows[0]).toHaveTextContent("3 GB");
     // The delta is against this location's previous run, not another location.

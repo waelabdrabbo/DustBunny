@@ -128,137 +128,139 @@ export default function HistoryPage() {
         </div>
       ) : null}
 
-      <div className="history-table" ref={containerRef} onKeyDown={onKeyDown}>
-        <div className="history-table-head" aria-hidden="true">
-          <span>{t("history.location")}</span>
-          <span className="num">{t("history.size")}</span>
-          <span className="num">{t("history.change")}</span>
-          <span>{t("history.state")}</span>
-          <span />
-        </div>
-        {locations.map((runs) => {
-          const scan = runs[0]!;
-          const previous = runs[1];
-          const path = scan.roots.map((root) => root.display_path).join(", ");
-          const names = scan.roots.map((root) => volumeName(volumes.data, root.display_path));
-          const rootsLabel = scan.roots
-            .map((root, index) => names[index] ?? root.display_path)
-            .join(", ");
-          const shownRoots = scan.roots
-            .map((root, index) => names[index] ?? compactPath(root.display_path, 64))
-            .join(", ");
-          const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
-          const action = scan.available ? t("common.open") : t("scan.rescan");
-          const scanLive = liveState(scan.live, scan.available);
-          const menuItems: ContextMenuEntry[] = [
-            { label: action, onSelect: () => openScan(scan) },
-            {
-              label: revealLabel,
-              disabled: !path,
-              onSelect: () => void api.revealPath(path),
-            },
-            {
-              label: t("shortcuts.copyPath"),
-              disabled: !path,
-              onSelect: () => void copyPath(path),
-            },
-            { separator: true },
-            {
-              label: scan.pinned ? t("history.unpin") : t("history.pin"),
-              onSelect: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
-            },
-            {
-              label: t("history.delete"),
-              icon: <Trash2 size={14} aria-hidden="true" />,
-              danger: true,
-              onSelect: () => deleteScan(scan.id),
-            },
-          ];
-          const menuKind = openMenu?.scanId === scan.id ? openMenu.kind : null;
+      {locations.length > 0 ? (
+        <div className="history-table" ref={containerRef} onKeyDown={onKeyDown}>
+          <div className="history-table-head" aria-hidden="true">
+            <span>{t("history.location")}</span>
+            <span className="num">{t("history.size")}</span>
+            <span className="num">{t("history.change")}</span>
+            <span>{t("history.state")}</span>
+            <span />
+          </div>
+          {locations.map((runs) => {
+            const scan = runs[0]!;
+            const previous = runs[1];
+            const path = scan.roots.map((root) => root.display_path).join(", ");
+            const names = scan.roots.map((root) => volumeName(volumes.data, root.display_path));
+            const rootsLabel = scan.roots
+              .map((root, index) => names[index] ?? root.display_path)
+              .join(", ");
+            const shownRoots = scan.roots
+              .map((root, index) => names[index] ?? compactPath(root.display_path, 64))
+              .join(", ");
+            const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
+            const action = scan.available ? t("common.open") : t("scan.rescan");
+            const scanLive = liveState(scan.live, scan.available);
+            const menuItems: ContextMenuEntry[] = [
+              { label: action, onSelect: () => openScan(scan) },
+              {
+                label: revealLabel,
+                disabled: !path,
+                onSelect: () => void api.revealPath(path),
+              },
+              {
+                label: t("shortcuts.copyPath"),
+                disabled: !path,
+                onSelect: () => void copyPath(path),
+              },
+              { separator: true },
+              {
+                label: scan.pinned ? t("history.unpin") : t("history.pin"),
+                onSelect: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
+              },
+              {
+                label: t("history.delete"),
+                icon: <Trash2 size={14} aria-hidden="true" />,
+                danger: true,
+                onSelect: () => deleteScan(scan.id),
+              },
+            ];
+            const menuKind = openMenu?.scanId === scan.id ? openMenu.kind : null;
 
-          return (
-            <ContextMenu
-              key={scan.id}
-              items={menuItems}
-              open={menuKind === "context"}
-              onOpenChange={(open) => changeMenu(scan.id, "context", open)}
-            >
-              <div className="history-table-row">
-                <button
-                  type="button"
-                  className="history-table-link"
-                  aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
-                  onClick={() => openScan(scan)}
-                />
-                <span className="history-table-cell history-table-identity">
-                  <span className="history-table-path">
-                    {scan.pinned ? (
-                      <>
-                        <Pin size={12} className="history-table-pin" aria-hidden="true" />
-                        <span className="sr-only">{t("history.pinned")}</span>
-                      </>
-                    ) : null}
-                    <span aria-hidden="true">{shownRoots}</span>
-                  </span>
-                  <span className="history-table-sub">
-                    <span>{formatDate(scan.created_at, locale)}</span>
-                    <span>
-                      {t("home.coverageLabel", {
-                        percent: formatPercent(scan.coverage.scope_completeness, locale),
-                      })}
-                    </span>
-                    {scan.coverage.confidence !== "high" ? (
-                      <span className={cn("history-table-confidence", scan.coverage.confidence)}>
-                        {t(`coverage.${scan.coverage.confidence}`)}
-                      </span>
-                    ) : null}
-                  </span>
-                </span>
-                <span className="history-table-cell history-table-size">
-                  {formatBytes(scan.totals.allocated, locale)}
-                </span>
-                <span
-                  className={cn(
-                    "history-table-cell history-table-change",
-                    delta != null && delta > 0 && "growth",
-                    delta != null && delta < 0 && "shrink",
-                  )}
-                  title={previous ? t("home.changeVsPrevious") : undefined}
-                >
-                  <strong>
-                    {delta == null || delta === 0
-                      ? "—"
-                      : `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`}
-                  </strong>
-                  {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
-                </span>
-                <span className="history-table-cell history-table-state">
-                  <LiveMark state={scanLive} />
-                  {t(liveLabelKey(scanLive))}
-                </span>
-                <span className="history-table-cell history-table-actions">
+            return (
+              <ContextMenu
+                key={scan.id}
+                items={menuItems}
+                open={menuKind === "context"}
+                onOpenChange={(open) => changeMenu(scan.id, "context", open)}
+              >
+                <div className="history-table-row">
                   <button
                     type="button"
-                    className="text-button history-table-open"
+                    className="history-table-link"
+                    aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
                     onClick={() => openScan(scan)}
-                  >
-                    {action}
-                  </button>
-                  <RowMenu
-                    items={menuItems}
-                    open={menuKind === "row"}
-                    onOpenChange={(open) => changeMenu(scan.id, "row", open)}
-                    triggerRef={(element) => {
-                      if (element) rowActionRefs.current.set(scan.id, element);
-                      else rowActionRefs.current.delete(scan.id);
-                    }}
                   />
-                </span>
-              </div>
-            </ContextMenu>
-          );
-        })}
-      </div>
+                  <span className="history-table-cell history-table-identity">
+                    <span className="history-table-path">
+                      {scan.pinned ? (
+                        <>
+                          <Pin size={12} className="history-table-pin" aria-hidden="true" />
+                          <span className="sr-only">{t("history.pinned")}</span>
+                        </>
+                      ) : null}
+                      <span aria-hidden="true">{shownRoots}</span>
+                    </span>
+                    <span className="history-table-sub">
+                      <span>{formatDate(scan.created_at, locale)}</span>
+                      <span>
+                        {t("home.coverageLabel", {
+                          percent: formatPercent(scan.coverage.scope_completeness, locale),
+                        })}
+                      </span>
+                      {scan.coverage.confidence !== "high" ? (
+                        <span className={cn("history-table-confidence", scan.coverage.confidence)}>
+                          {t(`coverage.${scan.coverage.confidence}`)}
+                        </span>
+                      ) : null}
+                    </span>
+                  </span>
+                  <span className="history-table-cell history-table-size">
+                    {formatBytes(scan.totals.allocated, locale)}
+                  </span>
+                  <span
+                    className={cn(
+                      "history-table-cell history-table-change",
+                      delta != null && delta > 0 && "growth",
+                      delta != null && delta < 0 && "shrink",
+                    )}
+                    title={previous ? t("home.changeVsPrevious") : undefined}
+                  >
+                    <strong>
+                      {delta == null || delta === 0
+                        ? "—"
+                        : `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`}
+                    </strong>
+                    {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
+                  </span>
+                  <span className="history-table-cell history-table-state">
+                    <LiveMark state={scanLive} />
+                    {t(liveLabelKey(scanLive))}
+                  </span>
+                  <span className="history-table-cell history-table-actions">
+                    <button
+                      type="button"
+                      className="text-button history-table-open"
+                      onClick={() => openScan(scan)}
+                    >
+                      {action}
+                    </button>
+                    <RowMenu
+                      items={menuItems}
+                      open={menuKind === "row"}
+                      onOpenChange={(open) => changeMenu(scan.id, "row", open)}
+                      triggerRef={(element) => {
+                        if (element) rowActionRefs.current.set(scan.id, element);
+                        else rowActionRefs.current.delete(scan.id);
+                      }}
+                    />
+                  </span>
+                </div>
+              </ContextMenu>
+            );
+          })}
+        </div>
+      ) : null}
     </Page>
   );
 }
