@@ -195,3 +195,11 @@ export function onScanLiveChanged(
     handler(event.payload),
   );
 }
+
+export function onVolumesChanged(
+  handler: (changes: import("./types").VolumeChanges) => void,
+): Promise<() => void> {
+  return listen<import("./types").VolumeChanges>("volumes-changed", (event) =>
+    handler(event.payload),
+  );
+}

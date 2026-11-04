@@ -149,6 +149,9 @@ persisted trees on launch; do not set that variable outside the audit.
 - **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,
   search meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale
   afterwards.
+- **volumes** — opt-in: attaches a temporary disk image, then ejects it, and checks that the home
+  disk list and its connected/disconnected notices follow without a reload. It mounts a real
+  volume on the host, so `ui:loop` leaves it out; run `pnpm ui:probe probe --suite volumes`.
 
 ## Interpreting failures
 

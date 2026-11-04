@@ -148,6 +148,10 @@
     "changeVsPrevious": "مقارنة بالفحص السابق",
     "capacityRest": "مستخدم من {{total}} ({{percent}}) · {{free}} متاح"
   },
+  "volumes": {
+    "connected": "تم توصيل وحدة تخزين",
+    "disconnected": "تم فصل وحدة تخزين"
+  },
   "wizard": {
     "title": "فحص جديد",
     "subtitle": "اختر ما تريد فحصه. يبقى كل شيء على هذا الجهاز.",

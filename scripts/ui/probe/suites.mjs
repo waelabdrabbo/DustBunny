@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { check, skipped } from "../lib/checks.mjs";
 import { appCommand, goRoute, sleep, windowInfo } from "../lib/client.mjs";
 import { readSeed } from "../lib/paths.mjs";
@@ -4495,6 +4499,170 @@ export async function rtlSuite(page) {
   return checks;
 }
 
+/** Volume labels in the home disk list, in render order. */
+async function listedVolumeNames(page) {
+  return page.evaluate(`Array.prototype.map.call(
+    document.querySelectorAll('.disk-volume-name'),
+    function (element) { return element.textContent.trim(); }
+  )`);
+}
+
+async function waitForListedVolume(page, name, present, timeout = 12_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const names = await listedVolumeNames(page);
+    if (names.includes(name) === present) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+function visibleToastText(page) {
+  return page.evaluate(`(function(){
+    var viewport = document.querySelector('.toast-viewport');
+    return viewport ? viewport.textContent : '';
+  })()`);
+}
+
+/**
+ * Attaches a disk image and ejects it again: the home disk list and a change
+ * notice must follow without navigating or reloading. Opt-in because it mounts
+ * a real volume on the host.
+ */
+export async function volumesSuite(page) {
+  if (!isMac()) {
+    return [
+      skipped("volumes.mount-detected", {
+        phase: 2,
+        expected: "macOS, where the probe can attach a disk image",
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    ];
+  }
+
+  const label = `DustBunnyProbe${process.pid}`;
+  const image = join(tmpdir(), `${label}.dmg`);
+  try {
+    rmSync(image, { force: true });
+    execFileSync(
+      "hdiutil",
+      [
+        "create",
+        "-size",
+        "8m",
+        "-fs",
+        "HFS+",
+        "-volname",
+        label,
+        "-type",
+        "UDIF",
+        image,
+      ],
+      { stdio: "ignore" },
+    );
+  } catch (error) {
+    return [
+      skipped("volumes.mount-detected", {
+        phase: 2,
+        expected: "a disk image the probe can attach",
+        actual: String(error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    ];
+  }
+
+  const checks = [];
+  let mountPoint = null;
+  try {
+    await goRoute(page, "#/", ".home-disks");
+    await page.waitForSelector(".disk-volume-name", 8000).catch(() => {});
+    await sleep(400);
+    const before = await listedVolumeNames(page);
+
+    const attached = execFileSync("hdiutil", ["attach", image], {
+      encoding: "utf8",
+    });
+    mountPoint =
+      attached.match(/\/Volumes\/[^\n]+$/m)?.[0].trim() ?? `/Volumes/${label}`;
+
+    const appeared = await waitForListedVolume(page, label, true);
+    const mountNotice = await visibleToastText(page);
+    checks.push(
+      check(
+        "volumes.probe-absent",
+        before.length > 0 && !before.includes(label),
+        {
+          phase: 2,
+          expected: "the disk list is loaded and the probe volume is not on it",
+          actual: before,
+          selector: ".disk-volume-name",
+          target: "scripts/ui/probe/suites.mjs",
+        },
+      ),
+      check("volumes.mount-detected", appeared, {
+        phase: 2,
+        expected: "the attached volume joins the disk list without a reload",
+        actual: await listedVolumeNames(page),
+        selector: ".disk-volume-name",
+        target: "src-tauri/src/volumes.rs",
+      }),
+      check(
+        "volumes.mount-notice",
+        mountNotice.includes(label) && /connected/i.test(mountNotice),
+        {
+          phase: 2,
+          expected: "a connected notice names the volume",
+          actual: mountNotice,
+          selector: ".toast-viewport",
+          target: "src/app/App.tsx",
+        },
+      ),
+    );
+
+    execFileSync("hdiutil", ["detach", mountPoint], { stdio: "ignore" });
+    mountPoint = null;
+
+    const disappeared = await waitForListedVolume(page, label, false);
+    const unmountNotice = await visibleToastText(page);
+    checks.push(
+      check("volumes.unmount-detected", disappeared, {
+        phase: 2,
+        expected: "the ejected volume leaves the disk list without a reload",
+        actual: await listedVolumeNames(page),
+        selector: ".disk-volume-name",
+        target: "src-tauri/src/volumes.rs",
+      }),
+      check(
+        "volumes.unmount-notice",
+        unmountNotice.includes(label) && /disconnected/i.test(unmountNotice),
+        {
+          phase: 2,
+          expected: "a disconnected notice names the volume",
+          actual: unmountNotice,
+          selector: ".toast-viewport",
+          target: "src/app/App.tsx",
+        },
+      ),
+    );
+  } finally {
+    if (mountPoint) {
+      try {
+        execFileSync("hdiutil", ["detach", "-force", mountPoint], {
+          stdio: "ignore",
+        });
+      } catch {
+        // the volume is already gone
+      }
+    }
+    try {
+      rmSync(image, { force: true });
+    } catch {
+      // the image is still mounted
+    }
+  }
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -4502,4 +4670,5 @@ export const SUITES = {
   density: densitySuite,
   native: nativeSuite,
   rtl: rtlSuite,
+  volumes: volumesSuite,
 };

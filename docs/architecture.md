@@ -38,6 +38,10 @@ Live changes are applied in memory and update `meta.json` on a debounce; the fil
 
 A completed scan starts a `notify` recursive watcher. Events are coalesced; only affected directories are re-listed. A directory is read before the tree write lock is taken and then reconciled by name in one pass, so a multi-thousand-entry cache folder neither holds the lock during filesystem I/O nor scans its siblings quadratically. Added subtrees are ingested, removed subtrees are detached, modified file metadata is updated, and one event per batch triggers frontend layout/list refetches. An out-of-sync state is surfaced; rescan/refresh recovers. A loaded snapshot that has a tree starts paused and can be resumed from the Live chip.
 
+## Mounted volumes
+
+`volumes::list_volumes` reads the platform mount table; `list_volumes_with_disks` adds the physical disk identity the home screen groups by. A desktop watcher polls the cheap listing, waits for a burst of container mounts to settle, and emits `volumes-changed` with the mounts that appeared or left. The frontend refreshes the `volumes` query and announces the change, so attaching or ejecting a disk needs no reload.
+
 ## Dust Index
 
 A persistent tree under `search/index/`, built with the same scanner over configured roots. Search iterates names/metadata with the ASCII mask prefilter and query parser. Content search is not implemented. Index builds run in a background thread with progress events.

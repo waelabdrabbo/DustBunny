@@ -41,14 +41,15 @@ wired into release builds. Windows/Linux native interaction remains manual.
 
 1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-app -- --path /tmp/fixture`.
 2. Confirm home volume list is not duplicated, scan finishes, saving chip disappears, coverage shows 100%.
-3. Add/remove files; confirm totals/chart/ledger update and survive relaunch.
-4. Switch Sunburst/Treemap, zoom, breadcrumb, search overlay (This scan and All indexed files), copy path.
-5. Open Coverage, confirm issue list and advice.
-6. Open Cleanup, select developer artifacts, review, move to Trash; confirm chart totals update.
-7. Compare two scans from History; confirm scope/coverage warnings.
-8. Switch Settings to العربية; confirm whole layout mirrors, paths remain readable, dialogs and cleanup are coherent.
-9. Settings → Updates: check returns a controlled error/up-to-date state with the placeholder feed; install is tested against a local signed feed during release QA.
-10. CLI: scan, history, coverage, diff, index build/status/search, clean dry-run, completions.
+3. Attach and eject a disk image while the app is open; confirm the disk list and totals update with a notice and no reload.
+4. Add/remove files; confirm totals/chart/ledger update and survive relaunch.
+5. Switch Sunburst/Treemap, zoom, breadcrumb, search overlay (This scan and All indexed files), copy path.
+6. Open Coverage, confirm issue list and advice.
+7. Open Cleanup, select developer artifacts, review, move to Trash; confirm chart totals update.
+8. Compare two scans from History; confirm scope/coverage warnings.
+9. Switch Settings to العربية; confirm whole layout mirrors, paths remain readable, dialogs and cleanup are coherent.
+10. Settings → Updates: check returns a controlled error/up-to-date state with the placeholder feed; install is tested against a local signed feed during release QA.
+11. CLI: scan, history, coverage, diff, index build/status/search, clean dry-run, completions.
 
 ## Known untested in this session
 

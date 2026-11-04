@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
 import { Routes, Route, useNavigate } from "react-router-dom";
-import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, onScanLiveChanged, onScanProgress, onScanSaving } from "@/lib/api";
+import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, onScanLiveChanged, onScanProgress, onScanSaving, onVolumesChanged } from "@/lib/api";
 import { dirForLocale } from "@/lib/format";
+import { volumeChangeLabels } from "@/lib/volumes";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
 import { installApplicationMenu } from "@/lib/native-menu";
@@ -210,6 +211,24 @@ export default function App() {
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["coverage", scan_id] });
+      }),
+      onVolumesChanged(({ added, removed }) => {
+        if (disposed) return;
+        void queryClient.invalidateQueries({ queryKey: ["volumes"] });
+        if (added.length > 0) {
+          toast({
+            title: t("volumes.connected"),
+            message: volumeChangeLabels(added),
+            tone: "success",
+          });
+        }
+        if (removed.length > 0) {
+          toast({
+            title: t("volumes.disconnected"),
+            message: volumeChangeLabels(removed),
+            tone: "neutral",
+          });
+        }
       }),
       onScanFinished(({ scan_id, summary, saved }) => {
         if (disposed) return;

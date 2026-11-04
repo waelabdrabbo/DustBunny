@@ -40,6 +40,26 @@ struct DiskIdentity {
     index: Option<u32>,
 }
 
+/// A volume that appeared on or left the system between two listings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeChange {
+    pub id: String,
+    pub name: String,
+    pub mount: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeChanges {
+    pub added: Vec<VolumeChange>,
+    pub removed: Vec<VolumeChange>,
+}
+
+impl VolumeChanges {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VolumeSnapshot {
     pub volume_id: String,
@@ -145,6 +165,37 @@ pub fn list_volumes_with_disks() -> Vec<VolumeInfo> {
     let mut volumes = list_volumes();
     disk_identity::assign(&mut volumes);
     volumes
+}
+
+/// Mounts that appeared or disappeared between two listings.
+///
+/// Identity is the mount path, so a volume whose usage moved is not a change
+/// and a re-listed mount keeps its id.
+pub fn volume_changes(previous: &[VolumeInfo], current: &[VolumeInfo]) -> VolumeChanges {
+    let mount_keys = |volumes: &[VolumeInfo]| -> HashSet<Vec<u8>> {
+        volumes
+            .iter()
+            .map(|volume| path_key(Path::new(&volume.mount)))
+            .collect()
+    };
+    let previous_keys = mount_keys(previous);
+    let current_keys = mount_keys(current);
+    let change = |volume: &VolumeInfo| VolumeChange {
+        id: volume.id.clone(),
+        name: volume.name.clone(),
+        mount: volume.mount.clone(),
+    };
+    let added = current
+        .iter()
+        .filter(|volume| !previous_keys.contains(&path_key(Path::new(&volume.mount))))
+        .map(change)
+        .collect();
+    let removed = previous
+        .iter()
+        .filter(|volume| !current_keys.contains(&path_key(Path::new(&volume.mount))))
+        .map(change)
+        .collect();
+    VolumeChanges { added, removed }
 }
 
 pub fn snapshot_volumes(volumes: &[VolumeInfo]) -> Vec<VolumeSnapshot> {
@@ -669,5 +720,84 @@ mod tests {
         assert!(skips_mount(false, true, false));
         assert!(!skips_mount(false, true, true));
         assert!(!skips_mount(false, false, false));
+    }
+
+    fn volume(name: &str, mount: &str, used_bytes: u64) -> VolumeInfo {
+        VolumeInfo {
+            id: volume_id(&path_key(Path::new(mount))),
+            name: name.to_owned(),
+            mount: mount.to_owned(),
+            file_system: "apfs".to_owned(),
+            total_bytes: 100,
+            available_bytes: 100 - used_bytes,
+            used_bytes,
+            removable: true,
+            network: false,
+            kind: "ssd".to_owned(),
+            is_home: false,
+            disk_id: String::new(),
+            disk_name: String::new(),
+            disk_index: None,
+        }
+    }
+
+    #[test]
+    fn reports_mounted_and_unmounted_volumes() {
+        let internal = volume("Macintosh HD", "/", 40);
+        let stick = volume("Stick", "/Volumes/Stick", 10);
+
+        let mounted = volume_changes(
+            std::slice::from_ref(&internal),
+            &[internal.clone(), stick.clone()],
+        );
+        assert!(!mounted.is_empty());
+        assert_eq!(
+            mounted.added,
+            vec![VolumeChange {
+                id: stick.id.clone(),
+                name: "Stick".to_owned(),
+                mount: "/Volumes/Stick".to_owned(),
+            }]
+        );
+        assert!(mounted.removed.is_empty());
+
+        let unmounted = volume_changes(
+            &[internal.clone(), stick.clone()],
+            std::slice::from_ref(&internal),
+        );
+        assert!(unmounted.added.is_empty());
+        assert_eq!(unmounted.removed.len(), 1);
+        assert_eq!(unmounted.removed[0].mount, "/Volumes/Stick");
+    }
+
+    #[test]
+    fn ignores_usage_changes_and_listing_order() {
+        let before = [
+            volume("Macintosh HD", "/", 40),
+            volume("Data", "/Volumes/Data", 20),
+        ];
+        let after = [
+            volume("Data", "/Volumes/Data", 25),
+            volume("Macintosh HD", "/", 55),
+        ];
+        assert!(volume_changes(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn reports_every_volume_of_a_new_disk() {
+        let before = [volume("Macintosh HD", "/", 40)];
+        let after = [
+            volume("Macintosh HD", "/", 40),
+            volume("Photos", "/Volumes/Photos", 20),
+            volume("Archive", "/Volumes/Archive", 30),
+        ];
+        let changes = volume_changes(&before, &after);
+        let mounts: Vec<&str> = changes
+            .added
+            .iter()
+            .map(|change| change.mount.as_str())
+            .collect();
+        assert_eq!(mounts, ["/Volumes/Photos", "/Volumes/Archive"]);
+        assert!(!changes.is_empty());
     }
 }

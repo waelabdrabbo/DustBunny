@@ -3,6 +3,7 @@ import type { VolumeInfo } from "./types";
 import {
   groupVolumes,
   usageLevel,
+  volumeChangeLabels,
   volumeName,
   volumeTotals,
   volumeUsage,
@@ -48,6 +49,21 @@ describe("volumeName", () => {
     expect(volumeName(volumes, "/Volumes/Unnamed")).toBeUndefined();
     expect(volumeName(undefined, "/")).toBeUndefined();
     expect(volumeName([], "/")).toBeUndefined();
+  });
+});
+
+describe("volumeChangeLabels", () => {
+  it("names the changed volumes for a notice", () => {
+    expect(
+      volumeChangeLabels([
+        { name: "Stick", mount: "/Volumes/Stick" },
+        { name: "", mount: "/Volumes/Unnamed" },
+      ]),
+    ).toBe("Stick, /Volumes/Unnamed");
+  });
+
+  it("is empty when nothing changed", () => {
+    expect(volumeChangeLabels([])).toBe("");
   });
 });
 

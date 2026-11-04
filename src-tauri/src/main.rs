@@ -4,6 +4,7 @@ mod commands;
 mod live;
 mod open;
 mod state;
+mod volumes;
 mod window_chrome;
 
 use state::AppState;
@@ -69,6 +70,7 @@ fn main() {
             })?;
             app.manage(state);
             window_chrome::init(app.handle());
+            volumes::start(app.handle().clone());
 
             // Fail-safe: never leave the app invisible if the frontend cannot
             // reach app_ready (for example during a broken dev-server reload).

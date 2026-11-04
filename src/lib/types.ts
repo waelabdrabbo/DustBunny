@@ -53,6 +53,18 @@ export interface VolumeInfo {
   disk_index?: number | null;
 }
 
+/** A volume that appeared on or left the system between two listings. */
+export interface VolumeChange {
+  id: string;
+  name: string;
+  mount: string;
+}
+
+export interface VolumeChanges {
+  added: VolumeChange[];
+  removed: VolumeChange[];
+}
+
 export interface ScanProgress {
   status: ScanStatus;
   dirs_visited: number;

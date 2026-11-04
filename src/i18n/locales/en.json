@@ -148,6 +148,10 @@
     "changeVsPrevious": "vs previous run",
     "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free"
   },
+  "volumes": {
+    "connected": "Volume connected",
+    "disconnected": "Volume disconnected"
+  },
   "wizard": {
     "title": "New scan",
     "subtitle": "Choose what to scan. DustBunny keeps everything on this computer.",

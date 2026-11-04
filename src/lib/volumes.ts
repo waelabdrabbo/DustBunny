@@ -1,4 +1,4 @@
-import type { VolumeInfo } from "./types";
+import type { VolumeChange, VolumeInfo } from "./types";
 
 /**
  * The volume a path is the mount point of, so a recorded root of "/" reads as
@@ -10,6 +10,13 @@ export function volumeName(
 ): string | undefined {
   const name = volumes?.find((volume) => volume.mount === path)?.name;
   return name || undefined;
+}
+
+/** Volume labels for a change notice, preferring the label over the mount. */
+export function volumeChangeLabels(
+  changes: readonly Pick<VolumeChange, "name" | "mount">[],
+): string {
+  return changes.map((change) => change.name || change.mount).join(", ");
 }
 
 export interface VolumeUsage {
