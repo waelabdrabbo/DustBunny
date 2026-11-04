@@ -198,6 +198,50 @@ export default function SunburstCanvas({
     const labels: LabelTarget[] = [];
     const hoverKey = hover?.key ?? null;
 
+    // Every ring is one conic field: a branch starts at its own colour and
+    // drifts toward the next branch's colour across its arc, so the gradient
+    // continues through the seam instead of restarting at every slice.
+    const ringGradients = new Map<number, CanvasGradient | null>();
+    const topLevel = layout.nodes
+      .filter((node) => node.depth === 1 && node.data.id >= 0 && !node.data.is_other)
+      .sort((left, right) => left.x0 - right.x0);
+    const ringGradient = (level: number): CanvasGradient | null => {
+      if (topLevel.length < 2 || typeof ctx.createConicGradient !== "function") return null;
+      const cached = ringGradients.get(level);
+      if (cached !== undefined) return cached;
+      const stops: { offset: number; color: string }[] = [];
+      let last = "";
+      topLevel.forEach((node, index) => {
+        const branch = layout.branchOf(node);
+        if (branch < 0) return;
+        const color = familyFill(palette[branch] ?? palette[0]!, level, theme);
+        const next = topLevel[index + 1];
+        const nextBranch = next ? layout.branchOf(next) : -1;
+        const nextColor = familyFill(
+          palette[nextBranch >= 0 ? nextBranch : branch] ?? palette[0]!,
+          level + 1,
+          theme,
+        );
+        const start = node.x0 / (Math.PI * 2);
+        const end = node.x1 / (Math.PI * 2);
+        if (stops.length === 0) stops.push({ offset: 0, color });
+        stops.push({ offset: start, color });
+        stops.push({ offset: end, color: nextColor });
+        last = nextColor;
+      });
+      if (stops.length === 0) {
+        ringGradients.set(level, null);
+        return null;
+      }
+      stops.push({ offset: 1, color: last });
+      const gradient = ctx.createConicGradient(-Math.PI / 2, cx, cy);
+      for (const stop of stops.sort((left, right) => left.offset - right.offset)) {
+        gradient.addColorStop(Math.max(0, Math.min(1, stop.offset)), stop.color);
+      }
+      ringGradients.set(level, gradient);
+      return gradient;
+    };
+
     for (const wedge of animator.drawn) {
       if (wedge.alpha <= 0.001 || wedge.grow <= 0) continue;
       // Keep the partition's angles (zero at twelve o'clock, clockwise) for hit
@@ -214,8 +258,10 @@ export default function SunburstCanvas({
       const level = Math.max(0, wedge.depth - 1);
       const tone = familyFill(base, level, theme);
       const isHovered = hoverKey === wedge.key;
+      const neutral = wedge.node.data.id < 0 || wedge.node.data.is_other;
       const settled = wedge.node.data.is_other ? REMAINDER_ALPHA : 1;
       const fill = isHovered ? brighten(tone) : tone;
+      const gradient = neutral ? null : ringGradient(level);
       // Cap the gap at a quarter of the slice on each side. A fixed gap larger
       // than the slice would make a0 pass a1, and canvas draws that reversed
       // arc the long way round — one hairline becomes a huge accidental wedge.
@@ -227,13 +273,23 @@ export default function SunburstCanvas({
       const a1 = wedge.x1 - Math.PI / 2 - gap;
       if (a1 <= a0) continue;
 
-      ctx.globalAlpha = wedge.alpha;
       ctx.beginPath();
       ctx.arc(cx, cy, r1, a0, a1);
       ctx.arc(cx, cy, r0, a1, a0, true);
       ctx.closePath();
-      ctx.fillStyle = rgb(fill, settled);
-      ctx.fill();
+      ctx.globalAlpha = wedge.alpha * settled;
+      if (gradient) {
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        if (isHovered) {
+          ctx.fillStyle = "rgba(255,255,255,0.12)";
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = rgb(fill);
+        ctx.fill();
+      }
+      ctx.globalAlpha = wedge.alpha;
       // The slices are separated by the angular gap above; the stroke closes
       // that gap with the card colour so a slice has no outline of its own.
       ctx.lineWidth = 2;

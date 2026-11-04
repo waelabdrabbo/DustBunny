@@ -224,9 +224,12 @@ export default function TreemapCanvas({
       const height = tile.y1 - tile.y0;
       if (width < 0.5 || height < 0.5) continue;
       const base = chartBase(tile.node.data, tile.branch, palette, theme);
-      const tone = familyFill(base, Math.max(0, tile.depth - 1), theme);
+      const level = Math.max(0, tile.depth - 1);
+      const tone = familyFill(base, level, theme);
+      const toneEnd = familyFill(base, level + 1.5, theme);
       const isHovered = hoverKey === tile.key;
       const fill = isHovered ? brighten(tone) : tone;
+      const fillEnd = isHovered ? brighten(toneEnd) : toneEnd;
       const alpha = tile.node.data.is_other
         ? REMAINDER_ALPHA
         : tile.node.children
@@ -242,7 +245,10 @@ export default function TreemapCanvas({
       // Inset fills leave the parent fill showing as a 2px seam instead of
       // drawing an outline around every nested box.
       ctx.globalAlpha = tile.alpha;
-      ctx.fillStyle = rgb(fill, alpha);
+      const gradient = ctx.createLinearGradient(tile.x0, tile.y0, tile.x1, tile.y1);
+      gradient.addColorStop(0, rgb(fill, alpha));
+      gradient.addColorStop(1, rgb(fillEnd, alpha));
+      ctx.fillStyle = gradient;
       ctx.fillRect(
         tile.x0 + inset,
         tile.y0 + inset,
