@@ -2952,47 +2952,50 @@ export async function densitySuite(page) {
   await sleep(300);
   const cleanupFill = await page.evaluate(`(function(){
     var page = document.querySelector('.cleanup-page .page-scroll');
-    var main = document.querySelector('.cleanup-page-main');
+    var workspace = document.querySelector('.cleanup-page .cleanup-workspace');
     var items = document.querySelector('.cleanup-page .cleanup-items');
     var note = document.querySelector('.cleanup-safety-note');
     var viewport = window.innerHeight;
-    if (!note) return { note: false };
-    var before = note.getBoundingClientRect();
-    if (page) page.scrollTop = 400;
-    var pageScrolled = page ? page.scrollTop : null;
-    if (items) items.scrollTop = items.scrollHeight;
-    var after = note.getBoundingClientRect();
+    if (!note || !workspace) return { note: false };
+    var workspaceBox = workspace.getBoundingClientRect();
+    var noteBox = note.getBoundingClientRect();
+    var atRest = {
+      gap: Math.round(noteBox.top - workspaceBox.bottom),
+      scrollTop: page ? page.scrollTop : null
+    };
+    if (page) page.scrollTop = page.scrollHeight;
+    var scrolled = note.getBoundingClientRect();
     return {
       note: true,
-      noteVisible: before.top >= 0 && before.bottom <= viewport + 1,
-      noteBottomGap: Math.round(viewport - before.bottom),
+      noteGap: atRest.gap,
       pageOverflow: page ? getComputedStyle(page).overflowY : null,
-      mainOverflow: main ? getComputedStyle(main).overflowY : null,
-      pageScrolled: pageScrolled,
+      pageRestTop: atRest.scrollTop,
+      noteVisible: scrolled.top >= 0 && scrolled.bottom <= viewport + 1,
+      noteBottomGap: Math.round(viewport - scrolled.bottom),
       itemsOverflow: items ? getComputedStyle(items).overflowY : null,
-      itemsScrolls: items ? items.scrollHeight > items.clientHeight : null,
-      pinned: Math.abs(after.bottom - before.bottom) <= 1
+      itemsScrolls: items ? items.scrollHeight > items.clientHeight : null
     };
   })()`);
   checks.push(
     check(
-      "density.cleanup-fill-footer",
+      "density.cleanup-footer",
       cleanupFill.note &&
+        cleanupFill.noteGap >= 0 &&
+        cleanupFill.noteGap <= 24 &&
+        cleanupFill.pageOverflow === "auto" &&
+        cleanupFill.pageRestTop === 0 &&
         cleanupFill.noteVisible &&
-        cleanupFill.noteBottomGap <= 40 &&
-        cleanupFill.pageOverflow === "hidden" &&
-        cleanupFill.mainOverflow === "hidden" &&
-        cleanupFill.pageScrolled === 0 &&
+        cleanupFill.noteBottomGap <= 48 &&
         (cleanupFill.itemsOverflow == null ||
           cleanupFill.itemsOverflow === "auto" ||
           cleanupFill.itemsOverflow === "scroll") &&
-        cleanupFill.pinned,
+        cleanupFill.itemsScrolls === false,
       {
         phase: 5,
         expected:
-          "the cleanup page does not scroll; its list owns the scrollbar and the safety note stays pinned at the bottom",
+          "the cleanup card sits in the page flow and the safety note follows it within one viewport scroll",
         actual: cleanupFill,
-        selector: ".cleanup-page-main",
+        selector: ".cleanup-page .page-scroll",
         target: "src/features/cleanup/CleanupPage.tsx",
       },
     ),
