@@ -1335,6 +1335,26 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   flex: 0 0 auto;
 }
 
+.live-pause {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.live-warn {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 12%, transparent);
+  flex: 0 0 auto;
+}
+
+.recent-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .coverage-warn {
   color: var(--warning);
 }

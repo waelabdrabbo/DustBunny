@@ -14,6 +14,7 @@ import {
   formatPercent,
 } from "@/lib/format";
 import { runsByLocation } from "@/lib/history";
+import { liveLabelKey, liveState } from "@/lib/live";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
@@ -25,6 +26,7 @@ import ContextMenu, {
   MenuEntries,
   type ContextMenuEntry,
 } from "@/components/ContextMenu";
+import { LiveMark } from "@/components/LiveMark";
 import type { HistoryEntry } from "@/lib/types";
 
 type OpenMenu = { scanId: string; kind: "context" | "row" } | null;
@@ -141,6 +143,7 @@ export default function HistoryPage() {
             .join(", ");
           const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
           const action = scan.available ? t("common.open") : t("scan.rescan");
+          const scanLive = liveState(scan.live, scan.available);
           const menuItems: ContextMenuEntry[] = [
             { label: action, onSelect: () => openScan(scan) },
             {
@@ -224,16 +227,8 @@ export default function HistoryPage() {
                   {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
                 </span>
                 <span className="history-table-cell history-table-state">
-                  {scan.available ? (
-                    scan.live.enabled ? (
-                      <>
-                        <span className="live-dot" aria-hidden="true" />
-                        {t("history.live")}
-                      </>
-                    ) : null
-                  ) : (
-                    t("history.recordOnly")
-                  )}
+                  <LiveMark state={scanLive} />
+                  {t(liveLabelKey(scanLive))}
                 </span>
                 <span className="history-table-cell history-table-actions">
                   <button

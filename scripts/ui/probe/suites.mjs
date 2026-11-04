@@ -3496,6 +3496,10 @@ export async function densitySuite(page) {
     home: null,
     history: null,
     summary: null,
+    resumed: null,
+    scanWatching: null,
+    homeWatching: null,
+    historyWatching: null,
     error: null,
   };
   if (liveScanId) {
@@ -3544,6 +3548,54 @@ export async function densitySuite(page) {
           live: /\\blive\\b/i.test(cell.textContent)
         } : null;
       })()`);
+
+      // Resume: the watcher starts again, and both record surfaces follow it.
+      await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
+      await sleep(600);
+      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: true });
+      await sleep(800);
+      liveState.resumed = await appCommand(page, "scan_get", { scanId: liveScanId });
+      liveState.scanWatching = await page.evaluate(`(function(){
+        var control = document.querySelector('.scan-head [role="switch"]');
+        var paused = document.querySelector('.live-control-state');
+        return {
+          paused: paused ? paused.textContent.trim() : null,
+          switchChecked: control ? control.getAttribute('aria-checked') : null,
+          switchName: control ? control.getAttribute('aria-label') : null
+        };
+      })()`);
+
+      await goRoute(page, "#/", ".home-page");
+      await page.reload();
+      await page.waitForSelector(".recent-row", 8000);
+      await sleep(500);
+      liveState.homeWatching = await page.evaluate(`(function(){
+        var row = document.querySelector('.recent-row');
+        return row ? {
+          dot: !!row.querySelector('.live-dot'),
+          text: row.textContent.replace(/\\s+/g, ' ').trim(),
+          paused: /paused/i.test(row.textContent),
+          live: /live/i.test(row.textContent)
+        } : null;
+      })()`);
+
+      await goRoute(page, "#/history", ".history-table");
+      await page.reload();
+      await page.waitForSelector(".history-table-row", 8000);
+      await sleep(500);
+      liveState.historyWatching = await page.evaluate(`(function(){
+        var row = document.querySelector('.history-table-row');
+        var cell = row ? row.querySelector('.history-table-state') : null;
+        return cell ? {
+          dot: !!cell.querySelector('.live-dot'),
+          text: cell.textContent.replace(/\\s+/g, ' ').trim(),
+          paused: /paused/i.test(cell.textContent),
+          live: /\\blive\\b/i.test(cell.textContent)
+        } : null;
+      })()`);
+
+      // Leave the seeded scan as the suite found it: loaded, enabled, paused.
+      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: false });
     } catch (error) {
       liveState.error = String(error);
     }
@@ -3561,11 +3613,19 @@ export async function densitySuite(page) {
         !liveState.history.dot &&
         liveState.history.paused &&
         !liveState.history.live &&
-        !liveState.home.live,
+        !liveState.home.live &&
+        liveState.resumed?.live?.state === "watching" &&
+        liveState.scanWatching?.switchChecked === "true" &&
+        liveState.scanWatching?.paused == null &&
+        liveState.homeWatching?.dot === true &&
+        liveState.homeWatching?.live === true &&
+        liveState.historyWatching?.dot === true &&
+        liveState.historyWatching?.live === true &&
+        !liveState.historyWatching?.paused,
       {
         phase: 3,
         expected:
-          "a paused watcher reads paused on the scan, Home and History, with no green dot",
+          "a paused watcher reads paused on the scan, Home and History with no green dot, and resume restores Live on all three",
         actual: liveState,
         selector: ".live-control-state, .recent-row, .history-table-state",
         target: "src/features/home/HomePage.tsx, src/features/history/HistoryPage.tsx",

@@ -200,6 +200,39 @@ describe("HomePage recent scans", () => {
     expect(rows[0]).toHaveTextContent("1 GB");
   });
 
+  it("names the watcher's state and gives record-only runs no badge", async () => {
+    const paused = scan(
+      "paused",
+      "2026-10-29T12:00:00+00:00",
+      "/Users/me/Downloads",
+      GB,
+    );
+    paused.available = true;
+    paused.live = { ...paused.live, enabled: true, state: "paused" };
+    const watching = scan(
+      "watching",
+      "2026-10-29T11:00:00+00:00",
+      "/Users/me/Pictures",
+      GB,
+    );
+    watching.available = true;
+    watching.live = { ...watching.live, enabled: true, state: "watching" };
+    const recordOnly = scan(
+      "record",
+      "2026-10-29T10:00:00+00:00",
+      "/Users/me/Documents",
+      GB,
+    );
+    recordOnly.live = { ...recordOnly.live, enabled: true, state: "watching" };
+    feed.history = [paused, watching, recordOnly];
+    const rows = await renderRecentRows();
+
+    expect(rows[0]).toHaveTextContent("Paused");
+    expect(rows[0]!.querySelector(".live-dot")).toBeNull();
+    expect(rows[1]!.querySelector(".live-dot")).not.toBeNull();
+    expect(rows[2]).not.toHaveTextContent(/paused|live|summary only/i);
+  });
+
   it("reads a run against the used space its volume reported", async () => {
     feed.history = [
       historyEntry({

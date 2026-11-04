@@ -27,6 +27,7 @@ import {
   percentOf,
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
+import { liveState } from "@/lib/live";
 import { useAppStore } from "@/lib/store";
 import * as Switch from "@radix-ui/react-switch";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
@@ -187,7 +188,7 @@ export default function ScanPage() {
   const data = summary.data;
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
   const live = data?.live;
-  const livePaused = live?.state === "paused";
+  const livePaused = live != null && liveState(live, true) === "paused";
   const liveEnabled = Boolean(live?.enabled);
   const hasScan = Boolean(data);
 

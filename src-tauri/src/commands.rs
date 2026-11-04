@@ -1221,9 +1221,17 @@ pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
             .store
             .list()?
             .into_iter()
-            .map(|meta| HistoryEntry {
-                available: state.get_loaded(&meta.id).is_some(),
-                meta,
+            .map(|mut meta| {
+                let view = state.get_loaded(&meta.id);
+                // A loaded run's watcher knows its state; the record on disk
+                // only has what the scan left there when it finished.
+                if let Some(view) = &view {
+                    meta.live = view.live();
+                }
+                HistoryEntry {
+                    available: view.is_some(),
+                    meta,
+                }
             })
             .collect())
     })

@@ -19,12 +19,14 @@ import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { runsByLocation } from "@/lib/history";
+import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { capacity } from "@/lib/capacity";
 import { paletteFor } from "@/charts/colors";
 import { useRescan } from "@/features/history/useRescan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import { LiveMark } from "@/components/LiveMark";
 import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 
 /** The home panel is a glance: a handful of places, each with its latest run. */
@@ -308,6 +310,7 @@ function RecentRow({
   const roots = scan.roots.map((root) => root.display_path);
   const path = roots.join(", ");
   const action = scan.available ? t("common.open") : t("scan.rescan");
+  const live = liveState(scan.live, scan.available);
   const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
   const space = accounting(scan.totals.allocated, scan.coverage.volume_used_bytes);
   const coverage = formatPercent(scan.coverage.scope_completeness, locale);
@@ -327,12 +330,7 @@ function RecentRow({
           <span className="sr-only">{path}</span>
           <span className="recent-meta">
             <span>{formatDate(scan.created_at, locale)}</span>
-            {scan.available && scan.live.enabled ? (
-              <>
-                <span className="live-dot" aria-hidden="true" />
-                <span className="sr-only">{t("home.live")}</span>
-              </>
-            ) : null}
+            <RecentLive state={live} />
             {previous && delta !== 0 ? (
               <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
                 {delta > 0 ? "+" : "−"}
@@ -367,5 +365,24 @@ function RecentRow({
         </span>
       </button>
     </ContextMenu>
+  );
+}
+
+function RecentLive({ state }: { state: LiveStateKey }) {
+  const { t } = useTranslation();
+  if (state === "record_only") return null;
+  if (state === "watching") {
+    return (
+      <>
+        <span className="live-dot" aria-hidden="true" />
+        <span className="sr-only">{t(liveLabelKey(state))}</span>
+      </>
+    );
+  }
+  return (
+    <span className="recent-live">
+      <LiveMark state={state} />
+      {t(liveLabelKey(state))}
+    </span>
   );
 }

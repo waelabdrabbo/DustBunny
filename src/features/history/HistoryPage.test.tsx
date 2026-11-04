@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -117,6 +123,37 @@ describe("HistoryPage", () => {
     expect(
       screen.queryByRole("button", { name: "Compare" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("names the watcher's state and keeps one mark per row", async () => {
+    const paused = historyEntry({
+      id: "paused",
+      created_at: "2026-10-29T12:00:00+00:00",
+      roots: ["/Users/me/Downloads"],
+    });
+    paused.live = { ...paused.live, enabled: true, state: "paused" };
+    const watching = historyEntry({
+      id: "watching",
+      created_at: "2026-10-29T11:00:00+00:00",
+      roots: ["/Users/me/Pictures"],
+    });
+    watching.live = { ...watching.live, enabled: true, state: "watching" };
+    const recordOnly = historyEntry({
+      id: "record",
+      created_at: "2026-10-29T10:00:00+00:00",
+      roots: ["/Users/me/Documents"],
+      available: false,
+    });
+    recordOnly.live = { ...recordOnly.live, enabled: true, state: "watching" };
+    feed.history = [paused, watching, recordOnly];
+    renderHistory();
+    const rows = await historyRows();
+
+    expect(within(rows[0]!).getByText("Paused")).toBeInTheDocument();
+    expect(rows[0]!.querySelector(".live-dot")).toBeNull();
+    expect(within(rows[1]!).getByText("Live")).toBeInTheDocument();
+    expect(rows[1]!.querySelectorAll(".live-dot")).toHaveLength(1);
+    expect(within(rows[2]!).getByText("Summary only")).toBeInTheDocument();
   });
 
   it("compares each card with its own location's previous run", async () => {
