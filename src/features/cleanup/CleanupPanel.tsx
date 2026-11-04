@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes } from "@/lib/format";
 import { copyPath } from "@/lib/clipboard";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
@@ -344,7 +345,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   }, []);
 
   const fail = useCallback((err: unknown) => {
-    const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     setError(message);
   }, []);
 

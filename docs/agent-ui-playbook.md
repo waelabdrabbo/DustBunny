@@ -132,18 +132,18 @@ persisted trees on launch; do not set that variable outside the audit.
   tokens, home disk cards.
 - **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, select listbox
   model, context-menu suppression, items, and exclusivity, alert-dialog confirmation, list
-  arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-wizard, search footer reveal label,
+  arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-scan, search footer reveal label,
   live theme apply, draft preservation, system theme resolution, language option label.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
   nested interactive options, unnamed-focusable flags.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
-  contrast, title/control sizes, radii, rail width, compact home, the disk cards (one card per
+  title/control sizes, radii, rail width, compact home, the disk cards (one card per
   disk, grouped partitions, usage bar ratio, 980px overflow), home region voids, splitter presence
   and keyboard resize, 980px rail/split behavior, manual rail collapse, fixed page header, pane
   layout for Scan results/tabs and History, scan results layout (one status line, named live
   switch, cached reclaim chip, inspector labels and sort), coverage report consolidation, history
   table rows, settings save model and closed grid, cleanup start block, text-only Help, compact
-  search and the single-add wizard, document pages that keep the body scroll, Help contents chips.
+  search, document pages that keep the body scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
 - **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,

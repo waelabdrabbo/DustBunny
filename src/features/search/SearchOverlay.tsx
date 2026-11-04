@@ -14,6 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
@@ -113,7 +114,7 @@ export default function SearchOverlay() {
       setSource("index");
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: String(error), tone: "danger" }),
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
   });
 
   const hits = search.data?.hits ?? [];
@@ -136,7 +137,7 @@ export default function SearchOverlay() {
     try {
       await api.openPath(hit.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: String(error), tone: "danger" });
+      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
     }
   };
 
@@ -144,7 +145,7 @@ export default function SearchOverlay() {
     try {
       await api.revealPath(hit.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: String(error), tone: "danger" });
+      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
     }
   };
 

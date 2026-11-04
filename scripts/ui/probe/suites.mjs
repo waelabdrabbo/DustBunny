@@ -510,19 +510,12 @@ export async function interactionsSuite(page) {
     }),
   );
 
-  // Global shortcuts must not leak through an open modal. Cmd/Ctrl+N opens
-  // the wizard; Cmd/Ctrl+O is the native Open Folder picker, which blocks
-  // automation and stays a manual check.
-  await page.keyboard.press(`${mod}+n`);
-  await page.waitForSelector(".scan-wizard", 4000);
-  const wizardFields = await page.evaluate(`(function(){
-    var wizard = document.querySelector('.scan-wizard');
-    return wizard ? {
-      checkboxes: wizard.querySelectorAll('input[type="checkbox"]').length,
-      textareas: wizard.querySelectorAll('textarea').length,
-      locations: wizard.querySelectorAll('.root-row, .root-empty').length
-    } : null;
-  })()`);
+  // Global shortcuts must not leak through an open modal. The scan settings
+  // dialog stands in for one here; Cmd/Ctrl+N and O open the native folder
+  // picker, which blocks automation and stays a manual check.
+  await goRoute(page, "#/", ".home-page");
+  await page.click(".home-page .head-actions .button.ghost");
+  await page.waitForSelector(".scan-settings-dialog", 4000);
   await page.keyboard.press("?");
   await sleep(300);
   const shortcutsWhileModal = await page.evaluate(
@@ -537,20 +530,6 @@ export async function interactionsSuite(page) {
       selector: ".shortcuts-dialog",
       target: "src/app/App.tsx",
     }),
-    check(
-      "scan-settings.wizard-locations-only",
-      !!wizardFields &&
-        wizardFields.checkboxes === 0 &&
-        wizardFields.textareas === 0 &&
-        wizardFields.locations > 0,
-      {
-        phase: 2,
-        expected: "the new-scan dialog only chooses locations; options live in Scan settings",
-        actual: wizardFields,
-        selector: ".scan-wizard",
-        target: "src/features/scan/ScanWizard.tsx",
-      },
-    ),
   );
 
   // Scan settings: the Settings → Scanning fields are reachable from the Scan
@@ -608,10 +587,12 @@ export async function interactionsSuite(page) {
   checks.push(
     check(
       "scan-settings.header",
-      scanHeader.labels.length === 2 && scanHeader.labels.indexOf("Scan a folder") < 0,
+      scanHeader.labels.length === 2 &&
+        scanHeader.labels[0] === "Scan settings" &&
+        scanHeader.labels[1] === "Choose a folder",
       {
         phase: 2,
-        expected: "Scan settings and Start scan, no duplicate folder picker",
+        expected: "Scan settings beside one Choose a folder button",
         actual: scanHeader.labels,
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
@@ -1138,7 +1119,7 @@ export async function interactionsSuite(page) {
     );
   }
 
-  // Folder drops open the scan wizard with the dropped roots.
+  // Folder drops start a scan with the dropped paths.
   const dragState = await page.evaluate(`(function(){
     var state = window.__DUSTBUNNY_E2E__;
     if (!state || !state.simulateDrag || !state.simulateDrop) return { available: false };
@@ -1147,25 +1128,22 @@ export async function interactionsSuite(page) {
   })()`);
   await sleep(150);
   const overlayVisible = await page.evaluate(`!!document.querySelector('.drop-overlay')`);
+  await page.evaluate(`(function(){
+    document.querySelectorAll('.toast button').forEach(function (button) { button.click(); });
+  })()`);
   const dropState = await page.evaluate(`(function(){
     var state = window.__DUSTBUNNY_E2E__;
     if (!state || !state.simulateDrop) return { available: false };
-    state.simulateDrop(['/tmp/dustbunny-ui/fixture']);
+    state.simulateDrop(['/tmp/dustbunny-ui/missing-folder']);
     return { available: true };
   })()`);
-  await sleep(300);
-  let wizardRoots = [];
-  if (dropState.available) {
-    try {
-      await page.waitForSelector(".scan-wizard", 3000);
-      wizardRoots = await page.evaluate(
-        `Array.from(document.querySelectorAll('.root-path')).map(function(el){ return el.textContent; })`,
-      );
-    } catch {
-      wizardRoots = [];
-    }
-    await closeDialogs(page);
-  }
+  await sleep(1400);
+  const dropToast = dropState.available
+    ? await page.evaluate(`(function(){
+        var toast = document.querySelector('.toast');
+        return toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : null;
+      })()`)
+    : null;
   checks.push(
     check("drop.overlay", dragState.available && overlayVisible, {
       phase: 4,
@@ -1175,13 +1153,16 @@ export async function interactionsSuite(page) {
       target: "src/components/DropOverlay.tsx",
     }),
     check(
-      "drop.opens-wizard",
-      dropState.available && wizardRoots.some((root) => String(root).includes("fixture")),
+      "drop.starts-scan",
+      dropState.available &&
+        dropToast != null &&
+        /could not be started/i.test(dropToast) &&
+        /missing-folder/i.test(dropToast),
       {
         phase: 4,
-        expected: "wizard prefilled with the dropped folder",
-        actual: wizardRoots,
-        selector: ".scan-wizard",
+        expected: "a dropped folder starts a scan; an unreadable path reports a scan-start error naming it",
+        actual: { available: dropState.available, toast: dropToast },
+        selector: ".toast",
         target: "src/lib/useDragDrop.ts",
       },
     ),
@@ -1787,59 +1768,6 @@ export async function densitySuite(page) {
     ),
   );
 
-  // ---------- Disabled control contrast ----------
-  await goRoute(page, "#/", ".home-page");
-  await sleep(400);
-  await page.click(".home-page .head-actions .button.primary");
-  await sleep(450);
-  const disabledButton = await page.evaluate(`(function(){
-    function parse(c) {
-      var m = String(c).match(/rgba?\\(([^)]+)\\)/);
-      if (!m) return null;
-      var p = m[1].split(',').map(parseFloat);
-      return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
-    }
-    function lum(c) {
-      function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
-      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
-    }
-    function ratio(a, b) {
-      var l1 = lum(a), l2 = lum(b), hi = Math.max(l1, l2), lo = Math.min(l1, l2);
-      return (hi + 0.05) / (lo + 0.05);
-    }
-    var button = document.querySelector('.dialog-actions .button.primary');
-    if (!button) return null;
-    var style = getComputedStyle(button);
-    var fg = parse(style.color);
-    var bg = parse(style.backgroundColor);
-    if (!fg || !bg) return null;
-    return {
-      disabled: button.disabled,
-      color: style.color,
-      background: style.backgroundColor,
-      contrast: Math.round(ratio(fg, bg) * 100) / 100,
-      opacity: style.opacity
-    };
-  })()`);
-  await page.keyboard.press("Escape");
-  await sleep(250);
-  checks.push(
-    check(
-      "density.disabled-contrast",
-      Boolean(disabledButton) &&
-        disabledButton.disabled &&
-        disabledButton.contrast >= 4.5 &&
-        disabledButton.opacity === "1",
-      {
-        phase: 5,
-        expected: "disabled primary keeps its label >= 4.5:1 at full opacity",
-        actual: disabledButton,
-        selector: ".dialog-actions .button.primary:disabled",
-        target: "src/styles/app.css",
-      },
-    ),
-  );
-
   // ---------- Home layout ----------
   await setWindowSize(page, 980, 700);
   await goRoute(page, "#/", ".home-page");
@@ -1929,6 +1857,7 @@ export async function densitySuite(page) {
     var head = document.querySelector('.home-page .page-head');
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.home-page .button.primary'));
     var totalLabel = document.querySelector('.disk-total');
+    var hint = document.querySelector('.home-hint');
     return {
       cards: cards.length,
       rows: rows.length,
@@ -1944,9 +1873,37 @@ export async function densitySuite(page) {
       deltas: deltas.map(function (d) { return { text: d.textContent.trim(), title: d.getAttribute('title') }; }),
       voids: voids,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
-      headActions: head ? head.querySelectorAll('.button.ghost').length : 0
+      headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
+      hint: hint
+        ? {
+            text: hint.textContent.trim(),
+            top: Math.round(hint.getBoundingClientRect().top),
+            bottom: Math.round(hint.getBoundingClientRect().bottom),
+            recentBottom: recent ? Math.round(recent.getBoundingClientRect().bottom) : null,
+            color: getComputedStyle(hint).color,
+            overflow: Math.round(hint.scrollWidth - hint.clientWidth)
+          }
+        : null
     };
   })(${JSON.stringify(homeVolumes)})`);
+
+  await setWindowSize(page, 1440, 900);
+  await goRoute(page, "#/", ".home-page");
+  await sleep(500);
+  const homeAnchor = await page.evaluate(`(function(){
+    var scroll = document.querySelector('.home-page .page-scroll');
+    var hint = document.querySelector('.home-hint');
+    var recent = document.querySelector('.home-recent');
+    if (!scroll || !hint) return null;
+    var scrollRect = scroll.getBoundingClientRect();
+    var hintRect = hint.getBoundingClientRect();
+    return {
+      fits: scroll.scrollHeight <= scroll.clientHeight + 1,
+      gap: Math.round(scrollRect.bottom - hintRect.bottom),
+      afterRecent: recent ? Math.round(hintRect.top - recent.getBoundingClientRect().bottom) : null
+    };
+  })()`);
+
   checks.push(
     check("layout.home-fill", homeLayout != null && homeLayout.widthRatio >= 95, {
       phase: 5,
@@ -2044,11 +2001,11 @@ export async function densitySuite(page) {
       "home.one-primary",
       homeLayout != null &&
         homeLayout.primaries.length === 1 &&
-        /new scan/i.test(homeLayout.primaries[0]) &&
+        /choose a folder/i.test(homeLayout.primaries[0]) &&
         homeLayout.headActions === 1,
       {
         phase: 5,
-        expected: "one filled New scan plus a ghost Scan settings",
+        expected: "one filled Choose a folder plus a ghost Scan settings",
         actual: { primaries: homeLayout?.primaries, ghosts: homeLayout?.headActions },
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
@@ -2065,6 +2022,37 @@ export async function densitySuite(page) {
         actual: homeLayout?.deltas ?? null,
         selector: ".recent-meta .growth, .recent-meta .shrink",
         target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.drop-hint",
+      homeLayout != null &&
+        homeLayout.hint != null &&
+        homeLayout.hint.recentBottom != null &&
+        homeLayout.hint.top >= homeLayout.hint.recentBottom &&
+        /drag a folder/i.test(homeLayout.hint.text) &&
+        homeLayout.hint.overflow <= 1,
+      {
+        phase: 5,
+        expected: "a folder-drop hint closes the home page, below the recent scans",
+        actual: homeLayout?.hint ?? null,
+        selector: ".home-hint",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.drop-hint-anchor",
+      homeAnchor != null &&
+        homeAnchor.fits === true &&
+        homeAnchor.afterRecent >= 0 &&
+        homeAnchor.gap >= 0 &&
+        homeAnchor.gap <= 64,
+      {
+        phase: 5,
+        expected: "the hint sits at the bottom edge of the page, not floating after the recent scans",
+        actual: homeAnchor,
+        selector: ".home-hint",
+        target: "src/styles/app.css",
       },
     ),
     check("layout.region-void", homeLayout != null && homeLayout.voids.length === 0, {
@@ -3385,7 +3373,7 @@ export async function densitySuite(page) {
     ),
   );
 
-  // ---------- Settings, cleanup, help, search, wizard ----------
+  // ---------- Settings, cleanup, help, search ----------
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
   const settingsBefore = await appCommand(page, "settings_get");
@@ -3655,42 +3643,6 @@ export async function densitySuite(page) {
         actual: searchState,
         selector: ".search-dialog",
         target: "src/features/search/SearchOverlay.tsx",
-      },
-    ),
-  );
-
-  await page.keyboard.press(`${primaryMod()}+n`);
-  await sleep(550);
-  const wizardState = await page.evaluate(`(function(){
-    return {
-      open: !!document.querySelector('.scan-wizard'),
-      emptyZones: document.querySelectorAll('.root-empty').length,
-      headerAdd: document.querySelectorAll('.wizard-section .section-label-row .button').length,
-      options: !!document.querySelector('.wizard-options'),
-      focus: document.activeElement ? document.activeElement.className : null,
-      disabled: (function(){
-        var button = document.querySelector('.dialog-actions .button.primary');
-        return button ? button.disabled : null;
-      })()
-    };
-  })()`);
-  await page.keyboard.press("Escape");
-  await sleep(300);
-  checks.push(
-    check(
-      "density.wizard-add",
-      wizardState.open &&
-        wizardState.emptyZones === 1 &&
-        wizardState.headerAdd === 0 &&
-        wizardState.options &&
-        /root-empty/.test(wizardState.focus || '') &&
-        wizardState.disabled === true,
-      {
-        phase: 5,
-        expected: "one add control, focus on it, options summary, disabled primary",
-        actual: wizardState,
-        selector: ".scan-wizard",
-        target: "src/features/scan/ScanWizard.tsx",
       },
     ),
   );
@@ -4008,17 +3960,17 @@ export async function densitySuite(page) {
   })()`);
   await page.keyboard.press("Escape");
   await sleep(250);
-  await page.keyboard.press(`${primaryMod()}+n`);
-  await sleep(450);
-  const narrowWizard = await page.evaluate(`(function(){
-    var dialog = document.querySelector('.scan-wizard');
+  await page.click(".home-page .head-actions .button.ghost");
+  await page.waitForSelector(".scan-settings-dialog", 4000);
+  await sleep(350);
+  const narrowScanSettings = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.scan-settings-dialog');
     var rect = dialog ? dialog.getBoundingClientRect() : null;
     return {
       open: !!dialog,
       width: rect ? Math.round(rect.width) : null,
       left: rect ? Math.round(rect.left) : null,
       right: rect ? Math.round(rect.right) : null,
-      options: !!document.querySelector('.wizard-options'),
       viewport: innerWidth
     };
   })()`);
@@ -4032,16 +3984,15 @@ export async function densitySuite(page) {
         narrowSearch.left >= 0 &&
         narrowSearch.right <= narrowSearch.viewport &&
         narrowSearch.footer &&
-        narrowWizard.open &&
-        narrowWizard.width <= narrowWizard.viewport - 32 &&
-        narrowWizard.left >= 0 &&
-        narrowWizard.right <= narrowWizard.viewport &&
-        narrowWizard.options,
+        narrowScanSettings.open &&
+        narrowScanSettings.width <= narrowScanSettings.viewport - 32 &&
+        narrowScanSettings.left >= 0 &&
+        narrowScanSettings.right <= narrowScanSettings.viewport,
       {
         phase: 5,
-        expected: "search and wizard fit a 980px window",
-        actual: { search: narrowSearch, wizard: narrowWizard },
-        selector: ".search-dialog, .scan-wizard",
+        expected: "search and scan settings fit a 980px window",
+        actual: { search: narrowSearch, settings: narrowScanSettings },
+        selector: ".search-dialog, .scan-settings-dialog",
         target: "src/styles/app.css",
       },
     ),

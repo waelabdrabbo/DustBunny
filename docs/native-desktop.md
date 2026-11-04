@@ -19,7 +19,7 @@ on macOS.
 | Caption buttons | Never custom. Windows keeps native caption buttons/Snap Layouts; Linux keeps its GTK frame |
 | App menu | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu`; predefined items take localized labels (`About DustBunny`, `Zoom`, …) and keep their native behavior |
 | Context menu | `src/components/ContextMenu.tsx`: a Radix trigger wraps each row/card, so right-click and the keyboard context-menu key open it at the pointer; items come from the caller, styled by `.menu-content`/`.menu-item` |
-| File menu | New Scan `Cmd+N`, Open Folder… `Cmd+O` (opens the picker prefilled into the scan wizard), Close Window `Cmd+W` |
+| File menu | New Scan `Cmd+N` and Open Folder… `Cmd+O` (both open the folder picker and start the scan), Close Window `Cmd+W` |
 
 ## Input and chrome defaults
 
@@ -29,7 +29,7 @@ on macOS.
 - `overscroll-behavior: none` on the root, `contain` on internal scrollers; custom scrollbar CSS
   removed.
 - Images/SVGs are not draggable as web elements; `dragover`/`drop` are guarded; Tauri's
-  `onDragDropEvent` opens the scan wizard with dropped folders.
+  `onDragDropEvent` starts a scan with the dropped folders.
 - The webview context menu is suppressed outside text fields; rows/cards/search results open
   the app's Radix context menu (`Open`, `Show in Finder`, `Copy path`, `Pin`, `Delete`, …).
 
@@ -111,14 +111,13 @@ on macOS.
 4. The menu bar shows DustBunny, File, Edit, View, Window, Help; Settings… opens the settings page
    with `Cmd+,`; every menu item routes correctly.
 5. `Cmd+K`, `Cmd+N`, `Cmd+O`, `Cmd+,`, `Cmd+/`, `F1`, `?`, `Esc` behave; they do nothing while a
-   modal is open or a select is focused. `Cmd+O` opens the folder picker and prefills the scan
-   wizard.
+   modal is open or a select is focused. `Cmd+O` opens the folder picker and starts the scan.
 6. Right-click a history card, inspector row, cleanup item, search result, or recent scan: a
    native menu appears with Finder/copy/delete actions.
 7. Delete a scan: a native alert appears; Cancel leaves it, Delete removes it.
 8. Close the window: the app stays in the Dock; clicking the Dock icon restores it with its
    previous size/position.
-9. Drag a folder from Finder: the drop overlay appears; dropping opens the scan wizard prefilled.
+9. Drag a folder from Finder: the drop overlay appears; dropping starts the scan of that folder.
 10. Text cannot be selected in the rail/headers; paths remain selectable; inputs work.
 11. Trackpad scroll at the end of a list does not bounce the whole page.
 12. Resize the inspector with the separator and arrow keys; the 1px grip is visible at rest,

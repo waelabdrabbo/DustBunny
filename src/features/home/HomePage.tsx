@@ -2,6 +2,8 @@ import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
+  FolderDown,
+  FolderOpen,
   HardDrive,
   Loader2,
   RefreshCw,
@@ -11,6 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import {
   compactPath,
   formatBytes,
@@ -35,6 +38,7 @@ import {
 } from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
+import { useStartScan } from "@/features/scan/useStartScan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
@@ -48,12 +52,12 @@ export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const openWizard = useAppStore((state) => state.openWizard);
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo, enabled: isTauri() });
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
   const locale = i18n.language;
   const rescan = useRescan();
+  const { choose, choosing } = useStartScan();
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
   const recent = useMemo(() => {
@@ -128,7 +132,7 @@ export default function HomePage() {
           if (active) {
             useAppStore.getState().toast({
               title: t("errors.scanStart"),
-              message: String(error),
+              message: errorMessage(error),
               tone: "danger",
             });
           }
@@ -173,10 +177,15 @@ export default function HomePage() {
               <button
                 type="button"
                 className="button primary"
-                onClick={() => openWizard()}
+                disabled={choosing}
+                onClick={() => void choose()}
               >
-                <ScanLine size={16} />
-                {hasRuns ? t("wizard.title") : t("wizard.start")}
+                {choosing ? (
+                  <Loader2 size={16} className="spin" />
+                ) : (
+                  <FolderOpen size={16} />
+                )}
+                {t("common.chooseFolder")}
               </button>
             ) : null}
           </div>
@@ -263,9 +272,18 @@ export default function HomePage() {
           <div className="empty-panel">
             <h3>{t("home.noScans")}</h3>
             <p>{t("home.noScansBody")}</p>
-            <button type="button" className="button primary small" onClick={() => openWizard()}>
-              <ScanLine size={15} />
-              {t("wizard.start")}
+            <button
+              type="button"
+              className="button primary small"
+              disabled={choosing}
+              onClick={() => void choose()}
+            >
+              {choosing ? (
+                <Loader2 size={15} className="spin" />
+              ) : (
+                <FolderOpen size={15} />
+              )}
+              {t("common.chooseFolder")}
             </button>
           </div>
         ) : null}
@@ -305,6 +323,13 @@ export default function HomePage() {
           })}
         </div>
       </section>
+
+      {isTauri() ? (
+        <p className="home-hint">
+          <FolderDown size={16} aria-hidden="true" />
+          <span>{t("home.dropHint")}</span>
+        </p>
+      ) : null}
     </Page>
   );
 }

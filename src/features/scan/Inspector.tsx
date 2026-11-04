@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatPercent, percentOf } from "@/lib/format";
 import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -27,6 +28,7 @@ import { copyPath } from "@/lib/clipboard";
 import { confirmDestructive } from "@/lib/confirm";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useAppStore } from "@/lib/store";
+import { useStartScan } from "./useStartScan";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Select from "@/components/Select";
 
@@ -86,7 +88,7 @@ export default function Inspector({
   const [limit, setLimit] = useState(120);
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
-  const openWizard = useAppStore((state) => state.openWizard);
+  const { scan } = useStartScan();
   const children = useQuery({
     queryKey: ["children", scanId, focus.id, sortParam, limit],
     queryFn: () => api.scanChildren(scanId, focus.id, sortParam, 0, limit),
@@ -130,7 +132,7 @@ export default function Inspector({
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (error) => {
-      toast({ title: t("errors.generic"), message: String(error), tone: "danger" });
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" });
     },
   });
 
@@ -219,7 +221,7 @@ export default function Inspector({
           if (row.is_dir) {
             menuItems.push({
               label: t("home.scanFolder"),
-              onSelect: () => openWizard([row.path]),
+              onSelect: () => scan([row.path]),
             });
           }
           menuItems.push(

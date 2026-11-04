@@ -5,6 +5,7 @@ import { Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import {
   cn,
   compactPath,
@@ -22,6 +23,7 @@ import { confirmDestructive } from "@/lib/confirm";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRescan } from "./useRescan";
+import { useStartScan } from "@/features/scan/useStartScan";
 import Page from "@/app/Page";
 import ContextMenu, {
   MenuEntries,
@@ -36,6 +38,7 @@ export default function HistoryPage() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const navigate = useNavigate();
+  const { choose, choosing } = useStartScan();
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const revealLabel = useRevealLabel();
@@ -49,7 +52,7 @@ export default function HistoryPage() {
   const remove = useMutation({
     mutationFn: (id: string) => api.historyDelete(id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error) => toast({ title: t("errors.history"), message: String(error), tone: "danger" }),
+    onError: (error) => toast({ title: t("errors.history"), message: errorMessage(error), tone: "danger" }),
   });
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
@@ -122,8 +125,13 @@ export default function HistoryPage() {
           <ClockIcon />
           <h2>{t("history.empty")}</h2>
           <p>{t("history.emptyBody")}</p>
-          <button type="button" className="button primary" onClick={() => navigate("/")}>
-            {t("wizard.start")}
+          <button
+            type="button"
+            className="button primary"
+            disabled={choosing}
+            onClick={() => void choose()}
+          >
+            {t("common.chooseFolder")}
           </button>
         </div>
       ) : null}

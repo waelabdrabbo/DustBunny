@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, onUpdateProgress } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
@@ -61,7 +62,7 @@ export default function SettingsPage() {
       queryClient.setQueryData(["indexStatus"], status);
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: String(error), tone: "danger" }),
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
   });
 
   const clearHistory = useMutation({
@@ -81,7 +82,7 @@ export default function SettingsPage() {
       });
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: String(error), tone: "danger" }),
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
   });
 
   const requestClearHistory = async (event: MouseEvent<HTMLButtonElement>) => {
@@ -125,7 +126,7 @@ export default function SettingsPage() {
     },
     onError: (error) => {
       setUpdateState("error");
-      setUpdateError(String(error));
+      setUpdateError(errorMessage(error));
     },
   });
 
@@ -138,7 +139,7 @@ export default function SettingsPage() {
     onSuccess: () => setUpdateState("installed"),
     onError: (error) => {
       setUpdateState("error");
-      setUpdateError(String(error));
+      setUpdateError(errorMessage(error));
     },
   });
 
@@ -167,7 +168,7 @@ export default function SettingsPage() {
     },
     onError: (error) => {
       setSaveState("error");
-      toast({ title: t("settings.saveError"), message: String(error), tone: "danger" });
+      toast({ title: t("settings.saveError"), message: errorMessage(error), tone: "danger" });
     },
   });
 

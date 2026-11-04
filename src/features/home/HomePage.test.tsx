@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import { useAppStore } from "@/lib/store";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
 import HomePage from "./HomePage";
@@ -13,13 +12,15 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   startScan: vi.fn(),
+  pickFolder: vi.fn(),
+  isTauri: true,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    isTauri: () => true,
+    isTauri: () => feed.isTauri,
     api: {
       ...actual.api,
       appInfo: async () => ({
@@ -43,6 +44,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       volumes: async () => feed.volumes,
       historyList: async () => feed.history,
       startScan: feed.startScan,
+      pickFolder: feed.pickFolder,
     },
   };
 });
@@ -116,10 +118,12 @@ describe("HomePage scan actions", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.isTauri = true;
     feed.startScan.mockReset();
+    feed.pickFolder.mockReset();
   });
 
-  it("offers scan settings instead of a duplicate folder picker", async () => {
+  it("offers one folder picker beside scan settings", async () => {
     renderHome();
 
     expect(
@@ -128,15 +132,34 @@ describe("HomePage scan actions", () => {
     expect(
       screen.queryByRole("button", { name: "Scan a folder" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "New scan" }),
-    ).not.toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: "Start scan" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: "Choose a folder" }),
+      ).toHaveLength(1),
+    );
   });
 
-  it("starts a volume scan immediately instead of opening the wizard", async () => {
+  it("starts a scan with the folder the picker returns", async () => {
+    feed.pickFolder.mockResolvedValue("/tmp/picked");
+    feed.startScan.mockResolvedValue({ id: "picked-scan" });
+    renderHome();
+
+    await screen.findByRole("heading", { name: "Nothing scanned yet." });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose a folder" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.pickFolder).toHaveBeenCalledWith("Choose a folder"),
+    );
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/tmp/picked"], save: true }),
+      ),
+    );
+  });
+
+  it("starts a volume scan immediately", async () => {
     feed.volumes = [
       { ...volume("disk", "Macintosh HD", "/", 460 * GB, 380 * GB), is_home: true },
     ];
@@ -152,7 +175,37 @@ describe("HomePage scan actions", () => {
         expect.objectContaining({ roots: ["/"], save: true }),
       ),
     );
-    expect(useAppStore.getState().wizardOpen).toBe(false);
+  });
+});
+
+describe("HomePage drop hint", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.isTauri = true;
+  });
+
+  it("points out folder drops below the recent scans", async () => {
+    renderHome();
+
+    const hint = await screen.findByText(/Drag a folder onto this window/i);
+    const recent = screen
+      .getByRole("heading", { name: /Recent scans/i })
+      .closest("section");
+    expect(recent).not.toBeNull();
+    expect(
+      recent!.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("stays out of the browser preview, where drops cannot work", async () => {
+    feed.isTauri = false;
+    renderHome();
+
+    expect(
+      screen.queryByText(/Drag a folder onto this window/i),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -161,6 +214,7 @@ describe("HomePage disks", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.isTauri = true;
     feed.startScan.mockReset();
   });
 
@@ -286,6 +340,7 @@ describe("HomePage recent scans", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
+    feed.isTauri = true;
   });
 
   it("states the volume and run counts and when the last scan ran", async () => {

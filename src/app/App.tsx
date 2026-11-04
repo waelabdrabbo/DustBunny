@@ -4,6 +4,7 @@ import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
 import { Routes, Route, useNavigate } from "react-router-dom";
 import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, onScanLiveChanged, onScanProgress, onScanSaving, onVolumesChanged } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { dirForLocale } from "@/lib/format";
 import { volumeChangeLabels } from "@/lib/volumes";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
@@ -18,6 +19,7 @@ import HistoryPage from "@/features/history/HistoryPage";
 import SettingsPage from "@/features/settings/SettingsPage";
 import HelpPage from "@/features/help/HelpPage";
 import CleanupPage from "@/features/cleanup/CleanupPage";
+import { useStartScan } from "@/features/scan/useStartScan";
 import type { ScanSummary } from "@/lib/types";
 
 export default function App() {
@@ -28,6 +30,7 @@ export default function App() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const { choose } = useStartScan();
 
   const settingsQuery = useQuery({
     queryKey: ["settings"],
@@ -75,21 +78,8 @@ export default function App() {
   useEffect(() => {
     installCommands({
       search: () => useAppStore.getState().setSearchOpen(true),
-      "new-scan": () => useAppStore.getState().openWizard(),
-      "open-folder": () => {
-        void api
-          .pickFolder(t("menu.openFolder"))
-          .then((folder) => {
-            if (folder) useAppStore.getState().openWizard([folder]);
-          })
-          .catch((error) =>
-            useAppStore.getState().toast({
-              title: t("errors.generic"),
-              message: String(error),
-              tone: "danger",
-            }),
-          );
-      },
+      "new-scan": () => void choose(),
+      "open-folder": () => void choose(t("menu.openFolder")),
       settings: () => navigate("/settings"),
       help: () => navigate("/help"),
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
@@ -97,7 +87,7 @@ export default function App() {
       cleanup: () => navigate("/cleanup"),
       history: () => navigate("/history"),
     });
-  }, [navigate, t]);
+  }, [choose, navigate, t]);
 
   useEffect(() => {
     if (!appInfo.data || !settingsQuery.isFetched) return;
@@ -196,7 +186,7 @@ export default function App() {
           .startScan({ roots: [path], save: true })
           .then((summary) => navigate(`/scan/${summary.id}`))
           .catch((error) =>
-            toast({ title: t("errors.scanStart"), message: String(error), tone: "danger" }),
+            toast({ title: t("errors.scanStart"), message: errorMessage(error), tone: "danger" }),
           );
       }),
       onIndexStatus((status) => {

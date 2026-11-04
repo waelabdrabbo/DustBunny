@@ -44,7 +44,7 @@
   },
   "drop": {
     "title": "Drop to scan",
-    "body": "Folders open in the scan wizard. Nothing is deleted."
+    "body": "Dropped folders start scanning right away. Nothing is deleted."
   },
   "menu": {
     "file": "File",
@@ -146,26 +146,12 @@
     "freeOf": "{{free}} free of {{total}}",
     "coverageLabel": "{{percent}} coverage",
     "changeVsPrevious": "vs previous run",
-    "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free"
+    "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free",
+    "dropHint": "Drag a folder onto this window to start a scan."
   },
   "volumes": {
     "connected": "Volume connected",
     "disconnected": "Volume disconnected"
-  },
-  "wizard": {
-    "title": "New scan",
-    "subtitle": "Choose what to scan. DustBunny keeps everything on this computer.",
-    "roots": "Locations",
-    "addFolder": "Add folder",
-    "remove": "Remove",
-    "start": "Start scan",
-    "hiddenIncluded": "Hidden files included",
-    "hiddenExcluded": "Hidden files excluded",
-    "excludeCount": "{{count}} exclude patterns",
-    "changeOptions": "Change",
-    "starting": "Starting…",
-    "noRoots": "Add at least one folder or volume.",
-    "invalidExclude": "An exclude pattern is invalid."
   },
   "scan": {
     "scanning": "Scanning",

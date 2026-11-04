@@ -5,10 +5,10 @@ import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
 import { volumeName } from "@/lib/volumes";
-import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import type { HistoryEntry } from "@/lib/types";
 import { useRescan } from "@/features/history/useRescan";
+import { useStartScan } from "@/features/scan/useStartScan";
 import CleanupPanel from "./CleanupPanel";
 
 export default function CleanupPage() {
@@ -18,7 +18,7 @@ export default function CleanupPage() {
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const latest: HistoryEntry | undefined = history.data?.[0];
   const rescan = useRescan();
-  const openWizard = useAppStore((state) => state.openWizard);
+  const { choose } = useStartScan();
 
   return (
     <Page
@@ -44,7 +44,7 @@ export default function CleanupPage() {
         <CleanupStart
           title={t("cleanup.noScan")}
           body={t("cleanup.noScanBody")}
-          onStart={() => openWizard()}
+          onStart={() => void choose()}
         />
       ) : null}
 
@@ -127,7 +127,7 @@ function CleanupStart({
         </div>
         <button type="button" className="button primary" onClick={onStart}>
           <ScanLine size={15} />
-          {startLabel ?? t("home.scanFolder")}
+          {startLabel ?? t("common.chooseFolder")}
         </button>
       </div>
       <ul className="cleanup-definitions">

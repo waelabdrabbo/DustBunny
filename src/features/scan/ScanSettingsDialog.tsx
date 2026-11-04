@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
 import type { Settings } from "@/lib/types";
 import ScanSettingsFields from "./ScanSettingsFields";
@@ -47,7 +48,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
     onError: (error) =>
       toast({
         title: t("settings.saveError"),
-        message: String(error),
+        message: errorMessage(error),
         tone: "danger",
       }),
   });

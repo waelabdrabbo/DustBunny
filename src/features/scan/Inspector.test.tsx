@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
@@ -78,16 +79,18 @@ function renderInspector(
   });
   render(
     <QueryClientProvider client={client}>
-      <Inspector
-        scanId="scan-1"
-        focus={focus}
-        metric={metric}
-        hiddenSpace={hiddenSpace}
-        locale="en"
-        onFocus={() => {}}
-        onReveal={() => {}}
-      />
-      <ConfirmDialog />
+      <MemoryRouter>
+        <Inspector
+          scanId="scan-1"
+          focus={focus}
+          metric={metric}
+          hiddenSpace={hiddenSpace}
+          locale="en"
+          onFocus={() => {}}
+          onReveal={() => {}}
+        />
+        <ConfirmDialog />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return client;

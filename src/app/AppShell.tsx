@@ -13,7 +13,6 @@ import {
 import { cn } from "@/lib/format";
 import { modifierLabel } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
-import ScanWizard from "@/features/scan/ScanWizard";
 import SearchOverlay from "@/features/search/SearchOverlay";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
@@ -21,6 +20,7 @@ import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
+import { useStartScan } from "@/features/scan/useStartScan";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 
 const items = [
@@ -40,7 +40,8 @@ export default function AppShell({ version }: Props) {
   const platform = useAppStore((state) => state.platform);
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
-  const dragging = useDragDrop();
+  const { scan } = useStartScan();
+  const dragging = useDragDrop(scan);
   const theme = useResolvedTheme();
   const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
 
@@ -109,7 +110,6 @@ export default function AppShell({ version }: Props) {
       <main className="app-main">
         <Outlet />
       </main>
-      <ScanWizard />
       <SearchOverlay />
       <ShortcutSheet />
       <ConfirmDialog />

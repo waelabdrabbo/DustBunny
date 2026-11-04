@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
 import type { ScanOptions } from "@/lib/types";
 
@@ -49,7 +50,7 @@ export function useRescan() {
         .catch((error) => {
           toast({
             title: t("errors.scanStart"),
-            message: String(error),
+            message: errorMessage(error),
             tone: "danger",
           });
         })

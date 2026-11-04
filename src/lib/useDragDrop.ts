@@ -1,21 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauri } from "./api";
 import { e2eState } from "./e2e";
-import { useAppStore } from "./store";
 
 /**
- * Folder drops open the scan wizard. The overlay is pointer-events:none so the
- * native Tauri drop never gets swallowed by the webview.
+ * Folder drops start a scan with the dropped paths. The overlay is
+ * pointer-events:none so the native Tauri drop never gets swallowed by the
+ * webview.
  */
-export function useDragDrop(): boolean {
+export function useDragDrop(onDrop: (paths: string[]) => void): boolean {
   const [dragging, setDragging] = useState(false);
+  const dropRef = useRef(onDrop);
 
   useEffect(() => {
-    const openWizard = useAppStore.getState().openWizard;
+    dropRef.current = onDrop;
+  }, [onDrop]);
+
+  useEffect(() => {
     const drop = (paths: string[]) => {
       setDragging(false);
-      if (paths.length > 0) openWizard(paths);
+      if (paths.length > 0) dropRef.current(paths);
     };
     const state = e2eState();
     if (state) {

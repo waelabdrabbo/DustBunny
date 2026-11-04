@@ -18,6 +18,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SunburstCanvas from "@/charts/SunburstCanvas";
 import TreemapCanvas from "@/charts/TreemapCanvas";
 import { api, isTauri } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import {
   cn,
   formatBytes,
@@ -200,7 +201,7 @@ export default function ScanPage() {
   const rescan = useMutation({
     mutationFn: () => api.startScan({ roots: rootPaths, save: true }),
     onSuccess: (next) => navigate(`/scan/${next.id}`),
-    onError: (error) => toast({ title: t("errors.scanStart"), message: String(error), tone: "danger" }),
+    onError: (error) => toast({ title: t("errors.scanStart"), message: errorMessage(error), tone: "danger" }),
   });
 
   const cancel = useMutation({
@@ -218,7 +219,7 @@ export default function ScanPage() {
       });
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: String(error), tone: "danger" }),
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
   });
 
   useEffect(() => {
@@ -247,7 +248,7 @@ export default function ScanPage() {
           .scanNode(scanId!, focus.id)
           .then((node) => navigator.clipboard.writeText(node.path))
           .then(() => toast({ title: t("common.pathCopied"), message: focus.name, tone: "success" }))
-          .catch((err) => toast({ title: t("errors.generic"), message: String(err), tone: "danger" }));
+          .catch((err) => toast({ title: t("errors.generic"), message: errorMessage(err), tone: "danger" }));
         return;
       }
       if (
@@ -278,7 +279,7 @@ export default function ScanPage() {
     try {
       await api.revealPath(path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: String(error), tone: "danger" });
+      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
     }
   };
 
@@ -289,7 +290,7 @@ export default function ScanPage() {
       const node = await api.scanNode(scanId, id);
       await reveal(node.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: String(error), tone: "danger" });
+      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
     }
   };
 

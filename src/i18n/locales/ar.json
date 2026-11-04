@@ -20,11 +20,11 @@
     "cancel": "إلغاء",
     "back": "رجوع",
     "open": "فتح",
+    "chooseFolder": "اختيار مجلد",
     "reveal": "إظهار في المجلد",
     "revealFinder": "إظهار في Finder",
     "revealExplorer": "إظهار في Explorer",
     "delete": "حذف",
-    "chooseFolder": "اختيار مجلد",
     "save": "حفظ التغييرات",
     "saved": "تم الحفظ",
     "search": "بحث",
@@ -44,7 +44,7 @@
   },
   "drop": {
     "title": "أفلت للفحص",
-    "body": "تُفتح المجلدات في معالج الفحص. لا يُحذف أي شيء."
+    "body": "تبدأ المجلدات المُفلتة بالفحص فورًا. لا يُحذف أي شيء."
   },
   "menu": {
     "file": "ملف",
@@ -146,26 +146,12 @@
     "freeOf": "{{free}} متاح من {{total}}",
     "coverageLabel": "تغطية {{percent}}",
     "changeVsPrevious": "مقارنة بالفحص السابق",
-    "capacityRest": "مستخدم من {{total}} ({{percent}}) · {{free}} متاح"
+    "capacityRest": "مستخدم من {{total}} ({{percent}}) · {{free}} متاح",
+    "dropHint": "اسحب مجلدًا إلى هذه النافذة لبدء الفحص."
   },
   "volumes": {
     "connected": "تم توصيل وحدة تخزين",
     "disconnected": "تم فصل وحدة تخزين"
-  },
-  "wizard": {
-    "title": "فحص جديد",
-    "subtitle": "اختر ما تريد فحصه. يبقى كل شيء على هذا الجهاز.",
-    "roots": "المواقع",
-    "addFolder": "إضافة مجلد",
-    "remove": "إزالة",
-    "start": "بدء الفحص",
-    "hiddenIncluded": "الملفات المخفية مضمنة",
-    "hiddenExcluded": "الملفات المخفية مستثناة",
-    "excludeCount": "{{count}} أنماط استثناء",
-    "changeOptions": "تغيير",
-    "starting": "جارٍ البدء…",
-    "noRoots": "أضف مجلدًا أو وحدة تخزين واحدة على الأقل.",
-    "invalidExclude": "أحد أنماط الاستبعاد غير صالح."
   },
   "scan": {
     "scanning": "جارٍ الفحص",

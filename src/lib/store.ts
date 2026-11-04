@@ -21,8 +21,6 @@ interface AppUiState {
   chartMaxChildren: number;
   chartMetric: ChartMetric;
   liveUpdates: boolean;
-  wizardOpen: boolean;
-  wizardRoots: string[];
   shortcutsOpen: boolean;
   searchOpen: boolean;
   searchSeed: string;
@@ -37,8 +35,6 @@ interface AppUiState {
   setChartMaxChildren: (count: number) => void;
   setChartMetric: (metric: ChartMetric) => void;
   setLiveUpdates: (enabled: boolean) => void;
-  openWizard: (roots?: string[]) => void;
-  closeWizard: () => void;
   setShortcutsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setSearchSeed: (seed: string) => void;
@@ -78,8 +74,6 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   chartMaxChildren: 12,
   chartMetric: "allocated",
   liveUpdates: true,
-  wizardOpen: false,
-  wizardRoots: [],
   shortcutsOpen: false,
   searchOpen: false,
   searchSeed: "",
@@ -110,8 +104,6 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setChartMaxChildren: (chartMaxChildren) => set({ chartMaxChildren }),
   setChartMetric: (chartMetric) => set({ chartMetric }),
   setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
-  openWizard: (roots = []) => set({ wizardOpen: true, wizardRoots: roots }),
-  closeWizard: () => set({ wizardOpen: false }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   setSearchSeed: (searchSeed) => set({ searchSeed }),
