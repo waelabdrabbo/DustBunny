@@ -120,10 +120,8 @@ function scanFillPass(metrics) {
 }
 
 /**
- * How much empty card is left under the cleanup rows and categories.
- *
- * With a short list the rows should end at the footer; a scrolling list is
- * allowed to overflow because the footer sits after the scroll box.
+ * How the cleanup workspace fills its pane: the rows and the category rail
+ * scroll inside it, and the footer stays pinned to the ledger's bottom edge.
  */
 async function cleanupFillMetrics(page, scope) {
   return page.evaluate(`(function(scope){
@@ -163,9 +161,11 @@ async function cleanupFillMetrics(page, scope) {
       ledgerVoid: rowBox ? Math.round(summaryBox.top - rowBox.bottom) : null,
       footerGap: Math.round(ledgerBox.bottom - summaryBox.bottom),
       itemsScrolls: items.scrollHeight > items.clientHeight + 1,
+      itemsOverflowY: getComputedStyle(items).overflowY,
       itemsHeight: Math.round(itemsBox.height),
       railHeight: Math.round(railBox.height),
       railVoid: categoryBox ? Math.round(railBox.bottom - categoryBox.bottom) : null,
+      paneOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
       stacked: stacked,
       columnDelta: columnDelta,
       scrolledDelta: scrolledDelta
@@ -179,7 +179,8 @@ function cleanupFillPass(metrics) {
     metrics.rows > 0 &&
     metrics.footerGap >= 0 &&
     metrics.footerGap <= 1 &&
-    (metrics.itemsScrolls || (metrics.ledgerVoid != null && metrics.ledgerVoid <= 64)) &&
+    metrics.itemsOverflowY === "auto" &&
+    (metrics.paneOverflow == null || metrics.paneOverflow <= 1) &&
     metrics.railVoid != null &&
     metrics.railVoid <= 64 &&
     Math.abs(metrics.columnDelta) <= 1 &&
@@ -3077,18 +3078,17 @@ export async function densitySuite(page) {
       cleanupFill.note &&
         cleanupFill.noteGap >= 0 &&
         cleanupFill.noteGap <= 24 &&
-        cleanupFill.pageOverflow === "auto" &&
+        cleanupFill.pageOverflow === "hidden" &&
         cleanupFill.pageRestTop === 0 &&
         cleanupFill.noteVisible &&
         cleanupFill.noteBottomGap <= 48 &&
         (cleanupFill.itemsOverflow == null ||
           cleanupFill.itemsOverflow === "auto" ||
-          cleanupFill.itemsOverflow === "scroll") &&
-        cleanupFill.itemsScrolls === false,
+          cleanupFill.itemsOverflow === "scroll"),
       {
         phase: 5,
         expected:
-          "the cleanup card sits in the page flow and the safety note follows it within one viewport scroll",
+          "the cleanup page fills the window: the list scrolls inside it and the safety note stays on screen without the page scrolling",
         actual: cleanupFill,
         selector: ".cleanup-page .page-scroll",
         target: "src/features/cleanup/CleanupPage.tsx",
@@ -3401,7 +3401,8 @@ export async function densitySuite(page) {
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(700);
   const pageCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
-  await setWindowSize(page, 1440, 500);
+  // The app's configured minimum height; the fill layout has to hold there too.
+  await setWindowSize(page, 1440, 640);
   await sleep(400);
   const scrollingCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
   await setWindowSize(page, 1440, 900);
@@ -3415,7 +3416,7 @@ export async function densitySuite(page) {
       {
         phase: 2,
         expected:
-          "cleanup rows end at the footer, the category rail ends with its last row, and the rail keeps its top edge with the ledger while the page scrolls",
+          "the cleanup page fills its window: the list and category rail scroll inside it, the footer stays pinned, and the rail keeps its top edge with the ledger at both window sizes",
         actual: {
           embedded: embeddedCleanupFill,
           page: pageCleanupFill,

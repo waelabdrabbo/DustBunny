@@ -23,6 +23,7 @@ export default function CleanupPage() {
   return (
     <Page
       className="cleanup-page"
+      mode={latest?.available ? "fill" : "scroll"}
       header={
         <header className="page-head">
           <div>
