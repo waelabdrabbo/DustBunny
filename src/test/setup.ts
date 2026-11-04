@@ -21,6 +21,9 @@ Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
+// The scan page resets its scroller when the tab changes; jsdom has no scroller.
+Element.prototype.scrollTo ??= () => {};
+
 if (!("requestAnimationFrame" in globalThis)) {
   globalThis.requestAnimationFrame = ((callback: FrameRequestCallback) =>
     setTimeout(() => callback(performance.now()), 0)) as unknown as typeof requestAnimationFrame;

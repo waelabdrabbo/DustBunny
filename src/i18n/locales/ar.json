@@ -207,6 +207,9 @@
     "refreshLive": "تدارك الآن",
     "openRoot": "فتح جذر الفحص",
     "reclaimable": "{{size}} قابلة للاستعادة",
+    "reviewSize": "مراجعة {{size}}",
+    "nothingToClean": "لا شيء لتنظيفه",
+    "moreActions": "إجراءات الفحص الإضافية",
     "saved": "محفوظ في السجل"
   },
   "chart": {

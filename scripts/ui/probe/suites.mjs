@@ -2391,9 +2391,8 @@ export async function densitySuite(page) {
     await setWindowSize(page, 1440, 900);
     const scanHeaderRow = await page.evaluate(`(function(){
       var top = document.querySelector('.scan-head-top');
-      var controls = document.querySelector('.scan-head-controls');
       var status = document.querySelector('.scan-head-status');
-      var actions = document.querySelector('.scan-actions');
+      var actions = document.querySelector('.scan-head-actions');
       var title = document.querySelector('.scan-head-title');
       function box(el) {
         if (!el) return null;
@@ -2402,9 +2401,9 @@ export async function densitySuite(page) {
       }
       return {
         top: box(top),
-        controls: box(controls),
         status: box(status),
         actions: box(actions),
+        title: box(title),
         nativeTitle: title ? title.hasAttribute('title') : null,
         tooltipTrigger: title ? title.getAttribute('data-state') !== null : false,
         pathLine: document.querySelectorAll('.scan-root-path').length
@@ -2414,18 +2413,20 @@ export async function densitySuite(page) {
       check(
         "density.scan-actions-row",
         !!scanHeaderRow.top &&
+          !!scanHeaderRow.title &&
           !!scanHeaderRow.status &&
           !!scanHeaderRow.actions &&
           scanHeaderRow.actions.top >= scanHeaderRow.top.top - 1 &&
           scanHeaderRow.actions.bottom <= scanHeaderRow.top.bottom + 1 &&
-          scanHeaderRow.status.top >= scanHeaderRow.top.top - 1 &&
-          Math.abs(scanHeaderRow.actions.top - scanHeaderRow.status.top) <= 8 &&
+          scanHeaderRow.title.top < scanHeaderRow.actions.bottom &&
+          scanHeaderRow.actions.top < scanHeaderRow.title.bottom &&
+          scanHeaderRow.status.top >= scanHeaderRow.title.bottom - 1 &&
           scanHeaderRow.pathLine === 0 &&
           scanHeaderRow.nativeTitle === false &&
           scanHeaderRow.tooltipTrigger,
         {
           phase: 5,
-          expected: "status line and scan actions share the top row; the root path opens from the title as a tooltip",
+          expected: "title and scan actions share one row, the status line sits under the title, and the root path opens from the title as a tooltip",
           actual: scanHeaderRow,
           selector: ".scan-head-top",
           target: "src/features/scan/ScanPage.tsx",
@@ -2433,12 +2434,17 @@ export async function densitySuite(page) {
       ),
     );
     const scanHeaderState = await page.evaluate(`(function(){
-      var control = document.querySelector('.scan-head [role="switch"]');
-      var liveLabel = document.querySelector('.live-control-label');
+      var status = document.querySelector('.scan-head-status');
+      var live = document.querySelector('.scan-live-button');
+      var paused = document.querySelector('.live-control-state');
+      var title = document.querySelector('.scan-head-title');
       return {
         status: document.querySelectorAll('.scan-status').length,
-        switchName: control ? (control.getAttribute('aria-label') || '') : null,
-        liveLabel: liveLabel ? liveLabel.textContent : null,
+        liveName: live ? (live.getAttribute('aria-label') || '') : null,
+        paused: paused ? paused.textContent.trim() : null,
+        statusSize: status ? parseFloat(getComputedStyle(status).fontSize) : null,
+        statusBelowTitle: !!status && !!title &&
+          status.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1,
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
         upButton: !!document.querySelector('.explorer-controls .icon-button')
@@ -2448,11 +2454,13 @@ export async function densitySuite(page) {
       check(
         "density.scan-status-line",
         scanHeaderState.status === 1 &&
-          scanHeaderState.switchName === "Live updates" &&
-          scanHeaderState.liveLabel === "Live updates",
+          scanHeaderState.liveName === "Resume live updates" &&
+          scanHeaderState.paused === "Paused" &&
+          scanHeaderState.statusSize === 12 &&
+          scanHeaderState.statusBelowTitle,
         {
           phase: 5,
-          expected: "one status line and a named live-updates switch",
+          expected: "one 12px status line under the title with a named live control and its paused state",
           actual: scanHeaderState,
           selector: ".scan-head-status",
           target: "src/features/scan/ScanPage.tsx",
@@ -2473,21 +2481,21 @@ export async function densitySuite(page) {
       ),
     );
 
-    const scanHeaderRail = await page.evaluate(`(function(){
-      var rail = document.querySelector('.scan-head-controls > .scan-rail');
-      var status = document.querySelector('.scan-head-status');
-      var live = document.querySelector('.live-control');
-      var actions = document.querySelector('.scan-actions');
-      var box = rail ? rail.getBoundingClientRect() : null;
+    const scanHeaderActions = await page.evaluate(`(function(){
+      var head = document.querySelector('.scan-head');
+      var actions = document.querySelector('.scan-head-actions');
+      var primary = actions ? actions.querySelector('.button.primary') : null;
+      var menu = actions ? actions.querySelector('[aria-label="More scan actions"]') : null;
+      var box = actions ? actions.getBoundingClientRect() : null;
+      var headBox = head ? head.getBoundingClientRect() : null;
       return {
-        rail: !!rail,
-        cells: rail ? rail.children.length : 0,
-        statusInRail: !!rail && !!status && rail.contains(status),
-        liveInRail: !!rail && !!live && rail.contains(live),
-        actionsInRail: !!rail && !!actions && rail.contains(actions),
-        height: box ? Math.round(box.height) : null,
-        statusBorder: status ? getComputedStyle(status).borderTopWidth : null,
-        actionButtons: document.querySelectorAll('.scan-head .scan-actions .button').length
+        rail: document.querySelectorAll('.scan-rail').length,
+        actions: !!actions,
+        actionButtons: actions ? actions.querySelectorAll('button').length : 0,
+        primary: !!primary,
+        menu: !!menu,
+        width: box ? Math.round(box.width) : null,
+        rightGap: box && headBox ? Math.round(headBox.right - box.right) : null
       };
     })()`);
     const scanInspector = await page.evaluate(`(function(){
@@ -2511,21 +2519,23 @@ export async function densitySuite(page) {
     })()`);
     checks.push(
       check(
-        "density.scan-header-rail",
-        scanHeaderRail.rail &&
-          scanHeaderRail.cells >= 3 &&
-          scanHeaderRail.statusInRail &&
-          scanHeaderRail.liveInRail &&
-          scanHeaderRail.actionsInRail &&
-          scanHeaderRail.height >= 30 &&
-          scanHeaderRail.statusBorder === "0px" &&
-          scanHeaderRail.actionButtons === 2,
+        "scan.header-actions",
+        scanHeaderActions.rail === 0 &&
+          scanHeaderActions.actions &&
+          scanHeaderActions.actionButtons === 2 &&
+          scanHeaderActions.primary &&
+          scanHeaderActions.menu &&
+          scanHeaderActions.width != null &&
+          scanHeaderActions.width <= 320 &&
+          scanHeaderActions.rightGap != null &&
+          scanHeaderActions.rightGap <= 40,
         {
-          phase: 5,
-          expected: "status, live updates, and both scan actions share one segmented rail",
-          actual: scanHeaderRail,
-          selector: ".scan-rail",
-          target: "src/styles/app.css",
+          phase: 6,
+          expected:
+            "one primary and a menu pinned to the right, with no control capsule",
+          actual: scanHeaderActions,
+          selector: ".scan-head-actions",
+          target: "src/features/scan/ScanPage.tsx",
         },
       ),
       check(
@@ -2586,17 +2596,14 @@ export async function densitySuite(page) {
       var label = primary
         ? primary.textContent.replace(/[\u2066\u2069\u200e\u200f]/g, '').trim()
         : '';
-      var match = label.match(/([\d.,]+)\s*(B|KB|MB|GB|TB)/i);
+      var match = label.match(/([\\d.,]+)\\s*(B|KB|MB|GB|TB)/i);
       var units = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 };
       var statedSize = match
         ? parseFloat(match[1].replace(/,/g, '')) * units[match[2].toLowerCase()]
         : null;
-      var rail = document.querySelector('.scan-rail');
-      var title = document.querySelector('.scan-head-title');
-      var controls = document.querySelector('.scan-head-controls');
-      var railBox = rail ? rail.getBoundingClientRect() : null;
-      var titleBox = title ? title.getBoundingClientRect() : null;
-      var controlsBox = controls ? controls.getBoundingClientRect() : null;
+      var actions = document.querySelector('.scan-head-actions');
+      var clean = document.querySelector('.scan-clean-state');
+      var actionsBox = actions ? actions.getBoundingClientRect() : null;
       return {
         primaries: primaries.length,
         label: label,
@@ -2605,26 +2612,29 @@ export async function densitySuite(page) {
         sizeMatches: statedSize != null && reclaimable > 0
           ? Math.abs(statedSize - reclaimable) / reclaimable <= 0.03
           : null,
-        cleanLabel: /nothing|clean/i.test(label),
-        railWidth: railBox ? Math.round(railBox.width) : 0,
-        titleToControls: titleBox && controlsBox
-          ? Math.round(controlsBox.left - titleBox.right)
-          : null
+        cleanState: clean ? clean.textContent.trim() : null,
+        rail: document.querySelectorAll('.scan-rail').length,
+        actionsWidth: actionsBox ? Math.round(actionsBox.width) : null,
+        hasMenu: !!document.querySelector('.scan-head-actions [aria-label="More scan actions"]')
       };
     })(${JSON.stringify(reclaimableTotal)})`);
     checks.push(
       check(
         "scan.header-primary",
         !!scanHeaderPrimary &&
-          scanHeaderPrimary.primaries === 1 &&
           (reclaimableTotal > 0
-            ? scanHeaderPrimary.sizeMatches === true
-            : scanHeaderPrimary.cleanLabel) &&
-          (scanHeaderPrimary.railWidth === 0 || scanHeaderPrimary.railWidth < 400),
+            ? scanHeaderPrimary.primaries === 1 &&
+              scanHeaderPrimary.sizeMatches === true
+            : scanHeaderPrimary.primaries === 0 &&
+              /nothing|clean/i.test(scanHeaderPrimary.cleanState || '')) &&
+          scanHeaderPrimary.rail === 0 &&
+          scanHeaderPrimary.actionsWidth != null &&
+          scanHeaderPrimary.actionsWidth <= 320 &&
+          scanHeaderPrimary.hasMenu,
         {
           phase: 6,
           expected:
-            "one filled primary naming the reclaimable total; no 697px control capsule",
+            "one filled primary naming the reclaimable total (or a quiet clean state); no control capsule",
           actual: scanHeaderPrimary,
           selector: ".scan-head .button.primary",
           target: "src/features/scan/ScanPage.tsx",
@@ -2634,16 +2644,13 @@ export async function densitySuite(page) {
 
     let preloadedReclaim = null;
     try {
-      await page.waitForSelector(".reclaim-chip", 8000);
+      await page.waitForSelector(".scan-head-actions .button.primary", 8000);
       preloadedReclaim = await page.evaluate(`(function(){
-        var chip = document.querySelector('.reclaim-chip');
-        var rail = document.querySelector('.scan-rail');
-        var style = chip ? getComputedStyle(chip) : null;
-        return chip ? {
-          text: chip.textContent.trim(),
-          button: chip.tagName,
-          inRail: !!rail && rail.contains(chip),
-          separator: document.documentElement.dir === 'rtl' ? style.borderRightWidth : style.borderLeftWidth
+        var button = document.querySelector('.scan-head-actions .button.primary');
+        return button ? {
+          text: button.textContent.trim(),
+          button: button.tagName,
+          inActions: !!button.closest('.scan-head-actions')
         } : null;
       })()`);
     } catch {
@@ -2654,14 +2661,13 @@ export async function densitySuite(page) {
         "density.scan-reclaim-preload",
         preloadedReclaim != null &&
           preloadedReclaim.button === "BUTTON" &&
-          preloadedReclaim.inRail &&
-          preloadedReclaim.separator === "1px" &&
+          preloadedReclaim.inActions &&
           /\d/.test(preloadedReclaim.text),
         {
           phase: 5,
           expected: "reclaimable total appears once the scan finishes, before Cleanup is opened",
           actual: preloadedReclaim,
-          selector: ".reclaim-chip",
+          selector: ".scan-head-actions .button.primary",
           target: "src/features/scan/ScanPage.tsx",
         },
       ),
@@ -2712,12 +2718,11 @@ export async function densitySuite(page) {
     await page.click("#scan-tab-results");
     await sleep(450);
     const reclaim = await page.evaluate(`(function(){
-      var chip = document.querySelector('.reclaim-chip');
-      var style = chip ? getComputedStyle(chip) : null;
-      return chip ? {
-        text: chip.textContent.trim(),
-        button: chip.tagName,
-        separator: document.documentElement.dir === 'rtl' ? style.borderRightWidth : style.borderLeftWidth
+      var button = document.querySelector('.scan-head-actions .button.primary');
+      return button ? {
+        text: button.textContent.trim(),
+        button: button.tagName,
+        inActions: !!button.closest('.scan-head-actions')
       } : null;
     })()`);
     checks.push(
@@ -2726,12 +2731,12 @@ export async function densitySuite(page) {
         reclaim != null &&
           /\d/.test(reclaim.text) &&
           reclaim.button === "BUTTON" &&
-          reclaim.separator === "1px",
+          reclaim.inActions,
         {
           phase: 5,
           expected: "reclaimable total remains visible after visiting Cleanup",
           actual: reclaim,
-          selector: ".reclaim-chip",
+          selector: ".scan-head-actions .button.primary",
           target: "src/features/scan/ScanPage.tsx",
         },
       ),
@@ -2740,6 +2745,49 @@ export async function densitySuite(page) {
     const scanWide = await scanPaneMetrics(page);
     await setWindowSize(page, 980, 640);
     const scanNarrow = await scanPaneMetrics(page);
+    const narrowHeader = await page.evaluate(`(function(){
+      var top = document.querySelector('.scan-head-top');
+      var identity = document.querySelector('.scan-head-identity');
+      var actions = document.querySelector('.scan-head-actions');
+      var primary = document.querySelector('.scan-head-actions .button.primary');
+      var menu = document.querySelector('.scan-head-actions .scan-menu-trigger');
+      function box(el) {
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width };
+      }
+      var primaryBox = box(primary);
+      var menuBox = box(menu);
+      return {
+        top: box(top),
+        identity: box(identity),
+        actions: box(actions),
+        primaryFirst: !!primaryBox && !!menuBox && primaryBox.left < menuBox.left,
+        overflowX: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "scan.header-narrow",
+        !!narrowHeader.top &&
+          !!narrowHeader.identity &&
+          !!narrowHeader.actions &&
+          narrowHeader.identity.top >= narrowHeader.top.top - 1 &&
+          narrowHeader.actions.top >= narrowHeader.top.top - 1 &&
+          narrowHeader.actions.bottom <= narrowHeader.top.bottom + 1 &&
+          narrowHeader.actions.width <= 320 &&
+          narrowHeader.primaryFirst &&
+          narrowHeader.overflowX <= 0,
+        {
+          phase: 6,
+          expected:
+            "one header row at 980 with the primary first and no horizontal overflow",
+          actual: narrowHeader,
+          selector: ".scan-head-top",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
     checks.push(
       check("density.scan-fill", scanFillPass(scanWide) && scanFillPass(scanNarrow), {
         phase: 5,
@@ -3673,12 +3721,11 @@ export async function densitySuite(page) {
       liveState.summary = await appCommand(page, "scan_get", { scanId: liveScanId });
       liveState.scan = await page.evaluate(`(function(){
         var paused = document.querySelector('.live-control-state');
-        var control = document.querySelector('.scan-head [role="switch"]');
+        var control = document.querySelector('.scan-live-button');
         return {
           paused: paused ? paused.textContent.trim() : null,
           live: (document.querySelector('.scan-head-status') || {}).textContent || '',
-          switchName: control ? control.getAttribute('aria-label') : null,
-          switchChecked: control ? control.getAttribute('aria-checked') : null
+          liveName: control ? control.getAttribute('aria-label') : null
         };
       })()`);
 
@@ -3718,12 +3765,11 @@ export async function densitySuite(page) {
       await sleep(800);
       liveState.resumed = await appCommand(page, "scan_get", { scanId: liveScanId });
       liveState.scanWatching = await page.evaluate(`(function(){
-        var control = document.querySelector('.scan-head [role="switch"]');
+        var control = document.querySelector('.scan-live-button');
         var paused = document.querySelector('.live-control-state');
         return {
           paused: paused ? paused.textContent.trim() : null,
-          switchChecked: control ? control.getAttribute('aria-checked') : null,
-          switchName: control ? control.getAttribute('aria-label') : null
+          liveName: control ? control.getAttribute('aria-label') : null
         };
       })()`);
 
@@ -3768,6 +3814,7 @@ export async function densitySuite(page) {
       liveState.error == null &&
         liveState.summary?.live?.state === "paused" &&
         liveState.scan?.paused != null &&
+        liveState.scan?.liveName === "Resume live updates" &&
         liveState.home != null &&
         !liveState.home.dot &&
         liveState.home.paused &&
@@ -3777,7 +3824,7 @@ export async function densitySuite(page) {
         !liveState.history.live &&
         !liveState.home.live &&
         liveState.resumed?.live?.state === "watching" &&
-        liveState.scanWatching?.switchChecked === "true" &&
+        liveState.scanWatching?.liveName === "Pause live updates" &&
         liveState.scanWatching?.paused == null &&
         liveState.homeWatching?.dot === true &&
         liveState.homeWatching?.live === true &&

@@ -614,7 +614,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
             <button
               type="button"
-              className="button primary"
+              className={cn("button", embedded ? "ghost" : "primary")}
               disabled={selectedItems.length === 0 || preview.isPending}
               onClick={() => preview.mutate()}
             >

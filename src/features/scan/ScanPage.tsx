@@ -6,6 +6,9 @@ import {
   CircleAlert,
   FolderOpen,
   Loader2,
+  MoreHorizontal,
+  Pause,
+  Play,
   RefreshCw,
   Sparkles,
   Square,
@@ -30,7 +33,7 @@ import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveState } from "@/lib/live";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
-import * as Switch from "@radix-ui/react-switch";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
@@ -40,6 +43,7 @@ import Inspector from "./Inspector";
 import SplitResizer from "@/components/SplitResizer";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
+import { MenuEntries, type ContextMenuEntry } from "@/components/ContextMenu";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import Page from "@/app/Page";
 import "./scan.css";
@@ -393,6 +397,27 @@ export default function ScanPage() {
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
   const reclaimable =
     cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
+  const cleanupUnavailable = data.status === "complete" && cleanup.isError;
+  const cleanState = data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
+  const headStatusLabel = cleanupUnavailable ? t("history.recordOnly") : statusLabel;
+  const reviewLabel =
+    reclaimable > 0
+      ? t("scan.reviewSize", { size: formatBytes(reclaimable, locale) })
+      : t("cleanup.review");
+  const scanMenuItems: ContextMenuEntry[] = [
+    {
+      label: t("scan.openRoot"),
+      icon: <FolderOpen size={15} />,
+      onSelect: () => void reveal(primaryRoot),
+      disabled: !primaryRoot,
+    },
+    {
+      label: t("scan.rescan"),
+      icon: <RefreshCw size={15} />,
+      onSelect: () => rescan.mutate(),
+      disabled: scanning || rescan.isPending,
+    },
+  ];
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
     const current = SCAN_TABS.indexOf(tab);
@@ -419,30 +444,27 @@ export default function ScanPage() {
       className="scan-page"
       header={
         <header className="scan-head">
-        <div className="scan-head-main">
           <div className="scan-head-top">
             <div className="scan-head-identity">
               <button type="button" className="icon-button" onClick={() => navigate("/")} aria-label={t("scan.backHome")}>
                 <ArrowLeft size={17} className="rtl-flip" />
               </button>
-              {rootPath ? (
-                <Tooltip label={t("scan.root")} value={rootPath}>
+              <div className="scan-head-heading">
+                {rootPath ? (
+                  <Tooltip label={t("scan.root")} value={rootPath}>
+                    <h1 className="display-title scan-head-title" dir="auto">
+                      {rootLabel}
+                    </h1>
+                  </Tooltip>
+                ) : (
                   <h1 className="display-title scan-head-title" dir="auto">
                     {rootLabel}
                   </h1>
-                </Tooltip>
-              ) : (
-                <h1 className="display-title scan-head-title" dir="auto">
-                  {rootLabel}
-                </h1>
-              )}
-            </div>
-            <div className="scan-head-controls">
-              <div className="scan-rail">
+                )}
                 <div className="scan-head-status">
                   <span className="scan-status" data-tone={data.status}>
                     <span className="status-dot" />
-                    {statusLabel}
+                    {headStatusLabel}
                   </span>
                   {showSaving ? (
                     <span className="scan-saving">
@@ -455,79 +477,98 @@ export default function ScanPage() {
                       {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
                     </span>
                   ) : null}
-                </div>
-                {liveEnabled ? (
-                  <div className="live-control">
-                    <Switch.Root
-                      id="scan-live"
-                      className="switch"
-                      checked={!livePaused}
-                      onCheckedChange={(checked) => {
-                        if (scanning) return;
-                        toggleLive.mutate(checked);
-                      }}
-                      disabled={scanning || toggleLive.isPending}
-                      aria-label={t("scan.liveUpdates")}
-                      title={
-                        scanning
-                          ? t("scan.livePending")
-                          : livePaused
-                            ? t("scan.resumeLive")
-                            : t("scan.pauseLive")
-                      }
-                    >
-                      <Switch.Thumb className="switch-thumb" />
-                    </Switch.Root>
-                    <label className="live-control-label" htmlFor="scan-live">
-                      {t("scan.liveUpdates")}
-                    </label>
-                    {livePaused ? (
-                      <span className="live-control-state">{t("common.paused")}</span>
-                    ) : null}
-                  </div>
-                ) : null}
-                {reclaimable > 0 ? (
-                  <button
-                    type="button"
-                    className="reclaim-chip"
-                    onClick={() => setTab("cleanup")}
-                    title={t("scan.cleanup")}
-                  >
-                    <Sparkles size={13} aria-hidden="true" />
-                    {t("scan.reclaimable", { size: formatBytes(reclaimable, locale) })}
-                  </button>
-                ) : null}
-                <div className="scan-actions">
-                  <button type="button" className="button ghost" onClick={() => reveal(primaryRoot)}>
-                    <FolderOpen size={15} />
-                    {t("scan.openRoot")}
-                  </button>
-                  {scanning ? (
-                    <button
-                      type="button"
-                      className="button danger-ghost"
-                      onClick={() => cancel.mutate()}
-                      disabled={cancel.isPending}
-                    >
-                      <Square size={14} />
-                      {t("scan.stop")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="button subtle scan-again"
-                      onClick={() => rescan.mutate()}
-                      disabled={rescan.isPending}
-                    >
-                      {rescan.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-                      {t("scan.rescan")}
-                    </button>
-                  )}
+                  {scanning && progress ? (
+                    <span className="scan-updated">
+                      {t("scan.filesScanned", { count: formatCount(progress.total_files, locale) })}
+                    </span>
+                  ) : null}
+                  {liveEnabled ? (
+                    <span className="scan-live">
+                      <button
+                        type="button"
+                        className="scan-live-button"
+                        onClick={() => toggleLive.mutate(livePaused)}
+                        disabled={scanning || toggleLive.isPending}
+                        aria-label={
+                          scanning
+                            ? t("scan.livePending")
+                            : livePaused
+                              ? t("scan.resumeLive")
+                              : t("scan.pauseLive")
+                        }
+                        title={
+                          scanning
+                            ? t("scan.livePending")
+                            : livePaused
+                              ? t("scan.resumeLive")
+                              : t("scan.pauseLive")
+                        }
+                      >
+                        {livePaused ? <Play size={11} /> : <Pause size={11} />}
+                      </button>
+                      {livePaused ? (
+                        <span className="live-control-state">{t("common.paused")}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
+            <div className="scan-head-actions">
+              {scanning ? (
+                <button
+                  type="button"
+                  className="button danger-ghost"
+                  onClick={() => cancel.mutate()}
+                  disabled={cancel.isPending}
+                >
+                  <Square size={13} />
+                  {t("scan.stop")}
+                </button>
+              ) : cleanState ? (
+                <span className="scan-clean-state">{t("scan.nothingToClean")}</span>
+              ) : cleanupUnavailable || data.status !== "complete" ? (
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => rescan.mutate()}
+                  disabled={rescan.isPending}
+                >
+                  {rescan.isPending ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                  {t("scan.rescan")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => setTab("cleanup")}
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  {reviewLabel}
+                </button>
+              )}
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    className="icon-button scan-menu-trigger"
+                    aria-label={t("scan.moreActions")}
+                  >
+                    <MoreHorizontal size={16} />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content className="menu-content" align="end" sideOffset={6}>
+                    <MenuEntries
+                      items={scanMenuItems}
+                      item={DropdownMenu.Item}
+                      separator={DropdownMenu.Separator}
+                    />
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </div>
           </div>
-        </div>
         </header>
       }
     >

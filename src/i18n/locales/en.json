@@ -207,6 +207,9 @@
     "refreshLive": "Catch up now",
     "openRoot": "Open scan root",
     "reclaimable": "{{size}} reclaimable",
+    "reviewSize": "Review {{size}}",
+    "nothingToClean": "Nothing to clean",
+    "moreActions": "More scan actions",
     "saved": "Saved to history"
   },
   "chart": {

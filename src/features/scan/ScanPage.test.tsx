@@ -72,6 +72,7 @@ const feed = vi.hoisted(() => ({
   summary: null as unknown as ScanSummary,
   layout: null as unknown as LayoutResponse,
   cleanup: null as unknown as CleanupScan,
+  cleanupError: false,
   volumes: [] as VolumeInfo[],
   coverage: null as unknown as CoverageReport,
 }));
@@ -89,7 +90,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanLayout: async (_scanId: string, focusId: number | null) =>
         layoutGate.pending.get(focusId) ?? feed.layout,
       coverage: async () => feed.coverage,
-      cleanupScan: async () => feed.cleanup,
+      cleanupScan: async () => {
+        if (feed.cleanupError) throw new Error("cleanup is not available");
+        return feed.cleanup;
+      },
       volumes: async () => feed.volumes,
       scanChildren: async () => ({
         scan_id: "scan-1",
@@ -478,6 +482,7 @@ describe("ScanPage header", () => {
       path: "/fixture/file.bin",
     });
     nodeMock.revealPath.mockReset().mockResolvedValue(undefined);
+    feed.cleanupError = false;
     feed.cleanup = {
       scan_id: "scan-1",
       categories: [],
@@ -556,19 +561,38 @@ describe("ScanPage header", () => {
     expect(crumbs[0]).toHaveTextContent("Macintosh HD");
   });
 
-  it("keeps the scan actions on the status row and the path in a tooltip", async () => {
+  it("keeps the stop action in the header and the primary off while scanning", async () => {
+    feed.summary = makeSummary("scanning");
+    feed.layout = makeLayout("scanning");
+    renderScanPage();
+
+    const stop = await screen.findByRole("button", { name: "Stop scan" });
+
+    expect(stop).toHaveClass("danger-ghost");
+    expect(stop.closest(".scan-head-actions")).not.toBeNull();
+    expect(document.querySelector(".scan-head-actions .button.primary")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "More scan actions" }),
+    ).toBeInTheDocument();
+    expect(
+      (document.querySelector(".scan-head-status")?.textContent ?? "").replace(
+        /[\u2066\u2069]/g,
+        "",
+      ),
+    ).toContain("4 files");
+  });
+
+  it("keeps the header actions on the title row and the path in a tooltip", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     renderScanPage();
 
-    const actions = await screen.findByRole("button", {
-      name: "Open scan root",
+    const menu = await screen.findByRole("button", {
+      name: "More scan actions",
     });
 
-    expect(actions.closest(".scan-head-top")).not.toBeNull();
-    expect(
-      document.querySelector(".scan-head-controls .scan-actions"),
-    ).not.toBeNull();
+    expect(menu.closest(".scan-head-top")).not.toBeNull();
+    expect(document.querySelector(".scan-head-actions")).not.toBeNull();
     expect(document.querySelector(".scan-root-path")).toBeNull();
     const heading = document.querySelector(".scan-head-title") as HTMLElement;
     expect(heading.tagName).toBe("H1");
@@ -601,7 +625,7 @@ describe("ScanPage header", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the reclaimable total as soon as the scan completes", async () => {
+  it("shows the reclaimable total as the header primary", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     feed.cleanup = {
@@ -621,14 +645,41 @@ describe("ScanPage header", () => {
     };
     renderScanPage();
 
-    const chip = await screen.findByRole("button", {
-      name: /reclaimable/,
-    });
+    const primary = await screen.findByRole("button", { name: /Review/ });
 
-    expect(chip.closest(".scan-rail")).not.toBeNull();
+    expect(primary).toHaveClass("primary");
+    expect(primary.closest(".scan-head-actions")).not.toBeNull();
+    await waitFor(() => expect(primary).toHaveTextContent("1.03 GB"));
+
+    fireEvent.click(primary);
+    expect(screen.getByRole("tab", { name: "Cleanup" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
-  it("keeps the status, live updates and scan actions in one control rail", async () => {
+  it("states that there is nothing to clean instead of a dead primary", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    expect(await screen.findByText("Nothing to clean")).toBeInTheDocument();
+    expect(document.querySelector(".scan-head-actions .button.primary")).toBeNull();
+  });
+
+  it("falls back to Scan again and Summary only when cleanup cannot be read", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    feed.cleanupError = true;
+    renderScanPage();
+
+    expect(await screen.findByText("Summary only")).toBeInTheDocument();
+    const rescan = await screen.findByRole("button", { name: "Scan again" });
+    expect(rescan).toHaveClass("primary");
+    expect(document.querySelector(".scan-clean-state")).toBeNull();
+  });
+
+  it("puts the status and live control under the title and the secondary actions in the menu", async () => {
     feed.summary = {
       ...makeSummary("complete"),
       live: {
@@ -645,16 +696,72 @@ describe("ScanPage header", () => {
     renderScanPage();
 
     const status = await screen.findByText("Scan complete");
-    const openRoot = screen.getByRole("button", { name: "Open scan root" });
-    const rescan = screen.getByRole("button", { name: "Scan again" });
-    const live = screen.getByRole("switch", { name: "Live updates" });
+    const live = screen.getByRole("button", { name: "Pause live updates" });
+    const menu = screen.getByRole("button", { name: "More scan actions" });
+    const heading = document.querySelector(".scan-head-heading") as HTMLElement;
 
-    const controlRail = document.querySelector(".scan-rail");
-    expect(document.querySelectorAll(".scan-rail")).toHaveLength(1);
-    expect(controlRail).toContainElement(status);
-    expect(controlRail).toContainElement(openRoot);
-    expect(controlRail).toContainElement(rescan);
-    expect(controlRail).toContainElement(live);
+    expect(document.querySelector(".scan-rail")).toBeNull();
+    expect(heading).toContainElement(status);
+    expect(heading).toContainElement(live);
+    expect(menu.closest(".scan-head-actions")).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Open scan root" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Scan again" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(menu, { button: 0 });
+    expect(
+      await screen.findByRole("menuitem", { name: "Open scan root" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "Scan again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names the paused live control and keeps the state in text", async () => {
+    feed.summary = {
+      ...makeSummary("complete"),
+      live: {
+        enabled: true,
+        state: "paused",
+        added: 0,
+        removed: 0,
+        modified: 0,
+        net_allocated: 0,
+        updated_at: null,
+      },
+    };
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    const live = await screen.findByRole("button", {
+      name: "Resume live updates",
+    });
+
+    expect(live.closest(".scan-head-status")).not.toBeNull();
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+  });
+
+  it("returns focus to the menu trigger when the menu closes", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    const menu = await screen.findByRole("button", {
+      name: "More scan actions",
+    });
+    menu.focus();
+    fireEvent.pointerDown(menu, { button: 0 });
+    await screen.findByRole("menuitem", { name: "Open scan root" });
+
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
+    );
+    expect(menu).toHaveFocus();
   });
 
   it("leaves no progress card once the scan completes", async () => {
