@@ -28,6 +28,7 @@ import {
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveState } from "@/lib/live";
+import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
 import * as Switch from "@radix-ui/react-switch";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
@@ -316,11 +317,8 @@ export default function ScanPage() {
   }
 
   const singleRoot = data.roots.length === 1 ? data.roots[0] : null;
-  // A mount point is named like its volume, not by its mount path ("/").
-  const volumeName = (path: string) =>
-    volumes.data?.find((volume) => volume.mount === path)?.name;
   const volumeLabel = singleRoot?.is_volume_root
-    ? volumeName(singleRoot.display_path)
+    ? volumeName(volumes.data, singleRoot.display_path)
     : undefined;
   const rootLabel = singleRoot
     ? volumeLabel || shortName(singleRoot.display_path)
@@ -584,7 +582,7 @@ export default function ScanPage() {
                   title={ancestor.path}
                   dir="auto"
                 >
-                  {volumeName(ancestor.path) ?? shortName(ancestor.name)}
+                  {volumeName(volumes.data, ancestor.path) ?? shortName(ancestor.name)}
                 </button>
                 <span className="crumb-sep">/</span>
               </span>

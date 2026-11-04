@@ -184,18 +184,36 @@ describe("HomePage recent scans", () => {
     expect(text).not.toMatch(/disk, in focus/i);
   });
 
-  it("previews the three largest recorded folders on the newest row only", async () => {
+  it("names a whole-volume run by its volume instead of the mount path", async () => {
+    feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
+    feed.history = [
+      historyEntry({
+        id: "disk",
+        created_at: "2026-11-02T21:13:00+00:00",
+        roots: ["/"],
+        allocated: 338 * GB,
+        available: false,
+      }),
+    ];
+    const section = renderHome();
+
+    expect(
+      await within(section).findByText("Macintosh HD", { selector: ".recent-root" }),
+    ).toBeInTheDocument();
+    expect(section.querySelector(".recent-root")).toHaveTextContent("Macintosh HD");
+  });
+
+  it("keeps recorded folders and coverage out of the newest row", async () => {
     const newest = historyEntry({
       id: "newest",
       created_at: "2026-10-29T12:00:00+00:00",
       roots: ["/Users/me/Downloads"],
       available: true,
+      volumeUsed: 420 * GB,
       catalog: {
         dirs: [
-          { path: "/Users/me/Downloads/empty", allocated: 0 },
           { path: "/Users/me/Downloads/photos", allocated: 2 * GB },
           { path: "/Users/me/Downloads/videos", allocated: 3 * GB },
-          { path: "/Users/me/Downloads/archive", allocated: GB },
         ],
         files: [],
         types: [],
@@ -208,17 +226,10 @@ describe("HomePage recent scans", () => {
     const rows = await renderRecentRows();
 
     expect(
-      within(rows[0]!).getByText("Largest folders recorded"),
-    ).toBeInTheDocument();
-    const text = rows[0]!.textContent ?? "";
-    expect(text).toContain("videos");
-    expect(text).toContain("photos");
-    expect(text).toContain("archive");
-    expect(text).not.toContain("empty");
-    expect(text.indexOf("videos")).toBeLessThan(text.indexOf("photos"));
-    expect(
-      within(rows[1]!).queryByText("Largest folders recorded"),
+      within(rows[0]!).queryByText("Largest folders recorded"),
     ).not.toBeInTheDocument();
+    expect(plain(rows[0]!)).not.toMatch(/accounted|coverage/i);
+    expect(plain(rows[0]!)).not.toMatch(/videos|photos/);
   });
 
   it("shows the cached reclaimable total for the newest in-memory run", async () => {
@@ -250,19 +261,6 @@ describe("HomePage recent scans", () => {
 
     expect(plain(rows[0]!)).toContain("32 GB reclaimable");
     expect(plain(rows[1]!)).not.toContain("reclaimable");
-  });
-
-  it("marks the newest record-only run as summary only", async () => {
-    feed.history = [
-      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
-      scan("older", "2026-10-28T12:00:00+00:00", "/Users/me/Pictures", GB),
-    ];
-    const rows = await renderRecentRows();
-
-    expect(within(rows[0]!).getByText("Summary only")).toBeInTheDocument();
-    expect(
-      within(rows[1]!).queryByText("Summary only"),
-    ).not.toBeInTheDocument();
   });
 
   it("shows one row per location and keeps the newest run of each", async () => {
@@ -357,25 +355,6 @@ describe("HomePage recent scans", () => {
     expect(rows[0]!.querySelector(".live-dot")).toBeNull();
     expect(rows[1]!.querySelector(".live-dot")).not.toBeNull();
     expect(rows[2]).not.toHaveTextContent(/paused|live|summary only/i);
-  });
-
-  it("reads a run against the used space its volume reported", async () => {
-    feed.history = [
-      historyEntry({
-        id: "disk",
-        created_at: "2026-11-02T21:13:00+00:00",
-        roots: ["/Users/me"],
-        allocated: 338 * GB,
-        volumeUsed: 420 * GB,
-        available: false,
-      }),
-    ];
-    const rows = await renderRecentRows();
-
-    expect(rows[0]).toHaveTextContent("338 GB");
-    expect(rows[0]).toHaveTextContent(/80%/);
-    expect(rows[0]).toHaveTextContent(/420 GB/);
-    expect(rows[0]).toHaveTextContent(/accounted/);
   });
 
   it("keeps a folder scanned alone separate from one scanned with another", async () => {

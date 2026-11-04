@@ -19,16 +19,14 @@ import {
   formatPercent,
   formatRelative,
   pluralize,
-  shortName,
 } from "@/lib/format";
-import { accounting } from "@/lib/accounting";
 import { useAppStore } from "@/lib/store";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { runsByLocation } from "@/lib/history";
-import { topFolders } from "@/lib/catalog";
+import { volumeName } from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { capacity } from "@/lib/capacity";
 import { paletteFor } from "@/charts/colors";
@@ -37,17 +35,10 @@ import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import { LiveMark } from "@/components/LiveMark";
-import type {
-  CatalogEntry,
-  CleanupScan,
-  HistoryEntry,
-  VolumeInfo,
-} from "@/lib/types";
+import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
 /** The home panel is a glance: a handful of places, each with its latest run. */
 const RECENT_LOCATIONS = 5;
-/** How many of the newest run's folders the row previews. */
-const PREVIEW_FOLDERS = 3;
 
 export default function HomePage() {
   const { t, i18n } = useTranslation();
@@ -98,9 +89,6 @@ export default function HomePage() {
     : capacityRest
       ? `${formatBytes(capacityData.usedBytes, locale)} ${capacityRest}`
       : t("home.noScans");
-  const newestPreview = latest?.available
-    ? topFolders(latest.catalog, PREVIEW_FOLDERS)
-    : [];
   const newestCleanup = latest?.available
     ? queryClient.getQueryData<CleanupScan>(["cleanupScan", latest.id])
     : undefined;
@@ -341,8 +329,7 @@ export default function HomePage() {
                 scan={scan}
                 previous={previous}
                 locale={locale}
-                preview={isNewest ? newestPreview : []}
-                showSummaryOnly={isNewest && !scan.available}
+                volumes={volumes.data}
                 reclaimable={isNewest ? newestReclaimable : 0}
                 menuItems={menuItems}
                 onOpen={() => openScan(scan)}
@@ -359,8 +346,7 @@ function RecentRow({
   scan,
   previous,
   locale,
-  preview,
-  showSummaryOnly,
+  volumes,
   reclaimable,
   onOpen,
   menuItems,
@@ -368,21 +354,20 @@ function RecentRow({
   scan: HistoryEntry;
   previous?: HistoryEntry;
   locale: string;
-  preview: CatalogEntry[];
-  showSummaryOnly: boolean;
+  volumes: readonly VolumeInfo[] | undefined;
   reclaimable: number;
   onOpen: () => void;
   menuItems: ContextMenuEntry[];
 }) {
   const { t } = useTranslation();
   const roots = scan.roots.map((root) => root.display_path);
+  const names = scan.roots.map((root) => volumeName(volumes, root.display_path));
   const path = roots.join(", ");
+  const labels = roots.map((root, index) => names[index] ?? compactPath(root, 64));
+  const accessible = roots.map((root, index) => names[index] ?? root).join(", ");
   const action = scan.available ? t("common.open") : t("scan.rescan");
   const live = liveState(scan.live, scan.available);
   const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
-  const space = accounting(scan.totals.allocated, scan.coverage.volume_used_bytes);
-  const coverage = formatPercent(scan.coverage.scope_completeness, locale);
-  const biggest = preview[0]?.allocated ?? 1;
 
   return (
     <ContextMenu items={menuItems}>
@@ -394,9 +379,9 @@ function RecentRow({
       >
         <span className="recent-main">
           <span className="recent-root" aria-hidden="true">
-            {roots.map((root) => compactPath(root, 64)).join(", ")}
+            {labels.join(", ")}
           </span>
-          <span className="sr-only">{path}</span>
+          <span className="sr-only">{accessible}</span>
           <span className="recent-meta">
             <span>{formatDate(scan.created_at, locale)}</span>
             <RecentLive state={live} />
@@ -406,16 +391,6 @@ function RecentRow({
                 {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
               </span>
             ) : null}
-            {space.share === null ? (
-              <span>{t("home.coverageLabel", { percent: coverage })}</span>
-            ) : (
-              <span title={t("home.accountedHint")}>
-                {t("home.accounted", {
-                  percent: formatPercent(space.share, locale, 0),
-                  used: formatBytes(space.used, locale),
-                })}
-              </span>
-            )}
             {scan.coverage.issue_count > 0 ? (
               <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
             ) : null}
@@ -427,34 +402,6 @@ function RecentRow({
               </span>
             ) : null}
           </span>
-          {preview.length ? (
-            <span className="recent-preview">
-              <span className="recent-preview-label">
-                {t("home.largestFoldersRecorded")}
-              </span>
-              {preview.map((entry) => (
-                <span className="recent-preview-row" key={entry.path}>
-                  <span className="recent-preview-name">
-                    {shortName(entry.path)}
-                  </span>
-                  <span className="recent-preview-bar" aria-hidden="true">
-                    <span
-                      style={{
-                        inlineSize: `${Math.round((entry.allocated / biggest) * 100)}%`,
-                      }}
-                    />
-                  </span>
-                  <span className="recent-preview-size">
-                    {formatBytes(entry.allocated, locale)}
-                  </span>
-                </span>
-              ))}
-            </span>
-          ) : showSummaryOnly ? (
-            <span className="recent-preview-note">
-              {t("history.recordOnly")}
-            </span>
-          ) : null}
         </span>
         <span className="recent-figures">
           <strong>{formatBytes(scan.totals.allocated, locale)}</strong>

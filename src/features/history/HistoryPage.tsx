@@ -4,7 +4,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { api } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import {
   cn,
   compactPath,
@@ -14,6 +14,7 @@ import {
   formatPercent,
 } from "@/lib/format";
 import { runsByLocation } from "@/lib/history";
+import { volumeName } from "@/lib/volumes";
 import { liveLabelKey, liveState } from "@/lib/live";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -39,6 +40,7 @@ export default function HistoryPage() {
   const toast = useAppStore((state) => state.toast);
   const revealLabel = useRevealLabel();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
+  const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
 
   const pin = useMutation({
     mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) => api.historyPin(id, pinned),
@@ -138,8 +140,12 @@ export default function HistoryPage() {
           const scan = runs[0]!;
           const previous = runs[1];
           const path = scan.roots.map((root) => root.display_path).join(", ");
-          const compact = scan.roots
-            .map((root) => compactPath(root.display_path, 64))
+          const names = scan.roots.map((root) => volumeName(volumes.data, root.display_path));
+          const rootsLabel = scan.roots
+            .map((root, index) => names[index] ?? root.display_path)
+            .join(", ");
+          const shownRoots = scan.roots
+            .map((root, index) => names[index] ?? compactPath(root.display_path, 64))
             .join(", ");
           const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
           const action = scan.available ? t("common.open") : t("scan.rescan");
@@ -181,7 +187,7 @@ export default function HistoryPage() {
                 <button
                   type="button"
                   className="history-table-link"
-                  aria-label={`${action}: ${path} — ${formatBytes(scan.totals.allocated, locale)}`}
+                  aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
                   onClick={() => openScan(scan)}
                 />
                 <span className="history-table-cell history-table-identity">
@@ -192,7 +198,7 @@ export default function HistoryPage() {
                         <span className="sr-only">{t("history.pinned")}</span>
                       </>
                     ) : null}
-                    <span aria-hidden="true">{compact}</span>
+                    <span aria-hidden="true">{shownRoots}</span>
                   </span>
                   <span className="history-table-sub">
                     <span>{formatDate(scan.created_at, locale)}</span>

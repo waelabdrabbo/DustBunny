@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Loader2, ScanLine, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { api } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
+import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import type { HistoryEntry } from "@/lib/types";
@@ -14,6 +15,7 @@ export default function CleanupPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
+  const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const latest: HistoryEntry | undefined = history.data?.[0];
   const rescan = useRescan();
   const openWizard = useAppStore((state) => state.openWizard);
@@ -49,7 +51,14 @@ export default function CleanupPage() {
         <>
           <section className="cleanup-overview">
             <div>
-              <h2 dir="auto">{latest.roots.map((root) => root.display_path).join(", ")}</h2>
+              <h2
+                dir="auto"
+                title={latest.roots.map((root) => root.display_path).join(", ")}
+              >
+                {latest.roots
+                  .map((root) => volumeName(volumes.data, root.display_path) ?? root.display_path)
+                  .join(", ")}
+              </h2>
               <p>
                 {formatBytes(latest.totals.allocated, i18n.language)} ·{" "}
                 {formatDate(latest.created_at, i18n.language)}

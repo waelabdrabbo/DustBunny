@@ -135,10 +135,7 @@
     "totalAcrossAll": "total across all volumes",
     "freeOf": "{{free}} free of {{total}}",
     "coverageLabel": "{{percent}} coverage",
-    "accounted": "{{percent}} of {{used}} accounted",
-    "accountedHint": "Share of the volume's used space that scanned files account for.",
     "changeVsPrevious": "vs previous run",
-    "largestFoldersRecorded": "Largest folders recorded",
     "capacityLabel": "{{used}} used of {{total}} ({{percent}})",
     "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free"
   },

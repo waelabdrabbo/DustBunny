@@ -135,10 +135,7 @@
     "totalAcrossAll": "الإجمالي عبر كل وحدات التخزين",
     "freeOf": "{{free}} متاح من {{total}}",
     "coverageLabel": "تغطية {{percent}}",
-    "accounted": "{{percent}} من {{used}} محسوب",
-    "accountedHint": "نسبة المساحة المستخدمة على وحدة التخزين التي تحسبها الملفات المفحوصة.",
     "changeVsPrevious": "مقارنة بالفحص السابق",
-    "largestFoldersRecorded": "أكبر المجلدات المسجلة",
     "capacityLabel": "{{used}} مستخدم من {{total}} ({{percent}})",
     "capacityRest": "مستخدم من {{total}} ({{percent}}) · {{free}} متاح"
   },

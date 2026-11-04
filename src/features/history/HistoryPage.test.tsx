@@ -10,20 +10,49 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useConfirmStore } from "@/lib/confirm";
-import type { HistoryEntry } from "@/lib/types";
+import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry } from "@/test/historyFixtures";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import HistoryPage from "./HistoryPage";
 
-const feed = vi.hoisted(() => ({ history: [] as HistoryEntry[] }));
+const feed = vi.hoisted(() => ({
+  history: [] as HistoryEntry[],
+  volumes: [] as VolumeInfo[],
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, historyList: async () => feed.history },
+    isTauri: () => true,
+    api: {
+      ...actual.api,
+      historyList: async () => feed.history,
+      volumes: async () => feed.volumes,
+    },
   };
 });
+
+function volume(
+  name: string,
+  mount: string,
+  total: number,
+  used: number,
+): VolumeInfo {
+  return {
+    id: mount,
+    name,
+    mount,
+    file_system: "apfs",
+    total_bytes: total,
+    available_bytes: total - used,
+    used_bytes: used,
+    removable: false,
+    network: false,
+    kind: "ssd",
+    is_home: mount === "/",
+  };
+}
 
 function renderHistory() {
   const client = new QueryClient({
@@ -83,6 +112,24 @@ describe("HistoryPage", () => {
     await i18n.changeLanguage("en");
     useConfirmStore.setState({ request: null, resolve: null });
     feed.history = [];
+    feed.volumes = [];
+  });
+
+  it("names a whole-volume record by its volume instead of its mount", async () => {
+    feed.volumes = [volume("Macintosh HD", "/", 494 * GB, 403 * GB)];
+    feed.history = [
+      historyEntry({
+        id: "disk",
+        created_at: "2026-11-02T21:13:00+00:00",
+        roots: ["/"],
+        allocated: 338 * GB,
+        available: false,
+      }),
+    ];
+    renderHistory();
+
+    const shown = await screen.findByText("Macintosh HD");
+    expect(shown.closest(".history-table-row")).not.toHaveTextContent("/");
   });
 
   it("shows one row per location with its latest run and no compare bar", async () => {
