@@ -100,6 +100,39 @@ describe("chart palette", () => {
   });
 });
 
+describe("chart palette budget", () => {
+  const CARD_SURFACE = { light: "#fafafa", dark: "#161c26" } as const;
+
+  it.fails("caps each theme at three branch hues", () => {
+    expect(chartPalettes.light.length).toBeLessThanOrEqual(3);
+    expect(chartPalettes.dark.length).toBeLessThanOrEqual(3);
+  });
+
+  it.fails("gives light and dark their own hue values", () => {
+    expect(chartPalettes.light).not.toEqual(chartPalettes.dark);
+  });
+
+  it.fails.each(["light", "dark"] as const)(
+    "keeps every %s fill readable against the chart card",
+    (theme) => {
+      for (const fill of [...chartPalettes[theme], hiddenFill(theme)]) {
+        expect(contrastRatio(fill, CARD_SURFACE[theme])).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  it.fails.each(["light", "dark"] as const)(
+    "keeps the %s remainder neutral instead of a branch hue",
+    (theme) => {
+      const remainder = chartBase({ id: -1, is_other: true }, -1, chartPalettes[theme], theme);
+      const [r, g, b] = hexToRgb(remainder);
+      expect(chartPalettes[theme]).not.toContain(remainder);
+      expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(40);
+    },
+  );
+});
+
 describe("color families", () => {
   it("starts with the app accent", () => {
     expect(chartPalette[0]).toBe(ACCENT);

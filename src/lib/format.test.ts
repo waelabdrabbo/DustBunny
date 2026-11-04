@@ -47,6 +47,18 @@ describe("format", () => {
   });
 });
 
+describe("format durations", () => {
+  it.fails("renders a zero duration as a sub-millisecond value", () => {
+    expect(plain(formatDuration(0))).toBe("<1 ms");
+  });
+
+  it("keeps recorded durations", () => {
+    expect(plain(formatDuration(1))).toBe("1 ms");
+    expect(plain(formatDuration(999))).toBe("999 ms");
+    expect(plain(formatDuration(1000))).toBe("1.0 s");
+  });
+});
+
 describe("format caches", () => {
   beforeEach(() => {
     vi.resetModules();

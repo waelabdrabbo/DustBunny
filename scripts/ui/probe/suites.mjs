@@ -119,6 +119,103 @@ function scanFillPass(metrics) {
     !!metrics.inspectorBox && metrics.inspectorBox.bottom <= metrics.innerHeight + 1;
 }
 
+/**
+ * How much empty card is left under the cleanup rows and categories.
+ *
+ * With a short list the rows should end at the footer; a scrolling list is
+ * allowed to overflow because the footer sits after the scroll box.
+ */
+async function cleanupFillMetrics(page, scope) {
+  return page.evaluate(`(function(scope){
+    var workspace = document.querySelector(scope);
+    if (!workspace) return null;
+    var ledger = workspace.querySelector('.cleanup-ledger');
+    var items = workspace.querySelector('.cleanup-items');
+    var summary = workspace.querySelector('.cleanup-summary');
+    var rail = workspace.querySelector('.cleanup-rail');
+    if (!ledger || !items || !summary || !rail) return null;
+    var slots = items.querySelectorAll('.cleanup-item-slot');
+    var lastRow = slots.length ? slots[slots.length - 1] : null;
+    var categories = rail.querySelectorAll('.cleanup-cat');
+    var lastCategory = categories.length ? categories[categories.length - 1] : null;
+    var ledgerBox = ledger.getBoundingClientRect();
+    var itemsBox = items.getBoundingClientRect();
+    var summaryBox = summary.getBoundingClientRect();
+    var railBox = rail.getBoundingClientRect();
+    var rowBox = lastRow ? lastRow.getBoundingClientRect() : null;
+    var categoryBox = lastCategory ? lastCategory.getBoundingClientRect() : null;
+    return {
+      rows: slots.length,
+      categories: categories.length,
+      ledgerHeight: Math.round(ledgerBox.height),
+      ledgerVoid: rowBox ? Math.round(summaryBox.top - rowBox.bottom) : null,
+      footerGap: Math.round(ledgerBox.bottom - summaryBox.bottom),
+      itemsScrolls: items.scrollHeight > items.clientHeight + 1,
+      itemsHeight: Math.round(itemsBox.height),
+      railHeight: Math.round(railBox.height),
+      railVoid: categoryBox ? Math.round(railBox.bottom - categoryBox.bottom) : null
+    };
+  })(${JSON.stringify(scope)})`);
+}
+
+function cleanupFillPass(metrics) {
+  return (
+    !!metrics &&
+    metrics.rows > 0 &&
+    metrics.footerGap >= 0 &&
+    metrics.footerGap <= 1 &&
+    (metrics.itemsScrolls || (metrics.ledgerVoid != null && metrics.ledgerVoid <= 64)) &&
+    metrics.railVoid != null &&
+    metrics.railVoid <= 64
+  );
+}
+
+/** Sibling settings panels must share a bottom edge without a hole inside. */
+async function settingsRowEdges(page) {
+  return page.evaluate(`(function(){
+    var sections = Array.prototype.slice.call(
+      document.querySelectorAll('.settings-page .settings-section')
+    );
+    var rows = [];
+    sections.forEach(function(section){
+      var rect = section.getBoundingClientRect();
+      var top = Math.round(rect.top);
+      var row = rows.find(function(item){ return Math.abs(item.top - top) <= 2; });
+      if (!row) {
+        row = { top: top, items: [] };
+        rows.push(row);
+      }
+      var paddingBottom = parseFloat(getComputedStyle(section).paddingBottom) || 0;
+      var children = Array.prototype.filter.call(section.children, function(child){
+        return child.getBoundingClientRect().height > 0;
+      });
+      var last = children.length ? children[children.length - 1] : null;
+      row.items.push({
+        title: (section.querySelector('h2') || {}).textContent || '',
+        height: Math.round(rect.height),
+        bottom: Math.round(rect.bottom),
+        contentVoid: last
+          ? Math.max(0, Math.round(rect.bottom - paddingBottom - last.getBoundingClientRect().bottom))
+          : null
+      });
+    });
+    return rows
+      .filter(function(row){ return row.items.length > 1; })
+      .map(function(row){
+        var bottoms = row.items.map(function(item){ return item.bottom; });
+        var shortest = row.items.reduce(function(left, right){
+          return left.height <= right.height ? left : right;
+        });
+        return {
+          titles: row.items.map(function(item){ return item.title; }),
+          bottomDelta: Math.max.apply(null, bottoms) - Math.min.apply(null, bottoms),
+          contentVoid: shortest.contentVoid,
+          items: row.items
+        };
+      });
+  })()`);
+}
+
 async function ensurePaneScan(page) {
   const seed = readSeed();
   const scanId = seed?.paneScanId ?? seed?.scanIds?.[seed.scanIds.length - 1] ?? null;
@@ -1467,6 +1564,7 @@ const TYPE_AUDIT_SCRIPT = `(function(){
 
 export async function densitySuite(page) {
   const checks = [];
+  let embeddedCleanupFill = null;
   // A dev session can outlive source edits; reload so every check measures the
   // build that is on disk now, not the module graph from app start.
   await page.reload().catch(() => {});
@@ -2294,6 +2392,73 @@ export async function densitySuite(page) {
       ),
     );
 
+    let reclaimableTotal = null;
+    try {
+      const cleanupScan = await appCommand(page, "cleanup_scan", { scanId: paneScanId });
+      reclaimableTotal = (cleanupScan?.categories ?? []).reduce(
+        (sum, category) => sum + (category.bytes ?? 0),
+        0,
+      );
+    } catch {
+      // the check below reports a label that cannot be compared
+    }
+    const scanHeaderPrimary = await page.evaluate(`(function(reclaimable){
+      var head = document.querySelector('.scan-head');
+      if (!head) return null;
+      var primaries = Array.prototype.filter.call(
+        head.querySelectorAll('.button.primary'),
+        function(button){ return button.offsetWidth > 0; }
+      );
+      var primary = primaries[0] || null;
+      var label = primary
+        ? primary.textContent.replace(/[\u2066\u2069\u200e\u200f]/g, '').trim()
+        : '';
+      var match = label.match(/([\d.,]+)\s*(B|KB|MB|GB|TB)/i);
+      var units = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 };
+      var statedSize = match
+        ? parseFloat(match[1].replace(/,/g, '')) * units[match[2].toLowerCase()]
+        : null;
+      var rail = document.querySelector('.scan-rail');
+      var title = document.querySelector('.scan-head-title');
+      var controls = document.querySelector('.scan-head-controls');
+      var railBox = rail ? rail.getBoundingClientRect() : null;
+      var titleBox = title ? title.getBoundingClientRect() : null;
+      var controlsBox = controls ? controls.getBoundingClientRect() : null;
+      return {
+        primaries: primaries.length,
+        label: label,
+        statedSize: statedSize,
+        reclaimable: reclaimable,
+        sizeMatches: statedSize != null && reclaimable > 0
+          ? Math.abs(statedSize - reclaimable) / reclaimable <= 0.03
+          : null,
+        cleanLabel: /nothing|clean/i.test(label),
+        railWidth: railBox ? Math.round(railBox.width) : 0,
+        titleToControls: titleBox && controlsBox
+          ? Math.round(controlsBox.left - titleBox.right)
+          : null
+      };
+    })(${JSON.stringify(reclaimableTotal)})`);
+    checks.push(
+      check(
+        "scan.header-primary",
+        !!scanHeaderPrimary &&
+          scanHeaderPrimary.primaries === 1 &&
+          (reclaimableTotal > 0
+            ? scanHeaderPrimary.sizeMatches === true
+            : scanHeaderPrimary.cleanLabel) &&
+          (scanHeaderPrimary.railWidth === 0 || scanHeaderPrimary.railWidth < 400),
+        {
+          phase: 6,
+          expected:
+            "one filled primary naming the reclaimable total; no 697px control capsule",
+          actual: scanHeaderPrimary,
+          selector: ".scan-head .button.primary",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+    );
+
     let preloadedReclaim = null;
     try {
       await page.waitForSelector(".reclaim-chip", 8000);
@@ -2370,6 +2535,7 @@ export async function densitySuite(page) {
     await page.click("#scan-tab-cleanup");
     await page.waitForSelector(".cleanup-layout, .cleanup-empty", 8000);
     await sleep(900);
+    embeddedCleanupFill = await cleanupFillMetrics(page, "#scan-panel-cleanup");
     await page.click("#scan-tab-results");
     await sleep(450);
     const reclaim = await page.evaluate(`(function(){
@@ -2461,13 +2627,29 @@ export async function densitySuite(page) {
     const scanResultsLayout = await page.evaluate(`(function(){
       var stage = document.querySelector('.chart-stage');
       var footer = document.querySelector('.chart-stage-totals');
-      var share = document.querySelector('.chart-stage-figures');
       var totals = footer ? footer.querySelectorAll('.chart-total') : [];
-      var lastTotal = totals.length ? totals[totals.length - 1] : null;
       var nav = document.querySelector('.explorer-toolbar .breadcrumb');
       var crumbs = nav ? nav.querySelectorAll('.crumb') : [];
       var named = crumbs[crumbs.length - 1];
-      if (!stage || !footer || !share || !lastTotal) return null;
+      if (!stage || !footer || !totals.length) return null;
+      return {
+        chartTitle: stage.querySelectorAll('h2').length,
+        breadcrumbVisible: !!nav,
+        crumbCount: crumbs.length,
+        crumbName: named ? named.textContent.trim() : '',
+        totals: totals.length,
+        inspectorHead: !!document.querySelector('.inspector-head')
+      };
+    })()`);
+    // The on-disk share is conditional (absent at the volume root and on
+    // hidden focus); it is measured on its own so a missing figure cannot
+    // null the structural check above.
+    const scanSharePlacement = await page.evaluate(`(function(){
+      var footer = document.querySelector('.chart-stage-totals');
+      var share = document.querySelector('.chart-stage-figures');
+      var totals = footer ? footer.querySelectorAll('.chart-total') : [];
+      var lastTotal = totals.length ? totals[totals.length - 1] : null;
+      if (!footer || !share || !lastTotal) return null;
       var footerBox = footer.getBoundingClientRect();
       var shareBox = share.getBoundingClientRect();
       var totalBox = lastTotal.getBoundingClientRect();
@@ -2478,20 +2660,18 @@ export async function densitySuite(page) {
         shareBox.top >= totalBox.bottom
       );
       return {
-        chartTitle: stage.querySelectorAll('h2').length,
-        breadcrumbVisible: !!nav,
-        crumbCount: crumbs.length,
-        crumbName: named ? named.textContent.trim() : '',
         shareInFooter: footer.contains(share),
         shareInside:
           shareBox.left >= footerBox.left - 1 &&
           shareBox.right <= footerBox.right + 1 &&
           shareBox.top >= footerBox.top - 1 &&
           shareBox.bottom <= footerBox.bottom + 1,
-        shareOverlapsTotal: overlaps,
-        inspectorHead: !!document.querySelector('.inspector-head')
+        shareOverlapsTotal: overlaps
       };
     })()`);
+    const inspectorHead = await page.evaluate(
+      `!!document.querySelector('.inspector-head')`,
+    );
     checks.push(
       check(
         "density.scan-results-layout",
@@ -2500,27 +2680,26 @@ export async function densitySuite(page) {
           scanResultsLayout.breadcrumbVisible &&
           scanResultsLayout.crumbCount === 1 &&
           scanResultsLayout.crumbName.length > 0 &&
-          scanResultsLayout.shareInFooter &&
-          scanResultsLayout.shareInside &&
-          !scanResultsLayout.shareOverlapsTotal,
+          (scanSharePlacement == null ||
+            (scanSharePlacement.shareInFooter &&
+              scanSharePlacement.shareInside &&
+              !scanSharePlacement.shareOverlapsTotal)),
         {
           phase: 5,
           expected:
-            "chart card without a title; breadcrumb shown at the scan root; on-disk share inside the totals row without overlap",
-          actual: scanResultsLayout,
+            "chart card without a title; breadcrumb shown at the scan root; on-disk share inside the totals row without overlap when it renders",
+          actual: { layout: scanResultsLayout, share: scanSharePlacement },
           selector: ".chart-stage-totals",
           target: "src/features/scan/ScanPage.tsx",
         },
       ),
       check(
         "density.scan-inspector-no-title",
-        !!scanResultsLayout && !scanResultsLayout.inspectorHead,
+        !inspectorHead,
         {
           phase: 5,
           expected: "inspector starts with the folder list; no folder title",
-          actual: scanResultsLayout && {
-            head: scanResultsLayout.inspectorHead,
-          },
+          actual: { head: inspectorHead },
           selector: ".inspector",
           target: "src/features/scan/Inspector.tsx",
         },
@@ -3057,8 +3236,81 @@ export async function densitySuite(page) {
     ),
   );
 
+  const rowEdges = await settingsRowEdges(page);
+  const destructive = await page.evaluate(`(function(){
+    var sections = Array.prototype.slice.call(
+      document.querySelectorAll('.settings-page .settings-section')
+    );
+    var last = sections.length ? sections[sections.length - 1] : null;
+    var control = last
+      ? last.querySelector('.danger-ghost, .danger-text, .danger-button')
+      : null;
+    var negative = document.createElement('span');
+    negative.style.color = 'var(--negative)';
+    document.body.appendChild(negative);
+    var negativeColor = getComputedStyle(negative).color;
+    document.body.removeChild(negative);
+    var earlier = sections.slice(0, -1).some(function(section){
+      return !!section.querySelector('.danger-ghost, .danger-text, .danger-button');
+    });
+    return {
+      sections: sections.length,
+      lastTitle: last ? (last.querySelector('h2') || {}).textContent || null : null,
+      control: control ? control.textContent.trim() : null,
+      controlColor: control ? getComputedStyle(control).color : null,
+      negativeColor: negativeColor,
+      destructiveEarlier: earlier,
+      checkRowHeight: (function(){
+        var row = document.querySelector('.settings-page .check-row');
+        return row ? Math.round(row.getBoundingClientRect().height) : null;
+      })()
+    };
+  })()`);
+  checks.push(
+    check(
+      "layout.settings-row-edges",
+      rowEdges.length > 0 &&
+        rowEdges.every((row) => row.bottomDelta <= 8 && (row.contentVoid ?? 0) <= 35),
+      {
+        phase: 4,
+        expected: "sibling panels end within 8px of each other and keep their internal void under 35px",
+        actual: rowEdges,
+        selector: ".settings-section",
+        target: "src/styles/app.css",
+      },
+    ),
+    check(
+      "settings.destructive-last",
+      destructive.control != null &&
+        !destructive.destructiveEarlier &&
+        destructive.controlColor === destructive.negativeColor,
+      {
+        phase: 4,
+        expected: "the destructive control is the last settings section and uses the negative colour",
+        actual: destructive,
+        selector: ".settings-grid",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(700);
+  const pageCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
+  checks.push(
+    check(
+      "layout.cleanup-fill",
+      cleanupFillPass(embeddedCleanupFill) && cleanupFillPass(pageCleanupFill),
+      {
+        phase: 2,
+        expected:
+          "cleanup rows end at the footer and the category rail ends with its last row",
+        actual: { embedded: embeddedCleanupFill, page: pageCleanupFill },
+        selector: ".cleanup-ledger, .cleanup-rail",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
   const cleanupState = await page.evaluate(`(function(){
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
     var note = document.querySelector('.cleanup-safety-note p');
@@ -3198,6 +3450,94 @@ export async function densitySuite(page) {
         actual: wizardState,
         selector: ".scan-wizard",
         target: "src/features/scan/ScanWizard.tsx",
+      },
+    ),
+  );
+
+  // ---------- Live state agreement ----------
+  // A seeded record is enabled but never watched; loading the scan turns it
+  // into the paused state the scan header already reports. Home and History
+  // read the stored record, so this is the exact disagreement under review.
+  const liveSeed = readSeed();
+  const liveScanId = liveSeed?.scanId ?? firstScanId();
+  const liveState = {
+    scan: null,
+    home: null,
+    history: null,
+    summary: null,
+    error: null,
+  };
+  if (liveScanId) {
+    try {
+      await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
+      await sleep(600);
+      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: false });
+      await sleep(500);
+      liveState.summary = await appCommand(page, "scan_get", { scanId: liveScanId });
+      liveState.scan = await page.evaluate(`(function(){
+        var paused = document.querySelector('.live-control-state');
+        var control = document.querySelector('.scan-head [role="switch"]');
+        return {
+          paused: paused ? paused.textContent.trim() : null,
+          live: (document.querySelector('.scan-head-status') || {}).textContent || '',
+          switchName: control ? control.getAttribute('aria-label') : null,
+          switchChecked: control ? control.getAttribute('aria-checked') : null
+        };
+      })()`);
+
+      await goRoute(page, "#/", ".home-page");
+      await page.reload();
+      await page.waitForSelector(".recent-row", 8000);
+      await sleep(500);
+      liveState.home = await page.evaluate(`(function(){
+        var row = document.querySelector('.recent-row');
+        return row ? {
+          dot: !!row.querySelector('.live-dot'),
+          text: row.textContent.replace(/\\s+/g, ' ').trim(),
+          paused: /paused/i.test(row.textContent),
+          live: /\\blive\\b/i.test(row.textContent)
+        } : null;
+      })()`);
+
+      await goRoute(page, "#/history", ".history-table");
+      await page.reload();
+      await page.waitForSelector(".history-table-row", 8000);
+      await sleep(500);
+      liveState.history = await page.evaluate(`(function(){
+        var row = document.querySelector('.history-table-row');
+        var cell = row ? row.querySelector('.history-table-state') : null;
+        return cell ? {
+          dot: !!cell.querySelector('.live-dot'),
+          text: cell.textContent.replace(/\\s+/g, ' ').trim(),
+          paused: /paused/i.test(cell.textContent),
+          live: /\\blive\\b/i.test(cell.textContent)
+        } : null;
+      })()`);
+    } catch (error) {
+      liveState.error = String(error);
+    }
+  }
+  checks.push(
+    check(
+      "state.live-label",
+      liveState.error == null &&
+        liveState.summary?.live?.state === "paused" &&
+        liveState.scan?.paused != null &&
+        liveState.home != null &&
+        !liveState.home.dot &&
+        liveState.home.paused &&
+        liveState.history != null &&
+        !liveState.history.dot &&
+        liveState.history.paused &&
+        !liveState.history.live &&
+        !liveState.home.live,
+      {
+        phase: 3,
+        expected:
+          "a paused watcher reads paused on the scan, Home and History, with no green dot",
+        actual: liveState,
+        selector: ".live-control-state, .recent-row, .history-table-state",
+        target: "src/features/home/HomePage.tsx, src/features/history/HistoryPage.tsx",
       },
     ),
   );
