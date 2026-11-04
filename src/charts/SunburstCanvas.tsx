@@ -198,9 +198,9 @@ export default function SunburstCanvas({
     const labels: LabelTarget[] = [];
     const hoverKey = hover?.key ?? null;
 
-    // Every ring is one conic field: a branch starts at its own colour and
-    // drifts toward the next branch's colour across its arc, so the gradient
-    // continues through the seam instead of restarting at every slice.
+    // Each ring is a conic field of per-slice sheens: a slice stays in its own
+    // hue and lightens across its arc, so a wide branch never turns into the
+    // next branch's colour.
     const ringGradients = new Map<number, CanvasGradient | null>();
     const topLevel = layout.nodes
       .filter((node) => node.depth === 1 && node.data.id >= 0 && !node.data.is_other)
@@ -211,23 +211,17 @@ export default function SunburstCanvas({
       if (cached !== undefined) return cached;
       const stops: { offset: number; color: string }[] = [];
       let last = "";
-      topLevel.forEach((node, index) => {
+      topLevel.forEach((node) => {
         const branch = layout.branchOf(node);
         if (branch < 0) return;
         const color = familyFill(palette[branch] ?? palette[0]!, level, theme);
-        const next = topLevel[index + 1];
-        const nextBranch = next ? layout.branchOf(next) : -1;
-        const nextColor = familyFill(
-          palette[nextBranch >= 0 ? nextBranch : branch] ?? palette[0]!,
-          level + 1,
-          theme,
-        );
+        const sheen = familyFill(palette[branch] ?? palette[0]!, level + 0.9, theme);
         const start = node.x0 / (Math.PI * 2);
         const end = node.x1 / (Math.PI * 2);
         if (stops.length === 0) stops.push({ offset: 0, color });
         stops.push({ offset: start, color });
-        stops.push({ offset: end, color: nextColor });
-        last = nextColor;
+        stops.push({ offset: end, color: sheen });
+        last = sheen;
       });
       if (stops.length === 0) {
         ringGradients.set(level, null);
