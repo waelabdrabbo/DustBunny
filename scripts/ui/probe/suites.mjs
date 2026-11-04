@@ -262,6 +262,7 @@ async function closeDialogs(page) {
 export async function shellSuite(page) {
   const checks = [];
   await goRoute(page, "#/", ".home-page");
+  await page.waitForSelector(".disk-card", 8000).catch(() => {});
 
   const data = await page.evaluate(`(function(){
     var body = document.body;
@@ -276,7 +277,7 @@ export async function shellSuite(page) {
     var page = document.querySelector('.page');
     var title = document.querySelector('.display-title');
     var homeHero = document.querySelector('.home-hero');
-    var homeSummary = document.querySelector('.home-summary');
+    var homeDisks = document.querySelector('.home-disks');
     return {
       bodyUserSelect: cs.userSelect || cs.getPropertyValue('-webkit-user-select'),
       rootOverscroll: rs.overscrollBehaviorY || rs.getPropertyValue('overscroll-behavior-y'),
@@ -301,7 +302,8 @@ export async function shellSuite(page) {
       railVersion: document.querySelector('.rail-version') ? document.querySelector('.rail-version').textContent.trim() : null,
       radiusLg: rs.getPropertyValue('--radius-lg').trim(),
       homeHero: !!homeHero,
-      homeSummary: !!homeSummary,
+      homeDisks: !!homeDisks,
+      diskCards: document.querySelectorAll('.disk-card').length,
       scrollbarRules: 0
     };
   })()`);
@@ -381,11 +383,11 @@ export async function shellSuite(page) {
       selector: ".rail-version",
       target: "src/app/AppShell.tsx",
     }),
-    check("home.compact-summary", !data.homeHero && data.homeSummary, {
+    check("home.disks", !data.homeHero && data.homeDisks && data.diskCards > 0, {
       phase: 5,
-      expected: "home-hero removed, home-summary present",
-      actual: { homeHero: data.homeHero, homeSummary: data.homeSummary },
-      selector: ".home-hero",
+      expected: "the home screen lists one card per disk",
+      actual: { homeHero: data.homeHero, homeDisks: data.homeDisks, diskCards: data.diskCards },
+      selector: ".home-disks",
       target: "src/features/home/HomePage.tsx",
     }),
     check("platform.attr", data.platform === "macos", {
@@ -1621,7 +1623,7 @@ export async function densitySuite(page) {
       radiusLg: cs.getPropertyValue('--radius-lg').trim(),
       railWidth: (function(){ var r=document.querySelector('.rail'); return r?r.getBoundingClientRect().width:null; })(),
       hero: !!document.querySelector('.home-hero'),
-      summary: !!document.querySelector('.home-summary')
+      disks: !!document.querySelector('.home-disks')
     };
   })()`);
 
@@ -1671,11 +1673,11 @@ export async function densitySuite(page) {
       selector: ".rail",
       target: "src/styles/app.css",
     }),
-    check("density.home-summary", !home.hero && home.summary, {
+    check("density.home-disks", !home.hero && home.disks, {
       phase: 5,
-      expected: "compact summary",
+      expected: "one disk card per disk",
       actual: home,
-      selector: ".home-summary",
+      selector: ".home-disks",
       target: "src/features/home/HomePage.tsx",
     }),
   );
@@ -1835,36 +1837,79 @@ export async function densitySuite(page) {
   );
 
   // ---------- Home layout ----------
+  await setWindowSize(page, 980, 700);
   await goRoute(page, "#/", ".home-page");
+  await page.waitForSelector(".disk-card", 8000).catch(() => {});
   await sleep(500);
   const homeVolumes = (await appCommand(page, "volumes_list")) || [];
-  const homeVolumeName = homeVolumes[0] ? homeVolumes[0].name || homeVolumes[0].mount : null;
-  const homeUsedBytes = homeVolumes.reduce(
-    (sum, volume) =>
-      sum +
-      Math.min(
-        Math.max(0, volume.used_bytes),
-        Math.max(0, volume.total_bytes),
-      ),
-    0,
-  );
-  const homeLayout = await page.evaluate(`(function(volumeName, usedBytes){
-    var card = document.querySelector('.home-summary');
-    if (!card) return null;
-    var style = getComputedStyle(card);
-    var rect = card.getBoundingClientRect();
-    var padLeft = parseFloat(style.paddingLeft);
-    var padRight = parseFloat(style.paddingRight);
-    var kids = Array.prototype.slice.call(card.children);
-    var contentRight = Math.max.apply(null, kids.map(function (k) { return k.getBoundingClientRect().right; }));
-    var bar = document.querySelector('.capacity-bar');
-    var segments = bar ? Array.prototype.slice.call(bar.children) : [];
-    var usedWidth = segments.reduce(function (sum, segment) { return sum + segment.getBoundingClientRect().width; }, 0);
-    var barWidth = bar ? bar.getBoundingClientRect().width : 0;
-    var sentence = document.querySelector('.capacity-sentence');
-    var percentMatch = sentence ? sentence.textContent.match(/(\\d+(?:[.,]\\d+)?)\\s*%/) : null;
-    var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
+  const homeLayout = await page.evaluate(`(function(volumes){
+    var section = document.querySelector('.home-disks');
+    if (!section) return null;
+    var sectionRect = section.getBoundingClientRect();
     var body = document.querySelector('.page-body');
+    var bodyStyle = body ? getComputedStyle(body) : null;
+    var bodyWidth = body
+      ? body.clientWidth -
+        parseFloat(bodyStyle.paddingLeft) -
+        parseFloat(bodyStyle.paddingRight)
+      : 0;
+    var cards = Array.prototype.slice.call(document.querySelectorAll('.disk-card'));
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
+    function usedShare(volume) {
+      var total = Math.max(0, volume.total_bytes);
+      var used = Math.min(Math.max(0, volume.used_bytes), total);
+      return total ? (used / total) * 100 : 0;
+    }
+    var expected = {};
+    volumes.forEach(function (volume) { expected[volume.mount] = usedShare(volume); });
+    var bars = rows.map(function (row) {
+      var name = row.querySelector('.disk-volume-name');
+      var mount = row.querySelector('.disk-volume-mount');
+      var fill = row.querySelector('.disk-usage-fill');
+      var track = row.querySelector('.disk-usage-track');
+      var scan = row.querySelector('.disk-scan');
+      var trackWidth = track ? track.getBoundingClientRect().width : 0;
+      var fillWidth = fill ? fill.getBoundingClientRect().width : 0;
+      var label = mount ? mount.textContent.trim() : '';
+      return {
+        name: name ? name.textContent.trim() : '',
+        mount: label,
+        ratio: trackWidth ? Math.round((fillWidth / trackWidth) * 1000) / 10 : null,
+        expected: label in expected ? Math.round(expected[label] * 10) / 10 : null,
+        scan: scan ? scan.getAttribute('aria-label') : null,
+        overflow: row.scrollWidth - row.clientWidth
+      };
+    });
+    function tokenColor(token) {
+      var probe = document.createElement('span');
+      probe.style.backgroundColor = 'var(' + token + ')';
+      document.body.appendChild(probe);
+      var color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    }
+    var tokens = {
+      ok: tokenColor('--accent'),
+      low: tokenColor('--warning'),
+      critical: tokenColor('--negative')
+    };
+    var levels = rows.map(function (row) {
+      var fill = row.querySelector('.disk-usage-fill');
+      var level = fill ? fill.getAttribute('data-level') : null;
+      return {
+        level: level,
+        color: fill ? getComputedStyle(fill).backgroundColor : null,
+        expected: level ? tokens[level] : null
+      };
+    });
+    var diskCounts = {};
+    volumes.forEach(function (volume) {
+      var key = volume.disk_id || (volume.network ? 'network' : 'volume:' + volume.id);
+      diskCounts[key] = (diskCounts[key] || 0) + 1;
+    });
+    var groupedExpected = Object.keys(diskCounts).filter(function (key) { return diskCounts[key] > 1; }).length;
+    var grouped = cards.filter(function (card) { return card.querySelectorAll('.disk-volume').length > 1; }).length;
+    var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
     var voids = [];
     if (body) {
       Array.prototype.slice.call(body.children).forEach(function (el) {
@@ -1876,93 +1921,121 @@ export async function densitySuite(page) {
         if (blank > 64) voids.push({ cls: String(el.className).slice(0, 30), blank: blank });
       });
     }
-    function formatBytes(bytes) {
-      if (!(bytes > 0)) return null;
-      var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-      var value = bytes;
-      var unit = 0;
-      while (value >= 1000 && unit < units.length - 1) {
-        value /= 1000;
-        unit += 1;
-      }
-      var digits = value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2;
-      var text = new Intl.NumberFormat('en', { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(value) + ' ' + units[unit];
-      return '\\u2066' + text + '\\u2069';
-    }
-    var usedText = formatBytes(usedBytes);
-    var bodyText = body ? body.textContent : '';
-    var usedCount = usedText ? bodyText.split(usedText).length - 1 : null;
-    var recentSection = document.querySelector('.home-recent');
+    var recent = document.querySelector('.home-recent');
     var head = document.querySelector('.home-page .page-head');
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.home-page .button.primary'));
+    var totalLabel = document.querySelector('.disk-total');
     return {
-      fill: Math.round(((contentRight - (rect.left + padLeft)) / (rect.width - padLeft - padRight)) * 100),
-      segments: segments.length,
-      barRatio: barWidth ? Math.round((usedWidth / barWidth) * 1000) / 10 : null,
-      percent: percentMatch ? parseFloat(percentMatch[1].replace(',', '.')) : null,
-      legendRows: document.querySelectorAll('.capacity-row').length,
+      cards: cards.length,
+      rows: rows.length,
+      bars: bars,
+      levels: levels,
+      grouped: grouped,
+      groupedExpected: groupedExpected,
+      widthRatio: bodyWidth ? Math.round((sectionRect.width / bodyWidth) * 100) : null,
+      sectionTop: Math.round(sectionRect.top),
+      recentTop: recent ? Math.round(recent.getBoundingClientRect().top) : null,
+      hasVolumeName: volumes.length ? section.textContent.indexOf(volumes[0].name || volumes[0].mount) !== -1 : false,
+      totalLabel: totalLabel ? totalLabel.textContent.trim() : null,
       deltas: deltas.map(function (d) { return { text: d.textContent.trim(), title: d.getAttribute('title') }; }),
       voids: voids,
-      summaryTop: Math.round(rect.top),
-      recentTop: recentSection ? Math.round(recentSection.getBoundingClientRect().top) : null,
-      hasVolumeName: volumeName ? card.textContent.indexOf(volumeName) !== -1 : false,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
-      headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
-      usedCount: usedCount,
-      usedText: usedText
+      headActions: head ? head.querySelectorAll('.button.ghost').length : 0
     };
-  })(${JSON.stringify(homeVolumeName)}, ${homeUsedBytes})`);
+  })(${JSON.stringify(homeVolumes)})`);
   checks.push(
-    check("layout.home-fill", homeLayout != null && homeLayout.fill >= 90, {
+    check("layout.home-fill", homeLayout != null && homeLayout.widthRatio >= 95, {
       phase: 5,
-      expected: "capacity content spans >= 90% of its card",
-      actual: homeLayout?.fill ?? null,
-      selector: ".home-summary",
+      expected: "the disk cards span the content column",
+      actual: homeLayout?.widthRatio ?? null,
+      selector: ".home-disks",
       target: "src/features/home/HomePage.tsx",
     }),
     check(
-      "home.capacity-legend",
+      "home.disk-usage",
       homeLayout != null &&
-        homeLayout.legendRows >= 1 &&
-        homeLayout.segments >= 1 &&
-        homeLayout.segments <= homeLayout.legendRows &&
-        homeLayout.percent != null &&
-        homeLayout.barRatio != null &&
-        Math.abs(homeLayout.barRatio - homeLayout.percent) <= 2,
+        homeLayout.cards >= 1 &&
+        homeLayout.rows === homeVolumes.length &&
+        homeLayout.bars.length === homeVolumes.length &&
+        homeLayout.bars.every(
+          (bar) =>
+            bar.ratio != null &&
+            bar.expected != null &&
+            Math.abs(bar.ratio - bar.expected) <= 2 &&
+            bar.scan,
+        ),
       {
         phase: 5,
-        expected: "one legend row per volume, segments matching the stated percentage",
-        actual: homeLayout,
-        selector: ".capacity-sentence, .capacity-legend",
+        expected: "one usage row and scan action per mounted volume, bars matching each volume's used share",
+        actual: homeLayout?.bars ?? null,
+        selector: ".disk-volume",
         target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.usage-levels",
+      homeLayout != null &&
+        homeLayout.levels.length === homeVolumes.length &&
+        homeLayout.levels.every(
+          (entry) =>
+            entry.level != null &&
+            entry.expected != null &&
+            entry.color === entry.expected,
+        ),
+      {
+        phase: 5,
+        expected: "each usage bar is coloured by its remaining space",
+        actual: homeLayout?.levels ?? null,
+        selector: ".disk-usage-fill",
+        target: "src/styles/app.css",
+      },
+    ),
+    check("home.disk-overflow", homeLayout != null && homeLayout.bars.every((bar) => bar.overflow <= 1), {
+      phase: 5,
+      expected: "no disk row overflows at 980px",
+      actual: homeLayout?.bars ?? null,
+      selector: ".disk-volume",
+      target: "src/styles/app.css",
+    }),
+    check(
+      "home.disk-groups",
+      homeLayout != null && homeLayout.grouped === homeLayout.groupedExpected,
+      {
+        phase: 5,
+        expected: "one card per physical disk, with multi-volume disks grouped",
+        actual: homeLayout
+          ? {
+              cards: homeLayout.cards,
+              rows: homeLayout.rows,
+              grouped: homeLayout.grouped,
+              groupedExpected: homeLayout.groupedExpected,
+            }
+          : null,
+        selector: ".disk-card.is-grouped",
+        target: "src/lib/volumes.ts",
       },
     ),
     check(
       "home.locations-first",
       homeLayout != null &&
         homeLayout.recentTop != null &&
-        homeLayout.summaryTop < homeLayout.recentTop &&
+        homeLayout.sectionTop < homeLayout.recentTop &&
         homeLayout.hasVolumeName,
       {
         phase: 5,
-        expected: "the volume rows come before the recent scans and name the volume",
+        expected: "the disk cards come before the recent scans and name the volume",
         actual: homeLayout,
-        selector: ".home-summary, .home-recent",
+        selector: ".home-disks, .home-recent",
         target: "src/features/home/HomePage.tsx",
       },
     ),
-    check(
-      "home.used-figure-count",
-      homeLayout != null &&
-        (homeLayout.usedCount == null || homeLayout.usedCount === 1),
-      {
-        phase: 5,
-        expected: "the used bytes figure appears once in the page body",
-        actual: { used: homeLayout?.usedText, count: homeLayout?.usedCount },
-        selector: ".page-body",
-        target: "src/features/home/HomePage.tsx",
-      },
-    ),
+    check("home.total-figure", homeLayout != null && /used/.test(homeLayout.totalLabel || ""), {
+      phase: 5,
+      expected: "the disks heading reports the combined used figure",
+      actual: homeLayout?.totalLabel ?? null,
+      selector: ".disk-total",
+      target: "src/features/home/HomePage.tsx",
+    }),
     check(
       "home.one-primary",
       homeLayout != null &&
@@ -4229,12 +4302,14 @@ export async function rtlSuite(page) {
     await sleep(900);
 
     await goRoute(page, "#/", ".home-page");
-    await page.waitForSelector(".capacity-sentence", 8000).catch(() => {});
+    await page.waitForSelector(".disk-volume", 8000).catch(() => {});
     await sleep(700);
     const home = await page.evaluate(`(function(){
-      var caption = document.querySelector('.capacity-sentence span');
-      var strong = document.querySelector('.capacity-sentence strong');
-      var split = document.querySelector('.capacity-split');
+      var legend = document.querySelector('.disk-usage-legend');
+      var used = legend ? legend.querySelector('span') : null;
+      var free = document.querySelector('.disk-usage-free');
+      var total = document.querySelector('.disk-total');
+      var mount = document.querySelector('.disk-volume-mount');
       var row = document.querySelector('.recent-row');
       var copy = row ? row.querySelector('.recent-main') : null;
       var figures = row ? row.querySelector('.recent-figures') : null;
@@ -4244,12 +4319,12 @@ export async function rtlSuite(page) {
       return {
         dir: document.documentElement.dir,
         lang: document.documentElement.lang,
-        caption: caption ? caption.textContent.trim() : null,
-        strong: strong ? strong.textContent.trim() : null,
-        strongIsolated: strong ? /[\\u2066\\u2069]/.test(strong.textContent) : false,
-        hasSplit: !!split,
-        splitDir: split ? split.getAttribute('dir') : null,
-        splitText: split ? split.textContent.trim() : null,
+        used: used ? used.textContent.trim() : null,
+        free: free ? free.textContent.trim() : null,
+        total: total ? total.textContent.trim() : null,
+        usedIsolated: used ? /[\\u2066\\u2069]/.test(used.textContent) : false,
+        mountDir: mount ? mount.getAttribute('dir') : null,
+        mountText: mount ? mount.textContent.trim() : null,
         copyRight: copyRect ? Math.round(copyRect.right) : null,
         figuresRight: figuresRect ? Math.round(figuresRect.right) : null,
         rowRight: rowRect ? Math.round(rowRect.right) : null
@@ -4265,31 +4340,34 @@ export async function rtlSuite(page) {
       }),
       check(
         "rtl.home-labels",
-        !!home.caption &&
-          /مستخدم من/.test(home.caption) &&
-          /متاح/.test(home.caption) &&
-          !/free\s+of/.test(home.caption),
+        !!home.used &&
+          !!home.free &&
+          !!home.total &&
+          /مستخدمة/.test(home.used) &&
+          /متاحة/.test(home.free) &&
+          /من/.test(home.total) &&
+          !/used|free/i.test(`${home.used} ${home.free} ${home.total}`),
         {
           phase: 5,
-          expected: "capacity summary uses the Arabic templates",
-          actual: { caption: home.caption, strong: home.strong },
-          selector: ".capacity-sentence span",
+          expected: "the disk usage figures use the Arabic templates",
+          actual: { used: home.used, free: home.free, total: home.total },
+          selector: ".disk-usage-legend, .disk-total",
           target: "src/features/home/HomePage.tsx",
         },
       ),
       check(
         "rtl.volume-figures",
-        home.strongIsolated && (!home.hasSplit || home.splitDir === "ltr"),
+        home.usedIsolated && home.mountDir === "ltr",
         {
           phase: 5,
-          expected: "the used figure keeps its isolates and any volume split stays ltr",
+          expected: "the used figure keeps its isolates and the mount path stays ltr",
           actual: {
-            strong: home.strong,
-            hasSplit: home.hasSplit,
-            dir: home.splitDir,
-            text: home.splitText,
+            used: home.used,
+            isolated: home.usedIsolated,
+            mountDir: home.mountDir,
+            mount: home.mountText,
           },
-          selector: ".capacity-sentence strong, .capacity-split",
+          selector: ".disk-usage-legend, .disk-volume-mount",
           target: "src/features/home/HomePage.tsx",
         },
       ),

@@ -63,7 +63,7 @@ pnpm ui:probe probe --suite shell,interactions,a11y,density,native,rtl
 
 # 4. capture evidence only after the structural checks
 pnpm ui:probe shot --route "#/" --theme dark --width 1440 --name home-dark
-pnpm ui:probe highlight --selectors ".rail,.page-head,.home-summary" --name density
+pnpm ui:probe highlight --selectors ".rail,.page-head,.disk-card" --name density
 
 # 5. report + patch + rerun one suite
 pnpm ui:probe report
@@ -129,7 +129,7 @@ persisted trees on launch; do not set that variable outside the audit.
 
 - **shell** — body/button/rail cursor, selection, overscroll, scrollbar rules, image drag,
   platform/material attributes, drag strip, titlebar inset, caption-button absence, density
-  tokens, home summary.
+  tokens, home disk cards.
 - **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, select listbox
   model, context-menu suppression, items, and exclusivity, alert-dialog confirmation, list
   arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-wizard, search footer reveal label,
@@ -137,16 +137,16 @@ persisted trees on launch; do not set that variable outside the audit.
 - **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
   nested interactive options, unnamed-focusable flags.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
-  contrast, title/control sizes, radii, rail width, compact home, the capacity block (legend and
-  bar ratio), home region voids, splitter presence and keyboard resize, 980px rail/split behavior,
-  manual rail collapse, fixed page header, pane layout for Scan results/tabs and History, scan
-  results layout (one status line, named live switch, cached reclaim chip, inspector labels and
-  sort), coverage report consolidation, history table rows, settings save model and closed grid,
-  cleanup start block, text-only Help, compact search and the single-add wizard, document pages that
-  keep the body scroll, Help contents chips.
+  contrast, title/control sizes, radii, rail width, compact home, the disk cards (one card per
+  disk, grouped partitions, usage bar ratio, 980px overflow), home region voids, splitter presence
+  and keyboard resize, 980px rail/split behavior, manual rail collapse, fixed page header, pane
+  layout for Scan results/tabs and History, scan results layout (one status line, named live
+  switch, cached reclaim chip, inspector labels and sort), coverage report consolidation, history
+  table rows, settings save model and closed grid, cleanup start block, text-only Help, compact
+  search and the single-add wizard, document pages that keep the body scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
-- **rtl** — Arabic document direction, capacity templates, LTR volume figures, recent-row order,
+- **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,
   search meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale
   afterwards.
 

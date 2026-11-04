@@ -56,6 +56,7 @@ const volume = (
   mount: string,
   total: number,
   used: number,
+  disk: { id: string; name: string; index: number } = { id: "", name: "", index: 0 },
 ): VolumeInfo => ({
   id,
   name,
@@ -68,6 +69,9 @@ const volume = (
   network: false,
   kind: "ssd",
   is_home: false,
+  disk_id: disk.id,
+  disk_name: disk.name,
+  disk_index: disk.index,
 });
 
 /** Text with the bidi isolates formatBytes/formatCount add around figures. */
@@ -134,25 +138,13 @@ describe("HomePage scan actions", () => {
 
   it("starts a volume scan immediately instead of opening the wizard", async () => {
     feed.volumes = [
-      {
-        id: "disk",
-        name: "Macintosh HD",
-        mount: "/",
-        file_system: "apfs",
-        total_bytes: 460 * GB,
-        available_bytes: 80 * GB,
-        used_bytes: 380 * GB,
-        removable: false,
-        network: false,
-        kind: "ssd",
-        is_home: true,
-      },
+      { ...volume("disk", "Macintosh HD", "/", 460 * GB, 380 * GB), is_home: true },
     ];
     feed.startScan.mockResolvedValue({ id: "volume-scan" });
     renderHome();
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Scan this volume" }),
+      await screen.findByRole("button", { name: "Scan Macintosh HD" }),
     );
 
     await waitFor(() =>
@@ -164,13 +156,139 @@ describe("HomePage scan actions", () => {
   });
 });
 
+describe("HomePage disks", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.startScan.mockReset();
+  });
+
+  it("splits the disks into one card each with usage and a scan action", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+      {
+        ...volume("image", "Screen Studio", "/Volumes/Screen Studio", 1.26 * GB, 1.04 * GB, {
+          id: "disk4",
+          name: "Disk Image",
+          index: 4,
+        }),
+        removable: true,
+      },
+    ];
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    expect(await within(disks).findByText("Macintosh HD")).toBeInTheDocument();
+    expect(within(disks).getByText("Screen Studio")).toBeInTheDocument();
+    expect(
+      within(disks).getByRole("button", { name: "Scan Macintosh HD" }),
+    ).toBeInTheDocument();
+    expect(
+      within(disks).getByRole("button", { name: "Scan Screen Studio" }),
+    ).toBeInTheDocument();
+    expect(within(disks).getAllByText("Removable")).toHaveLength(1);
+    expect(plain(disks)).toContain("406 GB of 495 GB used");
+
+    const bars = disks.querySelectorAll<HTMLElement>(".disk-usage-fill");
+    expect(bars).toHaveLength(2);
+    expect(parseFloat(bars[0]!.style.inlineSize)).toBeCloseTo(81.98, 1);
+    expect(Array.from(bars).map((bar) => bar.dataset.level)).toEqual([
+      "low",
+      "low",
+    ]);
+    expect(plain(disks)).toContain("405 GB used");
+    expect(plain(disks)).toContain("89 GB free");
+  });
+
+  it("groups partitions under their disk and scans the chosen one", async () => {
+    feed.volumes = [
+      {
+        ...volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+      volume("data", "Data", "/Volumes/Data", 300 * GB, 150 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+    ];
+    feed.startScan.mockResolvedValue({ id: "partition-scan" });
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    expect(await within(disks).findByText("APPLE SSD AP0512R")).toBeInTheDocument();
+    expect(disks.querySelectorAll(".disk-card")).toHaveLength(1);
+    expect(disks.querySelectorAll(".disk-volume")).toHaveLength(2);
+    expect(within(disks).getByText("APPLE SSD AP0512R")).toBeInTheDocument();
+    const meta = disks.querySelector(".disk-head-meta");
+    expect(plain(meta as HTMLElement)).toContain("2 volumes");
+
+    await userEvent.click(within(disks).getByRole("button", { name: "Scan Data" }));
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/Volumes/Data"], save: true }),
+      ),
+    );
+  });
+
+  it("marks the bar by the remaining capacity", async () => {
+    feed.volumes = [
+      volume("roomy", "Roomy", "/Volumes/Roomy", 100 * GB, 40 * GB, {
+        id: "disk1",
+        name: "Disk One",
+        index: 1,
+      }),
+      volume("tight", "Tight", "/Volumes/Tight", 100 * GB, 85 * GB, {
+        id: "disk2",
+        name: "Disk Two",
+        index: 2,
+      }),
+      volume("full", "Full", "/Volumes/Full", 100 * GB, 97 * GB, {
+        id: "disk3",
+        name: "Disk Three",
+        index: 3,
+      }),
+    ];
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await within(disks).findByText("Roomy");
+    const levels = Object.fromEntries(
+      Array.from(disks.querySelectorAll(".disk-volume")).map((row) => [
+        row.querySelector(".disk-volume-name")?.textContent,
+        row.querySelector(".disk-usage-fill")?.getAttribute("data-level"),
+      ]),
+    );
+    expect(levels).toEqual({ Full: "critical", Roomy: "ok", Tight: "low" });
+  });
+
+  it("offers a refresh when no disks are mounted", async () => {
+    renderHome();
+
+    expect(await screen.findByText("No disks found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+  });
+});
+
 describe("HomePage recent scans", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
   });
 
-  it("states the location and run counts and when the last scan ran", async () => {
+  it("states the volume and run counts and when the last scan ran", async () => {
     feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
     feed.history = [
       scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
@@ -179,7 +297,7 @@ describe("HomePage recent scans", () => {
 
     const subtitle = await screen.findByText(/last scan/i);
     const text = plain(subtitle);
-    expect(text).toMatch(/1\s+location\b/);
+    expect(text).toMatch(/1\s+volume\b/);
     expect(text).toMatch(/1\s+run\b/);
     expect(text).not.toMatch(/disk, in focus/i);
   });

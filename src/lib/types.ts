@@ -45,6 +45,12 @@ export interface VolumeInfo {
   network: boolean;
   kind: string;
   is_home: boolean;
+  /** Physical disk the volume lives on; empty when the platform cannot tell. */
+  disk_id?: string;
+  /** The disk's media or model name, when the platform reports one. */
+  disk_name?: string;
+  /** The platform's disk number, for systems that name disks by number. */
+  disk_index?: number | null;
 }
 
 export interface ScanProgress {

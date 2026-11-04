@@ -21,6 +21,23 @@ pub struct VolumeInfo {
     pub network: bool,
     pub kind: String,
     pub is_home: bool,
+    /// The physical disk the volume lives on. Empty when the platform cannot
+    /// tell, or when the volume is not backed by a local disk.
+    #[serde(default)]
+    pub disk_id: String,
+    /// The disk's media or model name, when the platform reports one.
+    #[serde(default)]
+    pub disk_name: String,
+    /// The platform's disk number, for systems that name disks by number.
+    #[serde(default)]
+    pub disk_index: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+struct DiskIdentity {
+    id: String,
+    name: String,
+    index: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -109,11 +126,24 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                 is_home: home_key
                     .as_ref()
                     .is_some_and(|key| is_within(&mount_key, key)),
+                disk_id: String::new(),
+                disk_name: String::new(),
+                disk_index: None,
             }
         })
         .collect();
     volumes.sort_by(|a, b| a.mount.cmp(&b.mount));
     volumes.dedup_by(|a, b| a.mount == b.mount);
+    volumes
+}
+
+/// The mounted volumes with the physical disk each one belongs to.
+///
+/// Grouping asks the platform (`diskutil` on macOS), so scans keep using the
+/// cheap [`list_volumes`].
+pub fn list_volumes_with_disks() -> Vec<VolumeInfo> {
+    let mut volumes = list_volumes();
+    disk_identity::assign(&mut volumes);
     volumes
 }
 
@@ -231,6 +261,346 @@ fn volume_id(mount_key: &[u8]) -> String {
     let mut hasher = DefaultHasher::new();
     mount_key.hash(&mut hasher);
     format!("vol-{:016x}", hasher.finish())
+}
+
+#[cfg(target_os = "macos")]
+mod disk_identity {
+    use super::{DiskIdentity, VolumeInfo};
+    use plist::Value;
+    use std::collections::HashMap;
+
+    pub(super) fn assign(volumes: &mut [VolumeInfo]) {
+        let mut cache: HashMap<String, Option<DiskIdentity>> = HashMap::new();
+        for volume in volumes.iter_mut().filter(|volume| !volume.network) {
+            let Some(device) = mount_device(&volume.mount) else {
+                continue;
+            };
+            let Some(name) = device.strip_prefix("/dev/") else {
+                continue;
+            };
+            let Some(candidate) = whole_disk_identifier(name) else {
+                continue;
+            };
+            let identity = cache
+                .entry(candidate.clone())
+                .or_insert_with(|| identify(&candidate));
+            if let Some(identity) = identity {
+                volume.disk_id.clone_from(&identity.id);
+                volume.disk_name.clone_from(&identity.name);
+                volume.disk_index = identity.index;
+            }
+        }
+    }
+
+    /// The device backing the filesystem at `mount`, e.g. `/dev/disk3s1s1`.
+    fn mount_device(mount: &str) -> Option<String> {
+        let raw = std::ffi::CString::new(mount.as_bytes()).ok()?;
+        // SAFETY: `raw` is NUL-terminated and the kernel fills the struct.
+        let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statfs(raw.as_ptr(), &mut fs) } != 0 {
+            return None;
+        }
+        let bytes: Vec<u8> = fs
+            .f_mntfromname
+            .iter()
+            .map(|&byte| byte as u8)
+            .take_while(|&byte| byte != 0)
+            .collect();
+        String::from_utf8(bytes).ok()
+    }
+
+    fn identify(candidate: &str) -> Option<DiskIdentity> {
+        let info = disk_info(candidate)?;
+        let physical = info
+            .get("APFSPhysicalStores")
+            .and_then(Value::as_array)
+            .and_then(|stores| stores.first())
+            .and_then(Value::as_dictionary)
+            .and_then(|store| store.get("APFSPhysicalStore"))
+            .and_then(Value::as_string)
+            .and_then(whole_disk_identifier);
+        let id = physical.unwrap_or_else(|| candidate.to_owned());
+        let name = info
+            .get("MediaName")
+            .and_then(Value::as_string)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        Some(DiskIdentity {
+            index: id
+                .strip_prefix("disk")
+                .and_then(|number| number.parse().ok()),
+            id,
+            name,
+        })
+    }
+
+    fn disk_info(identifier: &str) -> Option<plist::Dictionary> {
+        let output = std::process::Command::new("/usr/sbin/diskutil")
+            .args(["info", "-plist", identifier])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        plist::from_bytes::<Value>(&output.stdout)
+            .ok()?
+            .into_dictionary()
+    }
+
+    /// The whole disk a device identifier belongs to: `disk3s1s1` → `disk3`.
+    fn whole_disk_identifier(identifier: &str) -> Option<String> {
+        let rest = identifier.strip_prefix("disk")?;
+        let digits: String = rest
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        if digits.is_empty() {
+            return None;
+        }
+        Some(format!("disk{digits}"))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::whole_disk_identifier;
+
+        #[test]
+        fn groups_apfs_volumes_by_their_container() {
+            assert_eq!(whole_disk_identifier("disk3s1s1").as_deref(), Some("disk3"));
+            assert_eq!(whole_disk_identifier("disk0s2").as_deref(), Some("disk0"));
+            assert_eq!(whole_disk_identifier("disk4").as_deref(), Some("disk4"));
+        }
+
+        #[test]
+        fn ignores_non_disk_devices() {
+            assert_eq!(whole_disk_identifier("devfs"), None);
+            assert_eq!(whole_disk_identifier("disk"), None);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod disk_identity {
+    use super::{DiskIdentity, VolumeInfo};
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    pub(super) fn assign(volumes: &mut [VolumeInfo]) {
+        let sources = mount_sources();
+        let mut cache: HashMap<String, DiskIdentity> = HashMap::new();
+        for volume in volumes.iter_mut().filter(|volume| !volume.network) {
+            let Some(source) = sources.get(volume.mount.as_str()) else {
+                continue;
+            };
+            let Some(device) = source.strip_prefix("/dev/") else {
+                continue;
+            };
+            let Some(disk) = parent_block_device(device) else {
+                continue;
+            };
+            let identity = cache.entry(disk.clone()).or_insert_with(|| DiskIdentity {
+                name: block_model(&disk).unwrap_or_else(|| disk.clone()),
+                index: None,
+                id: disk.clone(),
+            });
+            volume.disk_id.clone_from(&identity.id);
+            volume.disk_name.clone_from(&identity.name);
+        }
+    }
+
+    fn mount_sources() -> HashMap<String, String> {
+        let mut sources = HashMap::new();
+        let Ok(contents) = std::fs::read_to_string("/proc/mounts") else {
+            return sources;
+        };
+        for line in contents.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(source), Some(mount)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            sources.insert(decode_mount_field(mount), decode_mount_field(source));
+        }
+        sources
+    }
+
+    /// `/proc/mounts` escapes spaces and other control characters as octal.
+    fn decode_mount_field(field: &str) -> String {
+        let bytes = field.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'\\' && index + 3 < bytes.len() {
+                let digits = &bytes[index + 1..index + 4];
+                if digits.iter().all(|digit| (b'0'..=b'7').contains(digit)) {
+                    let value = u16::from(digits[0] - b'0') * 64
+                        + u16::from(digits[1] - b'0') * 8
+                        + u16::from(digits[2] - b'0');
+                    out.push(value as u8);
+                    index += 4;
+                    continue;
+                }
+            }
+            out.push(bytes[index]);
+            index += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn parent_block_device(device: &str) -> Option<String> {
+        let resolved = std::fs::canonicalize(format!("/dev/{device}")).ok()?;
+        let name = resolved.file_name()?.to_string_lossy().into_owned();
+        let sys = Path::new("/sys/class/block").join(&name);
+        if sys.join("partition").exists() {
+            let canonical = std::fs::canonicalize(&sys).ok()?;
+            return canonical
+                .parent()?
+                .file_name()
+                .map(|parent| parent.to_string_lossy().into_owned());
+        }
+        Some(whole_block_name(&name).unwrap_or(name))
+    }
+
+    /// Strip a partition suffix when sysfs is unavailable: `sda1` → `sda`,
+    /// `nvme0n1p2` → `nvme0n1`.
+    fn whole_block_name(name: &str) -> Option<String> {
+        if let Some((base, partition)) = name.rsplit_once('p')
+            && !partition.is_empty()
+            && partition
+                .chars()
+                .all(|character| character.is_ascii_digit())
+            && base.ends_with(|character: char| character.is_ascii_digit())
+        {
+            return Some(base.to_owned());
+        }
+        let base = name.trim_end_matches(|character: char| character.is_ascii_digit());
+        let partitioned = base.len() < name.len()
+            && ["sd", "vd", "hd", "xvd"]
+                .iter()
+                .any(|prefix| base.starts_with(prefix));
+        partitioned.then(|| base.to_owned())
+    }
+
+    fn block_model(disk: &str) -> Option<String> {
+        let model = std::fs::read_to_string(
+            Path::new("/sys/class/block")
+                .join(disk)
+                .join("device/model"),
+        )
+        .ok()?;
+        let model = model.trim();
+        (!model.is_empty()).then(|| model.to_owned())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{decode_mount_field, whole_block_name};
+
+        #[test]
+        fn strips_partition_suffixes() {
+            assert_eq!(whole_block_name("sda1").as_deref(), Some("sda"));
+            assert_eq!(whole_block_name("nvme0n1p2").as_deref(), Some("nvme0n1"));
+            assert_eq!(whole_block_name("mmcblk0p1").as_deref(), Some("mmcblk0"));
+            assert_eq!(whole_block_name("xvda3").as_deref(), Some("xvda"));
+        }
+
+        #[test]
+        fn keeps_whole_devices_whole() {
+            assert_eq!(whole_block_name("nvme0n1"), None);
+            assert_eq!(whole_block_name("sda"), None);
+            assert_eq!(whole_block_name("md0"), None);
+            assert_eq!(whole_block_name("dm-0"), None);
+        }
+
+        #[test]
+        fn decodes_escaped_mount_points() {
+            assert_eq!(
+                decode_mount_field("/Volumes/My\\040Disk"),
+                "/Volumes/My Disk"
+            );
+            assert_eq!(decode_mount_field("/plain"), "/plain");
+            assert_eq!(decode_mount_field("/back\\134slash"), "/back\\slash");
+        }
+    }
+}
+
+#[cfg(windows)]
+mod disk_identity {
+    use super::VolumeInfo;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetVolumeNameForVolumeMountPointW, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
+    };
+
+    pub(super) fn assign(volumes: &mut [VolumeInfo]) {
+        for volume in volumes.iter_mut().filter(|volume| !volume.network) {
+            let Some(number) = disk_number(&volume.mount) else {
+                continue;
+            };
+            volume.disk_id = format!("PhysicalDrive{number}");
+            volume.disk_index = Some(number);
+        }
+    }
+
+    fn disk_number(mount: &str) -> Option<u32> {
+        let mount = if mount.ends_with('\\') {
+            mount.to_owned()
+        } else {
+            format!("{mount}\\")
+        };
+        let mount: Vec<u16> = OsStr::new(&mount).encode_wide().chain([0]).collect();
+        let mut path = [0u16; 260];
+        let named = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount.as_ptr(), path.as_mut_ptr(), path.len() as u32)
+        };
+        if named == 0 {
+            return None;
+        }
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut number = STORAGE_DEVICE_NUMBER::default();
+        let mut returned = 0;
+        let queried = unsafe {
+            DeviceIoControl(
+                handle,
+                IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                std::ptr::null(),
+                0,
+                (&raw mut number).cast(),
+                std::mem::size_of::<STORAGE_DEVICE_NUMBER>() as u32,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        unsafe { CloseHandle(handle) };
+        (queried != 0).then_some(number.DeviceNumber)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+mod disk_identity {
+    use super::VolumeInfo;
+
+    pub(super) fn assign(_volumes: &mut [VolumeInfo]) {}
 }
 
 /// Display path for a volume, preferring the label but keeping the mount

@@ -585,7 +585,7 @@ pub async fn index_search(
 
 #[tauri::command]
 pub async fn volumes_list() -> Vec<VolumeInfo> {
-    tauri::async_runtime::spawn_blocking(dustbunny_core::volumes::list_volumes)
+    tauri::async_runtime::spawn_blocking(dustbunny_core::volumes::list_volumes_with_disks)
         .await
         .unwrap_or_default()
 }

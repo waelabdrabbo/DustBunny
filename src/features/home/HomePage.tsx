@@ -21,15 +21,19 @@ import {
   pluralize,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
-import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { runsByLocation } from "@/lib/history";
-import { volumeName } from "@/lib/volumes";
+import {
+  groupVolumes,
+  usageLevel,
+  volumeName,
+  volumeTotals,
+  volumeUsage,
+  type VolumeGroup,
+} from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
-import { capacity } from "@/lib/capacity";
-import { paletteFor } from "@/charts/colors";
 import { useRescan } from "@/features/history/useRescan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import Page from "@/app/Page";
@@ -45,7 +49,6 @@ export default function HomePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const openWizard = useAppStore((state) => state.openWizard);
-  const theme = useResolvedTheme();
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo, enabled: isTauri() });
   const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
@@ -62,17 +65,16 @@ export default function HomePage() {
   }, [scans]);
 
   const allVolumes = useMemo(() => volumes.data ?? [], [volumes.data]);
-  const capacityData = useMemo(() => capacity(allVolumes), [allVolumes]);
-  const palette = paletteFor(theme, capacityData.slices.length);
-  const percent = capacityData.totalBytes
-    ? formatPercent(capacityData.usedPercent / 100, locale)
+  const groups = useMemo(() => groupVolumes(allVolumes), [allVolumes]);
+  const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
+  const percent = totals.totalBytes
+    ? formatPercent(totals.usedFraction, locale)
     : null;
-  const freeBytes = Math.max(0, capacityData.totalBytes - capacityData.usedBytes);
-  const capacityRest = capacityData.totalBytes
+  const capacityRest = totals.totalBytes
     ? t("home.capacityRest", {
-        total: formatBytes(capacityData.totalBytes, locale),
+        total: formatBytes(totals.totalBytes, locale),
         percent: percent ?? "—",
-        free: formatBytes(freeBytes, locale),
+        free: formatBytes(totals.freeBytes, locale),
       })
     : null;
   const latest = recent[0]?.scan ?? null;
@@ -80,14 +82,14 @@ export default function HomePage() {
     t(pluralize(count, one, many), { count: formatCount(count, locale) });
   const summaryLine = latest
     ? [
-        countLabel(allVolumes.length, "home.locationOne", "home.locationMany"),
+        countLabel(allVolumes.length, "home.volumeOne", "home.volumeMany"),
         countLabel(scans.length, "home.runOne", "home.runMany"),
         t("home.lastScanInline", {
           when: formatRelative(latest.created_at, locale),
         }),
       ].join(" · ")
     : capacityRest
-      ? `${formatBytes(capacityData.usedBytes, locale)} ${capacityRest}`
+      ? `${formatBytes(totals.usedBytes, locale)} ${capacityRest}`
       : t("home.noScans");
   const newestCleanup = latest?.available
     ? queryClient.getQueryData<CleanupScan>(["cleanupScan", latest.id])
@@ -194,89 +196,54 @@ export default function HomePage() {
         </section>
       ) : null}
 
-      <section
-        className="home-summary"
-        aria-label={t("home.capacityLabel", {
-          used: formatBytes(capacityData.usedBytes, locale),
-          total: formatBytes(capacityData.totalBytes, locale),
-          percent: percent ?? "—",
-        })}
-      >
-        <p
-          className={
-            capacityData.totalBytes
-              ? "capacity-sentence"
-              : "capacity-sentence is-empty"
-          }
-        >
-          {capacityRest ? (
-            <>
-              <strong>{formatBytes(capacityData.usedBytes, locale)}</strong>
-              <span>{capacityRest}</span>
-            </>
-          ) : (
-            t("home.volumes")
-          )}
-        </p>
+      {isTauri() ? (
+        <section className="home-disks" aria-labelledby="home-disks-heading">
+          <div className="section-heading">
+            <h2 id="home-disks-heading">{t("home.disks")}</h2>
+            {totals.totalBytes ? (
+              <span className="disk-total">
+                {t("home.totalUsed", {
+                  used: formatBytes(totals.usedBytes, locale),
+                  total: formatBytes(totals.totalBytes, locale),
+                })}
+              </span>
+            ) : null}
+          </div>
 
-        <div
-          className={
-            capacityData.slices.length
-              ? "capacity-bar"
-              : "capacity-bar is-empty"
-          }
-          role="img"
-          aria-hidden="true"
-        >
-          {capacityData.slices.map((slice, index) => (
-            <span
-              key={slice.volume.id}
-              className="capacity-segment"
-              style={{
-                inlineSize: `${slice.percent}%`,
-                background: palette[index % palette.length],
-              }}
-            />
-          ))}
-        </div>
+          {volumes.isLoading ? (
+            <div className="inline-loading">
+              <Loader2 size={16} className="spin" />
+              {t("common.loading")}
+            </div>
+          ) : null}
 
-        <ul className="capacity-legend">
-          {allVolumes.map((volume) => {
-            const sliceIndex = capacityData.slices.findIndex(
-              (slice) => slice.volume.id === volume.id,
-            );
-            const tone = sliceIndex >= 0 ? palette[sliceIndex % palette.length] : null;
-            return (
-              <li className="capacity-row" key={volume.id}>
-                <span
-                  className="capacity-swatch"
-                  style={tone ? { background: tone } : undefined}
-                  aria-hidden="true"
-                />
-                <span className="capacity-name">{volume.name || volume.mount}</span>
-                <span className="capacity-mount" dir="ltr">
-                  {volume.mount}
-                </span>
-                {volume.network ? <span className="capacity-tag">{t("home.networkVolume")}</span> : null}
-                {volume.removable ? <span className="capacity-tag">{t("home.removable")}</span> : null}
-                {allVolumes.length > 1 ? (
-                  <span className="capacity-split" dir="ltr">
-                    {formatBytes(volume.used_bytes, locale)} /{" "}
-                    {formatBytes(volume.total_bytes, locale)}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  className="text-button capacity-scan"
-                  onClick={() => scanVolume(volume)}
-                >
-                  {t("home.scanVolume")}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+          {!volumes.isLoading && allVolumes.length === 0 ? (
+            <div className="empty-panel">
+              <h3>{t("home.noDisks")}</h3>
+              <p>{t("home.noDisksBody")}</p>
+              <button
+                type="button"
+                className="button small"
+                onClick={() => void volumes.refetch()}
+              >
+                <RefreshCw size={14} />
+                {t("home.refreshDisks")}
+              </button>
+            </div>
+          ) : null}
+
+          <ul className="disk-list">
+            {groups.map((group) => (
+              <DiskCard
+                key={group.id}
+                group={group}
+                locale={locale}
+                onScan={scanVolume}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="home-recent">
         <div className="section-heading">
@@ -339,6 +306,135 @@ export default function HomePage() {
         </div>
       </section>
     </Page>
+  );
+}
+
+function DiskCard({
+  group,
+  locale,
+  onScan,
+}: {
+  group: VolumeGroup;
+  locale: string;
+  onScan: (volume: VolumeInfo) => void;
+}) {
+  const { t } = useTranslation();
+  const grouped = group.volumes.length > 1;
+  const label =
+    group.name ||
+    (group.index != null
+      ? t("home.diskNumber", { number: formatCount(group.index, locale) })
+      : group.network
+        ? t("home.network")
+        : t("home.disk"));
+  const meta = grouped
+    ? t(pluralize(group.volumes.length, "home.volumeOne", "home.volumeMany"), {
+        count: formatCount(group.volumes.length, locale),
+      })
+    : null;
+
+  return (
+    <li className={grouped ? "disk-card is-grouped" : "disk-card"}>
+      {grouped ? (
+        <header className="disk-head">
+          <HardDrive size={15} className="disk-head-glyph" aria-hidden="true" />
+          <span className="disk-head-name">{label}</span>
+          <span className="disk-head-meta">{meta}</span>
+        </header>
+      ) : null}
+      <ul className="disk-volumes">
+        {group.volumes.map((volume) => (
+          <VolumeRow
+            key={volume.id}
+            volume={volume}
+            locale={locale}
+            onScan={() => onScan(volume)}
+          />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+function VolumeRow({
+  volume,
+  locale,
+  onScan,
+}: {
+  volume: VolumeInfo;
+  locale: string;
+  onScan: () => void;
+}) {
+  const { t } = useTranslation();
+  const usage = volumeUsage(volume);
+  const level = usageLevel(usage);
+  const name = volume.name || volume.mount;
+  const tone = volume.network
+    ? "network"
+    : volume.removable
+      ? "removable"
+      : volume.is_home
+        ? "home"
+        : "disk";
+  const details = [formatBytes(usage.totalBytes, locale), volume.file_system]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <li className="disk-volume">
+      <span className={`disk-glyph is-${tone}`} aria-hidden="true">
+        <HardDrive size={18} />
+      </span>
+      <div className="disk-volume-main">
+        <div className="disk-volume-head">
+          <span className="disk-volume-name" title={name}>
+            {name}
+          </span>
+          <span className="disk-volume-meta">
+            <span>{details}</span>
+            <span aria-hidden="true">·</span>
+            <span className="disk-volume-mount" dir="ltr" title={volume.mount}>
+              {volume.mount}
+            </span>
+            {volume.is_home ? (
+              <span className="tag quiet">{t("home.home")}</span>
+            ) : null}
+            {volume.removable ? (
+              <span className="tag">{t("home.removable")}</span>
+            ) : null}
+            {volume.network ? (
+              <span className="tag">{t("home.networkVolume")}</span>
+            ) : null}
+          </span>
+        </div>
+      </div>
+      <div className="disk-usage">
+        <div className="disk-usage-track" aria-hidden="true">
+          <span
+            className="disk-usage-fill"
+            data-level={level}
+            style={{ inlineSize: `${usage.usedFraction * 100}%` }}
+          />
+        </div>
+        <div className="disk-usage-legend">
+          <span>
+            {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
+          </span>
+          <span className="disk-usage-free">
+            {t("home.free", { size: formatBytes(usage.freeBytes, locale) })}
+          </span>
+        </div>
+      </div>
+      <button
+        type="button"
+        className="button ghost small disk-scan"
+        aria-label={t("home.scanVolumeName", { name })}
+        onClick={onScan}
+      >
+        <ScanLine size={14} />
+        {t("home.scan")}
+      </button>
+    </li>
   );
 }
 
