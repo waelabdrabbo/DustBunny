@@ -111,6 +111,7 @@ fn main() {
             commands::index_search,
             commands::scan_start,
             commands::scan_cancel,
+            commands::scan_release,
             commands::scan_set_live,
             commands::scan_get,
             commands::scan_get_layout,

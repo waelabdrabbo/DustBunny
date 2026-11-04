@@ -25,6 +25,7 @@ interface AppUiState {
   searchOpen: boolean;
   searchSeed: string;
   activeScanId: string | null;
+  cleanupScanId: string | null;
   toasts: Toast[];
   setTheme: (theme: Theme) => void;
   setLocale: (locale: string) => void;
@@ -39,6 +40,7 @@ interface AppUiState {
   setSearchOpen: (open: boolean) => void;
   setSearchSeed: (seed: string) => void;
   setActiveScanId: (scanId: string | null) => void;
+  setCleanupScanId: (scanId: string | null) => void;
   hydrateFromSettings: (settings: Settings) => void;
   toast: (toast: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
@@ -78,6 +80,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   searchOpen: false,
   searchSeed: "",
   activeScanId: null,
+  cleanupScanId: null,
   toasts: [],
   setTheme: (theme) => {
     applyTheme(theme);
@@ -108,6 +111,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   setSearchSeed: (searchSeed) => set({ searchSeed }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
+  setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
   hydrateFromSettings: (settings) => {
     const locale = settings.locale ?? get().locale;
     applyTheme(settings.theme);

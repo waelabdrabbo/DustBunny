@@ -69,14 +69,16 @@ on macOS.
 - `.app-main` is the clipped frame (`overflow: hidden`, `padding-block-start: var(--titlebar-height)`).
   The page header stays on screen; only the body moves, so content can never slide under the
   traffic lights.
-- `.page-scroll` is the scroller in `mode="scroll"` (Settings, Help, Home, Compare, Cleanup).
-  `Page` resets it on route changes and adds the header hairline once it is scrolled.
+- `.page-scroll` is the scroller in `mode="scroll"` (Settings, Help, Home, Compare, and Cleanup's
+  start, progress, and error stages). `Page` resets it on route changes and adds the header
+  hairline once it is scrolled.
 - `mode="fill"` removes the body scroller and lets the page's own panes scroll (Scan results,
-  Scan tabs, History). The explorer and History lists own their scrollbars, and the chart canvas
-  fills its pane instead of using a fixed viewport-height band.
+  Scan tabs, History, and Cleanup's results). The explorer and History lists own their
+  scrollbars, and the chart canvas fills its pane instead of using a fixed viewport-height band.
 - Hash deep links (for example `#/settings#index` from search) scroll inside `.page-scroll` with
   a 12px scroll margin.
-- Sticky inner rails (Help contents, Cleanup categories) pin inside `.page-scroll`.
+- Help's contents rail pins inside `.page-scroll`; the Cleanup results workspace fills its pane
+  and scrolls only its item list.
 
 ## Density
 

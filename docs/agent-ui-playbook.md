@@ -142,8 +142,9 @@ persisted trees on launch; do not set that variable outside the audit.
   and keyboard resize, 980px rail/split behavior, manual rail collapse, fixed page header, pane
   layout for Scan results/tabs and History, scan results layout (one status line, named live
   switch, cached reclaim chip, inspector labels and sort), coverage report consolidation, history
-  table rows, settings save model and closed grid, cleanup start block, text-only Help, compact
-  search, document pages that keep the body scroll, Help contents chips.
+  table rows, settings save model and closed grid, the smart-scan start card and its filled
+  session-scan results, text-only Help, compact search, document pages that keep the body scroll,
+  Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
 - **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,

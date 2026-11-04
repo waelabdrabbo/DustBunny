@@ -1,157 +1,410 @@
-import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Loader2, ScanLine, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  FolderOpen,
+  HardDrive,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { api, isTauri } from "@/lib/api";
-import { formatBytes, formatDate } from "@/lib/format";
-import { volumeName } from "@/lib/volumes";
+import { errorMessage } from "@/lib/errors";
+import {
+  cn,
+  compactPath,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatRelative,
+  formatSpeed,
+} from "@/lib/format";
 import Page from "@/app/Page";
-import type { HistoryEntry } from "@/lib/types";
-import { useRescan } from "@/features/history/useRescan";
-import { useStartScan } from "@/features/scan/useStartScan";
 import CleanupPanel from "./CleanupPanel";
+import { useSmartCleanup } from "./useSmartCleanup";
 
 export default function CleanupPage() {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
-  const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
-  const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
-  const latest: HistoryEntry | undefined = history.data?.[0];
-  const rescan = useRescan();
-  const { choose } = useStartScan();
+  const locale = i18n.language;
+  const {
+    phase,
+    scanId,
+    scan,
+    cleanup,
+    homeDir,
+    infoLoading,
+    busy,
+    stopping,
+    startHome,
+    pickAndStart,
+    rescan,
+    stop,
+    retryCleanup,
+  } = useSmartCleanup();
+
+  const summary = scan.data;
+  const progress = summary?.progress;
+  const roots = summary?.roots.map((root) => root.display_path) ?? [];
+  const rootPath = roots.join(", ");
+  const singleRoot = roots.length === 1 ? roots[0] : undefined;
+  const scope =
+    roots.length > 1
+      ? t("cleanup.scopeCount", { count: roots.length })
+      : singleRoot && !(homeDir && singleRoot === homeDir)
+        ? compactPath(singleRoot, 48)
+        : t("cleanup.homeFolder");
+  const results = phase === "results";
+  const hasItems = (cleanup.data?.items.length ?? 0) > 0;
+  const startLabel = infoLoading
+    ? t("common.loading")
+    : busy
+      ? t("cleanup.starting")
+      : homeDir
+        ? t("cleanup.startScan")
+        : t("common.chooseFolder");
 
   return (
     <Page
       className="cleanup-page"
-      mode={latest?.available ? "fill" : "scroll"}
+      mode={results ? "fill" : "scroll"}
       header={
         <header className="page-head">
           <div>
             <h1 className="display-title">{t("cleanup.title")}</h1>
             <p className="page-subtitle">{t("cleanup.subtitle")}</p>
           </div>
+          {results && scanId ? (
+            <div className="head-actions">
+              <button
+                type="button"
+                className={cn("button", hasItems ? "ghost" : "primary")}
+                disabled={busy}
+                onClick={rescan}
+              >
+                {busy ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
+                {t("scan.rescan")}
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t("common.chooseFolder")}
+                title={t("common.chooseFolder")}
+                disabled={busy}
+                onClick={pickAndStart}
+              >
+                <FolderOpen size={15} />
+              </button>
+            </div>
+          ) : null}
         </header>
       }
     >
-      {history.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={18} className="spin" />
-          {t("common.loading")}
-        </div>
+      {phase === "unavailable" ? (
+        <section className="cleanup-state">
+          <HardDrive size={22} />
+          <h2>{t("cleanup.notTauriTitle")}</h2>
+          <p>{t("cleanup.notTauriBody")}</p>
+        </section>
       ) : null}
 
-      {!latest && !history.isLoading ? (
-        <CleanupStart
-          title={t("cleanup.noScan")}
-          body={t("cleanup.noScanBody")}
-          onStart={() => void choose()}
-        />
-      ) : null}
-
-      {latest ? (
-        <>
-          <section className="cleanup-overview">
+      {phase === "idle" ? (
+        <section className="cleanup-start">
+          <div className="cleanup-start-head">
             <div>
-              <h2
-                dir="auto"
-                title={latest.roots.map((root) => root.display_path).join(", ")}
-              >
-                {latest.roots
-                  .map((root) => volumeName(volumes.data, root.display_path) ?? root.display_path)
-                  .join(", ")}
-              </h2>
-              <p>
-                {formatBytes(latest.totals.allocated, i18n.language)} ·{" "}
-                {formatDate(latest.created_at, i18n.language)}
-              </p>
+              <h2>{t("cleanup.startTitle")}</h2>
+              <p>{t("cleanup.startBody")}</p>
+              {homeDir ? (
+                <p className="cleanup-start-scope">
+                  <HardDrive size={14} aria-hidden="true" />
+                  <span>
+                    {t("cleanup.scans")}{" "}
+                    <span
+                      className="cleanup-scope-path"
+                      dir="ltr"
+                      title={homeDir}
+                    >
+                      {compactPath(homeDir, 48)}
+                    </span>{" "}
+                    · {t("cleanup.scopeNote")}
+                  </span>
+                </p>
+              ) : null}
             </div>
-            {latest.available ? (
+            <div className="cleanup-start-actions">
               <button
                 type="button"
-                className="button subtle"
-                onClick={() => navigate(`/scan/${latest.id}`)}
+                className="button primary"
+                disabled={busy || infoLoading}
+                onClick={startHome}
               >
-                {t("common.open")}
-                <ArrowUpRight size={15} className="rtl-flip" />
+                {busy ? (
+                  <Loader2 size={15} className="spin" />
+                ) : (
+                  <Sparkles size={15} />
+                )}
+                {startLabel}
               </button>
-            ) : null}
-          </section>
+              {homeDir ? (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  onClick={pickAndStart}
+                >
+                  {t("common.chooseFolder")}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <ul className="cleanup-definitions">
+            <li>
+              <strong>{t("cleanup.catDeveloperArtifacts")}</strong>
+              <span>{t("cleanup.defDeveloper")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catCaches")}</strong>
+              <span>{t("cleanup.defCaches")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catOldDownloads")}</strong>
+              <span>{t("cleanup.defDownloads")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catOldFiles")}</strong>
+              <span>{t("cleanup.defOldFiles")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catDuplicates")}</strong>
+              <span>{t("cleanup.defDuplicates")}</span>
+            </li>
+          </ul>
+        </section>
+      ) : null}
 
-          {latest.available ? (
-            <CleanupPanel scanId={latest.id} />
-          ) : (
-            <CleanupStart
-              title={t("cleanup.recordTitle")}
-              body={t("cleanup.recordBody")}
-              startLabel={t("scan.rescan")}
-              onStart={() =>
-                rescan({
-                  roots: latest.roots.map((root) => root.display_path),
-                  options: latest.options,
-                  tab: "cleanup",
-                })
+      {phase === "scanning" ? (
+        <section className="cleanup-scan-card" aria-busy="true">
+          <div className="cleanup-scan-head">
+            <div>
+              <h2>{t("cleanup.scanningTitle", { scope })}</h2>
+              <p>{t("cleanup.scanningHint")}</p>
+            </div>
+            <button
+              type="button"
+              className="button danger-ghost"
+              disabled={stopping}
+              onClick={stop}
+            >
+              {stopping ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <Square size={13} />
+              )}
+              {t("scan.stop")}
+            </button>
+          </div>
+          <div className="scan-progress-top">
+            <span className="progress-pulse" aria-hidden="true" />
+            <span dir="auto">
+              {progress?.current_path || t("cleanup.preparing")}
+            </span>
+            <span className="progress-meta">
+              {progress
+                ? `${formatDuration(progress.elapsed_ms)} · ${formatSpeed(progress.files_per_sec, locale)}`
+                : ""}
+            </span>
+          </div>
+          <div className="progress-sweep" />
+          {progress ? (
+            <div className="scan-progress-figures">
+              <span>
+                {t("scan.filesScanned", {
+                  count: formatCount(progress.total_files, locale),
+                })}
+              </span>
+              <span>{formatBytes(progress.allocated, locale)}</span>
+              <span>
+                {t("scan.dirsScanned", {
+                  count: formatCount(progress.dirs_visited, locale),
+                })}
+              </span>
+              {progress.errors > 0 ? (
+                <span className="warn">
+                  {t("scan.errors", { count: progress.errors })}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {phase === "analyzing" ? (
+        <section className="cleanup-state" role="status">
+          <Loader2 size={22} className="spin" />
+          <h2>{t("cleanup.analyzingTitle")}</h2>
+          <p>{t("cleanup.analyzingBody")}</p>
+        </section>
+      ) : null}
+
+      {phase === "failed" ? (
+        <section className="cleanup-state">
+          <AlertTriangle size={22} />
+          <h2>{t("scan.failed")}</h2>
+          <p>{t("cleanup.failedBody")}</p>
+          {summary?.error ? (
+            <p className="form-error">{summary.error}</p>
+          ) : null}
+          <div className="state-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={rescan}
+            >
+              <RefreshCw size={14} />
+              {t("common.retry")}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={pickAndStart}
+            >
+              {t("common.chooseFolder")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {phase === "canceled" ? (
+        <section className="cleanup-state">
+          <Square size={20} />
+          <h2>{t("scan.canceled")}</h2>
+          <p>{t("cleanup.canceledBody")}</p>
+          <div className="state-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={rescan}
+            >
+              <Sparkles size={14} />
+              {t("cleanup.startAgain")}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={pickAndStart}
+            >
+              {t("common.chooseFolder")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {phase === "missing" ? (
+        <section className="cleanup-state">
+          <HardDrive size={22} />
+          <h2>{t("cleanup.missingTitle")}</h2>
+          <p>{t("cleanup.missingBody")}</p>
+          <div className="state-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={rescan}
+            >
+              <Sparkles size={14} />
+              {t("cleanup.startAgain")}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={pickAndStart}
+            >
+              {t("common.chooseFolder")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {phase === "error" ? (
+        <section className="cleanup-state">
+          <AlertTriangle size={22} />
+          <h2>{t("cleanup.errorTitle")}</h2>
+          <p>{t("cleanup.errorBody")}</p>
+          {cleanup.error ? (
+            <p className="form-error">{errorMessage(cleanup.error)}</p>
+          ) : null}
+          <div className="state-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={cleanup.isFetching}
+              onClick={retryCleanup}
+            >
+              {cleanup.isFetching ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <RefreshCw size={14} />
+              )}
+              {t("common.retry")}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={rescan}
+            >
+              {t("cleanup.startAgain")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {results && scanId && summary ? (
+        <>
+          <p className="cleanup-result-meta">
+            <HardDrive size={14} aria-hidden="true" />
+            <span
+              className="cleanup-result-scope"
+              title={rootPath}
+              dir={
+                singleRoot && !(homeDir && singleRoot === homeDir)
+                  ? "ltr"
+                  : undefined
               }
-            />
-          )}
+            >
+              {scope}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {t("cleanup.scannedWhen", {
+                when: formatRelative(summary.created_at, locale),
+              })}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {t("cleanup.scannedFiles", {
+                count: formatCount(summary.totals.files, locale),
+              })}
+            </span>
+          </p>
+          <CleanupPanel scanId={scanId} />
         </>
       ) : null}
 
-      {latest ? (
+      {phase !== "unavailable" ? (
         <section className="cleanup-safety-note">
-          <ShieldCheck size={18} />
+          <ShieldCheck size={18} aria-hidden="true" />
           <p>{t("cleanup.safetyShort")}</p>
         </section>
       ) : null}
     </Page>
-  );
-}
-
-function CleanupStart({
-  title,
-  body,
-  startLabel,
-  onStart,
-}: {
-  title: string;
-  body: string;
-  startLabel?: string;
-  onStart: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <section className="cleanup-start">
-      <div className="cleanup-start-head">
-        <div>
-          <h2>{title}</h2>
-          <p>{body}</p>
-        </div>
-        <button type="button" className="button primary" onClick={onStart}>
-          <ScanLine size={15} />
-          {startLabel ?? t("common.chooseFolder")}
-        </button>
-      </div>
-      <ul className="cleanup-definitions">
-        <li>
-          <strong>{t("cleanup.catDeveloperArtifacts")}</strong>
-          <span>{t("cleanup.defDeveloper")}</span>
-        </li>
-        <li>
-          <strong>{t("cleanup.catCaches")}</strong>
-          <span>{t("cleanup.defCaches")}</span>
-        </li>
-        <li>
-          <strong>{t("cleanup.catOldDownloads")}</strong>
-          <span>{t("cleanup.defDownloads")}</span>
-        </li>
-        <li>
-          <strong>{t("cleanup.catOldFiles")}</strong>
-          <span>{t("cleanup.defOldFiles")}</span>
-        </li>
-        <li>
-          <strong>{t("cleanup.catDuplicates")}</strong>
-          <span>{t("cleanup.defDuplicates")}</span>
-        </li>
-      </ul>
-    </section>
   );
 }

@@ -1,52 +1,154 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { HistoryEntry, VolumeInfo } from "@/lib/types";
-import { GB, historyEntry } from "@/test/historyFixtures";
+import { useAppStore } from "@/lib/store";
+import type {
+  AppInfo,
+  CleanupScan,
+  ScanProgress,
+  ScanStatus,
+  ScanSummary,
+} from "@/lib/types";
+import { root } from "@/test/historyFixtures";
 import CleanupPage from "./CleanupPage";
 
 const feed = vi.hoisted(() => ({
-  history: [] as HistoryEntry[],
-  volumes: [] as VolumeInfo[],
+  appInfo: {
+    name: "DustBunny",
+    version: "test",
+    data_dir: "/tmp",
+    home_dir: "/Users/me",
+    startup_scan: null,
+    startup_path: null,
+    startup_tab: null,
+    startup_search: false,
+    startup_search_query: null,
+    startup_route: null,
+    snapshot_count: 0,
+    snapshot_bytes: 0,
+    platform: "macos",
+    arch: "aarch64",
+    debug: false,
+    window_material: "solid",
+  } as AppInfo,
+  isTauri: true,
+  startScan: vi.fn(),
+  scanGet: vi.fn(),
+  scanCancel: vi.fn(),
+  releaseScan: vi.fn(),
+  cleanupScan: vi.fn(),
+  pickFolder: vi.fn(),
+  historyList: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    isTauri: () => true,
+    isTauri: () => feed.isTauri,
     api: {
       ...actual.api,
-      historyList: async () => feed.history,
-      volumes: async () => feed.volumes,
+      appInfo: async () => feed.appInfo,
+      startScan: feed.startScan,
+      scanGet: feed.scanGet,
+      scanCancel: feed.scanCancel,
+      releaseScan: feed.releaseScan,
+      cleanupScan: feed.cleanupScan,
+      pickFolder: feed.pickFolder,
+      historyList: feed.historyList,
     },
   };
 });
 
-function volume(
-  name: string,
-  mount: string,
-  total: number,
-  used: number,
-): VolumeInfo {
+const progress: ScanProgress = {
+  status: "scanning",
+  dirs_visited: 3,
+  dirs_denied: 0,
+  dirs_errored: 0,
+  files: 12,
+  symlinks: 0,
+  special: 0,
+  hardlinks: 0,
+  placeholders: 0,
+  excluded_entries: 0,
+  skipped_mounts: 0,
+  errors: 0,
+  current_path: "/Users/me/Library/Caches",
+  elapsed_ms: 1200,
+  files_per_sec: 10,
+  logical: 4096,
+  allocated: 4096,
+  total_files: 12,
+  total_dirs: 3,
+};
+
+function summary(
+  status: ScanStatus = "complete",
+  overrides: Partial<ScanSummary> = {},
+): ScanSummary {
   return {
-    id: mount,
-    name,
-    mount,
-    file_system: "apfs",
-    total_bytes: total,
-    available_bytes: total - used,
-    used_bytes: used,
-    removable: false,
-    network: false,
-    kind: "ssd",
-    is_home: mount === "/",
+    id: "smart-1",
+    status,
+    roots: [root("/Users/me")],
+    progress: status === "scanning" ? progress : null,
+    totals: { logical: 4096, allocated: 4096, files: 12, dirs: 3 },
+    meta: null,
+    coverage_summary: null,
+    error: null,
+    live: {
+      enabled: false,
+      state: "off",
+      added: 0,
+      removed: 0,
+      modified: 0,
+      net_allocated: 0,
+      updated_at: null,
+    },
+    saved: false,
+    created_at: "2026-11-04T12:00:00+00:00",
+    ...overrides,
   };
 }
 
-function renderCleanup() {
+function cleanupScan(overrides: Partial<CleanupScan> = {}): CleanupScan {
+  return {
+    scan_id: "smart-1",
+    categories: [
+      {
+        category: "developer_artifacts",
+        label: "Developer artifacts",
+        count: 1,
+        bytes: 2048,
+        safe_bytes: 2048,
+      },
+    ],
+    items: [
+      {
+        node_id: 1,
+        scan_id: "smart-1",
+        category: "developer_artifacts",
+        safety: "safe",
+        name: "node_modules",
+        path: "/Users/me/project/node_modules",
+        path_b64: "",
+        size: 2048,
+        allocated: 2048,
+        mtime: 1_700_000_000,
+        is_dir: true,
+        file_type: "other",
+        reason: "",
+      },
+    ],
+    truncated: false,
+    duplicates_truncated: false,
+    ...overrides,
+  };
+}
+
+function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -57,29 +159,207 @@ function renderCleanup() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
+}
+
+async function startButton() {
+  const button = await screen.findByRole("button", {
+    name: "Start smart scan",
+  });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button as HTMLButtonElement;
 }
 
 describe("CleanupPage", () => {
   beforeEach(async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     await i18n.changeLanguage("en");
-    feed.history = [];
-    feed.volumes = [];
+    useAppStore.getState().setCleanupScanId(null);
+    useAppStore.setState({ toasts: [] });
+    feed.isTauri = true;
+    feed.startScan.mockReset();
+    feed.scanGet.mockReset();
+    feed.scanCancel.mockReset();
+    feed.releaseScan.mockReset();
+    feed.cleanupScan.mockReset();
+    feed.pickFolder.mockReset();
+    feed.historyList.mockReset();
+    feed.startScan.mockResolvedValue(summary("scanning"));
+    feed.scanGet.mockResolvedValue(summary("scanning"));
+    feed.cleanupScan.mockResolvedValue(cleanupScan());
+    feed.scanCancel.mockResolvedValue(true);
+    feed.releaseScan.mockResolvedValue(true);
+    feed.pickFolder.mockResolvedValue(null);
+    feed.historyList.mockResolvedValue([]);
   });
 
-  it("names a whole-volume record by its volume instead of its mount", async () => {
-    feed.volumes = [volume("Macintosh HD", "/", 494 * GB, 403 * GB)];
-    feed.history = [
-      historyEntry({
-        id: "disk",
-        created_at: "2026-11-02T21:13:00+00:00",
-        roots: ["/"],
-        available: false,
-      }),
-    ];
-    renderCleanup();
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("starts from its own smart scan card instead of the latest history run", async () => {
+    renderPage();
 
     expect(
-      await screen.findByRole("heading", { name: "Macintosh HD" }),
-    ).toHaveAttribute("title", "/");
+      await screen.findByRole("heading", { name: "Find what's safe to clean" }),
+    ).toBeInTheDocument();
+    const definitions = screen.getByRole("list");
+    expect(within(definitions).getAllByRole("listitem")).toHaveLength(5);
+    expect(
+      screen.getByText(/Every smart scan ends with a review step/),
+    ).toBeInTheDocument();
+    expect(feed.historyList).not.toHaveBeenCalled();
+    expect(feed.startScan).not.toHaveBeenCalled();
+    expect(await startButton()).toBeInTheDocument();
+  });
+
+  it("starts a session-only home scan and shows its progress", async () => {
+    renderPage();
+
+    await userEvent.click(await startButton());
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roots: ["/Users/me"],
+          save: false,
+          include_hidden: true,
+          live_updates: false,
+        }),
+      ),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Scanning Home folder" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/12.*files/)).toBeInTheDocument();
+    expect(screen.getByText("/Users/me/Library/Caches")).toBeInTheDocument();
+  });
+
+  it("stops the scan and explains that a new one can be started", async () => {
+    renderPage();
+
+    await userEvent.click(await startButton());
+    const stopButton = await screen.findByRole("button", { name: "Stop scan" });
+    feed.scanGet.mockResolvedValue(summary("canceled"));
+    await userEvent.click(stopButton);
+
+    await waitFor(() =>
+      expect(feed.scanCancel).toHaveBeenCalledWith("smart-1"),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Scan canceled" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start a new scan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("switches to the cleanup panel when the scan and analysis finish", async () => {
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: /Developer artifacts/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Home folder")).toBeInTheDocument();
+    expect(screen.getByText(/Scanned/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Scan again" }),
+    ).toBeInTheDocument();
+    expect(feed.cleanupScan).toHaveBeenCalledWith("smart-1");
+  });
+
+  it("offers a filled rescan when the smart scan finds nothing", async () => {
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    feed.cleanupScan.mockResolvedValue(
+      cleanupScan({ categories: [], items: [] }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Nothing to clean up" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scan again" })).toHaveClass(
+      "primary",
+    );
+  });
+
+  it("scans a folder chosen from the native picker", async () => {
+    feed.pickFolder.mockResolvedValue("/tmp/other");
+    feed.startScan.mockResolvedValue(summary("scanning", { id: "picked" }));
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Choose a folder" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.pickFolder).toHaveBeenCalledWith("Choose a folder to clean"),
+    );
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/tmp/other"], save: false }),
+      ),
+    );
+  });
+
+  it("retries the cleanup query when the result could not be read", async () => {
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    feed.cleanupScan.mockRejectedValueOnce(new Error("cleanup unavailable"));
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Cleanup results could not be read",
+      }),
+    ).toBeInTheDocument();
+    feed.cleanupScan.mockResolvedValue(cleanupScan());
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(
+      await screen.findByRole("button", { name: /Developer artifacts/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains when a stored smart scan is no longer in memory", async () => {
+    useAppStore.getState().setCleanupScanId("gone");
+    feed.scanGet.mockRejectedValue(new Error("scan not found"));
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "That scan is no longer available",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start a new scan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("releases the previous smart scan when starting another", async () => {
+    useAppStore.getState().setCleanupScanId("old");
+    feed.scanGet.mockImplementation(async (scanId: string) =>
+      scanId === "old"
+        ? summary("complete", { id: "old" })
+        : summary("scanning", { id: "new" }),
+    );
+    feed.cleanupScan.mockResolvedValue(cleanupScan({ scan_id: "old" }));
+    feed.startScan.mockResolvedValue(summary("scanning", { id: "new" }));
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Scan again" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/Users/me"], save: false }),
+      ),
+    );
+    await waitFor(() => expect(feed.releaseScan).toHaveBeenCalledWith("old"));
   });
 });

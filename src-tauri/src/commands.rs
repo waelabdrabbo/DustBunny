@@ -736,6 +736,26 @@ pub fn scan_cancel(state: State<'_, AppState>, scan_id: String) -> ApiResult<boo
     Ok(view.cancel())
 }
 
+/// Drop a completed session-only scan from memory. Saved records and running
+/// scans are left alone.
+#[tauri::command]
+pub fn scan_release(state: State<'_, AppState>, scan_id: String) -> ApiResult<bool> {
+    let Some(view) = state.get_loaded(&scan_id) else {
+        return Ok(false);
+    };
+    if view.status() == ScanStatus::Scanning {
+        return Err(ApiError::from(
+            "cannot release a scan while it is running".to_owned(),
+        ));
+    }
+    let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
+    if saved {
+        return Ok(false);
+    }
+    view.stop_live();
+    Ok(state.remove(&scan_id).is_some())
+}
+
 #[tauri::command]
 pub async fn scan_set_live(
     app: AppHandle,
@@ -1035,12 +1055,39 @@ pub async fn cleanup_preview(
 
 fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<CleanupPlan> {
     let view = state.get_or_load(&request.scan_id)?;
+    let scope_roots = cleanup_scope_roots(&view);
     let tree = view
         .tree
         .read()
         .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    let meta_roots = view
-        .meta
+    let mut plan = plan_from_nodes(
+        &tree,
+        &view.id,
+        request.items.iter().map(|item| item.node_id).collect(),
+        &scope_roots,
+        &state.store.paths.root,
+    )?;
+    let selection: std::collections::HashMap<u32, (CleanupCategory, SafetyLevel)> = request
+        .items
+        .iter()
+        .map(|item| (item.node_id, (item.category, item.safety)))
+        .collect();
+    for item in &mut plan.items {
+        if let Some((category, safety)) = selection.get(&item.node_id) {
+            item.category = *category;
+            item.safety = *safety;
+        }
+    }
+    if let Ok(mut slot) = state.cleanup_plans.lock() {
+        slot.insert(plan.token.clone(), plan.clone());
+    }
+    Ok(plan)
+}
+
+/// The roots a cleanup plan is validated against: the saved record when there
+/// is one, otherwise the live prepared scan behind a session-only scan.
+fn cleanup_scope_roots(view: &ScanView) -> Vec<PathBuf> {
+    view.meta
         .lock()
         .ok()
         .and_then(|slot| slot.clone())
@@ -1063,29 +1110,7 @@ fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<C
                         .collect()
                 })
         })
-        .unwrap_or_default();
-    let mut plan = plan_from_nodes(
-        &tree,
-        &view.id,
-        request.items.iter().map(|item| item.node_id).collect(),
-        &meta_roots,
-        &state.store.paths.root,
-    )?;
-    let selection: std::collections::HashMap<u32, (CleanupCategory, SafetyLevel)> = request
-        .items
-        .iter()
-        .map(|item| (item.node_id, (item.category, item.safety)))
-        .collect();
-    for item in &mut plan.items {
-        if let Some((category, safety)) = selection.get(&item.node_id) {
-            item.category = *category;
-            item.safety = *safety;
-        }
-    }
-    if let Ok(mut slot) = state.cleanup_plans.lock() {
-        slot.insert(plan.token.clone(), plan.clone());
-    }
-    Ok(plan)
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1116,18 +1141,7 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
         ));
     }
     let view = state.get_or_load(&plan.scan_id)?;
-    let scan_roots = view
-        .meta
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-        .map(|meta| {
-            meta.roots
-                .into_iter()
-                .map(|root| PathBuf::from(root.display_path))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let scan_roots = cleanup_scope_roots(&view);
     for item in &plan.items {
         validate_path_for_cleanup(
             &PathBuf::from(&item.path),
@@ -1162,9 +1176,11 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
             dirs: tree.total_dirs,
         };
         let live = view.live();
-        if let Err(err) = state
-            .store
-            .persist_live_catalog(&view.id, &tree, totals, &live)
+        let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
+        if saved
+            && let Err(err) = state
+                .store
+                .persist_live_catalog(&view.id, &tree, totals, &live)
         {
             tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
         }
@@ -1687,6 +1703,25 @@ mod tests {
             .unwrap();
         }
         (tree, root)
+    }
+
+    #[test]
+    fn cleanup_scope_falls_back_to_the_live_scan() {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-cleanup-scope-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let prepared = Arc::new(prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap());
+        let expected = prepared.roots[0].path.clone();
+        let view = ScanView::active(prepared);
+        assert_eq!(cleanup_scope_roots(&view), vec![expected]);
+        drop(view);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

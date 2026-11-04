@@ -35,6 +35,7 @@ export const api = {
     invoke<ScanSummary>("scan_start", { request }),
   scanGet: (scanId: string) => invoke<ScanSummary>("scan_get", { scanId }),
   scanCancel: (scanId: string) => invoke<boolean>("scan_cancel", { scanId }),
+  releaseScan: (scanId: string) => invoke<boolean>("scan_release", { scanId }),
   scanSetLive: (scanId: string, enabled: boolean) =>
     invoke<ScanSummary>("scan_set_live", { scanId, enabled }),
   scanLayout: (

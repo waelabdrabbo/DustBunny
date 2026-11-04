@@ -9,6 +9,8 @@ export interface E2EState {
   menu?: MenuModel;
   simulateDrop?: (paths: string[]) => void;
   simulateDrag?: (active: boolean) => void;
+  /** Attach the Cleanup page to an existing in-memory scan. */
+  setCleanupScanId?: (scanId: string | null) => void;
 }
 
 /**

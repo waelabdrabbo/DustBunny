@@ -9,8 +9,6 @@ import type { ScanOptions } from "@/lib/types";
 export interface RescanRequest {
   roots: string[];
   options?: Partial<ScanOptions>;
-  /** Land on a specific scan tab once the new run starts. */
-  tab?: "results" | "cleanup";
 }
 
 /**
@@ -27,7 +25,7 @@ export function useRescan() {
   const pending = useRef(false);
 
   return useCallback(
-    ({ roots, options, tab = "results" }: RescanRequest) => {
+    ({ roots, options }: RescanRequest) => {
       if (pending.current) return;
       const paths = roots.filter(Boolean);
       if (paths.length === 0) {
@@ -45,7 +43,7 @@ export function useRescan() {
           live_updates: options?.live_updates,
         })
         .then((summary) => {
-          navigate(`/scan/${summary.id}${tab === "cleanup" ? "?tab=cleanup" : ""}`);
+          navigate(`/scan/${summary.id}`);
         })
         .catch((error) => {
           toast({

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, skipped } from "../lib/checks.mjs";
 import { appCommand, goRoute, sleep, windowInfo } from "../lib/client.mjs";
-import { readSeed } from "../lib/paths.mjs";
+import { fixtureDir, readSeed } from "../lib/paths.mjs";
 import {
   activeElementScript,
   ariaTreeScript,
@@ -3159,51 +3159,40 @@ export async function densitySuite(page) {
 
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(300);
-  const cleanupFill = await page.evaluate(`(function(){
+  const cleanupStart = await page.evaluate(`(function(){
     var page = document.querySelector('.cleanup-page .page-scroll');
-    var workspace = document.querySelector('.cleanup-page .cleanup-workspace');
-    var items = document.querySelector('.cleanup-page .cleanup-items');
-    var note = document.querySelector('.cleanup-safety-note');
-    var viewport = window.innerHeight;
-    if (!note || !workspace) return { note: false };
-    var workspaceBox = workspace.getBoundingClientRect();
+    var body = document.querySelector('.cleanup-page .page-body');
+    var start = document.querySelector('.cleanup-page .cleanup-start');
+    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    if (!start || !note || !body) return { start: false };
+    var startBox = start.getBoundingClientRect();
+    var bodyBox = body.getBoundingClientRect();
     var noteBox = note.getBoundingClientRect();
-    var atRest = {
-      gap: Math.round(noteBox.top - workspaceBox.bottom),
-      scrollTop: page ? page.scrollTop : null
-    };
-    if (page) page.scrollTop = page.scrollHeight;
-    var scrolled = note.getBoundingClientRect();
     return {
-      note: true,
-      noteGap: atRest.gap,
+      start: true,
+      overflowX: document.documentElement.scrollWidth - innerWidth,
       pageOverflow: page ? getComputedStyle(page).overflowY : null,
-      pageRestTop: atRest.scrollTop,
-      noteVisible: scrolled.top >= 0 && scrolled.bottom <= viewport + 1,
-      noteBottomGap: Math.round(viewport - scrolled.bottom),
-      itemsOverflow: items ? getComputedStyle(items).overflowY : null,
-      itemsScrolls: items ? items.scrollHeight > items.clientHeight : null
+      noteGap: Math.round(noteBox.top - startBox.bottom),
+      startInside:
+        startBox.left >= bodyBox.left - 1 &&
+        startBox.right <= bodyBox.right + 1
     };
   })()`);
   checks.push(
     check(
-      "density.cleanup-footer",
-      cleanupFill.note &&
-        cleanupFill.noteGap >= 0 &&
-        cleanupFill.noteGap <= 24 &&
-        cleanupFill.pageOverflow === "hidden" &&
-        cleanupFill.pageRestTop === 0 &&
-        cleanupFill.noteVisible &&
-        cleanupFill.noteBottomGap <= 48 &&
-        (cleanupFill.itemsOverflow == null ||
-          cleanupFill.itemsOverflow === "auto" ||
-          cleanupFill.itemsOverflow === "scroll"),
+      "density.cleanup-start-fit",
+      cleanupStart.start &&
+        cleanupStart.overflowX <= 0 &&
+        cleanupStart.pageOverflow === "auto" &&
+        cleanupStart.noteGap >= 0 &&
+        cleanupStart.noteGap <= 24 &&
+        cleanupStart.startInside,
       {
         phase: 5,
         expected:
-          "the cleanup page fills the window: the list scrolls inside it and the safety note stays on screen without the page scrolling",
-        actual: cleanupFill,
-        selector: ".cleanup-page .page-scroll",
+          "the smart-scan start card fits 980 with the safety note following it in the page scroller",
+        actual: cleanupStart,
+        selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",
       },
     ),
@@ -3513,6 +3502,69 @@ export async function densitySuite(page) {
 
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(700);
+  const cleanupState = await page.evaluate(`(function(){
+    var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
+    var note = document.querySelector('.cleanup-page .cleanup-safety-note p');
+    var scope = document.querySelector('.cleanup-page .cleanup-start-scope');
+    return {
+      primaries: primaries.length,
+      rescan: primaries.filter(function (b) { return /scan again/i.test(b.textContent); }).length,
+      start: !!document.querySelector('.cleanup-page .cleanup-start'),
+      overview: !!document.querySelector('.cleanup-page .cleanup-overview'),
+      definitions: document.querySelectorAll('.cleanup-page .cleanup-definitions li').length,
+      scope: scope ? scope.textContent.trim() : null,
+      noteSize: note ? parseFloat(getComputedStyle(note).fontSize) : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.cleanup-start",
+      cleanupState.start &&
+        !cleanupState.overview &&
+        cleanupState.definitions === 5 &&
+        cleanupState.primaries === 1 &&
+        cleanupState.rescan === 0 &&
+        cleanupState.scope != null &&
+        cleanupState.noteSize != null &&
+        cleanupState.noteSize >= 13,
+      {
+        phase: 5,
+        expected:
+          "the page starts from its own smart-scan card: one primary, five definitions, a scope line, and no history-derived overview",
+        actual: cleanupState,
+        selector: ".cleanup-page .cleanup-start",
+        target: "src/features/cleanup/CleanupPage.tsx",
+      },
+    ),
+  );
+
+  const cleanupHistoryBefore = await appCommand(page, "history_list");
+  const started = await appCommand(page, "scan_start", {
+    request: {
+      roots: [fixtureDir],
+      save: false,
+      include_hidden: true,
+      live_updates: false,
+    },
+  });
+  let smartScan = started;
+  const scanDeadline = Date.now() + 20000;
+  while (smartScan && smartScan.status === "scanning" && Date.now() < scanDeadline) {
+    await sleep(150);
+    smartScan = await appCommand(page, "scan_get", { scanId: started.id });
+  }
+  const cleanupHistoryAfter = await appCommand(page, "history_list");
+  const attached = await page.evaluate(`(function(id){
+    var state = window.__DUSTBUNNY_E2E__;
+    if (!state || typeof state.setCleanupScanId !== 'function') return false;
+    state.setCleanupScanId(id);
+    return true;
+  }(${JSON.stringify(started.id)}))`);
+  await page
+    .waitForSelector(".cleanup-page .cleanup-layout", 15000)
+    .catch(() => {});
+  await sleep(300);
+
   const pageCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
   // The app's configured minimum height; the fill layout has to hold there too.
   await setWindowSize(page, 1440, 640);
@@ -3529,43 +3581,115 @@ export async function densitySuite(page) {
       {
         phase: 2,
         expected:
-          "the cleanup page fills its window: the list and category rail scroll inside it, the footer stays pinned, and the rail keeps its top edge with the ledger at both window sizes",
+          "the smart-scan results fill the cleanup page and the embedded scan tab: the list and rail scroll inside, the footer stays pinned, and the rail keeps its top edge at both window sizes",
         actual: {
           embedded: embeddedCleanupFill,
           page: pageCleanupFill,
           scrolling: scrollingCleanupFill,
+          attached,
         },
         selector: ".cleanup-ledger, .cleanup-rail",
         target: "src/styles/app.css",
       },
     ),
   );
-  const cleanupState = await page.evaluate(`(function(){
-    var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
-    var note = document.querySelector('.cleanup-safety-note p');
+
+  const cleanupFill = await page.evaluate(`(function(){
+    var page = document.querySelector('.cleanup-page .page-scroll');
+    var workspace = document.querySelector('.cleanup-page .cleanup-workspace');
+    var items = document.querySelector('.cleanup-page .cleanup-items');
+    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    var viewport = window.innerHeight;
+    if (!note || !workspace) return { note: false };
+    var workspaceBox = workspace.getBoundingClientRect();
+    var noteBox = note.getBoundingClientRect();
+    var atRest = {
+      gap: Math.round(noteBox.top - workspaceBox.bottom),
+      scrollTop: page ? page.scrollTop : null
+    };
+    if (page) page.scrollTop = page.scrollHeight;
+    var scrolled = note.getBoundingClientRect();
     return {
-      primaries: primaries.length,
-      rescan: primaries.filter(function (b) { return /scan again/i.test(b.textContent); }).length,
-      start: !!document.querySelector('.cleanup-start'),
-      definitions: document.querySelectorAll('.cleanup-definitions li').length,
-      noteSize: note ? parseFloat(getComputedStyle(note).fontSize) : null,
-      noteLines: note ? Math.round(note.getBoundingClientRect().height / parseFloat(getComputedStyle(note).lineHeight)) : null
+      note: true,
+      noteGap: atRest.gap,
+      pageOverflow: page ? getComputedStyle(page).overflowY : null,
+      pageRestTop: atRest.scrollTop,
+      noteVisible: scrolled.top >= 0 && scrolled.bottom <= viewport + 1,
+      noteBottomGap: Math.round(viewport - scrolled.bottom),
+      itemsOverflow: items ? getComputedStyle(items).overflowY : null,
+      itemsScrolls: items ? items.scrollHeight > items.clientHeight : null
     };
   })()`);
   checks.push(
     check(
-      "density.cleanup-start",
-      (cleanupState.start ? cleanupState.definitions === 5 : true) &&
-        cleanupState.primaries === 1 &&
-        cleanupState.rescan <= 1 &&
-        cleanupState.noteSize != null &&
-        cleanupState.noteSize >= 13,
+      "density.cleanup-footer",
+      cleanupFill.note &&
+        cleanupFill.noteGap >= 0 &&
+        cleanupFill.noteGap <= 24 &&
+        cleanupFill.pageOverflow === "hidden" &&
+        cleanupFill.pageRestTop === 0 &&
+        cleanupFill.noteVisible &&
+        cleanupFill.noteBottomGap <= 48 &&
+        (cleanupFill.itemsOverflow == null ||
+          cleanupFill.itemsOverflow === "auto" ||
+          cleanupFill.itemsOverflow === "scroll"),
       {
         phase: 5,
-        expected: "one primary action, five category definitions when summary-only, readable safety line",
-        actual: cleanupState,
-        selector: ".cleanup-start",
+        expected:
+          "smart-scan results fill the window: the list scrolls inside it and the safety note stays on screen without the page scrolling",
+        actual: cleanupFill,
+        selector: ".cleanup-page .page-scroll",
         target: "src/features/cleanup/CleanupPage.tsx",
+      },
+    ),
+  );
+
+  checks.push(
+    check(
+      "cleanup.smart-scan-session-only",
+      smartScan != null &&
+        smartScan.status === "complete" &&
+        Array.isArray(cleanupHistoryBefore) &&
+        Array.isArray(cleanupHistoryAfter) &&
+        cleanupHistoryAfter.length === cleanupHistoryBefore.length &&
+        cleanupHistoryAfter.every(function (entry) {
+          return entry.id !== started.id;
+        }),
+      {
+        phase: 5,
+        expected: "the smart scan completes without adding a History record",
+        actual: {
+          status: smartScan ? smartScan.status : null,
+          before: Array.isArray(cleanupHistoryBefore) ? cleanupHistoryBefore.length : null,
+          after: Array.isArray(cleanupHistoryAfter) ? cleanupHistoryAfter.length : null,
+        },
+        selector: ".cleanup-page",
+        target: "src/features/cleanup/useSmartCleanup.ts",
+      },
+    ),
+  );
+
+  await page.evaluate(`(function(){
+    var state = window.__DUSTBUNNY_E2E__;
+    if (state && typeof state.setCleanupScanId === 'function') {
+      state.setCleanupScanId(null);
+    }
+    return true;
+  })()`);
+  await sleep(300);
+  const released = await appCommand(page, "scan_release", {
+    scanId: started.id,
+  }).catch((error) => String(error));
+  checks.push(
+    check(
+      "cleanup.smart-scan-release",
+      released === true,
+      {
+        phase: 5,
+        expected: "a session-only smart scan is released from memory after use",
+        actual: { attached: attached, released: released },
+        selector: ".cleanup-page",
+        target: "src-tauri/src/commands.rs",
       },
     ),
   );
@@ -4482,6 +4606,56 @@ export async function rtlSuite(page) {
     } else {
       checks.push(skipped("rtl.scan-panes", { phase: 5, target: "src/styles/app.css" }));
     }
+
+    await goRoute(page, "#/cleanup", ".cleanup-page");
+    await sleep(400);
+    const cleanupRtl = await page.evaluate(`(function(){
+      var start = document.querySelector('.cleanup-page .cleanup-start');
+      var primary = document.querySelector('.cleanup-page .button.primary');
+      var secondary = document.querySelector('.cleanup-page .cleanup-start-actions .text-button');
+      var path = document.querySelector('.cleanup-page .cleanup-scope-path');
+      var note = document.querySelector('.cleanup-page .cleanup-safety-note p');
+      if (!start || !primary || !note) return { start: false };
+      var startBox = start.getBoundingClientRect();
+      var primaryBox = primary.getBoundingClientRect();
+      var secondaryBox = secondary ? secondary.getBoundingClientRect() : null;
+      return {
+        dir: document.documentElement.dir,
+        overflowX: document.documentElement.scrollWidth - innerWidth,
+        start: true,
+        primaryInside:
+          primaryBox.left >= startBox.left - 1 &&
+          primaryBox.right <= startBox.right + 1,
+        secondaryInside: secondaryBox
+          ? secondaryBox.left >= startBox.left - 1 &&
+            secondaryBox.right <= startBox.right + 1
+          : true,
+        pathDir: path ? path.getAttribute('dir') : null,
+        title: start.querySelector('h2') ? start.querySelector('h2').textContent.trim() : null,
+        note: note.textContent.trim()
+      };
+    })()`);
+    checks.push(
+      check(
+        "rtl.cleanup-smart",
+        cleanupRtl.start &&
+          cleanupRtl.dir === "rtl" &&
+          cleanupRtl.overflowX <= 0 &&
+          cleanupRtl.primaryInside &&
+          cleanupRtl.secondaryInside &&
+          cleanupRtl.pathDir === "ltr" &&
+          /[\u0600-\u06FF]/.test(cleanupRtl.title || "") &&
+          /[\u0600-\u06FF]/.test(cleanupRtl.note || ""),
+        {
+          phase: 5,
+          expected:
+            "the smart-scan start card is Arabic, fits RTL without overflow, keeps its actions inside the card, and isolates the home path",
+          actual: cleanupRtl,
+          selector: ".cleanup-page .cleanup-start",
+          target: "src/features/cleanup/CleanupPage.tsx",
+        },
+      ),
+    );
   } finally {
     try {
       const settings = await appCommand(page, "settings_get");
