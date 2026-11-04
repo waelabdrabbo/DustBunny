@@ -1503,12 +1503,25 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .shortcuts-dialog {
   width: min(640px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-block-end: 0;
+}
+
+.shortcuts-dialog .dialog-head {
+  flex: 0 0 auto;
 }
 
 .shortcut-groups {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block-end: 24px;
 }
 
 .shortcut-group h3 {
