@@ -300,6 +300,7 @@ export default function SettingsPage() {
                 </button>
               ))}
             </div>
+            <p className="field-hint">{t("settings.themeHint")}</p>
           </div>
           <label className="field-group">
             <span className="field-label">{t("settings.language")}</span>
@@ -315,6 +316,7 @@ export default function SettingsPage() {
                     : `${locale.label} — ${locale.nativeLabel}`,
               }))}
             />
+            <p className="field-hint">{t("settings.localeFormatHint")}</p>
           </label>
         </section>
 
@@ -376,6 +378,7 @@ export default function SettingsPage() {
         <section className="settings-section">
           <div className="settings-section-head">
             <h2>{t("settings.storage")}</h2>
+            <p>{t("settings.storageHint")}</p>
           </div>
           <div className="settings-readonly">
             <Database size={16} />
@@ -393,22 +396,6 @@ export default function SettingsPage() {
             </code>
             </div>
           </div>
-          <div className="settings-action-row">
-            <button
-              type="button"
-              className="button subtle small danger-text"
-              onClick={requestClearHistory}
-              disabled={clearHistory.isPending || (info.data?.snapshot_count ?? 0) === 0}
-            >
-              {clearHistory.isPending ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Trash2 size={14} />
-              )}
-              {t("settings.clearHistory")}
-            </button>
-          </div>
-          <p className="field-hint">{t("settings.clearHistoryHint")}</p>
         </section>
 
         <section className="settings-section index-settings" id="index">
@@ -595,6 +582,30 @@ export default function SettingsPage() {
             <p className="field-hint">{t("settings.updateNote")}</p>
           </div>
           <p className="about-copy">{t("settings.privacy")}</p>
+        </section>
+
+        <section className="settings-section danger-zone-section" id="danger">
+          <div className="settings-section-head">
+            <h2>{t("settings.dangerZone")}</h2>
+            <p>{t("settings.dangerDescription")}</p>
+          </div>
+          <div className="settings-action-row">
+            <button
+              type="button"
+              className="button danger-ghost"
+              onClick={requestClearHistory}
+              disabled={
+                clearHistory.isPending || (info.data?.snapshot_count ?? 0) === 0
+              }
+            >
+              {clearHistory.isPending ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <Trash2 size={14} />
+              )}
+              {t("settings.clearHistory")}
+            </button>
+          </div>
         </section>
       </div>
     </Page>

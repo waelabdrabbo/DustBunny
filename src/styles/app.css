@@ -914,6 +914,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-block-size: 32px;
   color: var(--text-soft);
   font-size: var(--fs-body);
 }
@@ -3359,7 +3360,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-  align-items: start;
 }
 
 .settings-section {
@@ -3471,6 +3471,14 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .about-section {
   grid-column: 1 / -1;
+}
+
+.danger-zone-section {
+  grid-column: 1 / -1;
+}
+
+.danger-zone-section h2 {
+  font-size: 16px;
 }
 
 .about-grid {

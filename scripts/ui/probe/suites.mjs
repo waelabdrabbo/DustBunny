@@ -3283,6 +3283,12 @@ export async function densitySuite(page) {
       checkRowHeight: (function(){
         var row = document.querySelector('.settings-page .check-row');
         return row ? Math.round(row.getBoundingClientRect().height) : null;
+      })(),
+      checkInput: (function(){
+        var input = document.querySelector('.settings-page .check-row input[type=checkbox]');
+        if (!input) return null;
+        var rect = input.getBoundingClientRect();
+        return { width: Math.round(rect.width), height: Math.round(rect.height) };
       })()
     };
   })()`);
@@ -3647,7 +3653,11 @@ export async function densitySuite(page) {
       narrowest: sections.length
         ? Math.round(Math.min.apply(null, sections.map(function (s) { return s.getBoundingClientRect().width; })))
         : null,
-      gridWidth: Math.round(gridWidth)
+      gridWidth: Math.round(gridWidth),
+      checkRowHeight: (function(){
+        var row = document.querySelector('.settings-page .check-row');
+        return row ? Math.round(row.getBoundingClientRect().height) : null;
+      })()
     };
   })()`);
   checks.push(
@@ -3664,6 +3674,25 @@ export async function densitySuite(page) {
         actual: narrowSettings,
         selector: ".settings-grid",
         target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+  checks.push(
+    check(
+      "settings.check-row-target",
+      destructive.checkRowHeight === 32 &&
+        narrowSettings.checkRowHeight === 32 &&
+        destructive.checkInput?.width === 15 &&
+        destructive.checkInput?.height === 15,
+      {
+        phase: 4,
+        expected: "32px checkbox rows at 1440 and 980, with a 15px control",
+        actual: {
+          wide: { row: destructive.checkRowHeight, input: destructive.checkInput },
+          narrow: { row: narrowSettings.checkRowHeight },
+        },
+        selector: ".check-row",
+        target: "src/styles/app.css",
       },
     ),
   );
