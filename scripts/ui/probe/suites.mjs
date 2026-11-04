@@ -1836,7 +1836,18 @@ export async function densitySuite(page) {
   // ---------- Home layout ----------
   await goRoute(page, "#/", ".home-page");
   await sleep(500);
-  const homeLayout = await page.evaluate(`(function(){
+  const homeVolumes = (await appCommand(page, "volumes_list")) || [];
+  const homeVolumeName = homeVolumes[0] ? homeVolumes[0].name || homeVolumes[0].mount : null;
+  const homeUsedBytes = homeVolumes.reduce(
+    (sum, volume) =>
+      sum +
+      Math.min(
+        Math.max(0, volume.used_bytes),
+        Math.max(0, volume.total_bytes),
+      ),
+    0,
+  );
+  const homeLayout = await page.evaluate(`(function(volumeName, usedBytes){
     var card = document.querySelector('.home-summary');
     if (!card) return null;
     var style = getComputedStyle(card);
@@ -1849,7 +1860,8 @@ export async function densitySuite(page) {
     var segments = bar ? Array.prototype.slice.call(bar.children) : [];
     var usedWidth = segments.reduce(function (sum, segment) { return sum + segment.getBoundingClientRect().width; }, 0);
     var barWidth = bar ? bar.getBoundingClientRect().width : 0;
-    var percentText = document.querySelector('.capacity-side strong');
+    var sentence = document.querySelector('.capacity-sentence');
+    var percentMatch = sentence ? sentence.textContent.match(/(\\d+(?:[.,]\\d+)?)\\s*%/) : null;
     var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
     var body = document.querySelector('.page-body');
     var voids = [];
@@ -1863,16 +1875,42 @@ export async function densitySuite(page) {
         if (blank > 64) voids.push({ cls: String(el.className).slice(0, 30), blank: blank });
       });
     }
+    function formatBytes(bytes) {
+      if (!(bytes > 0)) return null;
+      var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+      var value = bytes;
+      var unit = 0;
+      while (value >= 1000 && unit < units.length - 1) {
+        value /= 1000;
+        unit += 1;
+      }
+      var digits = value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2;
+      var text = new Intl.NumberFormat('en', { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(value) + ' ' + units[unit];
+      return '\\u2066' + text + '\\u2069';
+    }
+    var usedText = formatBytes(usedBytes);
+    var bodyText = body ? body.textContent : '';
+    var usedCount = usedText ? bodyText.split(usedText).length - 1 : null;
+    var recentSection = document.querySelector('.home-recent');
+    var head = document.querySelector('.home-page .page-head');
+    var primaries = Array.prototype.slice.call(document.querySelectorAll('.home-page .button.primary'));
     return {
       fill: Math.round(((contentRight - (rect.left + padLeft)) / (rect.width - padLeft - padRight)) * 100),
       segments: segments.length,
       barRatio: barWidth ? Math.round((usedWidth / barWidth) * 1000) / 10 : null,
-      percent: percentText ? parseFloat(percentText.textContent.replace(/[^0-9.]/g, '')) : null,
+      percent: percentMatch ? parseFloat(percentMatch[1].replace(',', '.')) : null,
       legendRows: document.querySelectorAll('.capacity-row').length,
       deltas: deltas.map(function (d) { return { text: d.textContent.trim(), title: d.getAttribute('title') }; }),
-      voids: voids
+      voids: voids,
+      summaryTop: Math.round(rect.top),
+      recentTop: recentSection ? Math.round(recentSection.getBoundingClientRect().top) : null,
+      hasVolumeName: volumeName ? card.textContent.indexOf(volumeName) !== -1 : false,
+      primaries: primaries.map(function (button) { return button.textContent.trim(); }),
+      headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
+      usedCount: usedCount,
+      usedText: usedText
     };
-  })()`);
+  })(${JSON.stringify(homeVolumeName)}, ${homeUsedBytes})`);
   checks.push(
     check("layout.home-fill", homeLayout != null && homeLayout.fill >= 90, {
       phase: 5,
@@ -1894,7 +1932,47 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "one legend row per volume, segments matching the stated percentage",
         actual: homeLayout,
-        selector: ".capacity-legend",
+        selector: ".capacity-sentence, .capacity-legend",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.locations-first",
+      homeLayout != null &&
+        homeLayout.recentTop != null &&
+        homeLayout.summaryTop < homeLayout.recentTop &&
+        homeLayout.hasVolumeName,
+      {
+        phase: 5,
+        expected: "the volume rows come before the recent scans and name the volume",
+        actual: homeLayout,
+        selector: ".home-summary, .home-recent",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.used-figure-count",
+      homeLayout != null &&
+        (homeLayout.usedCount == null || homeLayout.usedCount === 1),
+      {
+        phase: 5,
+        expected: "the used bytes figure appears once in the page body",
+        actual: { used: homeLayout?.usedText, count: homeLayout?.usedCount },
+        selector: ".page-body",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
+    check(
+      "home.one-primary",
+      homeLayout != null &&
+        homeLayout.primaries.length === 1 &&
+        /new scan/i.test(homeLayout.primaries[0]) &&
+        homeLayout.headActions === 1,
+      {
+        phase: 5,
+        expected: "one filled New scan plus a ghost Scan settings",
+        actual: { primaries: homeLayout?.primaries, ghosts: homeLayout?.headActions },
+        selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
       },
     ),
@@ -3697,6 +3775,38 @@ export async function densitySuite(page) {
     ),
   );
 
+  await goRoute(page, "#/", ".home-page");
+  await sleep(500);
+  const narrowHome = await page.evaluate(`(function(){
+    var head = document.querySelector('.home-page .page-head');
+    var title = head ? head.querySelector('.display-title') : null;
+    var actions = head ? head.querySelector('.head-actions') : null;
+    return {
+      headHeight: head ? Math.round(head.getBoundingClientRect().height) : null,
+      titleTop: title ? Math.round(title.getBoundingClientRect().top) : null,
+      actionsTop: actions ? Math.round(actions.getBoundingClientRect().top) : null,
+      overflowX: document.documentElement.scrollWidth - innerWidth
+    };
+  })()`);
+  checks.push(
+    check(
+      "home.header-row",
+      narrowHome.headHeight != null &&
+        narrowHome.titleTop != null &&
+        narrowHome.actionsTop != null &&
+        Math.abs(narrowHome.actionsTop - narrowHome.titleTop) <= 8 &&
+        narrowHome.headHeight <= 90 &&
+        narrowHome.overflowX <= 0,
+      {
+        phase: 5,
+        expected: "at 980 the title and both header actions share one row",
+        actual: narrowHome,
+        selector: ".home-head",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
   await goRoute(page, "#/help", ".help-page");
   await sleep(500);
   const narrowHelp = await page.evaluate(`(function(){
@@ -4118,11 +4228,11 @@ export async function rtlSuite(page) {
     await sleep(900);
 
     await goRoute(page, "#/", ".home-page");
-    await page.waitForSelector(".capacity-lead", 8000).catch(() => {});
+    await page.waitForSelector(".capacity-sentence", 8000).catch(() => {});
     await sleep(700);
     const home = await page.evaluate(`(function(){
-      var caption = document.querySelector('.capacity-lead span');
-      var side = document.querySelector('.capacity-side span');
+      var caption = document.querySelector('.capacity-sentence span');
+      var strong = document.querySelector('.capacity-sentence strong');
       var split = document.querySelector('.capacity-split');
       var row = document.querySelector('.recent-row');
       var copy = row ? row.querySelector('.recent-main') : null;
@@ -4134,7 +4244,9 @@ export async function rtlSuite(page) {
         dir: document.documentElement.dir,
         lang: document.documentElement.lang,
         caption: caption ? caption.textContent.trim() : null,
-        side: side ? side.textContent.trim() : null,
+        strong: strong ? strong.textContent.trim() : null,
+        strongIsolated: strong ? /[\\u2066\\u2069]/.test(strong.textContent) : false,
+        hasSplit: !!split,
         splitDir: split ? split.getAttribute('dir') : null,
         splitText: split ? split.textContent.trim() : null,
         copyRight: copyRect ? Math.round(copyRect.right) : null,
@@ -4155,23 +4267,31 @@ export async function rtlSuite(page) {
         !!home.caption &&
           /مستخدم من/.test(home.caption) &&
           /متاح/.test(home.caption) &&
-          !/free\s+of/.test(home.caption) &&
-          home.side === "مستخدمة",
+          !/free\s+of/.test(home.caption),
         {
           phase: 5,
           expected: "capacity summary uses the Arabic templates",
-          actual: { caption: home.caption, side: home.side },
-          selector: ".capacity-lead span",
+          actual: { caption: home.caption, strong: home.strong },
+          selector: ".capacity-sentence span",
           target: "src/features/home/HomePage.tsx",
         },
       ),
-      check("rtl.volume-figures", home.splitDir === "ltr", {
-        phase: 5,
-        expected: "ltr",
-        actual: { dir: home.splitDir, text: home.splitText },
-        selector: ".capacity-split",
-        target: "src/features/home/HomePage.tsx",
-      }),
+      check(
+        "rtl.volume-figures",
+        home.strongIsolated && (!home.hasSplit || home.splitDir === "ltr"),
+        {
+          phase: 5,
+          expected: "the used figure keeps its isolates and any volume split stays ltr",
+          actual: {
+            strong: home.strong,
+            hasSplit: home.hasSplit,
+            dir: home.splitDir,
+            text: home.splitText,
+          },
+          selector: ".capacity-sentence strong, .capacity-split",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
       check(
         "rtl.recent-order",
         home.copyRight != null &&

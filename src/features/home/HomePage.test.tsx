@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useAppStore } from "@/lib/store";
-import type { HistoryEntry, VolumeInfo } from "@/lib/types";
+import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
 import HomePage from "./HomePage";
 
@@ -50,10 +50,35 @@ vi.mock("@/lib/api", async (importOriginal) => {
 const scan = (id: string, created_at: string, path: string, allocated: number) =>
   historyEntry({ id, created_at, roots: [path], allocated, available: false });
 
-function renderHome() {
+const volume = (
+  id: string,
+  name: string,
+  mount: string,
+  total: number,
+  used: number,
+): VolumeInfo => ({
+  id,
+  name,
+  mount,
+  file_system: "apfs",
+  total_bytes: total,
+  available_bytes: total - used,
+  used_bytes: used,
+  removable: false,
+  network: false,
+  kind: "ssd",
+  is_home: false,
+});
+
+/** Text with the bidi isolates formatBytes/formatCount add around figures. */
+const plain = (element: HTMLElement) =>
+  (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
+
+function renderHome(cleanup?: CleanupScan) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (cleanup) client.setQueryData(["cleanupScan", cleanup.scan_id], cleanup);
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -76,8 +101,8 @@ function recentRows(section: HTMLElement) {
 }
 
 /** The history query resolves after the first paint, so wait for its rows. */
-async function renderRecentRows() {
-  const section = renderHome();
+async function renderRecentRows(cleanup?: CleanupScan) {
+  const section = renderHome(cleanup);
   await waitFor(() => expect(recentRows(section).length).toBeGreaterThan(0));
   return recentRows(section);
 }
@@ -90,7 +115,7 @@ describe("HomePage scan actions", () => {
     feed.startScan.mockReset();
   });
 
-  it("offers scan settings instead of a duplicate folder picker", () => {
+  it("offers scan settings instead of a duplicate folder picker", async () => {
     renderHome();
 
     expect(
@@ -99,6 +124,12 @@ describe("HomePage scan actions", () => {
     expect(
       screen.queryByRole("button", { name: "Scan a folder" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "New scan" }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Start scan" }),
+    ).toBeInTheDocument();
   });
 
   it("starts a volume scan immediately instead of opening the wizard", async () => {
@@ -137,6 +168,101 @@ describe("HomePage recent scans", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
+  });
+
+  it("states the location and run counts and when the last scan ran", async () => {
+    feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
+    feed.history = [
+      scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
+    ];
+    renderHome();
+
+    const subtitle = await screen.findByText(/last scan/i);
+    const text = plain(subtitle);
+    expect(text).toMatch(/1\s+location\b/);
+    expect(text).toMatch(/1\s+run\b/);
+    expect(text).not.toMatch(/disk, in focus/i);
+  });
+
+  it("previews the three largest recorded folders on the newest row only", async () => {
+    const newest = historyEntry({
+      id: "newest",
+      created_at: "2026-10-29T12:00:00+00:00",
+      roots: ["/Users/me/Downloads"],
+      available: true,
+      catalog: {
+        dirs: [
+          { path: "/Users/me/Downloads/empty", allocated: 0 },
+          { path: "/Users/me/Downloads/photos", allocated: 2 * GB },
+          { path: "/Users/me/Downloads/videos", allocated: 3 * GB },
+          { path: "/Users/me/Downloads/archive", allocated: GB },
+        ],
+        files: [],
+        types: [],
+      },
+    });
+    feed.history = [
+      newest,
+      scan("older", "2026-10-28T12:00:00+00:00", "/Users/me/Pictures", GB),
+    ];
+    const rows = await renderRecentRows();
+
+    expect(
+      within(rows[0]!).getByText("Largest folders recorded"),
+    ).toBeInTheDocument();
+    const text = rows[0]!.textContent ?? "";
+    expect(text).toContain("videos");
+    expect(text).toContain("photos");
+    expect(text).toContain("archive");
+    expect(text).not.toContain("empty");
+    expect(text.indexOf("videos")).toBeLessThan(text.indexOf("photos"));
+    expect(
+      within(rows[1]!).queryByText("Largest folders recorded"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the cached reclaimable total for the newest in-memory run", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: true,
+      }),
+      scan("older", "2026-10-28T12:00:00+00:00", "/Users/me/Pictures", GB),
+    ];
+    const cleanup: CleanupScan = {
+      scan_id: "newest",
+      categories: [
+        {
+          category: "caches",
+          label: "Caches",
+          count: 1,
+          bytes: 32 * GB,
+          safe_bytes: 32 * GB,
+        },
+      ],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    const rows = await renderRecentRows(cleanup);
+
+    expect(plain(rows[0]!)).toContain("32 GB reclaimable");
+    expect(plain(rows[1]!)).not.toContain("reclaimable");
+  });
+
+  it("marks the newest record-only run as summary only", async () => {
+    feed.history = [
+      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
+      scan("older", "2026-10-28T12:00:00+00:00", "/Users/me/Pictures", GB),
+    ];
+    const rows = await renderRecentRows();
+
+    expect(within(rows[0]!).getByText("Summary only")).toBeInTheDocument();
+    expect(
+      within(rows[1]!).queryByText("Summary only"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows one row per location and keeps the newest run of each", async () => {

@@ -110,8 +110,12 @@
     "searchIndexInstead": "Search the Dust Index instead"
   },
   "home": {
-    "title": "Your disk, in focus.",
     "overview": "Overview",
+    "locationOne": "{{count}} location",
+    "locationMany": "{{count}} locations",
+    "runOne": "{{count}} run",
+    "runMany": "{{count}} runs",
+    "lastScanInline": "last scan {{when}}",
     "subtitle": "Scan a volume or folder, follow the space down to the files that matter, and clean up with a safety net.",
     "scanFolder": "Scan a folder",
     "scanSettings": "Scan settings",
@@ -129,15 +133,14 @@
     "removable": "Removable",
     "home": "Home",
     "totalAcrossAll": "total across all volumes",
-    "usedLabel": "used",
     "freeOf": "{{free}} free of {{total}}",
-    "usedOf": "used of {{total}}",
-    "freeSpace": "{{free}} free",
     "coverageLabel": "{{percent}} coverage",
     "accounted": "{{percent}} of {{used}} accounted",
     "accountedHint": "Share of the volume's used space that scanned files account for.",
     "changeVsPrevious": "vs previous run",
-    "capacityLabel": "{{used}} used of {{total}} ({{percent}})"
+    "largestFoldersRecorded": "Largest folders recorded",
+    "capacityLabel": "{{used}} used of {{total}} ({{percent}})",
+    "capacityRest": "of {{total}} used ({{percent}}) · {{free}} free"
   },
   "wizard": {
     "title": "New scan",
