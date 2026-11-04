@@ -6,6 +6,7 @@
 
 pub mod catalog;
 pub mod cleanup;
+pub mod cleanup_env;
 pub mod coverage;
 pub mod diff;
 pub mod error;

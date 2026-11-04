@@ -4,6 +4,7 @@
 //! reclaimable space is. Execution always revalidates the real filesystem and
 //! refuses paths outside the scan scope or in protected system locations.
 
+use crate::cleanup_env::{CleanupEnvironment, RootKind, component_eq, path_is_under};
 use crate::error::{Error, Result};
 use crate::filetypes::{FileType, classify as classify_file_type};
 use crate::paths::OsBytes;
@@ -11,10 +12,11 @@ use crate::platform::EntryKind;
 use crate::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +26,9 @@ pub enum CleanupCategory {
     Caches,
     Logs,
     Temp,
+    AiTools,
+    AppLeftovers,
+    SystemData,
     OldDownloads,
     OldFiles,
     Duplicates,
@@ -38,6 +43,9 @@ impl CleanupCategory {
             Self::Caches => "caches",
             Self::Logs => "logs",
             Self::Temp => "temp",
+            Self::AiTools => "ai_tools",
+            Self::AppLeftovers => "app_leftovers",
+            Self::SystemData => "system_data",
             Self::OldDownloads => "old_downloads",
             Self::OldFiles => "old_files",
             Self::Duplicates => "duplicates",
@@ -173,115 +181,555 @@ const CACHE_DIRS: &[&str] = &["Caches", ".cache", "Cache", "cache"];
 const TEMP_DIRS: &[&str] = &["Temp", "temp", "tmp", ".tmp"];
 const LOG_NAMES: &[&str] = &["log", "log.1", "log.old"];
 
-/// State a directory passes down to its children while scanning.
-///
-/// A matched directory is never descended into, so only the `Downloads`
-/// marker can be inherited; cache and temp markers cannot occur below a
-/// visited node.
-#[derive(Clone, Copy, Default)]
-struct Descend {
-    in_downloads: bool,
+const LEFTOVER_MIN_AGE_SECONDS: i64 = 30 * 24 * 60 * 60;
+const REASON_AI_CACHE: &str = "AI app cache. Conversations and projects are kept.";
+const REASON_AI_MODEL: &str = "Downloaded AI model. Re-downloading can take a long time.";
+const REASON_APP_CACHE: &str = "App cache; the app rebuilds it when needed.";
+const REASON_DEV_CACHE: &str = "Developer tool cache; the next build downloads it again.";
+const REASON_LEFTOVER: &str =
+    "No installed app matches this folder; it may hold settings or documents.";
+const REASON_SYSTEM_DATA: &str = "System cache or diagnostic data; the system rebuilds it.";
+const REASON_THUMBNAILS: &str = "Thumbnail and icon caches.";
+const AI_CACHE_DIRS: &[&str] = &[
+    "cache",
+    "caches",
+    "code cache",
+    "gpucache",
+    "dawncache",
+    "shadercache",
+    "crashpad",
+    "logs",
+    "log",
+    "tmp",
+    "temp",
+];
+
+/// The role of the current node inside the platform profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    None,
+    CacheChild,
+    SupportChild,
+    LogsChild,
+    AppDataChild,
+    SystemFileChild,
+    Exact(RootKind),
 }
 
-impl Descend {
-    fn into_child(self, name: &[u8]) -> Self {
+#[derive(Clone, Debug)]
+struct PendingRoot {
+    remaining: Arc<[OsString]>,
+    kind: RootKind,
+}
+
+#[derive(Clone, Debug)]
+struct Trail {
+    in_downloads: bool,
+    in_ai_tool: bool,
+    at: At,
+    pending: Arc<Vec<PendingRoot>>,
+}
+
+impl Default for Trail {
+    fn default() -> Self {
         Self {
-            in_downloads: self.in_downloads || name == b"Downloads".as_slice(),
+            in_downloads: false,
+            in_ai_tool: false,
+            at: At::None,
+            pending: Arc::new(Vec::new()),
         }
     }
 }
 
-/// Detect cleanup candidates. The traversal stops at a matched directory so
-/// category totals never double count its children.
-pub fn scan_tree_for_cleanup(tree: &Tree, scan_id: &str) -> CleanupScan {
-    let mut items = Vec::new();
-    let mut categories: Vec<CategorySummary> = Vec::new();
-    let mut truncated = false;
-    let mut stack: Vec<(NodeId, Descend)> = tree
+enum ChildAction {
+    Item(CleanupCategory, SafetyLevel, &'static str),
+    Descend { ai: bool },
+}
+
+struct Accumulator<'a> {
+    tree: &'a Tree,
+    scan_id: &'a str,
+    environment: &'a CleanupEnvironment,
+    items: Vec<CleanupItem>,
+    categories: Vec<CategorySummary>,
+    truncated: bool,
+}
+
+impl<'a> Accumulator<'a> {
+    fn new(tree: &'a Tree, scan_id: &'a str, environment: &'a CleanupEnvironment) -> Self {
+        Self {
+            tree,
+            scan_id,
+            environment,
+            items: Vec::new(),
+            categories: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    fn push(
+        &mut self,
+        id: NodeId,
+        category: CleanupCategory,
+        safety: SafetyLevel,
+        reason: &'static str,
+    ) {
+        if self.items.len() >= MAX_CLEANUP_ITEMS {
+            self.truncated = true;
+            return;
+        }
+        let path = self.tree.path(id);
+        if self.environment.is_excluded(&path) {
+            return;
+        }
+        let node = &self.tree.nodes[id as usize];
+        self.items.push(CleanupItem {
+            node_id: id,
+            scan_id: self.scan_id.to_owned(),
+            category,
+            safety,
+            name: self.tree.name(id),
+            path_b64: encode_path(&path),
+            path: self.tree.display_path(id),
+            size: node.size,
+            allocated: node.allocated,
+            mtime: node.mtime,
+            is_dir: node.kind == EntryKind::Directory,
+            file_type: cleanup_file_type(self.tree.name_bytes(id), node.kind),
+            reason: reason.to_owned(),
+            duplicate: None,
+        });
+        if let Some(summary) = self
+            .categories
+            .iter_mut()
+            .find(|summary| summary.category == category)
+        {
+            summary.count += 1;
+            summary.bytes = summary.bytes.saturating_add(node.allocated);
+            if safety == SafetyLevel::Safe {
+                summary.safe_bytes = summary.safe_bytes.saturating_add(node.allocated);
+            }
+        } else {
+            self.categories.push(CategorySummary {
+                category,
+                label: category_label(category).to_owned(),
+                count: 1,
+                bytes: node.allocated,
+                safe_bytes: if safety == SafetyLevel::Safe {
+                    node.allocated
+                } else {
+                    0
+                },
+            });
+        }
+    }
+
+    fn finish(mut self) -> CleanupScan {
+        self.categories
+            .sort_by_key(|summary| std::cmp::Reverse(summary.bytes));
+        CleanupScan {
+            scan_id: self.scan_id.to_owned(),
+            categories: self.categories,
+            items: self.items,
+            truncated: self.truncated,
+            duplicates_truncated: false,
+        }
+    }
+}
+
+/// Detect cleanup candidates. Platform roots drive the traversal so a cache
+/// root is listed per app, while a support root is classified by identity.
+pub fn scan_tree_for_cleanup(
+    tree: &Tree,
+    scan_id: &str,
+    environment: &CleanupEnvironment,
+) -> CleanupScan {
+    let mut accumulator = Accumulator::new(tree, scan_id, environment);
+    let mut stack: Vec<(NodeId, Trail)> = tree
         .scan_roots()
         .into_iter()
-        .map(|id| {
-            let in_downloads = is_downloads_root(tree, id);
-            (id, Descend { in_downloads })
-        })
+        .map(|id| (id, seed_trail(tree, id, environment)))
         .collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
 
-    while let Some((id, descend)) = stack.pop() {
+    while let Some((id, trail)) = stack.pop() {
         let node = &tree.nodes[id as usize];
         if node.dead || id == tree.root_id {
             continue;
         }
-        let name = tree.name_bytes(id);
+        let name_bytes = tree.name_bytes(id);
+        let name = String::from_utf8_lossy(name_bytes);
         let age = now.saturating_sub(node.mtime);
-        if !tree.is_root(id)
-            && let Some((category, safety, reason)) =
-                classify(name, descend, node.kind, node.allocated, age)
-        {
-            if items.len() < MAX_CLEANUP_ITEMS {
-                items.push(CleanupItem {
-                    node_id: id,
-                    scan_id: scan_id.to_owned(),
-                    category,
-                    safety,
-                    name: tree.name(id),
-                    path_b64: encode_path(&tree.path(id)),
-                    path: tree.display_path(id),
-                    size: node.size,
-                    allocated: node.allocated,
-                    mtime: node.mtime,
-                    is_dir: node.kind == EntryKind::Directory,
-                    file_type: cleanup_file_type(tree.name_bytes(id), node.kind),
-                    reason: reason.to_owned(),
-                    duplicate: None,
-                });
-                if let Some(summary) = categories
-                    .iter_mut()
-                    .find(|summary| summary.category == category)
-                {
-                    summary.count += 1;
-                    summary.bytes = summary.bytes.saturating_add(node.allocated);
-                    if safety == SafetyLevel::Safe {
-                        summary.safe_bytes = summary.safe_bytes.saturating_add(node.allocated);
+        let is_scan_root = tree.is_root(id);
+        let mut descend_at = At::None;
+        let mut descend_ai = trail.in_ai_tool;
+
+        match trail.at {
+            At::Exact(kind) => {
+                if let Some((category, reason)) = exact_category(kind) {
+                    if is_scan_root {
+                        // A scan root is never an item; walk its children normally.
+                    } else {
+                        accumulator.push(id, category, SafetyLevel::Review, reason);
+                        continue;
                     }
                 } else {
-                    categories.push(CategorySummary {
-                        category,
-                        label: category_label(category).to_owned(),
-                        count: 1,
-                        bytes: node.allocated,
-                        safe_bytes: if safety == SafetyLevel::Safe {
-                            node.allocated
-                        } else {
-                            0
-                        },
-                    });
+                    descend_at = root_child_at(kind);
                 }
-            } else {
-                truncated = true;
             }
+            At::CacheChild => {
+                let (category, safety, reason) =
+                    classify_cache_child(environment, &name, node.kind, node.allocated, age);
+                accumulator.push(id, category, safety, reason);
+                continue;
+            }
+            At::SupportChild => {
+                match support_child_action(environment, &name, node.kind, node.allocated, age) {
+                    ChildAction::Item(category, safety, reason) => {
+                        accumulator.push(id, category, safety, reason);
+                        continue;
+                    }
+                    ChildAction::Descend { ai } => {
+                        descend_at = At::None;
+                        descend_ai = trail.in_ai_tool || ai;
+                    }
+                }
+            }
+            At::LogsChild => {
+                if !is_scan_root
+                    && let Some((category, safety, reason)) = classify_existing(
+                        name_bytes,
+                        trail.in_downloads,
+                        node.kind,
+                        node.allocated,
+                        age,
+                    )
+                {
+                    accumulator.push(id, category, safety, reason);
+                    continue;
+                }
+                descend_at = At::None;
+            }
+            At::AppDataChild => {
+                if let Some((category, safety, reason)) =
+                    app_data_child_action(environment, &name, node.kind, age)
+                {
+                    accumulator.push(id, category, safety, reason);
+                }
+                continue;
+            }
+            At::SystemFileChild => {
+                if node.kind == EntryKind::File && is_thumbnail_cache(name_bytes) {
+                    accumulator.push(
+                        id,
+                        CleanupCategory::SystemData,
+                        SafetyLevel::Review,
+                        REASON_THUMBNAILS,
+                    );
+                }
+                continue;
+            }
+            At::None => {
+                if !is_scan_root {
+                    if trail.in_ai_tool {
+                        if is_ai_cache_like(name_bytes, node.kind) {
+                            accumulator.push(
+                                id,
+                                CleanupCategory::AiTools,
+                                SafetyLevel::Review,
+                                REASON_AI_CACHE,
+                            );
+                        }
+                        continue;
+                    }
+                    if let Some((category, safety, reason)) = classify_existing(
+                        name_bytes,
+                        trail.in_downloads,
+                        node.kind,
+                        node.allocated,
+                        age,
+                    ) {
+                        accumulator.push(id, category, safety, reason);
+                        continue;
+                    }
+                }
+                descend_at = At::None;
+            }
+        }
+
+        if node.kind == EntryKind::Directory {
+            for child in tree.children(id).iter().copied() {
+                if tree.nodes[child as usize].dead {
+                    continue;
+                }
+                let next = child_trail(&trail, tree.name_bytes(child), descend_at, descend_ai);
+                stack.push((child, next));
+            }
+        }
+    }
+    accumulator.finish()
+}
+
+fn seed_trail(tree: &Tree, id: NodeId, environment: &CleanupEnvironment) -> Trail {
+    let path = tree.path(id);
+    let mut exact = None;
+    let mut pending = Vec::new();
+    for root in &environment.profile.roots {
+        if paths_equal(&path, &root.path) {
+            exact = Some(root.kind);
+        } else if path_is_under(&path, &root.path) {
+            continue;
+        } else if path_is_under(&root.path, &path)
+            && let Some(remaining) = relative_components(&path, &root.path)
+        {
+            pending.push(PendingRoot {
+                remaining: remaining.into(),
+                kind: root.kind,
+            });
+        }
+    }
+    Trail {
+        in_downloads: is_downloads_root(tree, id),
+        in_ai_tool: false,
+        at: exact.map(At::Exact).unwrap_or(At::None),
+        pending: Arc::new(pending),
+    }
+}
+
+fn child_trail(parent: &Trail, name: &[u8], inherited: At, in_ai_tool: bool) -> Trail {
+    let (pending, exhausted) = if parent.pending.is_empty() {
+        (Arc::clone(&parent.pending), None)
+    } else {
+        let child_name = OsBytes::from(name.to_vec()).as_os_str();
+        advance_pending(&parent.pending, &child_name)
+    };
+    Trail {
+        in_downloads: parent.in_downloads || name == b"Downloads".as_slice(),
+        in_ai_tool,
+        at: exhausted.map(At::Exact).unwrap_or(inherited),
+        pending,
+    }
+}
+
+fn advance_pending(
+    pending: &Arc<Vec<PendingRoot>>,
+    name: &OsStr,
+) -> (Arc<Vec<PendingRoot>>, Option<RootKind>) {
+    let mut matched = false;
+    let mut exhausted = None;
+    let mut next = Vec::new();
+    for root in pending.iter() {
+        let Some(front) = root.remaining.first() else {
+            continue;
+        };
+        if !component_eq(front, name) {
             continue;
         }
-        if node.kind == EntryKind::Directory {
-            let child_descend = descend.into_child(name);
-            for child in tree.children(id).iter().copied() {
-                if !tree.nodes[child as usize].dead {
-                    stack.push((child, child_descend));
-                }
-            }
+        matched = true;
+        if root.remaining.len() == 1 {
+            exhausted = exhausted.or(Some(root.kind));
+        } else {
+            next.push(PendingRoot {
+                remaining: root.remaining[1..].to_vec().into(),
+                kind: root.kind,
+            });
         }
     }
-    categories.sort_by_key(|a| std::cmp::Reverse(a.bytes));
-    CleanupScan {
-        scan_id: scan_id.to_owned(),
-        categories,
-        items,
-        truncated,
-        duplicates_truncated: false,
+    if matched {
+        (Arc::new(next), exhausted)
+    } else {
+        (Arc::new(Vec::new()), None)
     }
+}
+
+fn relative_components(from: &Path, to: &Path) -> Option<Vec<OsString>> {
+    if !path_is_under(to, from) {
+        return None;
+    }
+    let from_parts: Vec<&OsStr> = from.components().filter_map(normal_component).collect();
+    let to_parts: Vec<&OsStr> = to.components().filter_map(normal_component).collect();
+    if to_parts.len() <= from_parts.len() {
+        return None;
+    }
+    if !from_parts
+        .iter()
+        .zip(&to_parts)
+        .all(|(left, right)| component_eq(left, right))
+    {
+        return None;
+    }
+    Some(
+        to_parts[from_parts.len()..]
+            .iter()
+            .map(|part| (*part).to_os_string())
+            .collect(),
+    )
+}
+
+fn normal_component(component: std::path::Component<'_>) -> Option<&OsStr> {
+    match component {
+        std::path::Component::Normal(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn paths_equal(left: &Path, right: &Path) -> bool {
+    path_key(left) == path_key(right)
+}
+
+fn exact_category(kind: RootKind) -> Option<(CleanupCategory, &'static str)> {
+    match kind {
+        RootKind::Model => Some((CleanupCategory::AiTools, REASON_AI_MODEL)),
+        RootKind::SystemData => Some((CleanupCategory::SystemData, REASON_SYSTEM_DATA)),
+        RootKind::Dev => Some((CleanupCategory::DeveloperArtifacts, REASON_DEV_CACHE)),
+        RootKind::Cache
+        | RootKind::Support
+        | RootKind::Logs
+        | RootKind::AppData
+        | RootKind::SystemFiles => None,
+    }
+}
+
+fn root_child_at(kind: RootKind) -> At {
+    match kind {
+        RootKind::Cache => At::CacheChild,
+        RootKind::Support => At::SupportChild,
+        RootKind::Logs => At::LogsChild,
+        RootKind::AppData => At::AppDataChild,
+        RootKind::SystemFiles => At::SystemFileChild,
+        RootKind::Model | RootKind::SystemData | RootKind::Dev => At::None,
+    }
+}
+
+fn classify_cache_child(
+    environment: &CleanupEnvironment,
+    name: &str,
+    kind: EntryKind,
+    allocated: u64,
+    age: i64,
+) -> (CleanupCategory, SafetyLevel, &'static str) {
+    if let Some(item) = classify_existing(name.as_bytes(), false, kind, allocated, age) {
+        return item;
+    }
+    let profile = &environment.profile;
+    if profile.matches_ai(name) {
+        return (
+            CleanupCategory::AiTools,
+            SafetyLevel::Review,
+            REASON_AI_CACHE,
+        );
+    }
+    if profile.matches_dev(name) {
+        return (
+            CleanupCategory::DeveloperArtifacts,
+            SafetyLevel::Review,
+            REASON_DEV_CACHE,
+        );
+    }
+    if profile.is_system_cache(name) {
+        return (
+            CleanupCategory::SystemData,
+            SafetyLevel::Review,
+            REASON_SYSTEM_DATA,
+        );
+    }
+    if is_leftover(environment, name, age) {
+        return (
+            CleanupCategory::AppLeftovers,
+            SafetyLevel::Review,
+            REASON_LEFTOVER,
+        );
+    }
+    (
+        CleanupCategory::Caches,
+        SafetyLevel::Review,
+        REASON_APP_CACHE,
+    )
+}
+
+fn support_child_action(
+    environment: &CleanupEnvironment,
+    name: &str,
+    kind: EntryKind,
+    allocated: u64,
+    age: i64,
+) -> ChildAction {
+    if let Some(item) = classify_existing(name.as_bytes(), false, kind, allocated, age) {
+        return ChildAction::Item(item.0, item.1, item.2);
+    }
+    let profile = &environment.profile;
+    if profile.matches_dev(name) || profile.is_vendor_skip(name) || profile.is_support_skip(name) {
+        return ChildAction::Descend { ai: false };
+    }
+    if profile.matches_ai(name) {
+        if environment.has_installed_catalog()
+            && age >= LEFTOVER_MIN_AGE_SECONDS
+            && !environment.installed.is_installed(name)
+        {
+            return ChildAction::Item(
+                CleanupCategory::AppLeftovers,
+                SafetyLevel::Review,
+                REASON_LEFTOVER,
+            );
+        }
+        return ChildAction::Descend { ai: true };
+    }
+    if kind == EntryKind::Directory && is_leftover(environment, name, age) {
+        return ChildAction::Item(
+            CleanupCategory::AppLeftovers,
+            SafetyLevel::Review,
+            REASON_LEFTOVER,
+        );
+    }
+    ChildAction::Descend { ai: false }
+}
+
+fn app_data_child_action(
+    environment: &CleanupEnvironment,
+    name: &str,
+    kind: EntryKind,
+    age: i64,
+) -> Option<(CleanupCategory, SafetyLevel, &'static str)> {
+    (kind == EntryKind::Directory && is_leftover(environment, name, age)).then_some((
+        CleanupCategory::AppLeftovers,
+        SafetyLevel::Review,
+        REASON_LEFTOVER,
+    ))
+}
+
+fn is_leftover(environment: &CleanupEnvironment, name: &str, age: i64) -> bool {
+    let profile = &environment.profile;
+    environment.has_installed_catalog()
+        && age >= LEFTOVER_MIN_AGE_SECONDS
+        && !is_apple_identity(name)
+        && !profile.is_vendor_skip(name)
+        && !profile.is_support_skip(name)
+        && profile.is_leftover_candidate_name(name)
+        && !environment.installed.is_installed(name)
+}
+
+fn is_apple_identity(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("com.apple.")
+        || lower.starts_with("group.com.apple.")
+        || lower.starts_with("icloud.")
+}
+
+fn is_ai_cache_like(name: &[u8], kind: EntryKind) -> bool {
+    if kind == EntryKind::Directory {
+        let lower = String::from_utf8_lossy(name).to_ascii_lowercase();
+        AI_CACHE_DIRS.contains(&lower.as_str())
+    } else {
+        name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(b".log")
+    }
+}
+
+fn is_thumbnail_cache(name: &[u8]) -> bool {
+    let lower = String::from_utf8_lossy(name).to_ascii_lowercase();
+    lower.starts_with("thumbcache_") || lower.starts_with("iconcache_")
 }
 
 fn category_label(category: CleanupCategory) -> &'static str {
@@ -290,6 +738,9 @@ fn category_label(category: CleanupCategory) -> &'static str {
         CleanupCategory::Caches => "Application caches",
         CleanupCategory::Logs => "Old logs",
         CleanupCategory::Temp => "Temporary files",
+        CleanupCategory::AiTools => "AI tools",
+        CleanupCategory::AppLeftovers => "Uninstalled app leftovers",
+        CleanupCategory::SystemData => "System data",
         CleanupCategory::OldDownloads => "Old downloads",
         CleanupCategory::OldFiles => "Old files",
         CleanupCategory::Duplicates => "Duplicate files",
@@ -298,9 +749,9 @@ fn category_label(category: CleanupCategory) -> &'static str {
     }
 }
 
-fn classify(
+fn classify_existing(
     name: &[u8],
-    descend: Descend,
+    in_downloads: bool,
     kind: EntryKind,
     allocated: u64,
     age_seconds: i64,
@@ -335,7 +786,7 @@ fn classify(
             ));
         }
     } else {
-        if descend.in_downloads && age_seconds > OLD_SECONDS {
+        if in_downloads && age_seconds > OLD_SECONDS {
             return Some((
                 CleanupCategory::OldDownloads,
                 SafetyLevel::Review,
@@ -463,7 +914,7 @@ pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<Duplicat
         }
         if node.kind == EntryKind::Directory {
             if !tree.is_root(id)
-                && classify(tree.name_bytes(id), Descend::default(), node.kind, 0, 0).is_some()
+                && classify_existing(tree.name_bytes(id), false, node.kind, 0, 0).is_some()
             {
                 continue;
             }
@@ -737,9 +1188,10 @@ fn summarize_categories(items: &[CleanupItem]) -> Vec<CategorySummary> {
 pub fn scan_tree_for_cleanup_with_duplicates(
     tree: &Tree,
     scan_id: &str,
+    environment: &CleanupEnvironment,
     options: &DuplicateOptions,
 ) -> CleanupScan {
-    let mut scan = scan_tree_for_cleanup(tree, scan_id);
+    let mut scan = scan_tree_for_cleanup(tree, scan_id, environment);
     let candidates = collect_duplicate_candidates(tree, options.min_bytes);
     let duplicates = find_duplicates(candidates, scan_id, options);
     apply_duplicates(&mut scan, duplicates);
@@ -982,8 +1434,48 @@ fn path_key(path: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cleanup_env::{
+        CleanupEnvironment, InstalledApps, KnownDirs, PlatformKind, PlatformProfile,
+    };
     use crate::tree::NewEntry;
     use std::fs;
+
+    fn structural() -> CleanupEnvironment {
+        CleanupEnvironment::empty()
+    }
+
+    fn fake_home(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dustbunny-cleanup-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn platform_env(kind: PlatformKind, home: &Path, apps: &[(&str, &str)]) -> CleanupEnvironment {
+        let known = KnownDirs::for_test(kind, home);
+        let profile = PlatformProfile::standard(kind, &known);
+        let installed = InstalledApps::from_entries(
+            apps.iter()
+                .map(|(id, name)| ((*id).to_owned(), (*name).to_owned())),
+        );
+        CleanupEnvironment::for_profile(profile, installed, Vec::new())
+    }
+
+    fn nested(fixture: &mut Fixture, names: &[&str]) -> NodeId {
+        let mut current = fixture.root;
+        for name in names {
+            current = fixture.dir(current, name);
+        }
+        current
+    }
+
+    fn category(scan: &CleanupScan, name: &str) -> Option<CleanupCategory> {
+        item(scan, name).map(|item| item.category)
+    }
 
     fn tree_with_dev_artifact() -> (Tree, PathBuf) {
         let root = std::env::temp_dir().join(format!(
@@ -1043,7 +1535,7 @@ mod tests {
     #[test]
     fn detects_developer_artifacts() {
         let (tree, root) = tree_with_dev_artifact();
-        let scan = scan_tree_for_cleanup(&tree, "scan");
+        let scan = scan_tree_for_cleanup(&tree, "scan", &structural());
         assert!(
             scan.categories
                 .iter()
@@ -1071,8 +1563,12 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
+            Self::at(Path::new("/fixture"))
+        }
+
+        fn at(path: &Path) -> Self {
             let mut tree = Tree::new();
-            let root = tree.add_scan_root(Path::new("/fixture"), 0, 0, 1_700_000_000);
+            let root = tree.add_scan_root(path, 0, 0, 1_700_000_000);
             Self { tree, root }
         }
 
@@ -1152,7 +1648,7 @@ mod tests {
 
         fixture.dir(root, ".Trash");
 
-        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
         assert!(!scan.truncated);
 
         assert_eq!(
@@ -1228,7 +1724,7 @@ mod tests {
             fixture.file(root, name, 1, old);
         }
 
-        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
         for name in ["IMPORTANT.LOG", "log", "Log.Old", "log.1"] {
             assert_eq!(
                 item(&scan, name).map(|item| item.category),
@@ -1249,7 +1745,7 @@ mod tests {
             fixture.dir(root, "target");
         }
 
-        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
         assert!(scan.truncated);
         assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS);
         let summary = scan
@@ -1270,7 +1766,7 @@ mod tests {
         fixture.file(root, "recent.mov", 20 * 1024 * 1024, now);
         fixture.file(root, "tiny-old.txt", 1024, stale);
 
-        let scan = scan_tree_for_cleanup(&fixture.tree, "scan");
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
         assert_eq!(
             item(&scan, "archive.mov").map(|item| item.category),
             Some(CleanupCategory::OldFiles)
@@ -1336,7 +1832,7 @@ mod tests {
             max_bytes: 1 << 20,
             max_items: 100,
         };
-        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &structural(), &options);
         let duplicates: Vec<&CleanupItem> = scan
             .items
             .iter()
@@ -1384,8 +1880,12 @@ mod tests {
             insert_file(&mut tree, scan_root, name, size as u64, 1_700_000_000);
         }
 
-        let scan =
-            scan_tree_for_cleanup_with_duplicates(&tree, "scan", &DuplicateOptions::default());
+        let scan = scan_tree_for_cleanup_with_duplicates(
+            &tree,
+            "scan",
+            &structural(),
+            &DuplicateOptions::default(),
+        );
         let duplicates: Vec<&CleanupItem> = scan
             .items
             .iter()
@@ -1446,7 +1946,7 @@ mod tests {
             max_bytes: 1 << 20,
             max_items: 100,
         };
-        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &structural(), &options);
         assert!(
             scan.items
                 .iter()
@@ -1480,7 +1980,7 @@ mod tests {
             max_bytes: 4096,
             max_items: 100,
         };
-        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &structural(), &options);
         assert!(scan.duplicates_truncated);
         assert!(
             scan.items
@@ -1511,7 +2011,7 @@ mod tests {
         }
 
         let options = DuplicateOptions::default();
-        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &structural(), &options);
         let old_files: Vec<&CleanupItem> = scan
             .items
             .iter()
@@ -1549,7 +2049,7 @@ mod tests {
         insert_file(&mut tree, root, "old.iso", 1024, stale);
         insert_file(&mut tree, root, "new.iso", 1024, now);
 
-        let scan = scan_tree_for_cleanup(&tree, "scan");
+        let scan = scan_tree_for_cleanup(&tree, "scan", &structural());
         assert_eq!(
             item(&scan, "old.iso").map(|item| item.category),
             Some(CleanupCategory::OldDownloads)
@@ -1589,7 +2089,7 @@ mod tests {
             max_bytes: 1 << 20,
             max_items: 100,
         };
-        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &options);
+        let scan = scan_tree_for_cleanup_with_duplicates(&tree, "scan", &structural(), &options);
         assert!(scan.truncated);
         assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS + 1);
         let summary = scan
@@ -1600,5 +2100,291 @@ mod tests {
         assert_eq!(summary.count, 1);
 
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn splits_the_macos_cache_root_and_classifies_children() {
+        let home = fake_home("mac-cache");
+        let environment = platform_env(
+            PlatformKind::Macos,
+            &home,
+            &[
+                ("com.claude.desktop", "Claude"),
+                ("com.acme.Here", "Acme Here"),
+            ],
+        );
+        let mut fixture = Fixture::at(&home);
+        let library = nested(&mut fixture, &["Library"]);
+        let caches = fixture.dir(library, "Caches");
+        fixture.dir(caches, "Claude");
+        fixture.dir(caches, "org.swift.swiftpm");
+        fixture.dir(caches, "com.apple.Safari");
+        fixture.dir(caches, "CloudKit");
+        fixture.dir(caches, "com.acme.Gone");
+        fixture.dir(caches, "com.acme.Here");
+        let recent = now_seconds();
+        fixture.entry(caches, "com.acme.Young", EntryKind::Directory, 0, recent);
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert!(item(&scan, "Caches").is_none());
+        assert_eq!(category(&scan, "Claude"), Some(CleanupCategory::AiTools));
+        assert_eq!(
+            category(&scan, "org.swift.swiftpm"),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+        assert_eq!(
+            category(&scan, "com.apple.Safari"),
+            Some(CleanupCategory::Caches)
+        );
+        assert_eq!(
+            category(&scan, "CloudKit"),
+            Some(CleanupCategory::SystemData)
+        );
+        assert_eq!(
+            category(&scan, "com.acme.Gone"),
+            Some(CleanupCategory::AppLeftovers)
+        );
+        assert_eq!(
+            category(&scan, "com.acme.Here"),
+            Some(CleanupCategory::Caches)
+        );
+        assert_eq!(
+            category(&scan, "com.acme.Young"),
+            Some(CleanupCategory::Caches)
+        );
+        assert!(
+            scan.items
+                .iter()
+                .all(|item| item.safety != SafetyLevel::Safe)
+        );
+    }
+
+    #[test]
+    fn keeps_ai_conversations_and_cleans_their_caches() {
+        let home = fake_home("mac-ai");
+        let environment = platform_env(
+            PlatformKind::Macos,
+            &home,
+            &[("com.claude.desktop", "Claude")],
+        );
+        let mut fixture = Fixture::at(&home);
+        let library = nested(&mut fixture, &["Library"]);
+        let support = fixture.dir(library, "Application Support");
+        let claude = fixture.dir(support, "Claude");
+        fixture.dir(claude, "Cache");
+        fixture.dir(claude, "logs");
+        let conversations = fixture.dir(claude, "conversations");
+        fixture.file(conversations, "chat.json", 1024, now_seconds());
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(category(&scan, "Cache"), Some(CleanupCategory::AiTools));
+        assert_eq!(category(&scan, "logs"), Some(CleanupCategory::AiTools));
+        assert!(item(&scan, "conversations").is_none());
+        assert!(item(&scan, "chat.json").is_none());
+    }
+
+    #[test]
+    fn treats_an_uninstalled_ai_app_data_dir_as_leftover() {
+        let home = fake_home("mac-ai-gone");
+        let environment = platform_env(PlatformKind::Macos, &home, &[("com.other.App", "Other")]);
+        let mut fixture = Fixture::at(&home);
+        let library = nested(&mut fixture, &["Library"]);
+        let support = fixture.dir(library, "Application Support");
+        fixture.dir(support, "Claude");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(
+            category(&scan, "Claude"),
+            Some(CleanupCategory::AppLeftovers)
+        );
+    }
+
+    #[test]
+    fn classifies_diagnostics_and_old_logs() {
+        let home = fake_home("mac-logs");
+        let environment = platform_env(PlatformKind::Macos, &home, &[]);
+        let mut fixture = Fixture::at(&home);
+        let library = nested(&mut fixture, &["Library"]);
+        let logs = fixture.dir(library, "Logs");
+        fixture.dir(logs, "DiagnosticReports");
+        let old = now_seconds() - 40 * 24 * 60 * 60;
+        fixture.file(logs, "app.log", 64, old);
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(
+            category(&scan, "DiagnosticReports"),
+            Some(CleanupCategory::SystemData)
+        );
+        assert_eq!(category(&scan, "app.log"), Some(CleanupCategory::Logs));
+        assert_eq!(
+            item(&scan, "app.log").map(|item| item.safety),
+            Some(SafetyLevel::Safe)
+        );
+    }
+
+    #[test]
+    fn classifies_linux_cache_config_and_flatpak_paths() {
+        let home = fake_home("linux");
+        let environment = platform_env(
+            PlatformKind::Linux,
+            &home,
+            &[
+                ("com.acme.Here", "Acme Here"),
+                ("org.gnome.Here", "GNOME Here"),
+            ],
+        );
+        let mut fixture = Fixture::at(&home);
+        let root = fixture.root;
+        let cache = fixture.dir(root, ".cache");
+        fixture.dir(cache, "huggingface");
+        fixture.dir(cache, "pip");
+        fixture.dir(cache, "fontconfig");
+        fixture.dir(cache, "com.acme.Gone");
+        fixture.dir(cache, "com.acme.Here");
+        let config = fixture.dir(root, ".config");
+        fixture.dir(config, "com.acme.Gone");
+        fixture.dir(config, "com.acme.Here");
+        let app_data = nested(&mut fixture, &[".var", "app"]);
+        fixture.dir(app_data, "org.gnome.Gone");
+        fixture.dir(app_data, "org.gnome.Here");
+        let pnpm = nested(&mut fixture, &[".local", "share", "pnpm"]);
+        fixture.dir(pnpm, "store");
+        let ollama = nested(&mut fixture, &[".ollama"]);
+        fixture.dir(ollama, "models");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(
+            category(&scan, "huggingface"),
+            Some(CleanupCategory::AiTools)
+        );
+        assert_eq!(
+            category(&scan, "pip"),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+        assert_eq!(
+            category(&scan, "fontconfig"),
+            Some(CleanupCategory::SystemData)
+        );
+        assert_eq!(
+            category(&scan, "org.gnome.Gone"),
+            Some(CleanupCategory::AppLeftovers)
+        );
+        assert_eq!(
+            category(&scan, "store"),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+        assert_eq!(category(&scan, "models"), Some(CleanupCategory::AiTools));
+        assert!(
+            scan.items
+                .iter()
+                .any(|item| item.path.contains("com.acme.Gone"))
+        );
+        assert!(!scan.items.iter().any(|item| item.name == "org.gnome.Here"));
+    }
+
+    #[test]
+    fn classifies_windows_support_and_exact_roots() {
+        let home = fake_home("windows");
+        let environment = platform_env(
+            PlatformKind::Windows,
+            &home,
+            &[("Claude", "Claude"), ("Spotify", "Spotify")],
+        );
+        let mut fixture = Fixture::at(&home);
+        let root = fixture.root;
+        let appdata = fixture.dir(root, "AppData");
+        let local = fixture.dir(appdata, "Local");
+        let claude = fixture.dir(local, "Claude");
+        fixture.dir(claude, "Cache");
+        fixture.dir(local, "CrashDumps");
+        fixture.dir(local, "npm-cache");
+        fixture.dir(local, "Temp");
+        fixture.dir(local, "GoneApp");
+        fixture.dir(local, "Spotify");
+        let microsoft = fixture.dir(local, "Microsoft");
+        let windows = fixture.dir(microsoft, "Windows");
+        fixture.dir(windows, "WER");
+        let explorer = fixture.dir(windows, "Explorer");
+        fixture.file(explorer, "thumbcache_1.db", 1024, now_seconds());
+        fixture.file(explorer, "other.txt", 1024, now_seconds());
+        let packages = fixture.dir(local, "Packages");
+        fixture.dir(packages, "Microsoft.WindowsCalculator_x");
+        let programs = fixture.dir(local, "Programs");
+        fixture.dir(programs, "SomeApp");
+        let roaming = fixture.dir(appdata, "Roaming");
+        fixture.dir(roaming, "GoneApp");
+        fixture.dir(roaming, "Spotify");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(category(&scan, "Cache"), Some(CleanupCategory::AiTools));
+        assert_eq!(
+            category(&scan, "CrashDumps"),
+            Some(CleanupCategory::SystemData)
+        );
+        assert_eq!(
+            category(&scan, "npm-cache"),
+            Some(CleanupCategory::DeveloperArtifacts)
+        );
+        assert_eq!(category(&scan, "Temp"), Some(CleanupCategory::Temp));
+        assert_eq!(category(&scan, "WER"), Some(CleanupCategory::SystemData));
+        assert_eq!(
+            category(&scan, "thumbcache_1.db"),
+            Some(CleanupCategory::SystemData)
+        );
+        assert!(item(&scan, "other.txt").is_none());
+        assert_eq!(
+            scan.items
+                .iter()
+                .filter(|item| item.name == "GoneApp")
+                .count(),
+            2
+        );
+        assert!(!scan.items.iter().any(|item| item.name == "Spotify"));
+        assert!(
+            !scan
+                .items
+                .iter()
+                .any(|item| item.name.starts_with("Microsoft.WindowsCalculator"))
+        );
+    }
+
+    #[test]
+    fn disables_leftovers_when_the_catalog_is_unavailable() {
+        let home = fake_home("no-catalog");
+        let environment = platform_env(PlatformKind::Macos, &home, &[]);
+        let mut fixture = Fixture::at(&home);
+        let library = nested(&mut fixture, &["Library"]);
+        let caches = fixture.dir(library, "Caches");
+        fixture.dir(caches, "com.acme.Gone");
+        let support = fixture.dir(library, "Application Support");
+        fixture.dir(support, "GoneApp");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(
+            category(&scan, "com.acme.Gone"),
+            Some(CleanupCategory::Caches)
+        );
+        assert!(item(&scan, "GoneApp").is_none());
+        assert!(
+            !scan
+                .categories
+                .iter()
+                .any(|summary| summary.category == CleanupCategory::AppLeftovers)
+        );
+    }
+
+    #[test]
+    fn detects_platform_roots_when_scanning_above_home() {
+        let home = fake_home("above");
+        let parent = home.parent().unwrap().to_path_buf();
+        let environment = platform_env(PlatformKind::Macos, &home, &[]);
+        let mut fixture = Fixture::at(&parent);
+        let home_name = home.file_name().unwrap().to_str().unwrap();
+        let home_node = fixture.dir(fixture.root, home_name);
+        let library = fixture.dir(home_node, "Library");
+        let caches = fixture.dir(library, "Caches");
+        fixture.dir(caches, "Claude");
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
+        assert_eq!(category(&scan, "Claude"), Some(CleanupCategory::AiTools));
     }
 }

@@ -4628,6 +4628,15 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   margin-block-start: 2px;
 }
 
+.cleanup-ledger-head .cleanup-cat-def {
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  margin-block-start: 4px;
+  max-inline-size: 72ch;
+}
+
 .cleanup-ledger-actions {
   display: flex;
   align-items: center;

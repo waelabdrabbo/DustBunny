@@ -170,6 +170,18 @@ export default function CleanupPage() {
               <span>{t("cleanup.defCaches")}</span>
             </li>
             <li>
+              <strong>{t("cleanup.catAiTools")}</strong>
+              <span>{t("cleanup.defAiTools")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catAppLeftovers")}</strong>
+              <span>{t("cleanup.defAppLeftovers")}</span>
+            </li>
+            <li>
+              <strong>{t("cleanup.catSystemData")}</strong>
+              <span>{t("cleanup.defSystemData")}</span>
+            </li>
+            <li>
               <strong>{t("cleanup.catOldDownloads")}</strong>
               <span>{t("cleanup.defDownloads")}</span>
             </li>

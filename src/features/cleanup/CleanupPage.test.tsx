@@ -205,7 +205,7 @@ describe("CleanupPage", () => {
       await screen.findByRole("heading", { name: "Find what's safe to clean" }),
     ).toBeInTheDocument();
     const definitions = screen.getByRole("list");
-    expect(within(definitions).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);
     expect(
       screen.getByText(/Every smart scan ends with a review step/),
     ).toBeInTheDocument();

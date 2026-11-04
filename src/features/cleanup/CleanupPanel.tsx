@@ -3,14 +3,17 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  Bot,
   Check,
   ChevronRight,
   Clock,
   Copy,
+  Cpu,
   FileWarning,
   Folder,
   HardDrive,
   Loader2,
+  PackageX,
   Search,
   ShieldCheck,
   Sparkles,
@@ -42,10 +45,13 @@ interface Props {
 }
 
 const categoryOrder: CleanupCategory[] = [
-  "developer_artifacts",
   "caches",
-  "temp",
   "logs",
+  "developer_artifacts",
+  "ai_tools",
+  "app_leftovers",
+  "system_data",
+  "temp",
   "old_downloads",
   "old_files",
   "duplicates",
@@ -58,6 +64,9 @@ const categoryKey: Record<CleanupCategory, string> = {
   caches: "catCaches",
   temp: "catTemp",
   logs: "catLogs",
+  ai_tools: "catAiTools",
+  app_leftovers: "catAppLeftovers",
+  system_data: "catSystemData",
   old_downloads: "catOldDownloads",
   old_files: "catOldFiles",
   duplicates: "catDuplicates",
@@ -65,11 +74,29 @@ const categoryKey: Record<CleanupCategory, string> = {
   trash: "catTrash",
 };
 
+const categoryDefinitionKey: Record<CleanupCategory, string> = {
+  developer_artifacts: "defDeveloper",
+  caches: "defCaches",
+  logs: "defLogs",
+  temp: "defTemp",
+  ai_tools: "defAiTools",
+  app_leftovers: "defAppLeftovers",
+  system_data: "defSystemData",
+  old_downloads: "defDownloads",
+  old_files: "defOldFiles",
+  duplicates: "defDuplicates",
+  large_files: "defLargeFiles",
+  trash: "defTrash",
+};
+
 const categoryIcon: Record<CleanupCategory, typeof Folder> = {
   developer_artifacts: FileWarning,
   caches: HardDrive,
   temp: Sparkles,
   logs: FileWarning,
+  ai_tools: Bot,
+  app_leftovers: PackageX,
+  system_data: Cpu,
   old_downloads: ChevronRight,
   old_files: Clock,
   duplicates: Copy,
@@ -146,9 +173,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           .map((item) => item.node_id),
       ),
     );
-    setCategory(
-      categoryOrder.find((value) => data.categories.some((cat) => cat.category === value)) ?? null,
-    );
+    setCategory(data.categories[0]?.category ?? null);
   }, [cleanup.data]);
 
   const summaries = useMemo(() => {
@@ -294,6 +319,18 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   );
   const selectedBytes = useMemo(
     () => selectedItems.reduce((sum, item) => sum + item.allocated, 0),
+    [selectedItems],
+  );
+  const selectedBytesByCategory = useMemo(() => {
+    const map = new Map<CleanupCategory, number>();
+    for (const item of allItems) {
+      if (!selected.has(item.node_id)) continue;
+      map.set(item.category, (map.get(item.category) ?? 0) + item.allocated);
+    }
+    return map;
+  }, [allItems, selected]);
+  const hasLeftovers = useMemo(
+    () => selectedItems.some((item) => item.category === "app_leftovers"),
     [selectedItems],
   );
   const visibleBytes = useMemo(
@@ -477,23 +514,26 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             .map((value) => {
               const summary = summaries.get(value)!;
               const Icon = categoryIcon[value];
+              const label = t(`cleanup.${categoryKey[value]}`);
+              const selectedForCategory = selectedBytesByCategory.get(value) ?? 0;
               return (
                 <button
                   type="button"
                   key={value}
                   data-cleanup-category={value}
                   className={cn("cleanup-cat", category === value && "is-active")}
+                  title={label}
                   onClick={() => setCategory(value)}
                 >
                   <span className="cleanup-cat-icon">
                     <Icon size={15} />
                   </span>
                   <span className="cleanup-cat-copy">
-                    <strong>{t(`cleanup.${categoryKey[value]}`)}</strong>
-                    <small>
+                    <strong>{label}</strong>
+                    <small dir={value === "duplicates" ? undefined : "ltr"}>
                       {value === "duplicates"
                         ? `${t("cleanup.extraCount", { count: summary.count })} · ${formatBytes(summary.bytes, locale)}`
-                        : `${summary.count} · ${formatBytes(summary.bytes, locale)}`}
+                        : `${formatBytes(selectedForCategory, locale)} / ${formatBytes(summary.bytes, locale)}`}
                     </small>
                   </span>
                 </button>
@@ -513,6 +553,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     })} · ${formatBytes(visibleBytes, locale)}`
                   : `${visibleExtras.length} items · ${formatBytes(visibleBytes, locale)}`}
               </p>
+              {category ? (
+                <p className="cleanup-cat-def">
+                  {t(`cleanup.${categoryDefinitionKey[category]}`)}
+                </p>
+              ) : null}
             </div>
             <div className="cleanup-ledger-actions">
               {category === "duplicates" ? (
@@ -544,6 +589,22 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   }
                 >
                   {t("cleanup.selectSafe")}
+                </button>
+              ) : visibleItems.some((item) => item.safety !== "risky") ? (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      for (const item of visibleItems) {
+                        if (item.safety !== "risky") next.add(item.node_id);
+                      }
+                      return next;
+                    })
+                  }
+                >
+                  {t("cleanup.selectAllItems")}
                 </button>
               ) : null}
             </div>
@@ -694,6 +755,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   <p className="cleanup-warning">
                     <AlertTriangle size={14} />{" "}
                     {t("cleanup.duplicateAllSelected")}
+                  </p>
+                ) : null}
+                {hasLeftovers ? (
+                  <p className="cleanup-warning">
+                    <AlertTriangle size={14} /> {t("cleanup.leftoverWarning")}
                   </p>
                 ) : null}
                 <div className="cleanup-mode">

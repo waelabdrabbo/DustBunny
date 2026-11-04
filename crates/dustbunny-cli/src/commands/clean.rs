@@ -4,6 +4,7 @@ use dustbunny_core::cleanup::{
     delete_paths_permanently, plan_from_nodes, scan_tree_for_cleanup,
     scan_tree_for_cleanup_with_duplicates, trash_paths, validate_path_for_cleanup,
 };
+use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::paths::OsBytes;
 use dustbunny_core::store::SnapshotStore;
 use dustbunny_core::{Error, format_bytes};
@@ -87,14 +88,16 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
             .as_deref()
             .ok_or_else(|| Error::InvalidPath("use --category or --path".into()))?;
         let category = parse_category(category)?;
+        let environment = CleanupEnvironment::discover(vec![store.paths.root.clone()]);
         let candidates = if category == CleanupCategory::Duplicates {
             scan_tree_for_cleanup_with_duplicates(
                 &snapshot.tree,
                 &scan_id,
+                &environment,
                 &DuplicateOptions::default(),
             )
         } else {
-            scan_tree_for_cleanup(&snapshot.tree, &scan_id)
+            scan_tree_for_cleanup(&snapshot.tree, &scan_id, &environment)
         };
         let selected: Vec<_> = candidates
             .items
@@ -192,6 +195,9 @@ fn parse_category(value: &str) -> dustbunny_core::Result<CleanupCategory> {
         "caches" | "cache" => Ok(CleanupCategory::Caches),
         "logs" => Ok(CleanupCategory::Logs),
         "temp" => Ok(CleanupCategory::Temp),
+        "ai_tools" | "ai" => Ok(CleanupCategory::AiTools),
+        "app_leftovers" | "leftovers" => Ok(CleanupCategory::AppLeftovers),
+        "system_data" | "system" => Ok(CleanupCategory::SystemData),
         "old_downloads" | "downloads" => Ok(CleanupCategory::OldDownloads),
         "old_files" | "old" => Ok(CleanupCategory::OldFiles),
         "duplicates" | "duplicate" => Ok(CleanupCategory::Duplicates),

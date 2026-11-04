@@ -7,6 +7,7 @@ use dustbunny_core::cleanup::{
     apply_duplicates, collect_duplicate_candidates, delete_paths_permanently, find_duplicates,
     plan_from_nodes, scan_tree_for_cleanup, trash_paths, validate_path_for_cleanup,
 };
+use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
@@ -1023,13 +1024,14 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
         let options = DuplicateOptions::default();
+        let environment = CleanupEnvironment::discover(vec![state.store.paths.root.clone()]);
         let (mut scan, candidates) = {
             let tree = view
                 .tree
                 .read()
                 .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
             (
-                scan_tree_for_cleanup(&tree, &view.id),
+                scan_tree_for_cleanup(&tree, &view.id, &environment),
                 collect_duplicate_candidates(&tree, options.min_bytes),
             )
         };

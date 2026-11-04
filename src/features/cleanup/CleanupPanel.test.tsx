@@ -258,4 +258,70 @@ describe("CleanupPanel", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("No reclaimable items in this category.")).toBeInTheDocument();
   });
+  it("shows the new categories with selected totals and a definition", async () => {
+    const ai = item({
+      node_id: 20,
+      category: "ai_tools",
+      name: "Claude",
+      path: "/fixture/Library/Caches/Claude",
+      safety: "review",
+      allocated: 4096,
+      size: 4096,
+      is_dir: true,
+      file_type: "other",
+    });
+    const leftover = item({
+      node_id: 21,
+      category: "app_leftovers",
+      name: "GoneApp",
+      path: "/fixture/Library/Application Support/GoneApp",
+      safety: "review",
+      allocated: 2048,
+      size: 2048,
+      is_dir: true,
+      file_type: "other",
+    });
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          { category: "ai_tools", label: "AI tools", count: 1, bytes: 4096, safe_bytes: 0 },
+          {
+            category: "app_leftovers",
+            label: "Uninstalled app leftovers",
+            count: 1,
+            bytes: 2048,
+            safe_bytes: 0,
+          },
+        ],
+        items: [ai, leftover],
+      }),
+    );
+
+    renderPanel();
+    const aiButton = await screen.findByRole("button", { name: /AI tools/ });
+    const railText = (element: HTMLElement) =>
+      element.textContent?.replace(/[\u2066-\u2069]/g, "") ?? "";
+    expect(railText(aiButton)).toContain("0 B / 4.1 KB");
+    expect(
+      screen.getByText(/Caches and downloaded models from AI tools/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all items" }));
+    await waitFor(() => expect(railText(aiButton)).toContain("4.1 KB / 4.1 KB"));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Uninstalled app leftovers/ }),
+    );
+    expect(
+      screen.getByText(/Data left by apps that are no longer installed/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Select all items" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
+    expect(
+      await screen.findByText(
+        /Leftover app data may still contain settings or documents/,
+      ),
+    ).toBeInTheDocument();
+  });
+
 });

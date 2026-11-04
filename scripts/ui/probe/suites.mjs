@@ -893,7 +893,13 @@ export async function interactionsSuite(page) {
 
   // Cleanup review shortcut advertised in the sheet.
   if (scanId) {
-    await goRoute(page, `#/scan/${scanId}?tab=cleanup`, ".cleanup-item", 8000);
+    await goRoute(page, `#/scan/${scanId}?tab=cleanup`, ".cleanup-cat", 8000);
+    await page.evaluate(`(function(){
+      var target = document.querySelector('.cleanup-cat[data-cleanup-category="developer_artifacts"]');
+      if (target) target.click();
+    })()`);
+    await sleep(250);
+    await page.waitForSelector(".cleanup-item", 8000);
     const checked = await page.evaluate(
       `(function(){ var input=document.querySelector('.cleanup-item input[type=checkbox]'); return input?input.checked:false; })()`,
     );
@@ -1114,6 +1120,63 @@ export async function interactionsSuite(page) {
           actual: rowSpacing,
           selector: ".cleanup-item-slot",
           target: "src/features/cleanup/CleanupItemList.tsx",
+        },
+      ),
+    );
+
+    const categoryBefore = await page.evaluate(`(function(){
+      var category = document.querySelector('.cleanup-cat[data-cleanup-category="developer_artifacts"]');
+      var definition = document.querySelector('.cleanup-ledger-head .cleanup-cat-def');
+      var size = category ? category.querySelector('small') : null;
+      return {
+        found: !!category,
+        size: size ? size.textContent.replace(/[\u2066-\u2069]/g, '') : null,
+        definition: definition ? definition.textContent.trim() : ''
+      };
+    })()`);
+    await page.evaluate(`(function(){
+      var row = document.querySelector('.cleanup-item-main');
+      if (row) row.click();
+    })()`);
+    await sleep(250);
+    const categoryAfter = await page.evaluate(`(function(){
+      var category = document.querySelector('.cleanup-cat[data-cleanup-category="developer_artifacts"]');
+      var size = category ? category.querySelector('small') : null;
+      return { size: size ? size.textContent.replace(/[\u2066-\u2069]/g, '') : null };
+    })()`);
+    const sizeParts = (value) => {
+      if (!value) return null;
+      const parts = value.split('/').map((part) => part.trim());
+      return parts.length === 2 ? parts : null;
+    };
+    const beforeParts = sizeParts(categoryBefore.size);
+    const afterParts = sizeParts(categoryAfter.size);
+    checks.push(
+      check(
+        "cleanup.category-selected-bytes",
+        categoryBefore.found &&
+          !!beforeParts &&
+          !!afterParts &&
+          beforeParts[1] === afterParts[1] &&
+          beforeParts[0] !== afterParts[0],
+        {
+          phase: 2,
+          expected:
+            "the rail shows selected / total bytes for a category and updates the selected figure after a row is checked",
+          actual: { before: categoryBefore.size, after: categoryAfter.size },
+          selector: ".cleanup-cat small",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+      check(
+        "cleanup.category-definition",
+        categoryBefore.found && categoryBefore.definition.length > 0,
+        {
+          phase: 2,
+          expected: "the ledger header explains what the active category includes and keeps",
+          actual: categoryBefore.definition,
+          selector: ".cleanup-ledger-head .cleanup-cat-def",
+          target: "src/features/cleanup/CleanupPanel.tsx",
         },
       ),
     );
@@ -3521,7 +3584,7 @@ export async function densitySuite(page) {
       "density.cleanup-start",
       cleanupState.start &&
         !cleanupState.overview &&
-        cleanupState.definitions === 5 &&
+        cleanupState.definitions === 8 &&
         cleanupState.primaries === 1 &&
         cleanupState.rescan === 0 &&
         cleanupState.scope != null &&
@@ -3530,7 +3593,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "the page starts from its own smart-scan card: one primary, five definitions, a scope line, and no history-derived overview",
+          "the page starts from its own smart-scan card: one primary, eight definitions, a scope line, and no history-derived overview",
         actual: cleanupState,
         selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",

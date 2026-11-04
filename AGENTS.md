@@ -100,6 +100,7 @@ Only for canvas paint/hit experiments the native probe cannot observe; prefer a 
 ## Conventions
 
 - Every destructive path goes through `cleanup::validate_path_for_cleanup`; never send raw delete paths from the frontend.
+- Cleanup detection is platform-profiled in `cleanup_env`: the walker consumes `CleanupEnvironment` (root kinds, name tables, installed-app catalog). Keep name-only `classify_existing` for the duplicate pass; add platform behavior through the profile tables and tests that build fake profiles for macOS, Linux, and Windows rather than `cfg` checks in the walker.
 - Desktop scans persist a history record (`meta.json` + `coverage.json`), never `tree.bin`; scans stay in memory for the session, and live changes update the record's numbers. `AppState::new` drops persisted trees on launch. The CLI `scan --save` still writes full snapshots, so the app's startup migration removes those trees from the shared data dir.
 - Page layout goes through `src/app/Page.tsx`: a fixed header plus `.page-scroll`; use `mode="fill"` when a pane (explorer, History list) should own the scrollbar.
 - Commands use camelCase Tauri arguments; DTO fields are snake_case (serde).
