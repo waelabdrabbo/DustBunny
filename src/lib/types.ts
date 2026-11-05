@@ -470,6 +470,14 @@ export interface CleanupSummaryCategory {
   items: number;
 }
 
+/** What every executed cleanup on this machine adds up to. */
+export interface CleanupActivity {
+  total_bytes: number;
+  total_removed: number;
+  session_count: number;
+  last_at: string | null;
+}
+
 export interface CleanupPlanItem {
   node_id: number;
   path: string;

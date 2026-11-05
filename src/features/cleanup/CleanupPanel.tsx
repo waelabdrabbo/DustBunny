@@ -23,7 +23,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { cn, formatBytes } from "@/lib/format";
+import { cn, formatBytes, formatCount, pluralize } from "@/lib/format";
 import { cleanupCategoryKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
@@ -144,6 +144,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryFn: () => api.cleanupScan(scanId),
     enabled: Boolean(scanId),
     staleTime: 60_000,
+  });
+  const activity = useQuery({
+    queryKey: ["cleanupActivity"],
+    queryFn: api.cleanupActivity,
   });
   const items = cleanup.data?.items ?? NO_ITEMS;
   const initializedScan = useRef<string | null>(null);
@@ -439,6 +443,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: fail,
@@ -821,14 +827,24 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               <Check size={24} />
             </div>
             <Dialog.Title className="dialog-title">{t("cleanup.resultTitle")}</Dialog.Title>
+            {result ? (
+              <p className="result-figure">{formatBytes(result.bytes, locale)}</p>
+            ) : null}
             <Dialog.Description id="cleanup-result-desc" className="dialog-desc">
               {result
-                ? t("cleanup.resultBody", {
-                    removed: result.removed,
-                    bytes: formatBytes(result.bytes, locale),
-                  })
+                ? t(
+                    pluralize(
+                      result.removed,
+                      mode === "permanent" ? "cleanup.resultDeletedOne" : "cleanup.resultMovedOne",
+                      mode === "permanent" ? "cleanup.resultDeletedMany" : "cleanup.resultMovedMany",
+                    ),
+                    { count: formatCount(result.removed, locale) },
+                  )
                 : ""}
             </Dialog.Description>
+            {result && mode === "trash" && result.removed > 0 ? (
+              <p className="result-note">{t("cleanup.trashReassurance")}</p>
+            ) : null}
             {result && result.failed > 0 ? (
               <div className="cleanup-result-errors">
                 <p className="form-error">{t("cleanup.resultFailed", { count: result.failed })}</p>
@@ -839,6 +855,13 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </div>
                 ))}
               </div>
+            ) : null}
+            {activity.data && activity.data.session_count > 0 ? (
+              <p className="result-total">
+                {t("cleanup.resultTotal", {
+                  total: formatBytes(activity.data.total_bytes, locale),
+                })}
+              </p>
             ) : null}
             <div className="dialog-actions">
               <button type="button" className="button primary" onClick={() => setResult(null)}>

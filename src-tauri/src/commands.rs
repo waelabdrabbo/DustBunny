@@ -3,10 +3,11 @@ use crate::state::{AppState, IndexData, IndexStatus, ScanView};
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupResult, CleanupScan, CleanupSummaryRecord,
-    DuplicateOptions, SafetyLevel, apply_duplicates, clear_summary, collect_duplicate_candidates,
-    delete_paths_permanently, find_duplicates, plan_from_nodes, read_summary,
-    scan_tree_for_cleanup, trash_paths, validate_path_for_cleanup, write_summary,
+    CleanupActivity, CleanupCategory, CleanupPlan, CleanupResult, CleanupScan,
+    CleanupSummaryRecord, DuplicateOptions, SafetyLevel, apply_duplicates, clear_summary,
+    collect_duplicate_candidates, delete_paths_permanently, find_duplicates, plan_from_nodes,
+    read_summary, scan_tree_for_cleanup, summarize_journal, trash_paths, validate_path_for_cleanup,
+    write_summary,
 };
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
@@ -1070,6 +1071,23 @@ pub async fn cleanup_last_summary(app: AppHandle) -> ApiResult<Option<CleanupSum
         Ok(read_summary(&cleanup_summary_path(&state)))
     })
     .await
+}
+
+#[tauri::command]
+pub async fn cleanup_activity(app: AppHandle) -> ApiResult<CleanupActivity> {
+    off_thread("cleanup activity", move || {
+        let state = app.state::<AppState>();
+        Ok(read_activity(&state))
+    })
+    .await
+}
+
+fn read_activity(state: &AppState) -> CleanupActivity {
+    let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
+    let Ok(file) = std::fs::File::open(path) else {
+        return CleanupActivity::default();
+    };
+    summarize_journal(std::io::BufReader::new(file))
 }
 
 fn cleanup_summary_path(state: &AppState) -> PathBuf {

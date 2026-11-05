@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   FolderOpen,
   HardDrive,
+  History,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -31,6 +32,7 @@ export default function CleanupPage() {
     scanId,
     scan,
     cleanup,
+    lastSummary,
     homeDir,
     infoLoading,
     busy,
@@ -117,6 +119,17 @@ export default function CleanupPage() {
             <div>
               <h2>{t("cleanup.startTitle")}</h2>
               <p>{t("cleanup.startBody")}</p>
+              {lastSummary ? (
+                <p className="cleanup-last-check">
+                  <History size={14} aria-hidden="true" />
+                  <span>
+                    {t("cleanup.lastCheck", {
+                      size: formatBytes(lastSummary.bytes, locale),
+                      when: formatRelative(lastSummary.computed_at, locale),
+                    })}
+                  </span>
+                </p>
+              ) : null}
               {homeDir ? (
                 <p className="cleanup-start-scope">
                   <HardDrive size={14} aria-hidden="true" />

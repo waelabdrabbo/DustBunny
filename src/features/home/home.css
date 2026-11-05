@@ -185,6 +185,12 @@
   flex: 0 0 auto;
 }
 
+.payoff-total {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+}
+
 @media (max-width: 1100px) {
   .start-cards {
     grid-template-columns: 1fr;

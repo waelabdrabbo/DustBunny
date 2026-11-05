@@ -63,6 +63,11 @@ export default function HomePage() {
     queryFn: api.cleanupLastSummary,
     enabled: isTauri(),
   });
+  const activity = useQuery({
+    queryKey: ["cleanupActivity"],
+    queryFn: api.cleanupActivity,
+    enabled: isTauri(),
+  });
   const locale = i18n.language;
   const rescan = useRescan();
   const { scan, choose, choosing } = useStartScan();
@@ -362,6 +367,8 @@ export default function HomePage() {
             summary={summaryRecord}
             latestSize={latest?.totals.allocated ?? null}
             latestWhen={latest?.created_at ?? null}
+            latestCreatedAt={latest?.created_at ?? null}
+            activity={activity.data ?? null}
             volume={homeVolume}
             locale={locale}
             busy={choosing}

@@ -43,6 +43,12 @@ export function useSmartCleanup() {
       query.state.data?.status === "scanning" ? 900 : false,
   });
 
+  const lastSummary = useQuery({
+    queryKey: ["cleanupSummary"],
+    queryFn: api.cleanupLastSummary,
+    enabled: isTauri(),
+  });
+
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId!),
@@ -178,6 +184,7 @@ export function useSmartCleanup() {
     scanId,
     scan,
     cleanup,
+    lastSummary: lastSummary.data ?? null,
     homeDir,
     infoLoading: info.isPending,
     busy,

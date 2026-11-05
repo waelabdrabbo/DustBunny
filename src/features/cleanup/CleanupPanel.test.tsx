@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { CleanupItem, CleanupPlan, CleanupScan } from "@/lib/types";
@@ -7,6 +8,7 @@ import CleanupPanel from "./CleanupPanel";
 
 const apiMock = vi.hoisted(() => ({
   cleanupScan: vi.fn(),
+  cleanupActivity: vi.fn(),
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
   revealPath: vi.fn(),
@@ -19,6 +21,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       cleanupScan: apiMock.cleanupScan,
+      cleanupActivity: apiMock.cleanupActivity,
       cleanupPreview: apiMock.cleanupPreview,
       cleanupExecute: apiMock.cleanupExecute,
       revealPath: apiMock.revealPath,
@@ -324,4 +327,74 @@ describe("CleanupPanel", () => {
     ).toBeInTheDocument();
   });
 
+});
+
+describe("CleanupPanel result", () => {
+  beforeEach(async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
+    await i18n.changeLanguage("en");
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 12 },
+        ],
+        items: [{ ...kept, safety: "safe" }],
+      }),
+    );
+    apiMock.cleanupPreview.mockResolvedValue({
+      ...plan,
+      items: [
+        {
+          node_id: kept.node_id,
+          path: kept.path,
+          path_b64: kept.path_b64,
+          category: "old_files",
+          safety: "safe",
+          allocated: 12,
+          is_dir: false,
+        },
+      ],
+      total_allocated: 12,
+    });
+    apiMock.cleanupExecute.mockResolvedValue({
+      token: "token",
+      removed: 1,
+      failed: 0,
+      bytes: 12,
+      errors: [],
+      finished_at: "2026-11-05T00:00:00Z",
+    });
+    apiMock.cleanupActivity.mockResolvedValue({
+      total_bytes: 34 * 1000 ** 3,
+      total_removed: 120,
+      session_count: 7,
+      last_at: "2026-11-01T00:00:00Z",
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports the win, the safety net, and the running total", async () => {
+    renderPanel();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review cleanup" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Move .* to Trash/ }),
+    );
+
+    expect(await screen.findByText("Cleanup finished")).toBeInTheDocument();
+    expect(screen.getByText("1 item moved to Trash")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Restore them from the Trash/),
+    ).toBeInTheDocument();
+    const total = screen.getByText(/You have reclaimed/);
+    expect((total.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
+      "34 GB",
+    );
+  });
 });

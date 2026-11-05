@@ -174,7 +174,8 @@
     "sinceLastInline": "{{size}} إضافية منذ آخر مسح",
     "diskPressure": "{{free}} فقط متاحة",
     "diskFullNotice": "{{name}} ممتلئ بنسبة {{percent}}",
-    "checkedWhen": "فُحص {{when}}"
+    "checkedWhen": "فُحص {{when}}",
+    "checkedBeforeScan": "قبل مسحك الأخير"
   },
   "volumes": {
     "connected": "تم توصيل وحدة تخزين",
@@ -481,7 +482,6 @@
     "permanentConfirm": "اكتب DELETE لتأكيد الحذف النهائي.",
     "permanentWarning": "لا يمكن التراجع عن الحذف النهائي.",
     "resultTitle": "انتهى التنظيف",
-    "resultBody": "أُزيل {{removed}} عنصرًا · تم استرداد {{bytes}}",
     "resultFailed": "تعذّرت إزالة {{count}} عنصرًا.",
     "noItems": "لا توجد عناصر قابلة للاستعادة في هذه الفئة.",
     "emptyTitle": "لا يوجد ما يُنظّف",
@@ -509,7 +509,14 @@
     "mode": "طريقة الحذف",
     "done": "تم",
     "retry": "إعادة المحاولة",
-    "failedList": "الإخفاقات"
+    "failedList": "الإخفاقات",
+    "lastCheck": "الفحص الأخير: {{size}} · {{when}}",
+    "resultMovedOne": "نُقل عنصر واحد إلى سلة المهملات",
+    "resultMovedMany": "نُقلت {{count}} عناصر إلى سلة المهملات",
+    "resultDeletedOne": "حُذف عنصر واحد نهائيًا",
+    "resultDeletedMany": "حُذفت {{count}} عناصر نهائيًا",
+    "trashReassurance": "يمكنك استعادتها من سلة المهملات إن غيّرت رأيك.",
+    "resultTotal": "استرجعت {{total}} على هذا الجهاز حتى الآن"
   },
   "settings": {
     "title": "الإعدادات",

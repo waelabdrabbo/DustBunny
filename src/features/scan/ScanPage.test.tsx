@@ -94,6 +94,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         if (feed.cleanupError) throw new Error("cleanup is not available");
         return feed.cleanup;
       },
+      cleanupActivity: async () => null,
       volumes: async () => feed.volumes,
       scanChildren: async () => ({
         scan_id: "scan-1",

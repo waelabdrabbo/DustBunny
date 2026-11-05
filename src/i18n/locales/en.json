@@ -174,7 +174,8 @@
     "sinceLastInline": "{{size}} more since your last scan",
     "diskPressure": "Only {{free}} free",
     "diskFullNotice": "{{name}} is {{percent}} full",
-    "checkedWhen": "Checked {{when}}"
+    "checkedWhen": "Checked {{when}}",
+    "checkedBeforeScan": "Before your last scan"
   },
   "volumes": {
     "connected": "Volume connected",
@@ -481,7 +482,6 @@
     "permanentConfirm": "Type DELETE to confirm permanent deletion.",
     "permanentWarning": "Permanent deletion cannot be undone.",
     "resultTitle": "Cleanup finished",
-    "resultBody": "{{removed}} items removed · {{bytes}} reclaimed",
     "resultFailed": "{{count}} items could not be removed.",
     "noItems": "No reclaimable items in this category.",
     "emptyTitle": "Nothing to clean up",
@@ -509,7 +509,14 @@
     "mode": "Delete method",
     "done": "Done",
     "retry": "Try again",
-    "failedList": "Failures"
+    "failedList": "Failures",
+    "lastCheck": "Last check: {{size}} found · {{when}}",
+    "resultMovedOne": "1 item moved to Trash",
+    "resultMovedMany": "{{count}} items moved to Trash",
+    "resultDeletedOne": "1 item deleted",
+    "resultDeletedMany": "{{count}} items deleted",
+    "trashReassurance": "Restore them from the Trash if you change your mind.",
+    "resultTotal": "You have reclaimed {{total}} on this Mac"
   },
   "settings": {
     "title": "Settings",

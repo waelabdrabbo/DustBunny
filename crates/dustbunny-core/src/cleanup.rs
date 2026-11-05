@@ -182,6 +182,39 @@ pub fn clear_summary(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
+/// What every executed cleanup on this machine adds up to.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CleanupActivity {
+    pub total_bytes: u64,
+    pub total_removed: usize,
+    pub session_count: usize,
+    pub last_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct JournalEntry {
+    at: String,
+    #[serde(default)]
+    bytes: u64,
+    #[serde(default)]
+    removed: usize,
+}
+
+/// Fold the journal into totals, skipping any line that is not an entry.
+pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
+    let mut activity = CleanupActivity::default();
+    for line in reader.lines().map_while(std::result::Result::ok) {
+        let Ok(entry) = serde_json::from_str::<JournalEntry>(&line) else {
+            continue;
+        };
+        activity.total_bytes = activity.total_bytes.saturating_add(entry.bytes);
+        activity.total_removed = activity.total_removed.saturating_add(entry.removed);
+        activity.session_count += 1;
+        activity.last_at = Some(entry.at);
+    }
+    activity
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CleanupPlanItem {
     pub node_id: NodeId,
@@ -1543,6 +1576,28 @@ mod tests {
         assert_eq!(record.categories.len(), 1);
         assert_eq!(record.categories[0].category, CleanupCategory::Caches);
         assert!(!record.computed_at.is_empty());
+    }
+
+    #[test]
+    fn journal_totals_skip_malformed_lines() {
+        let journal = concat!(
+            "{\"at\":\"2026-01-01T00:00:00Z\",\"bytes\":100,\"removed\":2}\n",
+            "not an entry\n",
+            "{\"at\":\"2026-01-02T00:00:00Z\",\"bytes\":50,\"removed\":1,\"failed\":1}\n",
+        );
+        let activity = summarize_journal(journal.as_bytes());
+        assert_eq!(activity.total_bytes, 150);
+        assert_eq!(activity.total_removed, 3);
+        assert_eq!(activity.session_count, 2);
+        assert_eq!(activity.last_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+    }
+
+    #[test]
+    fn empty_journal_has_no_activity() {
+        let activity = summarize_journal("".as_bytes());
+        assert_eq!(activity.total_bytes, 0);
+        assert_eq!(activity.session_count, 0);
+        assert_eq!(activity.last_at, None);
     }
 
     #[test]

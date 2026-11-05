@@ -83,6 +83,7 @@ export const api = {
     invoke<import("./types").CleanupScan>("cleanup_scan", { scanId }),
   cleanupLastSummary: () =>
     invoke<import("./types").CleanupSummaryRecord | null>("cleanup_last_summary"),
+  cleanupActivity: () => invoke<import("./types").CleanupActivity>("cleanup_activity"),
   cleanupPreview: (
     scanId: string,
     items: Array<{

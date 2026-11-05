@@ -12,7 +12,7 @@ import type {
   ScanStatus,
   ScanSummary,
 } from "@/lib/types";
-import { root } from "@/test/historyFixtures";
+import { GB, root } from "@/test/historyFixtures";
 import CleanupPage from "./CleanupPage";
 
 const feed = vi.hoisted(() => ({
@@ -40,6 +40,8 @@ const feed = vi.hoisted(() => ({
   scanCancel: vi.fn(),
   releaseScan: vi.fn(),
   cleanupScan: vi.fn(),
+  cleanupLastSummary: vi.fn(),
+  cleanupActivity: vi.fn(),
   pickFolder: vi.fn(),
   historyList: vi.fn(),
 }));
@@ -57,6 +59,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanCancel: feed.scanCancel,
       releaseScan: feed.releaseScan,
       cleanupScan: feed.cleanupScan,
+      cleanupLastSummary: feed.cleanupLastSummary,
+      cleanupActivity: feed.cleanupActivity,
       pickFolder: feed.pickFolder,
       historyList: feed.historyList,
     },
@@ -188,6 +192,8 @@ describe("CleanupPage", () => {
     feed.startScan.mockResolvedValue(summary("scanning"));
     feed.scanGet.mockResolvedValue(summary("scanning"));
     feed.cleanupScan.mockResolvedValue(cleanupScan());
+    feed.cleanupLastSummary.mockResolvedValue(null);
+    feed.cleanupActivity.mockResolvedValue(null);
     feed.scanCancel.mockResolvedValue(true);
     feed.releaseScan.mockResolvedValue(true);
     feed.pickFolder.mockResolvedValue(null);
@@ -212,6 +218,23 @@ describe("CleanupPage", () => {
     expect(feed.historyList).not.toHaveBeenCalled();
     expect(feed.startScan).not.toHaveBeenCalled();
     expect(await startButton()).toBeInTheDocument();
+  });
+
+  it("shows what the last check found before starting a new one", async () => {
+    feed.cleanupLastSummary.mockResolvedValue({
+      scan_id: "scan-old",
+      scope: ["/Users/me"],
+      computed_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      bytes: 12.4 * GB,
+      items: 40,
+      categories: [{ category: "caches", bytes: 12.4 * GB, items: 40 }],
+      duplicates_included: true,
+    });
+    renderPage();
+
+    const line = await screen.findByText(/Last check:/);
+    expect(line.textContent).toContain("12.4 GB");
+    expect(line.textContent).toMatch(/3 hours ago/);
   });
 
   it("starts a session-only home scan and shows its progress", async () => {
@@ -318,6 +341,8 @@ describe("CleanupPage", () => {
       }),
     ).toBeInTheDocument();
     feed.cleanupScan.mockResolvedValue(cleanupScan());
+    feed.cleanupLastSummary.mockResolvedValue(null);
+    feed.cleanupActivity.mockResolvedValue(null);
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(

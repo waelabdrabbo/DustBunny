@@ -11,9 +11,14 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cleanupCategoryKey } from "@/lib/cleanupLabels";
-import { formatBytes, formatPercent, formatRelative } from "@/lib/format";
+import { formatBytes, formatCount, formatPercent, formatRelative } from "@/lib/format";
 import { usageLevel, volumeUsage } from "@/lib/volumes";
-import type { CleanupSummaryRecord, CommonDir, VolumeInfo } from "@/lib/types";
+import type {
+  CleanupActivity,
+  CleanupSummaryRecord,
+  CommonDir,
+  VolumeInfo,
+} from "@/lib/types";
 
 const commonDirCopy: Record<
   CommonDir["kind"],
@@ -172,6 +177,8 @@ interface PayoffPanelProps {
   summary: CleanupSummaryRecord | null;
   latestSize: number | null;
   latestWhen: string | null;
+  latestCreatedAt: string | null;
+  activity: CleanupActivity | null;
   volume: VolumeInfo | null;
   locale: string;
   busy: boolean;
@@ -184,6 +191,8 @@ export function PayoffPanel({
   summary,
   latestSize,
   latestWhen,
+  latestCreatedAt,
+  activity,
   volume,
   locale,
   busy,
@@ -200,6 +209,11 @@ export function PayoffPanel({
     .sort((a, b) => b.bytes - a.bytes)
     .slice(0, 3)
     .map((category) => t(`cleanup.${cleanupCategoryKey[category.category]}`));
+
+  const measuredBeforeLatest =
+    summary != null &&
+    latestCreatedAt != null &&
+    Date.parse(summary.computed_at) < Date.parse(latestCreatedAt);
 
   const pressure = volume ? usageLevel(volumeUsage(volume)) : "ok";
   const percent = volume
@@ -237,9 +251,11 @@ export function PayoffPanel({
         </h2>
         {summary && hasFigure ? (
           <span className="payoff-checked">
-            {t("home.checkedWhen", {
-              when: formatRelative(summary.computed_at, locale),
-            })}
+            {measuredBeforeLatest
+              ? t("home.checkedBeforeScan")
+              : t("home.checkedWhen", {
+                  when: formatRelative(summary.computed_at, locale),
+                })}
           </span>
         ) : null}
       </div>
@@ -282,6 +298,14 @@ export function PayoffPanel({
               percent: percent ?? "",
             })}
           </span>
+        </p>
+      ) : null}
+      {activity && activity.session_count > 0 ? (
+        <p className="payoff-total">
+          {t("home.reclaimedTotal", {
+            size: formatBytes(activity.total_bytes, locale),
+            count: formatCount(activity.session_count, locale),
+          })}
         </p>
       ) : null}
     </section>
