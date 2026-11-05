@@ -320,14 +320,6 @@ export default function HomePage() {
     navigate("/cleanup");
   };
 
-  const scanAgain = () => {
-    if (latest) {
-      rescan({ roots: latest.roots.map((root) => root.display_path), options: latest.options });
-    } else {
-      void choose();
-    }
-  };
-
   return (
     <Page
       className="home-page"
@@ -397,7 +389,6 @@ export default function HomePage() {
             locale={locale}
             busy={choosing}
             onReview={reviewCleanup}
-            onScanAgain={scanAgain}
           />
         )
       ) : null}

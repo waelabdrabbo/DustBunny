@@ -176,7 +176,6 @@ interface PayoffPanelProps {
   locale: string;
   busy: boolean;
   onReview: () => void;
-  onScanAgain: () => void;
 }
 
 /** Returning: what can be reclaimed, or the one action that finds out. */
@@ -189,7 +188,6 @@ export function PayoffPanel({
   locale,
   busy,
   onReview,
-  onScanAgain,
 }: PayoffPanelProps) {
   const { t } = useTranslation();
   const reclaimable = summary?.bytes ?? 0;
@@ -242,8 +240,8 @@ export function PayoffPanel({
         ) : null}
         {body ? <p className="payoff-body">{body}</p> : null}
       </div>
-      <div className="payoff-actions">
-        {hasFigure || !isClean ? (
+      {hasFigure || !isClean ? (
+        <div className="payoff-actions">
           <button
             type="button"
             className="button primary"
@@ -252,16 +250,8 @@ export function PayoffPanel({
           >
             {t("home.reviewCleanup")}
           </button>
-        ) : null}
-        <button
-          type="button"
-          className="button ghost"
-          disabled={busy}
-          onClick={onScanAgain}
-        >
-          {t("home.scanAgain")}
-        </button>
-      </div>
+        </div>
+      ) : null}
     </section>
   );
 }
