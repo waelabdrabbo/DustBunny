@@ -23,6 +23,7 @@ import { confirmDestructive } from "@/lib/confirm";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRescan } from "./useRescan";
+import TrendSparkline from "./TrendSparkline";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Page from "@/app/Page";
 import ContextMenu, {
@@ -225,6 +226,15 @@ export default function HistoryPage() {
                   </span>
                   <span className="history-table-cell history-table-size">
                     {formatBytes(scan.totals.allocated, locale)}
+                    {runs.length > 1 ? (
+                      <TrendSparkline
+                        values={runs
+                          .slice(0, 12)
+                          .reverse()
+                          .map((run) => run.totals.allocated)}
+                        locale={locale}
+                      />
+                    ) : null}
                   </span>
                   <span
                     className={cn(

@@ -3124,6 +3124,36 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   white-space: nowrap;
 }
 
+.trend-sparkline {
+  display: block;
+  inline-size: 104px;
+  block-size: 26px;
+  margin-block-start: 4px;
+  margin-inline-start: auto;
+  overflow: visible;
+}
+
+.trend-sparkline-area {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: none;
+}
+
+.trend-sparkline-line {
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.trend-sparkline-dot {
+  fill: var(--accent-text);
+}
+
+[dir="rtl"] .trend-sparkline {
+  transform: scaleX(-1);
+}
+
 .history-table-change {
   text-align: end;
   white-space: nowrap;

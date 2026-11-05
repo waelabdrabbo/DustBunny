@@ -392,7 +392,8 @@
     "noTypeChanges": "No file types changed.",
     "showMore": "Show {{count}} more",
     "catalogNote": "Only the largest folders and files each run recorded are compared, so a path can also appear because it grew into that list.",
-    "detailMissing": "Only totals were recorded for at least one of these runs, so folders, files, and types cannot be compared. Two newer runs show them."
+    "detailMissing": "Only totals were recorded for at least one of these runs, so folders, files, and types cannot be compared. Two newer runs show them.",
+    "sparklineLabel": "Space over time: {{first}} → {{last}} across {{count}} runs"
   },
   "cleanup": {
     "title": "Cleanup",
