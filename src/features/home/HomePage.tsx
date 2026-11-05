@@ -201,8 +201,6 @@ export default function HomePage() {
     rescan({ roots: [volume.mount] });
   };
 
-  const hasRuns = recent.length > 0;
-  const showHeaderScan = history.isLoading || hasRuns;
   const subtitle = firstRun
     ? t("home.firstRunBody")
     : sinceLast != null
@@ -340,17 +338,15 @@ export default function HomePage() {
                 </button>
               }
             />
-            {showHeaderScan ? (
-              <button
-                type="button"
-                className="button ghost"
-                disabled={choosing}
-                onClick={() => void choose()}
-              >
-                {choosing ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
-                {t("common.chooseFolder")}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="button ghost"
+              disabled={choosing}
+              onClick={() => void choose()}
+            >
+              {choosing ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
+              {t("common.chooseFolder")}
+            </button>
           </div>
         </header>
       }
@@ -377,7 +373,6 @@ export default function HomePage() {
             locale={locale}
             choosing={choosing}
             onScan={(path) => scan([path])}
-            onChoose={() => void choose()}
           />
         ) : (
           <PayoffPanel

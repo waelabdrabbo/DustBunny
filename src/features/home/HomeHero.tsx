@@ -1,20 +1,20 @@
 import {
   ChevronRight,
   Download,
-  FileText,
-  FolderOpen,
   HardDrive,
   History,
   House,
   Monitor,
-  ShieldCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, formatRelative, ltr } from "@/lib/format";
 import type { CleanupSummaryRecord, CommonDir, VolumeInfo } from "@/lib/types";
 
+/** The folders the first screen offers beside the home folder. */
+type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
+
 const commonDirCopy: Record<
-  CommonDir["kind"],
+  OfferedDir,
   { title: string; meta: string; icon: typeof House }
 > = {
   downloads: {
@@ -26,11 +26,6 @@ const commonDirCopy: Record<
     title: "home.startDesktop",
     meta: "home.startDesktopMeta",
     icon: Monitor,
-  },
-  documents: {
-    title: "home.startDocuments",
-    meta: "home.startDocumentsMeta",
-    icon: FileText,
   },
 };
 
@@ -84,7 +79,6 @@ interface StartPanelProps {
   locale: string;
   choosing: boolean;
   onScan: (path: string) => void;
-  onChoose: () => void;
 }
 
 /** First run: one click to a scan, with no folder picker in the way. */
@@ -95,7 +89,6 @@ export function StartPanel({
   locale,
   choosing,
   onScan,
-  onChoose,
 }: StartPanelProps) {
   const { t } = useTranslation();
   const cards = [
@@ -110,7 +103,9 @@ export function StartPanel({
         onClick={() => onScan(homeDir)}
       />
     ) : null,
-    ...commonDirs.map((dir) => {
+    ...commonDirs
+      .filter((dir): dir is CommonDir & { kind: OfferedDir } => dir.kind !== "documents")
+      .map((dir) => {
       const copy = commonDirCopy[dir.kind];
       return (
         <StartCard
@@ -122,8 +117,8 @@ export function StartPanel({
           disabled={choosing}
           onClick={() => onScan(dir.path)}
         />
-      );
-    }),
+        );
+      }),
   ].filter(Boolean);
 
   const fallback = volume ? (
@@ -147,21 +142,6 @@ export function StartPanel({
         {t("home.startTitle")}
       </h2>
       <ul className="start-cards">{cards.length > 0 ? cards : fallback}</ul>
-      <div className="home-start-foot">
-        <button
-          type="button"
-          className="text-button"
-          disabled={choosing}
-          onClick={onChoose}
-        >
-          <FolderOpen size={15} aria-hidden="true" />
-          {t("common.chooseFolder")}
-        </button>
-        <p className="home-trust">
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span>{t("home.localOnly")}</span>
-        </p>
-      </div>
     </section>
   );
 }
