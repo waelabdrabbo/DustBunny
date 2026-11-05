@@ -3226,16 +3226,21 @@ export async function densitySuite(page) {
     var page = document.querySelector('.cleanup-page .page-scroll');
     var body = document.querySelector('.cleanup-page .page-body');
     var start = document.querySelector('.cleanup-page .cleanup-start');
+    var catalogue = document.querySelector('.cleanup-page .cleanup-catalogue');
     var note = document.querySelector('.cleanup-page .cleanup-safety-note');
     if (!start || !note || !body) return { start: false };
     var startBox = start.getBoundingClientRect();
     var bodyBox = body.getBoundingClientRect();
     var noteBox = note.getBoundingClientRect();
+    var catalogueBox = catalogue ? catalogue.getBoundingClientRect() : null;
     return {
       start: true,
       overflowX: document.documentElement.scrollWidth - innerWidth,
       pageOverflow: page ? getComputedStyle(page).overflowY : null,
-      noteGap: Math.round(noteBox.top - startBox.bottom),
+      catalogueBetween: !!catalogueBox &&
+        catalogueBox.top >= startBox.bottom - 1 &&
+        noteBox.top >= catalogueBox.bottom - 1,
+      noteLast: body.lastElementChild === note,
       startInside:
         startBox.left >= bodyBox.left - 1 &&
         startBox.right <= bodyBox.right + 1
@@ -3247,13 +3252,13 @@ export async function densitySuite(page) {
       cleanupStart.start &&
         cleanupStart.overflowX <= 0 &&
         cleanupStart.pageOverflow === "auto" &&
-        cleanupStart.noteGap >= 0 &&
-        cleanupStart.noteGap <= 24 &&
+        cleanupStart.catalogueBetween &&
+        cleanupStart.noteLast &&
         cleanupStart.startInside,
       {
         phase: 5,
         expected:
-          "the smart-scan start card fits 980 with the safety note following it in the page scroller",
+          "the smart-scan start card fits 980, followed by the category catalogue and the closing safety note in the page scroller",
         actual: cleanupStart,
         selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",

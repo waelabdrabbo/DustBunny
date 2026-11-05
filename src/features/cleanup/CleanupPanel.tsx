@@ -3,20 +3,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Bot,
   Check,
-  ChevronRight,
-  Clock,
-  Copy,
-  Cpu,
-  FileWarning,
-  Folder,
-  HardDrive,
   Loader2,
-  PackageX,
   Search,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -24,8 +14,9 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatCount, pluralize } from "@/lib/format";
-import { cleanupCategoryKey } from "@/lib/cleanupLabels";
+import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
+import { categoryIcon } from "./categoryIcons";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
@@ -60,36 +51,6 @@ const categoryOrder: CleanupCategory[] = [
   "large_files",
   "trash",
 ];
-
-const categoryDefinitionKey: Record<CleanupCategory, string> = {
-  developer_artifacts: "defDeveloper",
-  caches: "defCaches",
-  logs: "defLogs",
-  temp: "defTemp",
-  ai_tools: "defAiTools",
-  app_leftovers: "defAppLeftovers",
-  system_data: "defSystemData",
-  old_downloads: "defDownloads",
-  old_files: "defOldFiles",
-  duplicates: "defDuplicates",
-  large_files: "defLargeFiles",
-  trash: "defTrash",
-};
-
-const categoryIcon: Record<CleanupCategory, typeof Folder> = {
-  developer_artifacts: FileWarning,
-  caches: HardDrive,
-  temp: Sparkles,
-  logs: FileWarning,
-  ai_tools: Bot,
-  app_leftovers: PackageX,
-  system_data: Cpu,
-  old_downloads: ChevronRight,
-  old_files: Clock,
-  duplicates: Copy,
-  large_files: HardDrive,
-  trash: Trash2,
-};
 
 const NO_ITEMS: CleanupItem[] = [];
 
@@ -554,7 +515,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               </p>
               {category ? (
                 <p className="cleanup-cat-def">
-                  {t(`cleanup.${categoryDefinitionKey[category]}`)}
+                  {t(`cleanup.${cleanupDefinitionKey[category]}`)}
                 </p>
               ) : null}
             </div>

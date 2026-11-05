@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   FolderOpen,
   HardDrive,
-  History,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -20,9 +19,24 @@ import {
   formatRelative,
   formatSpeed,
 } from "@/lib/format";
+import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
+import type { CleanupCategory } from "@/lib/types";
 import Page from "@/app/Page";
 import CleanupPanel from "./CleanupPanel";
+import { categoryIcon } from "./categoryIcons";
 import { useSmartCleanup } from "./useSmartCleanup";
+
+/** The categories the first screen explains, in the order it explains them. */
+const introCategories: CleanupCategory[] = [
+  "developer_artifacts",
+  "caches",
+  "ai_tools",
+  "app_leftovers",
+  "system_data",
+  "old_downloads",
+  "old_files",
+  "duplicates",
+];
 
 export default function CleanupPage() {
   const { t, i18n } = useTranslation();
@@ -114,39 +128,13 @@ export default function CleanupPage() {
       ) : null}
 
       {phase === "idle" ? (
-        <section className="cleanup-start">
-          <div className="cleanup-start-head">
-            <div>
-              <h2>{t("cleanup.startTitle")}</h2>
-              <p>{t("cleanup.startBody")}</p>
-              {lastSummary ? (
-                <p className="cleanup-last-check">
-                  <History size={14} aria-hidden="true" />
-                  <span>
-                    {t("cleanup.lastCheck", {
-                      size: formatBytes(lastSummary.bytes, locale),
-                      when: formatRelative(lastSummary.computed_at, locale),
-                    })}
-                  </span>
-                </p>
-              ) : null}
-              {homeDir ? (
-                <p className="cleanup-start-scope">
-                  <HardDrive size={14} aria-hidden="true" />
-                  <span>
-                    {t("cleanup.scans")}{" "}
-                    <span
-                      className="cleanup-scope-path"
-                      dir="ltr"
-                      title={homeDir}
-                    >
-                      {compactPath(homeDir, 48)}
-                    </span>{" "}
-                    · {t("cleanup.scopeNote")}
-                  </span>
-                </p>
-              ) : null}
-            </div>
+        <section
+          className="cleanup-start"
+          aria-labelledby="cleanup-start-title"
+        >
+          <div className="cleanup-start-main">
+            <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
+            <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>
             <div className="cleanup-start-actions">
               <button
                 type="button"
@@ -173,39 +161,76 @@ export default function CleanupPage() {
               ) : null}
             </div>
           </div>
+          <dl className="cleanup-facts">
+            <div className="cleanup-fact">
+              <dt className="cleanup-fact-label">
+                {t("cleanup.lastCheckLabel")}
+              </dt>
+              {lastSummary ? (
+                <>
+                  <dd className="cleanup-fact-figure">
+                    {formatBytes(lastSummary.bytes, locale)}
+                  </dd>
+                  <dd className="cleanup-fact-meta">
+                    {formatRelative(lastSummary.computed_at, locale)}
+                  </dd>
+                </>
+              ) : (
+                <dd className="cleanup-fact-meta">
+                  {t("cleanup.noLastCheck")}
+                </dd>
+              )}
+            </div>
+            {homeDir ? (
+              <div className="cleanup-fact">
+                <dt className="cleanup-fact-label">
+                  {t("cleanup.scopeLabel")}
+                </dt>
+                <dd className="cleanup-start-scope">
+                  <span
+                    className="cleanup-scope-path"
+                    dir="ltr"
+                    title={homeDir}
+                  >
+                    {compactPath(homeDir, 48)}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
+            <div className="cleanup-fact">
+              <dt className="cleanup-fact-label">
+                {t("cleanup.privacyLabel")}
+              </dt>
+              <dd className="cleanup-privacy">
+                <ShieldCheck size={13} aria-hidden="true" />
+                <span>{t("cleanup.scopeNote")}</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
+
+      {phase === "idle" ? (
+        <section
+          className="cleanup-catalogue"
+          aria-labelledby="cleanup-catalogue-title"
+        >
+          <h2 id="cleanup-catalogue-title">{t("cleanup.catalogueTitle")}</h2>
           <ul className="cleanup-definitions">
-            <li>
-              <strong>{t("cleanup.catDeveloperArtifacts")}</strong>
-              <span>{t("cleanup.defDeveloper")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catCaches")}</strong>
-              <span>{t("cleanup.defCaches")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catAiTools")}</strong>
-              <span>{t("cleanup.defAiTools")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catAppLeftovers")}</strong>
-              <span>{t("cleanup.defAppLeftovers")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catSystemData")}</strong>
-              <span>{t("cleanup.defSystemData")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catOldDownloads")}</strong>
-              <span>{t("cleanup.defDownloads")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catOldFiles")}</strong>
-              <span>{t("cleanup.defOldFiles")}</span>
-            </li>
-            <li>
-              <strong>{t("cleanup.catDuplicates")}</strong>
-              <span>{t("cleanup.defDuplicates")}</span>
-            </li>
+            {introCategories.map((category) => {
+              const Icon = categoryIcon[category];
+              return (
+                <li key={category}>
+                  <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <div className="cleanup-def-copy">
+                    <strong>
+                      {t(`cleanup.${cleanupCategoryKey[category]}`)}
+                    </strong>
+                    <p>{t(`cleanup.${cleanupDefinitionKey[category]}`)}</p>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}

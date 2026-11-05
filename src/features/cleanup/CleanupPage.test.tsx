@@ -232,9 +232,10 @@ describe("CleanupPage", () => {
     });
     renderPage();
 
-    const line = await screen.findByText(/Last check:/);
-    expect(line.textContent).toContain("12.4 GB");
-    expect(line.textContent).toMatch(/3 hours ago/);
+    const figure = await screen.findByText(/12\.4 GB/);
+    const fact = figure.closest(".cleanup-fact");
+    expect(fact).toHaveTextContent("Last check");
+    expect(fact).toHaveTextContent(/3 hours ago/);
   });
 
   it("starts a session-only home scan and shows its progress", async () => {

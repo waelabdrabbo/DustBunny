@@ -3787,74 +3787,135 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 /* ---------- Cleanup ---------- */
 
 .cleanup-start {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 300px);
+  align-items: start;
+  gap: 24px 40px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  padding: 22px;
+  padding: 24px 26px;
 }
 
-.cleanup-start-head {
+.cleanup-start-main {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  flex-wrap: wrap;
+  gap: 10px;
+  min-inline-size: 0;
 }
 
-.cleanup-start-head h2 {
+.cleanup-start-main h2 {
   font-family: var(--font-display);
   font-size: var(--fs-dialog);
   letter-spacing: -0.03em;
+  line-height: 1.1;
 }
 
-.cleanup-start-head p {
+.cleanup-start-lede {
+  max-inline-size: 56ch;
   color: var(--muted);
   font-size: var(--fs-read);
-  max-width: 62ch;
-  margin-block-start: 6px;
+  line-height: 1.55;
 }
 
 .cleanup-start-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
+  margin-block-start: 6px;
+}
+
+.cleanup-start-actions .button.primary {
+  min-block-size: 34px;
+  padding-inline: 15px;
+  font-size: var(--fs-read);
+}
+
+.cleanup-start-actions .text-button {
+  font-size: var(--fs-read);
+  padding-block: 6px;
+}
+
+.cleanup-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline-start: 26px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.cleanup-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.cleanup-fact dd {
+  margin: 0;
+}
+
+.cleanup-fact-label {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+}
+
+.cleanup-fact-figure {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--fs-section);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.cleanup-fact-meta {
+  color: var(--muted);
+  font-size: var(--fs-meta);
 }
 
 .cleanup-start-scope {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-}
-
-.cleanup-start-scope svg {
-  flex: 0 0 auto;
-}
-
-.cleanup-start-head .cleanup-last-check {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-block-start: 10px;
-  color: var(--text-soft);
-  font-size: var(--fs-meta);
-}
-
-.cleanup-last-check svg {
-  flex: 0 0 auto;
-  color: var(--muted);
+  min-inline-size: 0;
 }
 
 .cleanup-scope-path {
+  overflow: hidden;
   color: var(--text-soft);
   font-family: var(--font-mono);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.cleanup-privacy svg {
+  flex: 0 0 auto;
+}
+
+.cleanup-catalogue {
+  margin-block-start: 26px;
+}
+
+.cleanup-catalogue h2 {
+  font-family: var(--font-display);
+  font-size: var(--fs-card);
+  letter-spacing: -0.02em;
+  margin-block-end: 10px;
 }
 
 .cleanup-definitions {
@@ -3862,27 +3923,43 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 48px;
   border-block-start: 1px solid var(--border);
-  padding-block-start: 18px;
 }
 
 .cleanup-definitions li {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 11px;
+  min-inline-size: 0;
+  padding-block: 12px;
+  border-block-end: 1px solid var(--border);
 }
 
-.cleanup-definitions strong {
-  font-size: var(--fs-body);
-  font-weight: 550;
-}
-
-.cleanup-definitions span {
+.cleanup-definitions li > svg {
+  flex: 0 0 auto;
+  margin-block-start: 3px;
   color: var(--muted);
-  font-size: var(--fs-read);
-  max-width: 38ch;
+}
+
+.cleanup-def-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+}
+
+.cleanup-def-copy strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.cleanup-def-copy p {
+  max-inline-size: 58ch;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  line-height: 1.5;
 }
 
 .cleanup-safety-note {
