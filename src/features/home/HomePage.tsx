@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   FolderDown,
+  ShieldCheck,
   FolderOpen,
   HardDrive,
   Loader2,
@@ -392,10 +393,16 @@ export default function HomePage() {
       {firstRun ? null : recentSection}
 
       {isTauri() ? (
-        <p className="home-hint">
-          <FolderDown size={16} aria-hidden="true" />
-          <span>{t("home.dropHint")}</span>
-        </p>
+        <>
+          <p className="home-hint">
+            <FolderDown size={16} aria-hidden="true" />
+            <span>{t("home.dropHint")}</span>
+          </p>
+          <p className="home-trust">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>{t("home.localOnly")}</span>
+          </p>
+        </>
       ) : null}
     </Page>
   );

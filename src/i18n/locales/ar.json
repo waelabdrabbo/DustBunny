@@ -168,7 +168,8 @@
     "diskPressure": "{{free}} فقط متاحة",
     "checkedWhen": "فُحص {{when}}",
     "checkedBeforeScan": "قبل مسحك الأخير",
-    "lastRun": "آخر مسح: {{where}} · {{when}}"
+    "lastRun": "آخر مسح: {{where}} · {{when}}",
+    "localOnly": "كل شيء يبقى على هذا الجهاز. بلا قياسات استخدام."
   },
   "volumes": {
     "connected": "تم توصيل وحدة تخزين",

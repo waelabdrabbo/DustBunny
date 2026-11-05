@@ -168,7 +168,8 @@
     "diskPressure": "Only {{free}} free",
     "checkedWhen": "Checked {{when}}",
     "checkedBeforeScan": "Before your last scan",
-    "lastRun": "Last run: {{where}} · {{when}}"
+    "lastRun": "Last run: {{where}} · {{when}}",
+    "localOnly": "Everything stays on this Mac. No telemetry."
   },
   "volumes": {
     "connected": "Volume connected",
