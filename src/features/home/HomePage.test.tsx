@@ -5,7 +5,6 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
-  CleanupActivity,
   CleanupScan,
   CleanupSummaryRecord,
   HistoryEntry,
@@ -18,7 +17,6 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   cleanup: null as CleanupSummaryRecord | null,
-  activity: null as CleanupActivity | null,
   startScan: vi.fn(),
   pickFolder: vi.fn(),
   isTauri: true,
@@ -53,7 +51,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
       volumes: async () => feed.volumes,
       historyList: async () => feed.history,
       cleanupLastSummary: async () => feed.cleanup,
-      cleanupActivity: async () => feed.activity,
       startScan: feed.startScan,
       pickFolder: feed.pickFolder,
     },
@@ -132,7 +129,6 @@ describe("HomePage scan actions", () => {
     feed.history = [];
     feed.volumes = [];
     feed.cleanup = null;
-    feed.activity = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
     feed.pickFolder.mockReset();
@@ -227,7 +223,6 @@ describe("HomePage disks", () => {
     feed.history = [];
     feed.volumes = [];
     feed.cleanup = null;
-    feed.activity = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
   });
@@ -582,7 +577,6 @@ describe("HomePage first run", () => {
     feed.history = [];
     feed.volumes = [];
     feed.cleanup = null;
-    feed.activity = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
     feed.pickFolder.mockReset();
@@ -622,7 +616,6 @@ describe("HomePage payoff", () => {
     feed.history = [];
     feed.volumes = [];
     feed.cleanup = null;
-    feed.activity = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
     feed.pickFolder.mockReset();
@@ -646,7 +639,6 @@ describe("HomePage payoff", () => {
     });
     const panel = heading.closest("section") as HTMLElement;
     expect(plain(panel)).toContain("32 GB");
-    expect(plain(panel)).toContain("Application caches");
     expect(plain(panel)).toMatch(/Last run: ~\/Downloads/);
   });
 
@@ -730,37 +722,13 @@ describe("HomePage payoff", () => {
   });
 });
 
-describe("HomePage reclaimed total", () => {
+describe("HomePage measured figure", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
     feed.cleanup = null;
-    feed.activity = null;
     feed.isTauri = true;
-  });
-
-  it("reports what the app has reclaimed so far", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: false,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    feed.activity = {
-      total_bytes: 34 * GB,
-      total_removed: 120,
-      session_count: 7,
-      last_at: "2026-10-30T12:00:00+00:00",
-    };
-    renderHome();
-
-    const total = await screen.findByText(/reclaimed in/i);
-    expect(plain(total)).toContain("34 GB");
-    expect(plain(total)).toContain("7 cleanups");
   });
 
   it("marks a figure measured before the newest scan", async () => {

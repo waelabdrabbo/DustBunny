@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   ChevronRight,
   Download,
   FileText,
@@ -11,21 +10,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cleanupCategoryKey } from "@/lib/cleanupLabels";
-import {
-  formatBytes,
-  formatCount,
-  formatPercent,
-  formatRelative,
-  ltr,
-} from "@/lib/format";
-import { usageLevel, volumeUsage } from "@/lib/volumes";
-import type {
-  CleanupActivity,
-  CleanupSummaryRecord,
-  CommonDir,
-  VolumeInfo,
-} from "@/lib/types";
+import { formatBytes, formatRelative, ltr } from "@/lib/format";
+import type { CleanupSummaryRecord, CommonDir, VolumeInfo } from "@/lib/types";
 
 const commonDirCopy: Record<
   CommonDir["kind"],
@@ -187,8 +173,6 @@ interface PayoffPanelProps {
   lastRunWhere: string | null;
   lastRunAt: string | null;
   measuredBeforeLatest: boolean;
-  activity: CleanupActivity | null;
-  volume: VolumeInfo | null;
   locale: string;
   busy: boolean;
   onReview: () => void;
@@ -202,8 +186,6 @@ export function PayoffPanel({
   lastRunWhere,
   lastRunAt,
   measuredBeforeLatest,
-  activity,
-  volume,
   locale,
   busy,
   onReview,
@@ -214,26 +196,10 @@ export function PayoffPanel({
   const hasFigure = summary != null && reclaimable > 0;
   const isClean = summary != null && reclaimable === 0;
 
-  const categories = (summary?.categories ?? [])
-    .slice()
-    .sort((a, b) => b.bytes - a.bytes)
-    .slice(0, 3)
-    .map((category) => t(`cleanup.${cleanupCategoryKey[category.category]}`));
-
-  const pressure = volume ? usageLevel(volumeUsage(volume)) : "ok";
-  const percent = volume
-    ? formatPercent(volumeUsage(volume).usedFraction, locale)
-    : null;
-
   let heading: string;
-  let body: string;
-  if (summary && summary.bytes > 0) {
+  let body: string | null = null;
+  if (hasFigure) {
     heading = t("home.reclaimableTitle");
-    body = t("home.reclaimableBody", {
-      categories: new Intl.ListFormat(locale, { type: "conjunction" }).format(
-        categories,
-      ),
-    });
   } else if (summary) {
     heading = t("home.nothingToCleanTitle");
     body = t("home.nothingToCleanBody");
@@ -261,19 +227,21 @@ export function PayoffPanel({
 
   return (
     <section className="home-payoff" aria-labelledby="home-payoff-title">
-      <h2 id="home-payoff-title" className="payoff-eyebrow">
-        {heading}
-      </h2>
-      {hasFigure ? (
-        <p className="payoff-figure">{formatBytes(reclaimable, locale)}</p>
-      ) : null}
-      {runLine ? (
-        <p className="payoff-run">
-          <History size={13} aria-hidden="true" />
-          <span>{runLine}</span>
-        </p>
-      ) : null}
-      <p className="payoff-body">{body}</p>
+      <div className="payoff-main">
+        <h2 id="home-payoff-title" className="payoff-eyebrow">
+          {heading}
+        </h2>
+        {hasFigure ? (
+          <p className="payoff-figure">{formatBytes(reclaimable, locale)}</p>
+        ) : null}
+        {runLine ? (
+          <p className="payoff-run">
+            <History size={13} aria-hidden="true" />
+            <span>{runLine}</span>
+          </p>
+        ) : null}
+        {body ? <p className="payoff-body">{body}</p> : null}
+      </div>
       <div className="payoff-actions">
         {hasFigure || !isClean ? (
           <button
@@ -294,31 +262,6 @@ export function PayoffPanel({
           {t("home.scanAgain")}
         </button>
       </div>
-      {hasFigure ? (
-        <p className="payoff-safety">
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span>{t("home.safetyLine")}</span>
-        </p>
-      ) : null}
-      {volume && pressure !== "ok" ? (
-        <p className="payoff-pressure">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>
-            {t("home.diskFullNotice", {
-              name: volume.name || volume.mount,
-              percent: percent ?? "",
-            })}
-          </span>
-        </p>
-      ) : null}
-      {activity && activity.session_count > 0 ? (
-        <p className="payoff-total">
-          {t("home.reclaimedTotal", {
-            size: formatBytes(activity.total_bytes, locale),
-            count: formatCount(activity.session_count, locale),
-          })}
-        </p>
-      ) : null}
     </section>
   );
 }
