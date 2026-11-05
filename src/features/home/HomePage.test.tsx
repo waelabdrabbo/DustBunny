@@ -345,10 +345,183 @@ describe("HomePage disks", () => {
   });
 });
 
+describe("HomePage disk runs", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [
+      { ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB), is_home: true },
+    ];
+    feed.cleanup = null;
+    feed.isTauri = true;
+    feed.startScan.mockReset();
+    feed.pickFolder.mockReset();
+  });
+
+  const volumeRun = (id: string, created_at: string, allocated: number, available = true) =>
+    historyEntry({ id, created_at, roots: ["/"], allocated, available });
+
+  it("opens the volume scan already loaded instead of scanning it again", async () => {
+    feed.history = [volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB)];
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Open Macintosh HD" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/scan/volume-run"),
+    );
+    expect(feed.startScan).not.toHaveBeenCalled();
+  });
+
+  it("scans again when the record outlived the app", async () => {
+    feed.history = [
+      volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB, false),
+    ];
+    feed.startScan.mockResolvedValue({ id: "new-run" });
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Scan Macintosh HD again" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/"], save: true }),
+      ),
+    );
+  });
+
+  it("names a paused volume run but not a watcher that is off", async () => {
+    feed.volumes = [
+      { ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB), is_home: true },
+      volume("backup", "Backup", "/Volumes/Backup", 100 * GB, 40 * GB, {
+        id: "disk9",
+        name: "Backup Drive",
+        index: 9,
+      }),
+    ];
+    const paused = volumeRun("paused", "2026-11-05T10:34:00+00:00", 427 * GB);
+    paused.live = { ...paused.live, enabled: true, state: "paused" };
+    feed.history = [
+      paused,
+      historyEntry({
+        id: "quiet",
+        created_at: "2026-11-04T09:00:00+00:00",
+        roots: ["/Volumes/Backup"],
+        allocated: 40 * GB,
+      }),
+    ];
+    renderHome();
+
+    const rowFor = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(".disk-volume")).find(
+        (row) => row.querySelector(".disk-volume-name")?.textContent === name,
+      );
+    await waitFor(() => expect(rowFor("Backup")).toBeDefined());
+
+    expect(rowFor("Macintosh HD")?.querySelector(".disk-volume-run")).toHaveTextContent(
+      "Paused",
+    );
+    expect(rowFor("Backup")?.querySelector(".disk-volume-run")).not.toHaveTextContent(
+      /\boff\b/i,
+    );
+  });
+
+  it("keeps a volume's run off the recent list and on its disk row", async () => {
+    feed.history = [
+      volumeRun("volume-new", "2026-11-05T10:34:00+00:00", 427 * GB),
+      volumeRun("volume-old", "2026-11-04T09:00:00+00:00", 400 * GB, false),
+      scan("downloads", "2026-11-02T12:00:00+00:00", "/Users/me/Downloads", GB),
+    ];
+    renderHome();
+
+    const run = await waitFor(() => {
+      const line = document.querySelector(".disk-volume-run");
+      expect(line).not.toBeNull();
+      return line as HTMLElement;
+    });
+    expect(plain(run)).toMatch(/^Scanned\b/);
+    // The run sits on the title line, so a scanned disk keeps an unscanned
+    // disk's row height.
+    expect(document.querySelector(".disk-volume-title .disk-volume-run")).not.toBeNull();
+    expect(document.querySelector(".disk-volume-meta .disk-volume-run")).toBeNull();
+    expect(document.querySelector(".disk-volume-main > .disk-volume-run")).toBeNull();
+
+    await waitFor(() =>
+      expect(document.querySelectorAll(".recent-row")).toHaveLength(1),
+    );
+    expect(document.querySelector(".recent-row")).toHaveTextContent(
+      "/Users/me/Downloads",
+    );
+    expect(document.querySelector(".recent-empty")).toBeNull();
+  });
+
+  it("leaves a run of an ejected volume in recent scans", async () => {
+    feed.history = [
+      historyEntry({
+        id: "installer",
+        created_at: "2026-11-05T10:34:00+00:00",
+        roots: ["/Volumes/Macky Installer"],
+        allocated: 47.6 * 1000 ** 2,
+        available: false,
+      }),
+    ];
+    renderHome();
+
+    await waitFor(() =>
+      expect(document.querySelectorAll(".recent-row")).toHaveLength(1),
+    );
+    expect(document.querySelector(".recent-row")).toHaveTextContent(
+      "/Volumes/Macky Installer",
+    );
+    expect(document.querySelector(".disk-volume-run")).toBeNull();
+  });
+
+  it("says where volume scans went when no folder runs exist", async () => {
+    feed.history = [volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB)];
+    renderHome();
+
+    expect(
+      await screen.findByText("Volume scans are shown on their disks above."),
+    ).toBeInTheDocument();
+    expect(document.querySelectorAll(".recent-row")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
+  });
+
+  it("keeps the reclaimable figure on the newest run's own row", async () => {
+    feed.history = [
+      volumeRun("volume-new", "2026-11-05T10:34:00+00:00", 427 * GB),
+      scan("downloads", "2026-11-04T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
+    ];
+    const cleanup: CleanupScan = {
+      scan_id: "volume-new",
+      categories: [
+        {
+          category: "caches",
+          label: "Caches",
+          count: 1,
+          bytes: 32 * GB,
+          safe_bytes: 32 * GB,
+        },
+      ],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    const rows = await renderRecentRows(cleanup);
+
+    expect(rows).toHaveLength(1);
+    expect(plain(rows[0]!)).not.toContain("reclaimable");
+  });
+});
+
 describe("HomePage recent scans", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
+    feed.volumes = [];
     feed.isTauri = true;
   });
 
@@ -366,23 +539,24 @@ describe("HomePage recent scans", () => {
     expect(text).not.toMatch(/disk, in focus/i);
   });
 
-  it("names a whole-volume run by its volume instead of the mount path", async () => {
+  it("names a volume inside a wider run by its volume instead of the mount path", async () => {
     feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
     feed.history = [
       historyEntry({
-        id: "disk",
+        id: "mixed",
         created_at: "2026-11-02T21:13:00+00:00",
-        roots: ["/"],
+        roots: ["/", "/Users/me/Downloads"],
         allocated: 338 * GB,
         available: false,
       }),
     ];
     const section = renderHome();
 
-    expect(
-      await within(section).findByText("Macintosh HD", { selector: ".recent-root" }),
-    ).toBeInTheDocument();
-    expect(section.querySelector(".recent-root")).toHaveTextContent("Macintosh HD");
+    await waitFor(() =>
+      expect(section.querySelector(".recent-root")).toHaveTextContent(
+        "Macintosh HD, /Users/me/Downloads",
+      ),
+    );
   });
 
   it("keeps recorded folders and coverage out of the newest row", async () => {

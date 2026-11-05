@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   latestPerLocation,
   locationKey,
+  pathKey,
   runsByLocation,
+  runsForPath,
+  volumeLocationKeys,
   type LocatedScan,
 } from "./history";
 
@@ -43,6 +46,68 @@ describe("locationKey", () => {
     expect(locationKey(scan("a", "2026-10-01T09:00:00+00:00"))).not.toBe(
       locationKey(scan("b", "2026-10-01T09:00:00+00:00")),
     );
+  });
+});
+
+describe("pathKey", () => {
+  it("drops a trailing separator but keeps the path", () => {
+    expect(pathKey("/Users/me/Downloads/")).toBe("/Users/me/Downloads");
+    expect(pathKey("/Users/me/Downloads")).toBe("/Users/me/Downloads");
+  });
+
+  it("reads the root volume as the same empty key as a run rooted there", () => {
+    expect(pathKey("/")).toBe("");
+    expect(locationKey(scan("root", "2026-10-01T09:00:00+00:00", "/"))).toBe(
+      pathKey("/"),
+    );
+  });
+});
+
+describe("runsForPath", () => {
+  const runs = runsByLocation([
+    scan("volume-old", "2026-10-20T09:00:00+00:00", "/Volumes/Backup/"),
+    scan("downloads", "2026-10-21T09:00:00+00:00", "/Users/me/Downloads"),
+    scan("volume-new", "2026-10-22T09:00:00+00:00", "/Volumes/Backup"),
+  ]);
+
+  it("returns a path's runs newest first", () => {
+    expect(runsForPath(runs, "/Volumes/Backup")?.map((run) => run.id)).toEqual([
+      "volume-new",
+      "volume-old",
+    ]);
+  });
+
+  it("matches a mount that carries a trailing separator", () => {
+    expect(runsForPath(runs, "/Volumes/Backup/")?.map((run) => run.id)).toEqual([
+      "volume-new",
+      "volume-old",
+    ]);
+  });
+
+  it("finds nothing at a path that was only scanned with another root", () => {
+    const mixed = runsByLocation([
+      scan("mixed", "2026-10-22T09:00:00+00:00", "/Volumes/Backup", "/Volumes/Other"),
+    ]);
+    expect(runsForPath(mixed, "/Volumes/Backup")).toBeUndefined();
+  });
+});
+
+describe("volumeLocationKeys", () => {
+  it("keys each mount the way a run rooted there is keyed", () => {
+    const keys = volumeLocationKeys(["/", "/Volumes/Backup/"]);
+    expect(keys.has(locationKey(scan("root", "2026-10-01T09:00:00+00:00", "/")))).toBe(true);
+    expect(
+      keys.has(locationKey(scan("backup", "2026-10-01T09:00:00+00:00", "/Volumes/Backup"))),
+    ).toBe(true);
+    expect(keys.size).toBe(2);
+  });
+
+  it("does not claim a run that also covered another root", () => {
+    const keys = volumeLocationKeys(["/Volumes/Backup"]);
+    const key = locationKey(
+      scan("mixed", "2026-10-01T09:00:00+00:00", "/Volumes/Backup", "/Users/me/Downloads"),
+    );
+    expect(keys.has(key)).toBe(false);
   });
 });
 

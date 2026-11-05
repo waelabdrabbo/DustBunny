@@ -4752,6 +4752,45 @@ async function waitForListedVolume(page, name, present, timeout = 12_000) {
   return false;
 }
 
+/** True once a disk row carries the named volume's recorded run. */
+async function waitForDiskRun(page, name, timeout = 12_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const ready = await page.evaluate(`(function(label){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
+      for (var i = 0; i < rows.length; i++) {
+        var rowName = rows[i].querySelector('.disk-volume-name');
+        if (rowName && rowName.textContent.trim() === label && rows[i].querySelector('.disk-volume-run')) {
+          return true;
+        }
+      }
+      return false;
+    })(${JSON.stringify(name)})`);
+    if (ready) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+/** True once a recent row covers the mount, which no disk row claims any more. */
+async function waitForRecentRun(page, mount, timeout = 12_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const rows = await listedRecentRows(page);
+    if (rows.some((row) => row.text.includes(mount))) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+/** The recent scan rows as text, for a check's failure output. */
+function listedRecentRows(page) {
+  return page.evaluate(`Array.prototype.map.call(
+    document.querySelectorAll('.recent-row'),
+    function (element) { return { text: element.textContent.trim() }; }
+  )`);
+}
+
 function visibleToastText(page) {
   return page.evaluate(`(function(){
     var viewport = document.querySelector('.toast-viewport');
@@ -4777,38 +4816,58 @@ export async function volumesSuite(page) {
 
   const label = `DustBunnyProbe${process.pid}`;
   const image = join(tmpdir(), `${label}.dmg`);
+  // The checks read English copy; a previous suite may have left Arabic behind.
+  let originalLocale = null;
+  let originalSettings = null;
   try {
-    rmSync(image, { force: true });
-    execFileSync(
-      "hdiutil",
-      [
-        "create",
-        "-size",
-        "8m",
-        "-fs",
-        "HFS+",
-        "-volname",
-        label,
-        "-type",
-        "UDIF",
-        image,
-      ],
-      { stdio: "ignore" },
-    );
-  } catch (error) {
-    return [
-      skipped("volumes.mount-detected", {
-        phase: 2,
-        expected: "a disk image the probe can attach",
-        actual: String(error),
-        target: "scripts/ui/probe/suites.mjs",
-      }),
-    ];
+    originalSettings = await appCommand(page, "settings_get");
+    originalLocale = originalSettings.locale || "en";
+    if (originalLocale !== "en") {
+      await appCommand(page, "settings_set", {
+        settings: { ...originalSettings, locale: "en" },
+      });
+      await page.reload();
+      await page.waitForSelector(".app-shell", 8000);
+      await sleep(700);
+    }
+  } catch {
+    originalLocale = null;
+    originalSettings = null;
   }
-
+  let scannedId = null;
   const checks = [];
   let mountPoint = null;
   try {
+    try {
+      rmSync(image, { force: true });
+      execFileSync(
+        "hdiutil",
+        [
+          "create",
+          "-size",
+          "8m",
+          "-fs",
+          "HFS+",
+          "-volname",
+          label,
+          "-type",
+          "UDIF",
+          image,
+        ],
+        { stdio: "ignore" },
+      );
+    } catch (error) {
+      checks.push(
+        skipped("volumes.mount-detected", {
+          phase: 2,
+          expected: "a disk image the probe can attach",
+          actual: String(error),
+          target: "scripts/ui/probe/suites.mjs",
+        }),
+      );
+      return checks;
+    }
+
     await goRoute(page, "#/", ".home-disks");
     await page.waitForSelector(".disk-volume-name", 8000).catch(() => {});
     await sleep(400);
@@ -4854,11 +4913,151 @@ export async function volumesSuite(page) {
       ),
     );
 
-    execFileSync("hdiutil", ["detach", mountPoint], { stdio: "ignore" });
+    const started = await appCommand(page, "scan_start", {
+      request: {
+        roots: [mountPoint],
+        save: true,
+        include_hidden: false,
+        live_updates: false,
+      },
+    });
+    scannedId = started?.id ?? null;
+    if (scannedId) {
+      const deadline = Date.now() + 20000;
+      let summary = started;
+      while (summary && summary.status === "scanning" && Date.now() < deadline) {
+        await sleep(150);
+        summary = await appCommand(page, "scan_get", { scanId: scannedId });
+      }
+    }
+
+    const rowReady = await waitForDiskRun(page, label);
+    // A scanned disk must not grow taller than an unscanned one.
+    await setWindowSize(page, 1440, 900);
+    await sleep(400);
+    const heightLayout = await page.evaluate(`(function(label){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
+      var scanned = null;
+      var reference = null;
+      rows.forEach(function (row) {
+        var name = row.querySelector('.disk-volume-name');
+        var hasRun = !!row.querySelector('.disk-volume-run');
+        if (name && name.textContent.trim() === label) scanned = row;
+        else if (!hasRun && !reference) reference = row;
+      });
+      var line = document.querySelector('.disk-volume-run');
+      return {
+        inTitle: !!line && !!line.closest('.disk-volume-title'),
+        inMeta: !!line && !!line.closest('.disk-volume-meta'),
+        dedicatedBlock: !!document.querySelector('.disk-volume-main > .disk-volume-run'),
+        scanned: scanned ? Math.round(scanned.getBoundingClientRect().height) : null,
+        reference: reference ? Math.round(reference.getBoundingClientRect().height) : null,
+        referenceName: reference
+          ? reference.querySelector('.disk-volume-name').textContent.trim()
+          : null
+      };
+    })(${JSON.stringify(label)})`);
+    await setWindowSize(page, 980, 700);
+    await sleep(400);
+    const runLayout = await page.evaluate(`(function(label, mount){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
+      var row = null;
+      for (var i = 0; i < rows.length; i++) {
+        var name = rows[i].querySelector('.disk-volume-name');
+        if (name && name.textContent.trim() === label) { row = rows[i]; break; }
+      }
+      var recentRows = Array.prototype.slice.call(document.querySelectorAll('.recent-row'));
+      function mentions(row) {
+        var text = row.textContent;
+        return text.indexOf(label) !== -1 || text.indexOf(mount) !== -1;
+      }
+      if (!row) {
+        return {
+          row: false,
+          recentHits: recentRows.filter(mentions).length,
+          recentCount: recentRows.length
+        };
+      }
+      var line = row.querySelector('.disk-volume-run');
+      var action = row.querySelector('.disk-scan');
+      var usage = row.querySelector('.disk-usage');
+      var lineRect = line ? line.getBoundingClientRect() : null;
+      var usageRect = usage ? usage.getBoundingClientRect() : null;
+      return {
+        row: true,
+        text: line ? line.textContent.trim() : null,
+        action: action ? action.textContent.trim() : null,
+        label: action ? action.getAttribute('aria-label') : null,
+        overflow: row.scrollWidth - row.clientWidth,
+        overlap: lineRect && usageRect ? Math.round(lineRect.right - usageRect.left) : null,
+        recentHits: recentRows.filter(mentions).length,
+        recentCount: recentRows.length
+      };
+    })(${JSON.stringify(label)}, ${JSON.stringify(mountPoint)})`);
+    await setWindowSize(page, 1440, 900);
+    await sleep(300);
+
+    checks.push(
+      check(
+        "volumes.run-on-disk",
+        rowReady &&
+          runLayout != null &&
+          runLayout.row === true &&
+          /Scanned/.test(runLayout.text || "") &&
+          runLayout.action === "Open" &&
+          runLayout.label === `Open ${label}` &&
+          runLayout.recentHits === 0,
+        {
+          phase: 5,
+          expected:
+            "a scanned volume carries its run on the disk row, offers Open, and leaves no duplicate row in recent scans",
+          actual: { rowReady, layout: runLayout },
+          selector: ".disk-volume-run",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
+      check(
+        "volumes.run-row-height",
+        heightLayout != null &&
+          heightLayout.inTitle === true &&
+          heightLayout.inMeta === false &&
+          heightLayout.dedicatedBlock === false &&
+          heightLayout.scanned != null &&
+          heightLayout.scanned === heightLayout.reference,
+        {
+          phase: 5,
+          expected:
+            "the run sits on the title line, so a scanned disk keeps an unscanned disk's row height",
+          actual: heightLayout,
+          selector: ".disk-volume-title",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
+      check(
+        "volumes.run-fits",
+        runLayout != null &&
+          runLayout.row === true &&
+          runLayout.overflow <= 1 &&
+          runLayout.overlap != null &&
+          runLayout.overlap < 0,
+        {
+          phase: 5,
+          expected:
+            "the run stays inside the disk row at 980px and does not reach the usage bar",
+          actual: runLayout,
+          selector: ".disk-volume",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+
+    const ejected = mountPoint;
+    execFileSync("hdiutil", ["detach", ejected], { stdio: "ignore" });
     mountPoint = null;
 
     const disappeared = await waitForListedVolume(page, label, false);
     const unmountNotice = await visibleToastText(page);
+    const detachedRow = await waitForRecentRun(page, ejected);
     checks.push(
       check("volumes.unmount-detected", disappeared, {
         phase: 2,
@@ -4878,8 +5077,36 @@ export async function volumesSuite(page) {
           target: "src/app/App.tsx",
         },
       ),
+      check(
+        "volumes.run-returns-when-ejected",
+        detachedRow,
+        {
+          phase: 5,
+          expected:
+            "an ejected volume's run moves back to recent scans, where it can still be opened",
+          actual: await listedRecentRows(page),
+          selector: ".recent-row",
+          target: "src/features/home/HomePage.tsx",
+        },
+      ),
     );
   } finally {
+    try {
+      if (scannedId) {
+        await appCommand(page, "history_delete", { scanId: scannedId });
+      }
+      if (originalLocale && originalLocale !== "en" && originalSettings) {
+        await appCommand(page, "settings_set", {
+          settings: { ...originalSettings, locale: originalLocale },
+        });
+      }
+      if (scannedId || (originalLocale && originalLocale !== "en")) {
+        await page.reload();
+        await page.waitForSelector(".app-shell", 8000);
+      }
+    } catch {
+      // the app may be gone; nothing to restore
+    }
     if (mountPoint) {
       try {
         execFileSync("hdiutil", ["detach", "-force", mountPoint], {

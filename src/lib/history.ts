@@ -13,16 +13,32 @@ function byNewest(a: LocatedScan, b: LocatedScan): number {
   return a.created_at < b.created_at ? 1 : -1;
 }
 
+/** A path as it reads in a location key, with a trailing separator dropped. */
+export function pathKey(path: string): string {
+  return path.replace(TRAILING_SEPARATORS, "");
+}
+
 /**
  * Where a run looked: its roots as a set, so `A, B` and `B, A` are one location
  * and a trailing separator does not split it. A run with no roots has no
  * location, so it stands on its own.
  */
 export function locationKey(scan: Pick<LocatedScan, "id" | "roots">): string {
-  const roots = scan.roots.map((root) =>
-    root.display_path.replace(TRAILING_SEPARATORS, ""),
-  );
+  const roots = scan.roots.map((root) => pathKey(root.display_path));
   return roots.length ? roots.sort().join("\n") : `scan:${scan.id}`;
+}
+
+/** The recorded runs at a path, newest first, when that path was scanned alone. */
+export function runsForPath<T extends LocatedScan>(
+  runs: Map<string, T[]>,
+  path: string,
+): T[] | undefined {
+  return runs.get(pathKey(path));
+}
+
+/** The locations a set of mount points owns, so a disk surface can claim them. */
+export function volumeLocationKeys(mounts: readonly string[]): Set<string> {
+  return new Set(mounts.map(pathKey));
 }
 
 /**

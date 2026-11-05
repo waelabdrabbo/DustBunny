@@ -29,7 +29,11 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { runsByLocation } from "@/lib/history";
+import {
+  runsByLocation,
+  runsForPath,
+  volumeLocationKeys,
+} from "@/lib/history";
 import {
   groupVolumes,
   usageLevel,
@@ -50,7 +54,10 @@ import { PayoffPanel, StartPanel } from "./HomeHero";
 import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
-/** The home panel is a glance: a handful of places, each with its latest run. */
+/**
+ * The home panel is a glance: a handful of places, each with its latest run.
+ * Whole-volume runs stay on their disk rows instead.
+ */
 const RECENT_LOCATIONS = 5;
 
 export default function HomePage() {
@@ -70,15 +77,26 @@ export default function HomePage() {
   const { scan, choose, choosing } = useStartScan();
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
-  const recent = useMemo(() => {
-    const runs = [...runsByLocation(scans).values()];
-    return runs.slice(0, RECENT_LOCATIONS).map((group) => ({
-      scan: group[0]!,
-      previous: group[1],
-    }));
-  }, [scans]);
-
   const allVolumes = useMemo(() => volumes.data ?? [], [volumes.data]);
+  const runsByPath = useMemo(() => runsByLocation(scans), [scans]);
+  const byLocation = useMemo(() => [...runsByPath], [runsByPath]);
+  const volumeKeys = useMemo(
+    () => volumeLocationKeys(allVolumes.map((volume) => volume.mount)),
+    [allVolumes],
+  );
+  const recent = useMemo(
+    () =>
+      byLocation
+        .filter(([key]) => !volumeKeys.has(key))
+        .slice(0, RECENT_LOCATIONS)
+        .map(([, runs]) => ({
+          scan: runs[0]!,
+          previous: runs[1],
+        })),
+    [byLocation, volumeKeys],
+  );
+  const latestRuns = useMemo(() => byLocation[0]?.[1] ?? [], [byLocation]);
+
   const groups = useMemo(() => groupVolumes(allVolumes), [allVolumes]);
   const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
   const percent = totals.totalBytes
@@ -91,7 +109,7 @@ export default function HomePage() {
         free: formatBytes(totals.freeBytes, locale),
       })
     : null;
-  const latest = recent[0]?.scan ?? null;
+  const latest = latestRuns[0] ?? null;
   const countLabel = (count: number, one: string, many: string) =>
     t(pluralize(count, one, many), { count: formatCount(count, locale) });
   const summaryLine = latest
@@ -147,12 +165,13 @@ export default function HomePage() {
   );
 
   const sinceLast = useMemo(() => {
-    const newest = recent[0];
-    if (!newest?.previous) return null;
-    const delta = newest.scan.totals.allocated - newest.previous.totals.allocated;
-    const floor = Math.max(100 * 1024 * 1024, newest.previous.totals.allocated * 0.01);
+    const newest = latestRuns[0];
+    const previous = latestRuns[1];
+    if (!newest || !previous) return null;
+    const delta = newest.totals.allocated - previous.totals.allocated;
+    const floor = Math.max(100 * 1024 * 1024, previous.totals.allocated * 0.01);
     return delta > floor ? delta : null;
-  }, [recent]);
+  }, [latestRuns]);
 
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
@@ -244,7 +263,14 @@ export default function HomePage() {
 
       <ul className="disk-list">
         {groups.map((group) => (
-          <DiskCard key={group.id} group={group} locale={locale} onScan={scanVolume} />
+          <DiskCard
+            key={group.id}
+            group={group}
+            locale={locale}
+            onScan={scanVolume}
+            onOpen={openScan}
+            runs={runsByPath}
+          />
         ))}
       </ul>
     </section>
@@ -259,16 +285,16 @@ export default function HomePage() {
         </button>
       </div>
 
-      {history.isLoading ? (
+      {history.isLoading || volumes.isLoading ? (
         <div className="inline-loading">
           <Loader2 size={16} className="spin" />
           {t("common.loading")}
         </div>
-      ) : null}
-
-
+      ) : recent.length === 0 ? (
+        <p className="recent-empty">{t("home.volumeRunsAbove")}</p>
+      ) : (
         <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
-          {recent.map(({ scan, previous }, index) => {
+          {recent.map(({ scan, previous }) => {
             const path = scan.roots.map((root) => root.display_path).join(", ");
             const menuItems: ContextMenuEntry[] = [
               {
@@ -286,7 +312,6 @@ export default function HomePage() {
                 onSelect: () => void copyPath(path),
               },
             ];
-            const isNewest = index === 0;
             return (
               <RecentRow
                 key={scan.id}
@@ -294,14 +319,15 @@ export default function HomePage() {
                 previous={previous}
                 locale={locale}
                 volumes={volumes.data}
-                reclaimable={isNewest ? newestReclaimable : 0}
+                reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
                 menuItems={menuItems}
                 onOpen={() => openScan(scan)}
               />
             );
           })}
         </div>
-      </section>
+      )}
+    </section>
   );
 
   const reviewCleanup = () => {
@@ -413,10 +439,14 @@ function DiskCard({
   group,
   locale,
   onScan,
+  onOpen,
+  runs,
 }: {
   group: VolumeGroup;
   locale: string;
   onScan: (volume: VolumeInfo) => void;
+  onOpen: (scan: HistoryEntry) => void;
+  runs: Map<string, HistoryEntry[]>;
 }) {
   const { t } = useTranslation();
   const grouped = group.volumes.length > 1;
@@ -443,14 +473,19 @@ function DiskCard({
         </header>
       ) : null}
       <ul className="disk-volumes">
-        {group.volumes.map((volume) => (
-          <VolumeRow
-            key={volume.id}
-            volume={volume}
-            locale={locale}
-            onScan={() => onScan(volume)}
-          />
-        ))}
+        {group.volumes.map((volume) => {
+          const recorded = runsForPath(runs, volume.mount);
+          return (
+            <VolumeRow
+              key={volume.id}
+              volume={volume}
+              locale={locale}
+              run={recorded?.[0]}
+              onScan={() => onScan(volume)}
+              onOpen={onOpen}
+            />
+          );
+        })}
       </ul>
     </li>
   );
@@ -459,11 +494,15 @@ function DiskCard({
 function VolumeRow({
   volume,
   locale,
+  run,
   onScan,
+  onOpen,
 }: {
   volume: VolumeInfo;
   locale: string;
+  run?: HistoryEntry;
   onScan: () => void;
+  onOpen: (scan: HistoryEntry) => void;
 }) {
   const { t } = useTranslation();
   const usage = volumeUsage(volume);
@@ -479,6 +518,22 @@ function VolumeRow({
   const details = [formatBytes(usage.totalBytes, locale), volume.file_system]
     .filter(Boolean)
     .join(" · ");
+  const live = run ? liveState(run.live, run.available) : null;
+  const liveShown =
+    live === "watching" || live === "paused" || live === "out_of_sync";
+  const action = run?.available ? "open" : run ? "rescan" : "scan";
+  const actionName =
+    action === "open"
+      ? t("home.openVolumeName", { name })
+      : action === "rescan"
+        ? t("home.rescanVolumeName", { name })
+        : t("home.scanVolumeName", { name });
+  const actionText =
+    action === "open"
+      ? t("common.open")
+      : action === "rescan"
+        ? t("scan.rescan")
+        : t("home.scan");
 
   return (
     <li className="disk-volume">
@@ -487,9 +542,21 @@ function VolumeRow({
       </span>
       <div className="disk-volume-main">
         <div className="disk-volume-head">
-          <span className="disk-volume-name" title={name}>
-            {name}
-          </span>
+          <div className="disk-volume-title">
+            <span className="disk-volume-name" title={name}>
+              {name}
+            </span>
+            {run ? (
+              <span className="disk-volume-run">
+                <span className="disk-volume-run-text">
+                  {t("home.scannedWhen", {
+                    when: formatRelative(run.created_at, locale),
+                  })}
+                </span>
+                {liveShown ? <LiveBadge state={live} /> : null}
+              </span>
+            ) : null}
+          </div>
           <span className="disk-volume-meta">
             <span>{details}</span>
             <span aria-hidden="true">·</span>
@@ -530,11 +597,17 @@ function VolumeRow({
       <button
         type="button"
         className="button ghost small disk-scan"
-        aria-label={t("home.scanVolumeName", { name })}
-        onClick={onScan}
+        aria-label={actionName}
+        onClick={action === "open" && run ? () => onOpen(run) : onScan}
       >
-        <ScanLine size={14} />
-        {t("home.scan")}
+        {action === "open" ? (
+          <ArrowUpRight size={14} className="rtl-flip" aria-hidden="true" />
+        ) : action === "rescan" ? (
+          <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
+        ) : (
+          <ScanLine size={14} aria-hidden="true" />
+        )}
+        {actionText}
       </button>
     </li>
   );
@@ -582,7 +655,7 @@ function RecentRow({
           <span className="sr-only">{accessible}</span>
           <span className="recent-meta">
             <span>{formatDate(scan.created_at, locale)}</span>
-            <RecentLive state={live} />
+            <LiveBadge state={live} />
             {previous && delta !== 0 ? (
               <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
                 {delta > 0 ? "+" : "−"}
@@ -617,7 +690,7 @@ function RecentRow({
   );
 }
 
-function RecentLive({ state }: { state: LiveStateKey }) {
+function LiveBadge({ state }: { state: LiveStateKey }) {
   const { t } = useTranslation();
   if (state === "record_only") return null;
   if (state === "watching") {

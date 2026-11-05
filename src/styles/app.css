@@ -1272,13 +1272,41 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   min-inline-size: 0;
 }
 
+.disk-volume-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
 .disk-volume-name {
+  flex: 0 0 auto;
+  min-inline-size: 0;
   max-inline-size: 100%;
   overflow: hidden;
   color: var(--text);
   font-size: var(--fs-card);
   font-weight: 600;
   letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.disk-volume-run {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 450;
+}
+
+.disk-volume-run-text {
+  min-inline-size: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1398,6 +1426,13 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: flex;
   flex-direction: column;
   border-block-start: 1px solid var(--border);
+}
+
+.recent-empty {
+  margin: 0;
+  padding-block: 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
 }
 
 .recent-row {
