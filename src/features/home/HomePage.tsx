@@ -306,8 +306,11 @@ export default function HomePage() {
   );
 
   const reviewCleanup = () => {
-    if (lastRunEntry?.available) {
-      navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
+    if (summaryRecord) {
+      // A figure from a saved run opens that run; a figure from a smart scan
+      // lives on the cleanup page, which owns session scans.
+      if (lastRunEntry?.available) navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
+      else navigate("/cleanup");
       return;
     }
     if (latest?.available) {

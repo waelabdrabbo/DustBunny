@@ -695,7 +695,26 @@ describe("HomePage payoff", () => {
       await screen.findByRole("button", { name: "Review cleanup" }),
     );
 
-    expect(screen.getByTestId("location")).toHaveTextContent("/cleanup");
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/cleanup$/);
+  });
+
+  it("opens the cleanup page when the figure came from a smart scan", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: true,
+      }),
+    ];
+    feed.cleanup = { ...summaryRecord(32 * GB), scan_id: "smart-scan" };
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review cleanup" }),
+    );
+
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/cleanup$/);
   });
 
   it("asks for a scan when nothing was measured yet", async () => {
