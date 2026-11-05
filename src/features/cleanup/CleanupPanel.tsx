@@ -28,6 +28,7 @@ import { cleanupCategoryKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import EmptyState from "@/components/EmptyState";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
@@ -461,24 +462,30 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
 
   if (cleanup.isError) {
     return (
-      <div className="cleanup-empty">
-        <AlertTriangle size={22} />
-        <h2>{t("errors.generic")}</h2>
-        <p>{String(cleanup.error)}</p>
-        <button type="button" className="button subtle small" onClick={() => cleanup.refetch()}>
-          {t("common.retry")}
-        </button>
-      </div>
+      <EmptyState
+        size="large"
+        icon={AlertTriangle}
+        level={2}
+        title={t("errors.generic")}
+        body={String(cleanup.error)}
+        action={{
+          label: t("common.retry"),
+          primary: true,
+          onClick: () => cleanup.refetch(),
+        }}
+      />
     );
   }
 
   if (items.length === 0) {
     return (
-      <div className="cleanup-empty">
-        <ShieldCheck size={26} />
-        <h2>{t("cleanup.emptyTitle")}</h2>
-        <p>{t("cleanup.emptyBody")}</p>
-      </div>
+      <EmptyState
+        size="large"
+        icon={ShieldCheck}
+        level={2}
+        title={t("cleanup.emptyTitle")}
+        body={t("cleanup.emptyBody")}
+      />
     );
   }
 
@@ -705,6 +712,26 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </div>
                   <span className="tag">{t("cleanup.reviewNote")}</span>
                 </div>
+                <p className="cleanup-review-ledger">
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  <span>
+                    {t(
+                      pluralize(
+                        plan.items.length,
+                        "cleanup.ledgerOne",
+                        "cleanup.ledgerMany",
+                      ),
+                      {
+                        count: formatCount(plan.items.length, locale),
+                        size: formatBytes(plan.total_allocated, locale),
+                        mode:
+                          mode === "permanent"
+                            ? t("cleanup.deletePermanently")
+                            : t("cleanup.moveToTrash"),
+                      },
+                    )}
+                  </span>
+                </p>
                 <div className="cleanup-review-list">
                   {plan.items.map((item) => {
                     const duplicate = selectedById.get(item.node_id)?.duplicate;

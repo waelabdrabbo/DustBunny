@@ -21,6 +21,7 @@ import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
 import { useAppStore } from "@/lib/store";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import EmptyState from "@/components/EmptyState";
 import type { SearchHit } from "@/lib/types";
 
 type Source = "scan" | "index";
@@ -325,20 +326,17 @@ export default function SearchOverlay() {
           ) : null}
 
           {source === "scan" && !activeScanId ? (
-            <div className="search-empty">
-              <Search size={22} />
-              <h3>{t("search.noScanTitle")}</h3>
-              <p>{t("search.noScanBody")}</p>
-              <button
-                type="button"
-                className="button subtle small"
-                onClick={() => {
-                  setSource("index");
-                }}
-              >
-                {t("search.searchIndexInstead")}
-              </button>
-            </div>
+            <EmptyState
+              size="large"
+              icon={Search}
+              title={t("search.noScanTitle")}
+              body={t("search.noScanBody")}
+              action={{
+                label: t("search.searchIndexInstead"),
+                primary: true,
+                onClick: () => setSource("index"),
+              }}
+            />
           ) : null}
 
           {debounced.length === 0 && (source === "scan" ? activeScanId : indexReady) ? (

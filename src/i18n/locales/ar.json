@@ -517,7 +517,9 @@
     "resultDeletedOne": "حُذف عنصر واحد نهائيًا",
     "resultDeletedMany": "حُذفت {{count}} عناصر نهائيًا",
     "trashReassurance": "يمكنك استعادتها من سلة المهملات إن غيّرت رأيك.",
-    "resultTotal": "استرجعت {{total}} على هذا الجهاز حتى الآن"
+    "resultTotal": "استرجعت {{total}} على هذا الجهاز حتى الآن",
+    "ledgerOne": "أُعيد فحص مسار واحد · {{size}} · {{mode}}",
+    "ledgerMany": "أُعيد فحص {{count}} مسارًا · {{size}} · {{mode}}"
   },
   "settings": {
     "title": "الإعدادات",

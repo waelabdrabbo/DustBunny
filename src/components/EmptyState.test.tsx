@@ -27,6 +27,24 @@ describe("EmptyState", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it("takes the page heading level and a primary action when it is a page state", () => {
+    render(
+      <EmptyState
+        size="large"
+        level={2}
+        title="No saved scans yet."
+        action={{ label: "Choose a folder", primary: true, onClick: () => {} }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "No saved scans yet." }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose a folder" })).toHaveClass(
+      "primary",
+    );
+  });
+
   it("keeps the action optional", () => {
     render(<EmptyState title="Nothing here" />);
 

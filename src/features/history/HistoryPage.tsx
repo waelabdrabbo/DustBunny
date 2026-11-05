@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
+import { Clock, Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -26,6 +26,7 @@ import { useRescan } from "./useRescan";
 import TrendSparkline from "./TrendSparkline";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Page from "@/app/Page";
+import EmptyState from "@/components/EmptyState";
 import ContextMenu, {
   MenuEntries,
   type ContextMenuEntry,
@@ -122,19 +123,19 @@ export default function HistoryPage() {
       ) : null}
 
       {!history.isLoading && locations.length === 0 ? (
-        <div className="empty-panel large">
-          <ClockIcon />
-          <h2>{t("history.empty")}</h2>
-          <p>{t("history.emptyBody")}</p>
-          <button
-            type="button"
-            className="button primary"
-            disabled={choosing}
-            onClick={() => void choose()}
-          >
-            {t("common.chooseFolder")}
-          </button>
-        </div>
+        <EmptyState
+          size="large"
+          level={2}
+          icon={Clock}
+          title={t("history.empty")}
+          body={t("history.emptyBody")}
+          action={{
+            label: t("common.chooseFolder"),
+            primary: true,
+            disabled: choosing,
+            onClick: () => void choose(),
+          }}
+        />
       ) : null}
 
       {locations.length > 0 ? (
@@ -320,12 +321,3 @@ function RowMenu({
   );
 }
 
-function ClockIcon() {
-  return (
-    <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
-      <circle cx="17" cy="17" r="14" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
-      <path d="M17 9v8l5 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="17" cy="17" r="3" fill="currentColor" opacity="0.25" />
-    </svg>
-  );
-}

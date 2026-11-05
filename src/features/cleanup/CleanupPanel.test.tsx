@@ -377,6 +377,18 @@ describe("CleanupPanel result", () => {
     vi.restoreAllMocks();
   });
 
+  it("states what the review will re-check before it runs", async () => {
+    renderPanel();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review cleanup" }),
+    );
+
+    const ledger = await screen.findByText(/re-checked/);
+    expect(ledger.textContent).toContain("12 B");
+    expect(ledger.textContent).toContain("Move to Trash");
+  });
+
   it("reports the win, the safety net, and the running total", async () => {
     renderPanel();
 

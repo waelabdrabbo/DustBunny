@@ -3,6 +3,7 @@ import { BookOpenText, Command, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
+import EmptyState from "@/components/EmptyState";
 import "./help.css";
 
 interface Topic {
@@ -136,11 +137,11 @@ export default function HelpPage() {
 
         <div className="help-content">
           {filtered.length === 0 ? (
-            <div className="empty-panel">
-              <BookOpenText size={24} />
-              <h3>{t("common.noData")}</h3>
-              <p>{t("help.subtitle")}</p>
-            </div>
+            <EmptyState
+              icon={BookOpenText}
+              title={t("common.noData")}
+              body={t("help.subtitle")}
+            />
           ) : null}
           {groups.map((group) => {
             const items = filtered.filter((topic) => topic.group === group.key);

@@ -5,6 +5,9 @@ interface Action {
   label: string;
   onClick: () => void;
   icon?: LucideIcon;
+  /** A page-level empty state carries the page's main action. */
+  primary?: boolean;
+  disabled?: boolean;
 }
 
 interface Props {
@@ -12,6 +15,9 @@ interface Props {
   title: string;
   body?: string;
   action?: Action;
+  /** Heading level for the document outline; pages sit under their own h1. */
+  level?: 2 | 3;
+  size?: "default" | "large";
   className?: string;
 }
 
@@ -24,20 +30,30 @@ export default function EmptyState({
   title,
   body,
   action,
+  level = 3,
+  size = "default",
   className,
 }: Props) {
   const ActionIcon = action?.icon;
+  const Heading = level === 2 ? "h2" : "h3";
   return (
-    <div className={cn("empty-state", className)}>
+    <div
+      className={cn("empty-state", size === "large" && "is-large", className)}
+    >
       {Icon ? (
         <span className="empty-state-mark" aria-hidden="true">
           <Icon size={19} strokeWidth={1.7} />
         </span>
       ) : null}
-      <h3 className="empty-state-title">{title}</h3>
+      <Heading className="empty-state-title">{title}</Heading>
       {body ? <p className="empty-state-body">{body}</p> : null}
       {action ? (
-        <button type="button" className="button small" onClick={action.onClick}>
+        <button
+          type="button"
+          className={cn("button", action.primary ? "primary" : "small")}
+          disabled={action.disabled}
+          onClick={action.onClick}
+        >
           {ActionIcon ? <ActionIcon size={14} aria-hidden="true" /> : null}
           {action.label}
         </button>

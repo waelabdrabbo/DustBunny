@@ -1062,6 +1062,28 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-body);
 }
 
+.empty-state.is-large {
+  align-items: center;
+  gap: 10px;
+  padding: 56px 24px;
+  text-align: center;
+}
+
+.empty-state.is-large .empty-state-mark {
+  inline-size: 42px;
+  block-size: 42px;
+}
+
+.empty-state.is-large .empty-state-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-dialog);
+  letter-spacing: -0.03em;
+}
+
+.empty-state.is-large .empty-state-body {
+  max-inline-size: 48ch;
+}
+
 .inline-loading {
   display: flex;
   align-items: center;
@@ -5105,6 +5127,20 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .cleanup-dialog {
   width: min(760px, calc(100vw - 32px));
+}
+
+.cleanup-review-ledger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block: 10px 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.cleanup-review-ledger svg {
+  flex: 0 0 auto;
+  color: var(--accent-text);
 }
 
 .cleanup-review-summary {

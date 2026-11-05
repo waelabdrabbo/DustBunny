@@ -517,7 +517,9 @@
     "resultDeletedOne": "1 item deleted",
     "resultDeletedMany": "{{count}} items deleted",
     "trashReassurance": "Restore them from the Trash if you change your mind.",
-    "resultTotal": "You have reclaimed {{total}} on this Mac"
+    "resultTotal": "You have reclaimed {{total}} on this Mac",
+    "ledgerOne": "1 path re-checked · {{size}} · {{mode}}",
+    "ledgerMany": "{{count}} paths re-checked · {{size}} · {{mode}}"
   },
   "settings": {
     "title": "Settings",
