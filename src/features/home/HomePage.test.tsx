@@ -628,7 +628,7 @@ describe("HomePage payoff", () => {
     feed.pickFolder.mockReset();
   });
 
-  it("leads with the measured total and when it was checked", async () => {
+  it("leads with the measured total and the run it came from", async () => {
     feed.history = [
       historyEntry({
         id: "newest",
@@ -647,7 +647,7 @@ describe("HomePage payoff", () => {
     const panel = heading.closest("section") as HTMLElement;
     expect(plain(panel)).toContain("32 GB");
     expect(plain(panel)).toContain("Application caches");
-    expect(plain(panel)).toMatch(/Checked/i);
+    expect(plain(panel)).toMatch(/Last run: ~\/Downloads/);
   });
 
   it("keeps one primary action", async () => {
@@ -666,7 +666,28 @@ describe("HomePage payoff", () => {
     expect(document.querySelectorAll(".button.primary")).toHaveLength(1);
   });
 
-  it("sends the review action to the cleanup page", async () => {
+  it("opens the newest run's cleanup tab instead of the standalone page", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Users/me/Downloads"],
+        available: true,
+      }),
+    ];
+    feed.cleanup = summaryRecord(32 * GB);
+    renderHome();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review cleanup" }),
+    );
+
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/scan/newest?tab=cleanup",
+    );
+  });
+
+  it("falls back to the cleanup page when the run is no longer open", async () => {
     feed.history = [
       historyEntry({
         id: "newest",
@@ -757,6 +778,8 @@ describe("HomePage reclaimed total", () => {
     };
     renderHome();
 
-    expect(await screen.findByText("Before your last scan")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/before your last scan/i),
+    ).toBeInTheDocument();
   });
 });

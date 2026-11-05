@@ -7,6 +7,7 @@ import {
   formatPercent,
   percentOf,
   shortName,
+  tildePath,
 } from "./format";
 
 const plain = (value: string) => value.replace(/[\u2066\u2069]/g, "");
@@ -133,5 +134,21 @@ describe("compactPath", () => {
     expect(compactPath("very/long/relative/path/that/needs/cutting", 20)).toBe(
       "very/…/needs/cutting",
     );
+  });
+});
+
+describe("tildePath", () => {
+  it("folds the home directory to a tilde", () => {
+    expect(tildePath("/Users/me/Downloads", "/Users/me")).toBe("~/Downloads");
+    expect(tildePath("/Users/me", "/Users/me")).toBe("~");
+  });
+
+  it("leaves paths outside home alone", () => {
+    expect(tildePath("/Volumes/Archive", "/Users/me")).toBe("/Volumes/Archive");
+    expect(tildePath("/Users/meow/x", "/Users/me")).toBe("/Users/meow/x");
+  });
+
+  it("has nothing to fold without a home", () => {
+    expect(tildePath("/Users/me/Downloads", null)).toBe("/Users/me/Downloads");
   });
 });

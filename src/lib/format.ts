@@ -137,6 +137,14 @@ export function compactPath(path: string, max = 56): string {
   return `${absolute ? "/" : ""}${first}/…/${last}`;
 }
 
+/** A path with the home directory folded to `~`, so a location stays short. */
+export function tildePath(path: string, home: string | null | undefined): string {
+  if (!home || !path) return path;
+  if (path === home) return "~";
+  const prefix = home.endsWith("/") ? home : `${home}/`;
+  return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
+}
+
 export function percentOf(value: number, total: number): number {
   if (!total) return 0;
   return Math.min(1, Math.max(0, value / total));

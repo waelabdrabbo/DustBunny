@@ -114,24 +114,11 @@
   background: var(--surface);
 }
 
-.payoff-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .payoff-eyebrow {
   margin: 0;
   color: var(--muted);
   font-size: var(--fs-meta);
   font-weight: 500;
-}
-
-.payoff-checked {
-  color: var(--muted);
-  font-size: var(--fs-micro);
-  white-space: nowrap;
 }
 
 .payoff-figure {
@@ -143,6 +130,19 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.05;
+}
+
+.payoff-run {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.payoff-run svg {
+  flex: 0 0 auto;
 }
 
 .payoff-body {

@@ -5,13 +5,20 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  History,
   House,
   Monitor,
   ShieldCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cleanupCategoryKey } from "@/lib/cleanupLabels";
-import { formatBytes, formatCount, formatPercent, formatRelative } from "@/lib/format";
+import {
+  formatBytes,
+  formatCount,
+  formatPercent,
+  formatRelative,
+  ltr,
+} from "@/lib/format";
 import { usageLevel, volumeUsage } from "@/lib/volumes";
 import type {
   CleanupActivity,
@@ -176,8 +183,10 @@ export function StartPanel({
 interface PayoffPanelProps {
   summary: CleanupSummaryRecord | null;
   latestSize: number | null;
-  latestWhen: string | null;
-  latestCreatedAt: string | null;
+  /** The folder or volume the described run covered. */
+  lastRunWhere: string | null;
+  lastRunAt: string | null;
+  measuredBeforeLatest: boolean;
   activity: CleanupActivity | null;
   volume: VolumeInfo | null;
   locale: string;
@@ -190,8 +199,9 @@ interface PayoffPanelProps {
 export function PayoffPanel({
   summary,
   latestSize,
-  latestWhen,
-  latestCreatedAt,
+  lastRunWhere,
+  lastRunAt,
+  measuredBeforeLatest,
   activity,
   volume,
   locale,
@@ -210,11 +220,6 @@ export function PayoffPanel({
     .slice(0, 3)
     .map((category) => t(`cleanup.${cleanupCategoryKey[category.category]}`));
 
-  const measuredBeforeLatest =
-    summary != null &&
-    latestCreatedAt != null &&
-    Date.parse(summary.computed_at) < Date.parse(latestCreatedAt);
-
   const pressure = volume ? usageLevel(volumeUsage(volume)) : "ok";
   const percent = volume
     ? formatPercent(volumeUsage(volume).usedFraction, locale)
@@ -232,35 +237,41 @@ export function PayoffPanel({
   } else if (summary) {
     heading = t("home.nothingToCleanTitle");
     body = t("home.nothingToCleanBody");
-  } else if (latestSize != null && latestWhen) {
+  } else if (latestSize != null) {
     heading = t("home.reclaimableUnknownTitle");
     body = t("home.reclaimableUnknownBody", {
       size: formatBytes(latestSize, locale),
-      when: formatRelative(latestWhen, locale),
     });
   } else {
     heading = t("home.reclaimableUnknownTitle");
     body = t("home.firstRunBody");
   }
 
+  const when = measuredBeforeLatest
+    ? t("home.checkedBeforeScan")
+    : lastRunAt
+      ? formatRelative(lastRunAt, locale)
+      : null;
+  const runLine =
+    lastRunWhere && when
+      ? t("home.lastRun", { where: ltr(lastRunWhere), when })
+      : when
+        ? t("home.checkedWhen", { when })
+        : null;
+
   return (
     <section className="home-payoff" aria-labelledby="home-payoff-title">
-      <div className="payoff-top">
-        <h2 id="home-payoff-title" className="payoff-eyebrow">
-          {heading}
-        </h2>
-        {summary && hasFigure ? (
-          <span className="payoff-checked">
-            {measuredBeforeLatest
-              ? t("home.checkedBeforeScan")
-              : t("home.checkedWhen", {
-                  when: formatRelative(summary.computed_at, locale),
-                })}
-          </span>
-        ) : null}
-      </div>
+      <h2 id="home-payoff-title" className="payoff-eyebrow">
+        {heading}
+      </h2>
       {hasFigure ? (
         <p className="payoff-figure">{formatBytes(reclaimable, locale)}</p>
+      ) : null}
+      {runLine ? (
+        <p className="payoff-run">
+          <History size={13} aria-hidden="true" />
+          <span>{runLine}</span>
+        </p>
       ) : null}
       <p className="payoff-body">{body}</p>
       <div className="payoff-actions">

@@ -163,7 +163,7 @@
     "reclaimableTitle": "Ready to reclaim",
     "reclaimableBody": "Across {{categories}}.",
     "reclaimableUnknownTitle": "Find what is safe to clean",
-    "reclaimableUnknownBody": "{{size}} found {{when}}. Review it, or scan again for current numbers.",
+    "reclaimableUnknownBody": "{{size}} found. Review it, or scan again for current numbers.",
     "nothingToCleanTitle": "Nothing to clean right now",
     "nothingToCleanBody": "The last check found nothing to remove. Scan again to look for new caches and logs.",
     "reviewCleanup": "Review cleanup",
@@ -175,7 +175,8 @@
     "diskPressure": "Only {{free}} free",
     "diskFullNotice": "{{name}} is {{percent}} full",
     "checkedWhen": "Checked {{when}}",
-    "checkedBeforeScan": "Before your last scan"
+    "checkedBeforeScan": "Before your last scan",
+    "lastRun": "Last run: {{where}} · {{when}}"
   },
   "volumes": {
     "connected": "Volume connected",

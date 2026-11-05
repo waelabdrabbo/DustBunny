@@ -22,6 +22,7 @@ import {
   formatPercent,
   formatRelative,
   pluralize,
+  tildePath,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -129,6 +130,26 @@ export default function HomePage() {
     () => allVolumes.find((volume) => volume.is_home) ?? allVolumes[0] ?? null,
     [allVolumes],
   );
+  const lastRunEntry = summaryRecord
+    ? scans.find((entry) => entry.id === summaryRecord.scan_id)
+    : undefined;
+  const lastRunScope = summaryRecord?.scope.length
+    ? summaryRecord.scope
+    : (latest?.roots.map((root) => root.display_path) ?? []);
+  const lastRunPath = lastRunScope[0] ?? null;
+  const lastRunWhere = lastRunPath
+    ? lastRunPath === (info.data?.home_dir ?? null)
+      ? t("cleanup.homeFolder")
+      : (volumeName(volumes.data, lastRunPath) ??
+        tildePath(compactPath(lastRunPath, 48), info.data?.home_dir))
+    : null;
+  const lastRunAt = summaryRecord?.computed_at ?? latest?.created_at ?? null;
+  const measuredBeforeLatest = Boolean(
+    summaryRecord &&
+      latest &&
+      Date.parse(summaryRecord.computed_at) < Date.parse(latest.created_at),
+  );
+
   const sinceLast = useMemo(() => {
     const newest = recent[0];
     if (!newest?.previous) return null;
@@ -290,9 +311,15 @@ export default function HomePage() {
   );
 
   const reviewCleanup = () => {
-    if (summaryRecord && summaryRecord.bytes > 0) navigate("/cleanup");
-    else if (latest?.available) navigate(`/scan/${latest.id}?tab=cleanup`);
-    else navigate("/cleanup");
+    if (lastRunEntry?.available) {
+      navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
+      return;
+    }
+    if (latest?.available) {
+      navigate(`/scan/${latest.id}?tab=cleanup`);
+      return;
+    }
+    navigate("/cleanup");
   };
 
   const scanAgain = () => {
@@ -366,8 +393,9 @@ export default function HomePage() {
           <PayoffPanel
             summary={summaryRecord}
             latestSize={latest?.totals.allocated ?? null}
-            latestWhen={latest?.created_at ?? null}
-            latestCreatedAt={latest?.created_at ?? null}
+            lastRunWhere={lastRunWhere}
+            lastRunAt={lastRunAt}
+            measuredBeforeLatest={measuredBeforeLatest}
             activity={activity.data ?? null}
             volume={homeVolume}
             locale={locale}

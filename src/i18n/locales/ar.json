@@ -163,7 +163,7 @@
     "reclaimableTitle": "جاهز للاسترجاع",
     "reclaimableBody": "من {{categories}}.",
     "reclaimableUnknownTitle": "اعرف ما يمكن تنظيفه بأمان",
-    "reclaimableUnknownBody": "عُثر على {{size}} في {{when}}. راجعها، أو امسح مرة أخرى للأرقام الحالية.",
+    "reclaimableUnknownBody": "عُثر على {{size}}. راجعها، أو امسح مرة أخرى للأرقام الحالية.",
     "nothingToCleanTitle": "لا شيء لتنظيفه الآن",
     "nothingToCleanBody": "لم يعثر الفحص الأخير على ما يمكن حذفه. امسح مرة أخرى للبحث عن ذاكرات وسجلات جديدة.",
     "reviewCleanup": "مراجعة التنظيف",
@@ -175,7 +175,8 @@
     "diskPressure": "{{free}} فقط متاحة",
     "diskFullNotice": "{{name}} ممتلئ بنسبة {{percent}}",
     "checkedWhen": "فُحص {{when}}",
-    "checkedBeforeScan": "قبل مسحك الأخير"
+    "checkedBeforeScan": "قبل مسحك الأخير",
+    "lastRun": "آخر مسح: {{where}} · {{when}}"
   },
   "volumes": {
     "connected": "تم توصيل وحدة تخزين",
