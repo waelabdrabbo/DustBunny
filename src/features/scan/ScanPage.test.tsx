@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -831,7 +831,7 @@ function mountScanPage() {
   return { client, view };
 }
 
-describe("ScanPage payoff", () => {
+describe("ScanPage discovery", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     localStorage.clear();
@@ -861,39 +861,6 @@ describe("ScanPage payoff", () => {
     const line = await screen.findByText(/Largest so far/);
     expect(bare(line)).toContain("bulk");
     expect(bare(line)).toContain("2.05 KB");
-  });
-
-  it("announces the reclaimable total when the scan finishes", async () => {
-    const { client } = mountScanPage();
-    await screen.findByText(/Largest so far/);
-
-    feed.summary = makeSummary("complete");
-    feed.layout = makeLayout("complete");
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ["scan"] });
-    });
-
-    const banner = await screen.findByRole("status");
-    expect(bare(banner)).toContain("Scan complete");
-    expect(bare(banner)).toContain("2.05 KB reclaimable");
-  });
-
-  it("keeps a dismissed payoff away on the next visit", async () => {
-    const { client } = mountScanPage();
-    await screen.findByText(/Largest so far/);
-
-    feed.summary = makeSummary("complete");
-    feed.layout = makeLayout("complete");
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ["scan"] });
-    });
-
-    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("status")).not.toBeInTheDocument(),
-    );
-    expect(localStorage.getItem("dustbunny.payoffSeen")).toContain("scan-1");
   });
 
   it("teaches the chart once and stops after the first drill", async () => {

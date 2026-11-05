@@ -225,10 +225,7 @@
     "nothingToClean": "لا شيء لتنظيفه",
     "moreActions": "إجراءات الفحص الإضافية",
     "saved": "محفوظ في السجل",
-    "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}",
-    "payoffTitle": "اكتمل المسح",
-    "payoffBody": "{{size}} موجودة · {{reclaimable}} قابلة للاسترجاع",
-    "payoffDismiss": "إغلاق"
+    "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}"
   },
   "chart": {
     "sunburst": "شمسي",

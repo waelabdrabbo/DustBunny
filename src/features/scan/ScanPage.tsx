@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -70,9 +70,7 @@ export default function ScanPage() {
   const toast = useAppStore((state) => state.toast);
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
-  const [payoffOpen, setPayoffOpen] = useState(false);
   const [hintDismissed, setHintDismissed] = useState(false);
-  const lastStatus = useRef<string | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
   const [groupReveal, setGroupReveal] = useState<{
@@ -249,14 +247,6 @@ export default function ScanPage() {
   useEffect(() => {
     if (focusId !== null) markSeen("dustbunny.chartHintSeen", "v1");
   }, [focusId]);
-
-  useEffect(() => {
-    const status = summary.data?.status ?? null;
-    if (lastStatus.current === "scanning" && status === "complete" && scanId) {
-      setPayoffOpen(!hasSeen("dustbunny.payoffSeen", scanId));
-    }
-    lastStatus.current = status;
-  }, [summary.data?.status, scanId]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -620,34 +610,6 @@ export default function ScanPage() {
       </div>
 
       <TabPanel value="results" active={tab === "results"} className="results-tab">
-        {payoffOpen && reclaimable > 0 && data ? (
-          <div className="scan-payoff" role="status">
-            <Sparkles size={16} className="scan-payoff-mark" aria-hidden="true" />
-            <div className="scan-payoff-copy">
-              <strong>{t("scan.payoffTitle")}</strong>
-              <span>
-                {t("scan.payoffBody", {
-                  size: formatBytes(data.totals.allocated, locale),
-                  reclaimable: formatBytes(reclaimable, locale),
-                })}
-              </span>
-            </div>
-            <button type="button" className="button primary small" onClick={() => setTab("cleanup")}>
-              {t("home.reviewCleanup")}
-            </button>
-            <button
-              type="button"
-              className="icon-button scan-payoff-close"
-              aria-label={t("scan.payoffDismiss")}
-              onClick={() => {
-                setPayoffOpen(false);
-                markSeen("dustbunny.payoffSeen", scanId);
-              }}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        ) : null}
         <div className="explorer-toolbar">
           <nav className="breadcrumb" aria-label={t("scan.scope")}>
             {hiddenFocus ? (

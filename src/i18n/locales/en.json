@@ -225,10 +225,7 @@
     "nothingToClean": "Nothing to clean",
     "moreActions": "More scan actions",
     "saved": "Saved to history",
-    "biggestSoFar": "Largest so far: {{name}} · {{size}}",
-    "payoffTitle": "Scan complete",
-    "payoffBody": "{{size}} found · {{reclaimable}} reclaimable",
-    "payoffDismiss": "Dismiss"
+    "biggestSoFar": "Largest so far: {{name}} · {{size}}"
   },
   "chart": {
     "sunburst": "Sunburst",

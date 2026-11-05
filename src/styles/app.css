@@ -1988,48 +1988,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   white-space: nowrap;
 }
 
-.scan-payoff {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-  margin-block-end: 14px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
-}
-
-.scan-payoff-mark {
-  flex: 0 0 auto;
-  color: var(--accent-text);
-}
-
-.scan-payoff-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-inline-size: 0;
-}
-
-.scan-payoff-copy strong {
-  font-size: var(--fs-body);
-  font-weight: 600;
-}
-
-.scan-payoff-copy span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scan-payoff-close {
-  flex: 0 0 auto;
-}
-
 .scan-tabs {
   display: flex;
   flex: none;
