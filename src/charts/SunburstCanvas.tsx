@@ -5,6 +5,7 @@ import { useReducedMotion } from "@/lib/useReducedMotion";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
 import {
   brighten,
+  centerInks,
   chartBase,
   chartSurface,
   familyFill,
@@ -314,12 +315,13 @@ export default function SunburstCanvas({
     nodesRef.current = drawn;
 
     // center disc
+    const center = centerInks(theme);
     ctx.beginPath();
     ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
-    ctx.fillStyle = theme === "light" ? "#F7F7F7" : "#141922";
+    ctx.fillStyle = center.disc;
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(160,170,190,0.22)";
+    ctx.strokeStyle = center.ring;
     ctx.stroke();
 
     const centerName = focus.is_other
@@ -332,14 +334,14 @@ export default function SunburstCanvas({
     ctx.direction = "ltr";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = theme === "light" ? "#1A1F24" : "#EDF0F4";
+    ctx.fillStyle = center.title;
     ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Bricolage Grotesque Variable", "IBM Plex Sans Arabic", sans-serif`;
     ctx.fillText(
       truncate(ctx, centerName, innerRadius * 1.8),
       cx,
       cy - innerRadius * 0.14,
     );
-    ctx.fillStyle = theme === "light" ? "#5C6670" : "#A3ADBC";
+    ctx.fillStyle = center.meta;
     ctx.font =
       '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
     ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);

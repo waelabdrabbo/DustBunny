@@ -1,0 +1,144 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { contrastRatio } from "@/charts/colors";
+
+type Tokens = Record<string, string>;
+
+const css = readFileSync("src/styles/app.css", "utf8");
+
+/** The two theme blocks are the only `:root` blocks that declare a ground. */
+function themeBlocks(): { dark: Tokens; light: Tokens } {
+  const found: Tokens[] = [];
+  for (const match of css.matchAll(
+    /:root(?:\[data-theme="light"\])?\s*\{([^}]*)\}/g,
+  )) {
+    const tokens: Tokens = {};
+    for (const line of (match[1] ?? "").split("\n")) {
+      const token = line.match(/^\s*(--[\w-]+)\s*:\s*(.+?);\s*$/);
+      if (token?.[1] && token[2]) tokens[token[1]] = token[2].trim();
+    }
+    if (tokens["--bg"]) found.push(tokens);
+  }
+  return { dark: found[0] ?? {}, light: found[1] ?? {} };
+}
+
+const { dark, light } = themeBlocks();
+
+const themes = { dark, light } as const;
+
+function value(tokens: Tokens, name: string): string {
+  const raw = tokens[name] ?? dark[name] ?? "";
+  const reference = raw.match(/^var\((--[\w-]+)\)$/);
+  return reference?.[1]
+    ? (tokens[reference[1]] ?? dark[reference[1]] ?? "")
+    : raw;
+}
+
+function ratio(tokens: Tokens, foreground: string, background: string): number {
+  return contrastRatio(value(tokens, foreground), value(tokens, background));
+}
+
+const required = [
+  "--bg",
+  "--bg-elevated",
+  "--surface",
+  "--surface-raised",
+  "--surface-sunken",
+  "--active",
+  "--border",
+  "--border-strong",
+  "--text",
+  "--text-soft",
+  "--muted",
+  "--accent",
+  "--accent-ink",
+  "--accent-solid",
+  "--accent-solid-strong",
+  "--accent-solid-ink",
+  "--accent-text",
+  "--accent-wash",
+  "--positive",
+  "--negative",
+  "--negative-ink",
+  "--negative-soft",
+  "--warning",
+  "--warning-mark",
+  "--info",
+  "--focus",
+  "--scrim",
+  "--shadow-card",
+] as const;
+
+describe("theme palette", () => {
+  it("keeps the four brand colours canonical", () => {
+    expect(dark["--brand-navy"]).toBe("#0d203a");
+    expect(dark["--brand-cyan"]).toBe("#0bb8cd");
+    expect(dark["--brand-orange"]).toBe("#fe8343");
+    expect(dark["--brand-mist"]).toBe("#ccd6e8");
+  });
+
+  it.each(["light", "dark"] as const)("defines every %s token", (name) => {
+    const tokens = themes[name];
+    expect(Object.keys(tokens).length).toBeGreaterThan(20);
+    for (const token of required) {
+      expect(value(tokens, token), token).not.toBe("");
+    }
+  });
+
+  it.each(["light", "dark"] as const)(
+    "keeps %s text readable on every ground",
+    (name) => {
+      const tokens = themes[name];
+      expect(ratio(tokens, "--text", "--bg")).toBeGreaterThanOrEqual(7);
+      expect(ratio(tokens, "--text", "--surface")).toBeGreaterThanOrEqual(7);
+      expect(ratio(tokens, "--text-soft", "--bg")).toBeGreaterThanOrEqual(7);
+      for (const ground of ["--bg", "--surface"] as const) {
+        expect(ratio(tokens, "--muted", ground)).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(tokens, "--accent-text", ground)).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    },
+  );
+
+  it.each(["light", "dark"] as const)(
+    "keeps %s action ink and marks visible",
+    (name) => {
+      const tokens = themes[name];
+      expect(ratio(tokens, "--accent-ink", "--accent")).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        ratio(tokens, "--accent-solid-ink", "--accent-solid"),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        ratio(tokens, "--accent-solid-ink", "--accent-solid-strong"),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        ratio(tokens, "--negative-ink", "--negative"),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(tokens, "--accent", "--bg")).toBeGreaterThanOrEqual(3);
+      expect(ratio(tokens, "--focus", "--bg")).toBeGreaterThanOrEqual(3);
+      expect(
+        ratio(tokens, "--warning-mark", "--surface-sunken"),
+      ).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it.each(["light", "dark"] as const)(
+    "keeps %s status text readable",
+    (name) => {
+      const tokens = themes[name];
+      for (const tone of [
+        "--positive",
+        "--negative",
+        "--warning",
+        "--info",
+      ] as const) {
+        expect(ratio(tokens, tone, "--surface"), tone).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    },
+  );
+});

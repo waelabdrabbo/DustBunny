@@ -459,13 +459,17 @@ export async function shellSuite(page) {
       selector: ".button",
       target: "src/styles/app.css",
     }),
-    check("radius.large", data.radiusLg === "10px" || data.radiusLg === "8px", {
-      phase: 5,
-      expected: "8–10px",
-      actual: data.radiusLg,
-      selector: ":root",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "radius.large",
+      Number.parseFloat(data.radiusLg) >= 12 && Number.parseFloat(data.radiusLg) <= 16,
+      {
+        phase: 5,
+        expected: "12–16px",
+        actual: data.radiusLg,
+        selector: ":root",
+        target: "src/styles/app.css",
+      },
+    ),
   );
 
   return checks;
@@ -1668,12 +1672,19 @@ export async function densitySuite(page) {
       fieldHeight: field ? field.getBoundingClientRect().height : null,
       titlebarHeight: parseFloat(cs.getPropertyValue('--titlebar-height')) || 0,
       radiusSm: cs.getPropertyValue('--radius-sm').trim(),
+      radiusMd: cs.getPropertyValue('--radius-md').trim(),
       radiusLg: cs.getPropertyValue('--radius-lg').trim(),
       railWidth: (function(){ var r=document.querySelector('.rail'); return r?r.getBoundingClientRect().width:null; })(),
       hero: !!document.querySelector('.home-hero'),
       disks: !!document.querySelector('.home-disks')
     };
   })()`);
+
+  const radii = {
+    sm: Number.parseFloat(home.radiusSm),
+    md: Number.parseFloat(home.radiusMd),
+    lg: Number.parseFloat(home.radiusLg),
+  };
 
   checks.push(
     check("density.title-size", home.titleSize != null && home.titleSize <= 36, {
@@ -1707,13 +1718,17 @@ export async function densitySuite(page) {
       selector: ".button",
       target: "src/styles/app.css",
     }),
-    check("density.radii", home.radiusLg === "10px", {
-      phase: 5,
-      expected: "10px",
-      actual: { lg: home.radiusLg, sm: home.radiusSm },
-      selector: ":root",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.radii",
+      radii.sm > 0 && radii.sm < radii.md && radii.md < radii.lg && radii.lg <= 16,
+      {
+        phase: 5,
+        expected: "sm < md < lg, largest at most 16px",
+        actual: { sm: home.radiusSm, md: home.radiusMd, lg: home.radiusLg },
+        selector: ":root",
+        target: "src/styles/app.css",
+      },
+    ),
     check("density.rail-width", home.railWidth != null && home.railWidth <= 220, {
       phase: 5,
       expected: "<= 220px",
@@ -1885,7 +1900,7 @@ export async function densitySuite(page) {
     }
     var tokens = {
       ok: tokenColor('--accent'),
-      low: tokenColor('--warning'),
+      low: tokenColor('--warning-mark'),
       critical: tokenColor('--negative')
     };
     var levels = rows.map(function (row) {

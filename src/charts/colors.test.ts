@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   blendOver,
   brighten,
+  centerInks,
   chartBase,
   chartNeutrals,
   chartSurface,
@@ -44,11 +45,11 @@ describe("chart gradient", () => {
     }
   });
 
-  it("starts at green and ends at blue-lavender", () => {
+  it("starts at brand cyan and ends at blue-lavender", () => {
     for (const theme of ["light", "dark"] as const) {
       const palette = paletteFor(theme, 12);
-      expect(hue(palette[0]!)).toBeGreaterThan(140);
-      expect(hue(palette[0]!)).toBeLessThan(200);
+      expect(hue(palette[0]!)).toBeGreaterThan(170);
+      expect(hue(palette[0]!)).toBeLessThan(205);
       expect(hue(palette[11]!)).toBeGreaterThan(225);
       expect(hue(palette[11]!)).toBeLessThan(275);
     }
@@ -125,6 +126,15 @@ describe("chart labels and hover", () => {
     expect(brighten("#7ac7c4")).toBe("#92efeb");
     expect(brighten("#ffffff")).toBe("#ffffff");
   });
+
+  it.each(["light", "dark"] as const)(
+    "keeps the %s sunburst center legible on its disc",
+    (theme) => {
+      const center = centerInks(theme);
+      expect(contrastRatio(center.title, center.disc)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(center.meta, center.disc)).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 
   it.each(["light", "dark"] as const)(
     "keeps every %s brightened hover fill at 4.5:1",
