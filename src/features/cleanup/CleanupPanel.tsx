@@ -86,6 +86,7 @@ function matchesSearch(query: string, values: string[]): boolean {
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
+  const confirmWord = t("cleanup.confirmWord");
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
   const queryClient = useQueryClient();
@@ -393,7 +394,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
 
   const execute = useMutation({
     mutationFn: () =>
-      api.cleanupExecute(plan!.token, mode, mode === "trash" || confirmText === "DELETE"),
+      api.cleanupExecute(plan!.token, mode, mode === "trash" || confirmText === confirmWord),
     onSuccess: (next) => {
       setResult(next);
       setPlan(null);
@@ -771,7 +772,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                         className="field confirm-field"
                         value={confirmText}
                         onChange={(event) => setConfirmText(event.target.value)}
-                        placeholder="DELETE"
+                        placeholder={confirmWord}
                         dir="ltr"
                         aria-label={t("cleanup.permanentConfirm")}
                       />
@@ -787,7 +788,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     className={cn("button", mode === "permanent" ? "danger-button" : "primary")}
                     disabled={
                       execute.isPending ||
-                      (mode === "permanent" && confirmText !== "DELETE")
+                      (mode === "permanent" && confirmText !== confirmWord)
                     }
                     onClick={() => execute.mutate()}
                   >

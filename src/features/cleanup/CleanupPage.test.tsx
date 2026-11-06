@@ -168,7 +168,7 @@ function renderPage() {
 
 async function startButton() {
   const button = await screen.findByRole("button", {
-    name: "Start smart scan",
+    name: i18n.t("cleanup.startScan"),
   });
   await waitFor(() => expect(button).toBeEnabled());
   return button as HTMLButtonElement;
@@ -208,7 +208,7 @@ describe("CleanupPage", () => {
     renderPage();
 
     expect(
-      await screen.findByRole("heading", { name: "Find what's safe to clean" }),
+      await screen.findByRole("heading", { name: i18n.t("cleanup.startTitle") }),
     ).toBeInTheDocument();
     const definitions = screen.getByRole("list");
     expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);

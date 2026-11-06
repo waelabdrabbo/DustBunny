@@ -401,9 +401,7 @@ describe("CleanupPanel result", () => {
 
     expect(await screen.findByText("Cleanup finished")).toBeInTheDocument();
     expect(screen.getByText("1 item moved to Trash")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Restore them from the Trash/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(i18n.t("cleanup.trashReassurance"))).toBeInTheDocument();
     const total = screen.getByText(/You have reclaimed/);
     expect((total.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
       "34 GB",

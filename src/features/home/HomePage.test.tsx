@@ -532,10 +532,10 @@ describe("HomePage recent scans", () => {
     ];
     renderHome();
 
-    const subtitle = await screen.findByText(/last scan/i);
+    const subtitle = await screen.findByText(/last scan/i, { selector: ".page-subtitle" });
     const text = plain(subtitle);
-    expect(text).toMatch(/1\s+volume\b/);
-    expect(text).toMatch(/1\s+run\b/);
+    expect(text).toContain(i18n.t("home.volumeOne", { count: "1" }));
+    expect(text).toContain(i18n.t("home.runOne", { count: "1" }));
     expect(text).not.toMatch(/disk, in focus/i);
   });
 
@@ -813,7 +813,9 @@ describe("HomePage payoff", () => {
     });
     const panel = heading.closest("section") as HTMLElement;
     expect(plain(panel)).toContain("32 GB");
-    expect(plain(panel)).toMatch(/Last run: ~\/Downloads/);
+    expect(plain(panel)).toContain(
+      i18n.t("home.lastRun", { where: "~/Downloads", when: "" }).replace(/\s*·\s*$/, ""),
+    );
   });
 
   it("keeps one primary action", async () => {
@@ -898,7 +900,7 @@ describe("HomePage payoff", () => {
     renderHome();
 
     expect(
-      await screen.findByText(/Find what is safe to clean/i),
+      await screen.findByText(i18n.t("home.reclaimableUnknownTitle")),
     ).toBeInTheDocument();
   });
 

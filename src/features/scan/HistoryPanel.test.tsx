@@ -187,7 +187,7 @@ describe("HistoryPanel", () => {
     renderPanel({ currentId: "run-1" });
 
     expect(
-      await screen.findByText(/No other runs of this location/),
+      await screen.findByText(i18n.t("history.noOtherRuns")),
     ).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: /GB/ })).toHaveLength(0);
     expect(feed.compare).not.toHaveBeenCalled();

@@ -176,8 +176,9 @@ describe("HistoryPage", () => {
     expect(rows[1]).not.toHaveTextContent("+");
 
     const counts = screen.getByText(/locations ·/);
-    expect(plain(counts)).toContain("2 locations");
-    expect(plain(counts)).toContain("3 runs");
+    expect(plain(counts)).toContain(
+      i18n.t("history.counts", { locations: "2", runs: "3" }),
+    );
     expect(
       screen.queryByRole("button", { name: "Compare" }),
     ).not.toBeInTheDocument();

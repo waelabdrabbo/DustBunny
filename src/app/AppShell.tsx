@@ -68,7 +68,7 @@ export default function AppShell({ version }: Props) {
           />
           <div className="rail-wordmark">
             <span className="rail-name">{t("app.name")}</span>
-            <span className="rail-sub">disk keeper</span>
+            <span className="rail-sub">{t("app.railSub")}</span>
           </div>
         </div>
         <nav className="rail-nav" aria-label={t("nav.primary")}>
