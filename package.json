@@ -28,7 +28,7 @@
     "ui:report": "node scripts/ui/probe/cli.mjs report",
     "ui:loop": "node scripts/ui/loop.mjs",
     "ui:baseline": "node scripts/ui/baseline.mjs",
-    "icons": "tauri icon assets/icon-source.png",
+    "icons": "node scripts/build-icons.mjs",
     "icons:car": "node scripts/build-app-icon.mjs"
   },
   "dependencies": {
