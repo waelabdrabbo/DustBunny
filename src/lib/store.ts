@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { setLanguage } from "@/i18n";
 import { detectOs, type Os } from "./platform";
-import type { ChartKind, ChartMetric, Settings, Theme } from "./types";
+import type { ChartKind, ChartMetric, SearchSource, Settings, Theme } from "./types";
 
 export type ToastTone = "neutral" | "success" | "danger";
 export interface Toast {
@@ -24,6 +24,7 @@ interface AppUiState {
   shortcutsOpen: boolean;
   searchOpen: boolean;
   searchSeed: string;
+  searchSourceHint: SearchSource | null;
   activeScanId: string | null;
   cleanupScanId: string | null;
   toasts: Toast[];
@@ -38,7 +39,7 @@ interface AppUiState {
   setLiveUpdates: (enabled: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
-  setSearchSeed: (seed: string) => void;
+  setSearchSeed: (seed: string, sourceHint?: SearchSource | null) => void;
   setActiveScanId: (scanId: string | null) => void;
   setCleanupScanId: (scanId: string | null) => void;
   hydrateFromSettings: (settings: Settings) => void;
@@ -79,6 +80,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   shortcutsOpen: false,
   searchOpen: false,
   searchSeed: "",
+  searchSourceHint: null,
   activeScanId: null,
   cleanupScanId: null,
   toasts: [],
@@ -109,7 +111,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
-  setSearchSeed: (searchSeed) => set({ searchSeed }),
+  setSearchSeed: (searchSeed, searchSourceHint = null) =>
+    set({ searchSeed, searchSourceHint }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
   hydrateFromSettings: (settings) => {

@@ -129,13 +129,14 @@ persisted trees on launch; do not set that variable outside the audit.
 
 - **shell** — body/button/rail cursor, selection, overscroll, scrollbar rules, image drag,
   platform/material attributes, drag strip, titlebar inset, caption-button absence, density
-  tokens, home disk cards.
+  tokens, home disk cards, search-launcher placement in the rail, and click-to-open.
 - **interactions** — Cmd/Ctrl shortcuts, Escape, modal gate, select typing guard, select listbox
   model, context-menu suppression, items, and exclusivity, alert-dialog confirmation, list
-  arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-scan, search footer reveal label,
-  live theme apply, draft preservation, system theme resolution, language option label.
-- **a11y** — tab controls/panel/arrow navigation, search combobox/activedescendant/scroll,
-  nested interactive options, unnamed-focusable flags.
+  arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-scan, scoped folder search, search
+  footer reveal label, live theme apply, draft preservation, system theme resolution, language
+  option label.
+- **a11y** — tab controls/panel/arrow navigation, search launcher button semantics, search
+  combobox/activedescendant/scroll, nested interactive options, unnamed-focusable flags.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
   title/control sizes, radii, rail width, compact home, the disk cards (one card per
   disk, grouped partitions, usage bar ratio, 980px overflow), home region voids, splitter presence
@@ -143,13 +144,13 @@ persisted trees on launch; do not set that variable outside the audit.
   layout for Scan results/tabs and History, scan results layout (one status line, named live
   switch, cached reclaim chip, inspector labels and sort), coverage report consolidation, history
   table rows, settings save model and closed grid, the smart-scan start card and its filled
-  session-scan results, text-only Help, compact search, document pages that keep the body scroll,
-  Help contents chips.
+  session-scan results, text-only Help, compact search, the launcher at 980px and through a rail
+  collapse, document pages that keep the body scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
 - **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,
-  search meta/kind/Manage/footer, and the scrolling inspector pane; it restores the locale
-  afterwards.
+  the search launcher's rail side, search meta/kind/Manage/footer, and the scrolling inspector
+  pane; it restores the locale afterwards.
 - **volumes** — opt-in: attaches a temporary disk image, then ejects it, and checks that the home
   disk list and its connected/disconnected notices follow without a reload. It mounts a real
   volume on the host, so `ui:loop` leaves it out; run `pnpm ui:probe probe --suite volumes`.

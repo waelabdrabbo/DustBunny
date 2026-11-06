@@ -6,14 +6,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScanSearch,
-  Search,
   Settings,
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/format";
-import { modifierLabel } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import SearchOverlay from "@/features/search/SearchOverlay";
+import SearchLauncher from "@/features/search/SearchLauncher";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
 import WindowDragStrip from "@/components/WindowDragStrip";
@@ -37,7 +36,6 @@ interface Props {
 
 export default function AppShell({ version }: Props) {
   const { t } = useTranslation();
-  const platform = useAppStore((state) => state.platform);
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const { scan } = useStartScan();
@@ -70,6 +68,7 @@ export default function AppShell({ version }: Props) {
             <span className="rail-name">{t("app.name")}</span>
           </div>
         </div>
+        <SearchLauncher />
         <nav className="rail-nav" aria-label={t("nav.primary")}>
           {items.map(({ to, key, icon: Icon, end }) => (
             <NavLink
@@ -84,16 +83,6 @@ export default function AppShell({ version }: Props) {
             </NavLink>
           ))}
         </nav>
-        <button
-          type="button"
-          className="rail-search"
-          title={t("common.search")}
-          onClick={() => useAppStore.getState().setSearchOpen(true)}
-        >
-          <Search size={16} />
-          <span>{t("common.search")}</span>
-          <span className="kbd">{modifierLabel(platform)} K</span>
-        </button>
         <div className="rail-footer">
           <span className="rail-version">v{version}</span>
           <button

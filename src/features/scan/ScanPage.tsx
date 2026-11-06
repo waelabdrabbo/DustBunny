@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   Sparkles,
   Square,
   X,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveState } from "@/lib/live";
+import { folderSearchSeed } from "@/lib/search";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
@@ -247,6 +249,18 @@ export default function ScanPage() {
   useEffect(() => {
     if (focusId !== null) markSeen("dustbunny.chartHintSeen", "v1");
   }, [focusId]);
+
+  const searchHere = async () => {
+    if (!focus) return;
+    try {
+      const node = await api.scanNode(scanId!, focus.id);
+      const store = useAppStore.getState();
+      store.setSearchSeed(folderSearchSeed(node.path), "scan");
+      store.setSearchOpen(true);
+    } catch (error) {
+      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" });
+    }
+  };
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -652,6 +666,18 @@ export default function ScanPage() {
             )}
           </nav>
           <div className="explorer-controls">
+            {focus && !hiddenFocus ? (
+              <button
+                type="button"
+                className="button ghost small"
+                onClick={() => void searchHere()}
+                aria-label={t("search.inFolder")}
+                title={t("search.inFolder")}
+              >
+                <Search size={14} aria-hidden="true" />
+                {t("search.here")}
+              </button>
+            ) : null}
             {hiddenFocus || parentId !== null ? (
               <button
                 type="button"

@@ -16,6 +16,7 @@ import {
   Folder,
   Link2,
   Loader2,
+  Search,
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,7 @@ import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { confirmDestructive } from "@/lib/confirm";
+import { folderSearchSeed } from "@/lib/search";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
@@ -219,10 +221,21 @@ export default function Inspector({
             },
           ];
           if (row.is_dir) {
-            menuItems.push({
-              label: t("home.scanFolder"),
-              onSelect: () => scan([row.path]),
-            });
+            menuItems.push(
+              {
+                label: t("search.inFolder"),
+                icon: <Search size={14} />,
+                onSelect: () => {
+                  const store = useAppStore.getState();
+                  store.setSearchSeed(folderSearchSeed(row.path), "scan");
+                  store.setSearchOpen(true);
+                },
+              },
+              {
+                label: t("home.scanFolder"),
+                onSelect: () => scan([row.path]),
+              },
+            );
           }
           menuItems.push(
             { separator: true },

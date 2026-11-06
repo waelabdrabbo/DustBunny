@@ -504,6 +504,23 @@ describe("ScanPage header", () => {
     })) as unknown as typeof window.matchMedia;
   });
 
+  it("opens a search scoped to the focused folder", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    nodeMock.scanNode.mockResolvedValue({ id: 1, path: "/fixture/projects" });
+    useAppStore.setState({ searchOpen: false, searchSeed: "", searchSourceHint: null });
+    renderScanPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Search in this folder" }),
+    );
+
+    await waitFor(() => expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 1));
+    await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(true));
+    expect(useAppStore.getState().searchSeed).toBe('in:"/fixture/projects"');
+    expect(useAppStore.getState().searchSourceHint).toBe("scan");
+  });
+
   it("floats the scan progress over the chart instead of the header", async () => {
     feed.summary = makeSummary("scanning");
     feed.layout = makeLayout("scanning");

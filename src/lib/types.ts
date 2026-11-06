@@ -287,6 +287,8 @@ export interface SearchResponse {
   truncated: boolean;
 }
 
+export type SearchSource = "scan" | "index";
+
 export interface ChildrenPage {
   scan_id: string;
   node_id: number;

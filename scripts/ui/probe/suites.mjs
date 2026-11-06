@@ -282,6 +282,21 @@ export async function shellSuite(page) {
     var title = document.querySelector('.display-title');
     var homeHero = document.querySelector('.home-hero');
     var homeDisks = document.querySelector('.home-disks');
+    var launcher = document.querySelector('.rail .search-launcher');
+    var brand = document.querySelector('.rail-brand');
+    var nav = document.querySelector('.rail-nav');
+    function box(el) {
+      if (!el) return null;
+      var rect = el.getBoundingClientRect();
+      return {
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      };
+    }
     return {
       bodyUserSelect: cs.userSelect || cs.getPropertyValue('-webkit-user-select'),
       rootOverscroll: rs.overscrollBehaviorY || rs.getPropertyValue('overscroll-behavior-y'),
@@ -308,6 +323,10 @@ export async function shellSuite(page) {
       homeHero: !!homeHero,
       homeDisks: !!homeDisks,
       diskCards: document.querySelectorAll('.disk-card').length,
+      launcher: box(launcher),
+      brand: box(brand),
+      nav: box(nav),
+      railBox: box(rail),
       scrollbarRules: 0
     };
   })()`);
@@ -470,7 +489,66 @@ export async function shellSuite(page) {
         target: "src/styles/app.css",
       },
     ),
+    check(
+      "search.launcher-placement",
+      data.launcher != null &&
+        data.brand != null &&
+        data.nav != null &&
+        data.railBox != null &&
+        data.launcher.width >= 150 &&
+        data.launcher.width <= 220 &&
+        data.launcher.height >= 26 &&
+        data.launcher.height <= 34 &&
+        data.launcher.top >= data.brand.bottom - 1 &&
+        data.launcher.bottom <= data.nav.top + 1 &&
+        data.launcher.left >= data.railBox.left + 8 &&
+        data.launcher.right <= data.railBox.right - 8,
+      {
+        phase: 5,
+        expected: "a field-width launcher between the brand and the nav inside the rail",
+        actual: {
+          launcher: data.launcher,
+          brand: data.brand,
+          nav: data.nav,
+          rail: data.railBox,
+        },
+        selector: ".rail .search-launcher",
+        target: "src/app/AppShell.tsx",
+      },
+    ),
   );
+
+  try {
+    await page.click(".search-launcher");
+    await sleep(200);
+    const opened = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.search-dialog');
+      var input = document.querySelector('.search-bar input');
+      return {
+        open: !!dialog,
+        role: dialog ? dialog.getAttribute('role') : null,
+        focused: !!input && document.activeElement === input
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(200);
+    const closed = await page.evaluate(`!document.querySelector('.search-dialog')`);
+    checks.push(
+      check(
+        "search.launcher-open",
+        opened.open && opened.role === "dialog" && opened.focused && closed,
+        {
+          phase: 2,
+          expected: "clicking the launcher opens the dialog with the input focused, Escape closes it",
+          actual: { ...opened, closed },
+          selector: ".search-launcher",
+          target: "src/app/AppShell.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(skipped("search.launcher-open", { phase: 2, detail: String(error) }));
+  }
 
   return checks;
 }
@@ -513,6 +591,63 @@ export async function interactionsSuite(page) {
       target: "src/features/search/SearchOverlay.tsx",
     }),
   );
+
+  // The explorer's scoped search seeds the in: filter and keeps the scan source.
+  try {
+    await ensureScan(page);
+    await page.waitForSelector(".explorer-controls .button", 6000);
+    const scopedButton = await page.evaluate(`(function(){
+      var button = Array.prototype.find.call(
+        document.querySelectorAll('.explorer-controls .button'),
+        function (item) { return /search here/i.test(item.textContent); }
+      );
+      return button ? button.textContent.trim() : null;
+    })()`);
+    if (scopedButton) {
+      await page.click(".explorer-controls .button");
+      await page.waitForSelector(".search-dialog", 4000);
+      await sleep(300);
+      const scoped = await page.evaluate(`(function(){
+        var input = document.querySelector('.search-bar input');
+        var active = document.querySelector('.search-source.is-active');
+        return {
+          value: input ? input.value : null,
+          source: active ? active.textContent.trim() : null
+        };
+      })()`);
+      await page.keyboard.press("Escape");
+      await sleep(200);
+      checks.push(
+        check(
+          "search.scoped-folder",
+          /^in:"/.test(scoped.value || "") && /this scan/i.test(scoped.source || ""),
+          {
+            phase: 2,
+            expected: "the folder search seeds an in: filter in the scan source",
+            actual: { button: scopedButton, ...scoped },
+            selector: ".explorer-controls .button",
+            target: "src/features/scan/ScanPage.tsx",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("search.scoped-folder", {
+          phase: 2,
+          detail: "Search here button not found",
+          target: "src/features/scan/ScanPage.tsx",
+        }),
+      );
+    }
+  } catch (error) {
+    checks.push(
+      skipped("search.scoped-folder", {
+        phase: 2,
+        detail: String(error),
+        target: "src/features/scan/ScanPage.tsx",
+      }),
+    );
+  }
 
   // Global shortcuts must not leak through an open modal. The scan settings
   // dialog stands in for one here; Cmd/Ctrl+N and O open the native folder
@@ -1416,6 +1551,33 @@ export async function interactionsSuite(page) {
 export async function a11ySuite(page) {
   const checks = [];
   await ensureScan(page);
+
+  const launcherAria = await page.evaluate(`(function(){
+    var el = document.querySelector('.search-launcher');
+    return el ? {
+      tag: el.tagName,
+      name: el.getAttribute('aria-label'),
+      popup: el.getAttribute('aria-haspopup'),
+      shortcut: el.getAttribute('aria-keyshortcuts')
+    } : null;
+  })()`);
+  checks.push(
+    check(
+      "search.launcher-aria",
+      launcherAria != null &&
+        launcherAria.tag === "BUTTON" &&
+        (launcherAria.name || "").length > 0 &&
+        launcherAria.popup === "dialog" &&
+        /\+K$/.test(launcherAria.shortcut || ""),
+      {
+        phase: 2,
+        expected: "a named button that announces the dialog and its shortcut",
+        actual: launcherAria,
+        selector: ".search-launcher",
+        target: "src/features/search/SearchLauncher.tsx",
+      },
+    ),
+  );
 
   const tabs = await page.evaluate(`(function(){
     return Array.from(document.querySelectorAll('[role="tab"]')).map(function(tab){
@@ -4150,6 +4312,30 @@ export async function densitySuite(page) {
   );
 
   await goRoute(page, "#/", ".home-page");
+  const narrowLauncher = await page.evaluate(`(function(){
+    var launcher = document.querySelector('.rail .search-launcher');
+    var rail = document.querySelector('.rail');
+    var brand = document.querySelector('.rail-brand');
+    var nav = document.querySelector('.rail-nav');
+    var rect = launcher ? launcher.getBoundingClientRect() : null;
+    var railRect = rail ? rail.getBoundingClientRect() : null;
+    var brandRect = brand ? brand.getBoundingClientRect() : null;
+    var navRect = nav ? nav.getBoundingClientRect() : null;
+    return {
+      visible: !!rect && rect.width > 0,
+      width: rect ? Math.round(rect.width) : null,
+      left: rect ? Math.round(rect.left) : null,
+      right: rect ? Math.round(rect.right) : null,
+      top: rect ? Math.round(rect.top) : null,
+      bottom: rect ? Math.round(rect.bottom) : null,
+      railLeft: railRect ? Math.round(railRect.left) : null,
+      railRight: railRect ? Math.round(railRect.right) : null,
+      brandBottom: brandRect ? Math.round(brandRect.bottom) : null,
+      navTop: navRect ? Math.round(navRect.top) : null,
+      viewport: innerWidth,
+      scrollWidth: document.documentElement.scrollWidth
+    };
+  })()`);
   await page.keyboard.press(`${primaryMod()}+k`);
   await sleep(500);
   await page.waitForSelector(".search-dialog", 4000).catch(() => {});
@@ -4203,6 +4389,24 @@ export async function densitySuite(page) {
         target: "src/styles/app.css",
       },
     ),
+    check(
+      "search.launcher-narrow",
+      narrowLauncher.visible &&
+        narrowLauncher.width >= 150 &&
+        narrowLauncher.width <= 220 &&
+        narrowLauncher.left >= narrowLauncher.railLeft + 8 &&
+        narrowLauncher.right <= narrowLauncher.railRight - 8 &&
+        narrowLauncher.top >= narrowLauncher.brandBottom - 1 &&
+        narrowLauncher.bottom <= narrowLauncher.navTop + 1 &&
+        narrowLauncher.scrollWidth <= narrowLauncher.viewport,
+      {
+        phase: 5,
+        expected: "the launcher fits the rail at 980px between the brand and the nav",
+        actual: narrowLauncher,
+        selector: ".rail .search-launcher",
+        target: "src/styles/app.css",
+      },
+    ),
   );
   await setWindowSize(page, 1440, 900);
 
@@ -4214,10 +4418,14 @@ export async function densitySuite(page) {
     const collapsed = await page.evaluate(`(function(){
       var rail = document.querySelector('.rail');
       var label = document.querySelector('.rail-link span');
+      var launcher = document.querySelector('.search-launcher');
+      var launcherLabel = launcher ? launcher.querySelector('.search-launcher-label') : null;
       return {
         className: rail ? rail.className : null,
         width: rail ? rail.getBoundingClientRect().width : null,
-        labelVisible: label ? label.getBoundingClientRect().width > 0 : false
+        labelVisible: label ? label.getBoundingClientRect().width > 0 : false,
+        launcherWidth: launcher ? launcher.getBoundingClientRect().width : 0,
+        launcherLabel: launcherLabel ? launcherLabel.getBoundingClientRect().width > 0 : false
       };
     })()`);
     await page.click(".rail-toggle");
@@ -4231,10 +4439,13 @@ export async function densitySuite(page) {
         collapsed.className?.includes("is-collapsed") &&
           collapsed.width <= 80 &&
           !collapsed.labelVisible &&
+          collapsed.launcherWidth > 0 &&
+          collapsed.launcherWidth <= 64 &&
+          !collapsed.launcherLabel &&
           expanded === false,
         {
           phase: 5,
-          expected: "collapses to 64px and expands again",
+          expected: "collapses to 64px, keeps the launcher as an icon, and expands again",
           actual: { collapsed, expanded },
           selector: ".rail-toggle",
           target: "src/app/AppShell.tsx",
@@ -4525,6 +4736,10 @@ export async function rtlSuite(page) {
       var rowRect = row ? row.getBoundingClientRect() : null;
       var copyRect = copy ? copy.getBoundingClientRect() : null;
       var figuresRect = figures ? figures.getBoundingClientRect() : null;
+      var launcher = document.querySelector('.rail .search-launcher');
+      var rail = document.querySelector('.rail');
+      var launcherRect = launcher ? launcher.getBoundingClientRect() : null;
+      var railRect = rail ? rail.getBoundingClientRect() : null;
       return {
         dir: document.documentElement.dir,
         lang: document.documentElement.lang,
@@ -4536,7 +4751,11 @@ export async function rtlSuite(page) {
         mountText: mount ? mount.textContent.trim() : null,
         copyRight: copyRect ? Math.round(copyRect.right) : null,
         figuresRight: figuresRect ? Math.round(figuresRect.right) : null,
-        rowRight: rowRect ? Math.round(rowRect.right) : null
+        rowRight: rowRect ? Math.round(rowRect.right) : null,
+        launcherLeft: launcherRect ? Math.round(launcherRect.left) : null,
+        launcherRight: launcherRect ? Math.round(launcherRect.right) : null,
+        railLeft: railRect ? Math.round(railRect.left) : null,
+        railRight: railRect ? Math.round(railRect.right) : null
       };
     })()`);
     checks.push(
@@ -4593,6 +4812,28 @@ export async function rtlSuite(page) {
           actual: home,
           selector: ".recent-row",
           target: "src/features/home/HomePage.tsx",
+        },
+      ),
+      check(
+        "rtl.search-launcher",
+        home.launcherLeft != null &&
+          home.launcherRight != null &&
+          home.railLeft != null &&
+          home.railRight != null &&
+          home.launcherLeft >= home.railLeft + 8 &&
+          home.launcherRight <= home.railRight - 8 &&
+          home.launcherRight - home.launcherLeft >= 150,
+        {
+          phase: 5,
+          expected: "in RTL the search launcher stays inside the rail",
+          actual: {
+            launcherLeft: home.launcherLeft,
+            launcherRight: home.launcherRight,
+            railLeft: home.railLeft,
+            railRight: home.railRight,
+          },
+          selector: ".rail .search-launcher",
+          target: "src/styles/app.css",
         },
       ),
     );

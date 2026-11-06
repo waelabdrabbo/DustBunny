@@ -41,6 +41,10 @@ on macOS.
 - Search palette: combobox semantics, `aria-activedescendant`, ids, scroll-into-view,
   Home/End/PageUp/PageDown, `Cmd/Ctrl+Enter` reveal. The nested reveal button was removed from
   the option.
+- Global search opens from the field-shaped launcher at the top of the rail, above the nav
+  (`src/features/search/SearchLauncher.tsx`). Recent queries are stored locally; the explorer's
+  `Search here` and a folder's `Search in this folder` seed `in:"<path>"` and force the scan
+  source.
 - Scan tabs: `aria-controls`/`tabpanel`, roving tabindex, arrow/Home/End navigation (RTL-aware).
 - Inspector/History/Cleanup/Home lists support arrow/Home/End focus.
 - Snapshot deletion asks in an in-app Radix alert dialog with the localized Delete/Cancel

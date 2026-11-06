@@ -20,11 +20,15 @@ import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
 import { useAppStore } from "@/lib/store";
+import {
+  clearRecentSearches,
+  readRecentSearches,
+  recordRecentSearch,
+  type RecentSearch,
+} from "@/lib/recentSearches";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
-import type { SearchHit } from "@/lib/types";
-
-type Source = "scan" | "index";
+import type { SearchHit, SearchSource } from "@/lib/types";
 
 function kindKey(hit: SearchHit): string {
   if (hit.is_dir || hit.kind === "dir") return "search.kindFolder";
@@ -48,13 +52,15 @@ export default function SearchOverlay() {
   const setOpen = useAppStore((state) => state.setSearchOpen);
   const activeScanId = useAppStore((state) => state.activeScanId);
   const searchSeed = useAppStore((state) => state.searchSeed);
+  const searchSourceHint = useAppStore((state) => state.searchSourceHint);
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
   const toast = useAppStore((state) => state.toast);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [source, setSource] = useState<Source>("scan");
+  const [source, setSource] = useState<SearchSource>("scan");
+  const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const mod = useModifierLabel();
   const revealLabel = useRevealLabel();
@@ -82,21 +88,20 @@ export default function SearchOverlay() {
   }, [open]);
 
   useEffect(() => {
-    if (open) {
-      setActive(0);
-      window.setTimeout(() => inputRef.current?.focus(), 30);
-      if (searchSeed) {
-        setQuery(searchSeed);
-        setSearchSeed("");
-      }
-      if (!activeScanId && indexReady) setSource("index");
+    if (!open) return;
+    setActive(0);
+    setRecent(readRecentSearches());
+    window.setTimeout(() => inputRef.current?.focus(), 30);
+    if (!activeScanId && indexReady && !searchSourceHint) setSource("index");
+    if (searchSeed) {
+      setQuery(searchSeed);
+      if (searchSourceHint) setSource(searchSourceHint);
+      setSearchSeed("");
     }
-  }, [open, activeScanId, indexReady, searchSeed, setSearchSeed]);
+  }, [open, activeScanId, indexReady, searchSeed, searchSourceHint, setSearchSeed]);
 
-  const enabled =
-    open &&
-    debounced.length >= 2 &&
-    (source === "scan" ? Boolean(activeScanId) : indexReady);
+  const sourceAvailable = source === "scan" ? Boolean(activeScanId) : indexReady;
+  const enabled = open && debounced.length >= 2 && sourceAvailable;
 
   const search = useQuery({
     queryKey: ["search", source, source === "scan" ? activeScanId : "index", debounced],
@@ -129,7 +134,10 @@ export default function SearchOverlay() {
     document.getElementById(activeHitId)?.scrollIntoView({ block: "nearest" });
   }, [activeHitId, open]);
 
+  const remember = () => setRecent(recordRecentSearch(debounced, source));
+
   const openHit = async (hit: SearchHit) => {
+    remember();
     if (source === "scan" && activeScanId) {
       setOpen(false);
       navigate(`/scan/${activeScanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`);
@@ -143,11 +151,29 @@ export default function SearchOverlay() {
   };
 
   const reveal = async (hit: SearchHit) => {
+    remember();
     try {
       await api.revealPath(hit.path);
     } catch (error) {
       toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
     }
+  };
+
+  const applyRecent = (item: RecentSearch) => {
+    const next =
+      item.source === "scan" && !activeScanId && indexReady
+        ? "index"
+        : item.source === "index" && !indexReady && activeScanId
+          ? "scan"
+          : item.source;
+    setSource(next);
+    setQuery(item.query);
+    inputRef.current?.focus();
+  };
+
+  const clearRecent = () => {
+    clearRecentSearches();
+    setRecent([]);
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -339,23 +365,49 @@ export default function SearchOverlay() {
             />
           ) : null}
 
-          {debounced.length === 0 && (source === "scan" ? activeScanId : indexReady) ? (
-            <div className="search-examples">
-              <div>
-                {examples.map((example) => (
-                  <button
-                    type="button"
-                    key={example}
-                    className="search-example"
-                    onClick={() => setQuery(example)}
-                    dir="ltr"
-                  >
-                    {example}
-                  </button>
-                ))}
+          {debounced.length === 0 && sourceAvailable ? (
+            <>
+              {recent.length > 0 ? (
+                <section className="search-recent" aria-labelledby="search-recent-title">
+                  <div className="search-recent-head">
+                    <h4 id="search-recent-title">{t("search.recentTitle")}</h4>
+                    <button type="button" className="text-button" onClick={clearRecent}>
+                      {t("common.clear")}
+                    </button>
+                  </div>
+                  <div className="search-recent-list">
+                    {recent.map((item) => (
+                      <button
+                        type="button"
+                        key={item.query}
+                        className="search-recent-item"
+                        title={item.query}
+                        onClick={() => applyRecent(item)}
+                        dir="auto"
+                      >
+                        {item.query}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+              <div className="search-examples">
+                <div>
+                  {examples.map((example) => (
+                    <button
+                      type="button"
+                      key={example}
+                      className="search-example"
+                      onClick={() => setQuery(example)}
+                      dir="ltr"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+                <p className="search-syntax">{t("search.syntax")}</p>
               </div>
-              <p className="search-syntax">{t("search.syntax")}</p>
-            </div>
+            </>
           ) : null}
 
           {debounced.length > 0 && debounced.length < 2 ? (
@@ -426,6 +478,15 @@ export default function SearchOverlay() {
                 <div className="search-empty compact">
                   <p>{t("search.noResults")}</p>
                   <span className="muted">{t("search.noResultsBody")}</span>
+                  {source === "scan" && indexReady ? (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setSource("index")}
+                    >
+                      {t("search.allIndexedInstead")}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>

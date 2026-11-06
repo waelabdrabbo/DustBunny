@@ -1,0 +1,31 @@
+import { Search } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { useAppStore } from "@/lib/store";
+import { useModifierLabel } from "@/lib/useNativeLabels";
+
+export default function SearchLauncher() {
+  const { t } = useTranslation();
+  const platform = useAppStore((state) => state.platform);
+  const setSearchOpen = useAppStore((state) => state.setSearchOpen);
+  const mod = useModifierLabel();
+
+  return (
+    <button
+      type="button"
+      className="search-launcher"
+      aria-label={t("search.launcher")}
+      aria-haspopup="dialog"
+      aria-keyshortcuts={platform === "macos" ? "Meta+K" : "Control+K"}
+      title={t("search.launcherHint")}
+      onClick={() => setSearchOpen(true)}
+    >
+      <Search size={16} aria-hidden="true" />
+      <span className="search-launcher-label" dir="auto">
+        {t("common.search")}
+      </span>
+      <span className="kbd" aria-hidden="true">
+        {mod} K
+      </span>
+    </button>
+  );
+}
