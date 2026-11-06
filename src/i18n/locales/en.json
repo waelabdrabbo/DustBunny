@@ -1,7 +1,6 @@
 {
   "app": {
     "name": "DustBunny",
-    "railSub": "disk keeper",
     "tagline": "See exactly where your storage goes — and reclaim it with confidence."
   },
   "nav": {

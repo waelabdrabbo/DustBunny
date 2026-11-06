@@ -367,6 +367,12 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding-inline: 0;
 }
 
+.rail.is-collapsed .rail-mark {
+  width: 40px;
+  height: 40px;
+  padding: 4px;
+}
+
 .rail.is-collapsed .rail-nav,
 .rail.is-collapsed .rail-search {
   width: 100%;
@@ -391,9 +397,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .rail-mark {
-  width: 32px;
-  height: 32px;
-  padding: 3px;
+  width: 56px;
+  height: 56px;
+  padding: 5px;
   object-fit: contain;
 }
 
@@ -408,13 +414,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-card);
   font-weight: 650;
   letter-spacing: -0.03em;
-}
-
-.rail-sub {
-  color: var(--muted);
-  font-size: var(--fs-micro);
-  font-family: var(--font-mono);
-  letter-spacing: 0.03em;
 }
 
 .rail-nav {

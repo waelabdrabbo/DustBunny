@@ -62,13 +62,12 @@ export default function AppShell({ version }: Props) {
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
           <img
-            src={theme === "light" ? "/app-mark-light.png" : "/app-mark-dark.png"}
+            src={theme === "light" ? "/app-mark-light.svg" : "/app-mark-dark.svg"}
             alt=""
             className="rail-mark"
           />
           <div className="rail-wordmark">
             <span className="rail-name">{t("app.name")}</span>
-            <span className="rail-sub">{t("app.railSub")}</span>
           </div>
         </div>
         <nav className="rail-nav" aria-label={t("nav.primary")}>
