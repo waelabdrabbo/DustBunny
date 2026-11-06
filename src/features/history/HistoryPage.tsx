@@ -13,6 +13,7 @@ import {
   formatCount,
   formatDate,
   formatPercent,
+  signedText,
 } from "@/lib/format";
 import { runsByLocation } from "@/lib/history";
 import { volumeName } from "@/lib/volumes";
@@ -248,7 +249,7 @@ export default function HistoryPage() {
                     <strong>
                       {delta == null || delta === 0
                         ? "—"
-                        : `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`}
+                        : signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale))}
                     </strong>
                     {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
                   </span>

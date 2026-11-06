@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowRight,
   ArrowUpRight,
   FolderDown,
   ShieldCheck,
@@ -23,6 +24,7 @@ import {
   formatPercent,
   formatRelative,
   pluralize,
+  signedText,
   tildePath,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
@@ -281,7 +283,7 @@ export default function HomePage() {
       <div className="section-heading">
         <h2>{t("home.recent")}</h2>
         <button type="button" className="text-button" onClick={() => navigate("/history")}>
-          {t("nav.history")} <span aria-hidden="true">→</span>
+          {t("nav.history")} <ArrowRight size={14} className="rtl-flip" aria-hidden="true" />
         </button>
       </div>
 
@@ -658,8 +660,8 @@ function RecentRow({
             <LiveBadge state={live} />
             {previous && delta !== 0 ? (
               <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
-                {delta > 0 ? "+" : "−"}
-                {formatBytes(Math.abs(delta), locale)} {t("home.changeVsPrevious")}
+                {signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale))}{" "}
+                {t("home.changeVsPrevious")}
               </span>
             ) : null}
             {scan.coverage.issue_count > 0 ? (

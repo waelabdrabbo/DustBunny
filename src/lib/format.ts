@@ -36,6 +36,11 @@ export function ltr(text: string): string {
   return `\u2066${text}\u2069`;
 }
 
+/** Keep a sign and its figure in one LTR run, so the sign leads in RTL text too. */
+export function signedText(sign: string, text: string): string {
+  return sign ? ltr(`${sign}${text}`) : text;
+}
+
 export function formatBytes(
   bytes: number,
   locale = "en",

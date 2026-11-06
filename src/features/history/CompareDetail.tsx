@@ -1,7 +1,14 @@
 import { CheckCircle2, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn, formatBytes, formatCount, formatDuration, formatPercent } from "@/lib/format";
+import {
+  cn,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatPercent,
+  signedText,
+} from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
 /** Rows shown per list; a run records far more than a pane can show. */
@@ -50,8 +57,7 @@ export default function CompareDetail({
         <div className="compare-delta">
           <span>{t("history.trend")}</span>
           <strong className={net === 0 ? "" : positive ? "growth" : "shrink"}>
-            {net === 0 ? "" : positive ? "+" : "−"}
-            {formatBytes(Math.abs(net), locale)}
+            {signedText(net === 0 ? "" : positive ? "+" : "−", formatBytes(Math.abs(net), locale))}
           </strong>
           <small>
             {formatBytes(data.base_totals.allocated, locale)} →{" "}
@@ -302,22 +308,22 @@ function tone(delta: number): "growth" | "shrink" | "" {
 
 function signedBytes(delta: number, locale: string): string {
   if (delta === 0) return "—";
-  return `${delta > 0 ? "+" : "−"}${formatBytes(Math.abs(delta), locale)}`;
+  return signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale));
 }
 
 function signedCount(delta: number, locale: string): string {
   if (delta === 0) return "—";
-  return `${delta > 0 ? "+" : "−"}${formatCount(Math.abs(delta), locale)}`;
+  return signedText(delta > 0 ? "+" : "−", formatCount(Math.abs(delta), locale));
 }
 
 function signedPercent(delta: number, locale: string): string {
   if (Math.abs(delta) < 0.0005) return "—";
-  return `${delta > 0 ? "+" : "−"}${formatPercent(Math.abs(delta), locale)}`;
+  return signedText(delta > 0 ? "+" : "−", formatPercent(Math.abs(delta), locale));
 }
 
 function signedDuration(deltaMs: number): string {
   if (Math.abs(deltaMs) < 500) return "—";
-  return `${deltaMs > 0 ? "+" : "−"}${formatDuration(Math.abs(deltaMs))}`;
+  return signedText(deltaMs > 0 ? "+" : "−", formatDuration(Math.abs(deltaMs)));
 }
 
 /** The last component of a recorded path, on either separator. */
