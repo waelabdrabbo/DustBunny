@@ -86,14 +86,22 @@
   color: var(--muted);
 }
 
-.home-trust {
+.home-foot {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 18px;
+  margin-block-start: auto;
+}
+
+.home-trust {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
   gap: 6px;
-  margin-block: 10px 0;
+  margin: 0;
   color: var(--muted);
   font-size: var(--fs-meta);
+  white-space: nowrap;
 }
 
 .home-trust svg {

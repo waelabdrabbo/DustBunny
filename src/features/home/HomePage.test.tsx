@@ -649,7 +649,7 @@ describe("HomePage recent scans", () => {
     expect(rows[1]).toHaveTextContent("/Users/me/Pictures");
   });
 
-  it("lists the newest locations first up to five of them", async () => {
+  it("lists the newest locations first up to three of them", async () => {
     feed.history = Array.from({ length: 8 }, (_, index) =>
       scan(
         `s${index}`,
@@ -672,10 +672,10 @@ describe("HomePage recent scans", () => {
     ];
     const rows = await renderRecentRows();
 
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(3);
     expect(
       rows.map((row) => row.textContent?.match(/folder-\d+/)?.[0]),
-    ).toEqual(["folder-0", "folder-1", "folder-2", "folder-3", "folder-4"]);
+    ).toEqual(["folder-0", "folder-1", "folder-2"]);
     // The latest run of each location is the one on screen.
     expect(rows[0]).toHaveTextContent("1 GB");
   });

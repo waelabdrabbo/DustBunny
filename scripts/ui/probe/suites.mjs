@@ -27,6 +27,29 @@ function firstScanId() {
   return seed?.scanIds?.[0] ?? null;
 }
 
+/**
+ * Reload and wait for the fresh document to render `selector`. The bridge can
+ * resolve reload() before the new page commits, so polling a selector would
+ * match the page on its way out; performance.timeOrigin tells them apart.
+ */
+async function reloadFor(page, selector, timeout = 8000) {
+  const origin = await page.evaluate(`performance.timeOrigin`);
+  await page.reload();
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      const ready = await page.evaluate(
+        `performance.timeOrigin !== ${JSON.stringify(origin)} && !!document.querySelector(${JSON.stringify(selector)})`,
+      );
+      if (ready) return true;
+    } catch {
+      // between navigations; poll again
+    }
+    await sleep(120);
+  }
+  return false;
+}
+
 async function ensureScan(page) {
   const scanId = firstScanId();
   if (!scanId) return null;
@@ -2133,14 +2156,28 @@ export async function densitySuite(page) {
   const homeAnchor = await page.evaluate(`(function(){
     var scroll = document.querySelector('.home-page .page-scroll');
     var hint = document.querySelector('.home-hint');
+    var trust = document.querySelector('.home-trust');
     var recent = document.querySelector('.home-recent');
     if (!scroll || !hint) return null;
     var scrollRect = scroll.getBoundingClientRect();
     var hintRect = hint.getBoundingClientRect();
+    var trustRect = trust ? trust.getBoundingClientRect() : null;
     return {
       fits: scroll.scrollHeight <= scroll.clientHeight + 1,
       gap: Math.round(scrollRect.bottom - hintRect.bottom),
-      afterRecent: recent ? Math.round(hintRect.top - recent.getBoundingClientRect().bottom) : null
+      afterRecent: recent ? Math.round(hintRect.top - recent.getBoundingClientRect().bottom) : null,
+      hint: {
+        top: Math.round(hintRect.top),
+        bottom: Math.round(hintRect.bottom),
+        right: Math.round(hintRect.right)
+      },
+      trust: trustRect
+        ? {
+            top: Math.round(trustRect.top),
+            bottom: Math.round(trustRect.bottom),
+            left: Math.round(trustRect.left)
+          }
+        : null
     };
   })()`);
 
@@ -2293,6 +2330,21 @@ export async function densitySuite(page) {
         actual: homeAnchor,
         selector: ".home-hint",
         target: "src/styles/app.css",
+      },
+    ),
+    check(
+      "home.foot-row",
+      homeAnchor != null &&
+        homeAnchor.trust != null &&
+        homeAnchor.trust.top >= homeAnchor.hint.top - 1 &&
+        homeAnchor.trust.top < homeAnchor.hint.bottom - 4 &&
+        homeAnchor.trust.left >= homeAnchor.hint.right - 1,
+      {
+        phase: 5,
+        expected: "the folder-drop hint and the local-only notice share one closing row",
+        actual: { hint: homeAnchor?.hint, trust: homeAnchor?.trust },
+        selector: ".home-foot",
+        target: "src/features/home/HomePage.tsx",
       },
     ),
     check("layout.region-void", homeLayout != null && homeLayout.voids.length === 0, {
@@ -2648,13 +2700,17 @@ export async function densitySuite(page) {
           scanHeaderRow.actions.bottom <= scanHeaderRow.top.bottom + 1 &&
           scanHeaderRow.title.top < scanHeaderRow.actions.bottom &&
           scanHeaderRow.actions.top < scanHeaderRow.title.bottom &&
-          scanHeaderRow.status.top >= scanHeaderRow.title.bottom - 1 &&
+          scanHeaderRow.status.top >= scanHeaderRow.title.top - 1 &&
+          scanHeaderRow.status.top < scanHeaderRow.title.bottom - 4 &&
+          scanHeaderRow.status.left >= scanHeaderRow.title.right - 1 &&
+          scanHeaderRow.actions.left >= scanHeaderRow.status.right - 1 &&
           scanHeaderRow.pathLine === 0 &&
           scanHeaderRow.nativeTitle === false &&
           scanHeaderRow.tooltipTrigger,
         {
           phase: 5,
-          expected: "title and scan actions share one row, the status line sits under the title, and the root path opens from the title as a tooltip",
+          expected:
+            "the title, the status line, and the scan actions share one row in that order, and the root path opens from the title as a tooltip",
           actual: scanHeaderRow,
           selector: ".scan-head-top",
           target: "src/features/scan/ScanPage.tsx",
@@ -2671,8 +2727,9 @@ export async function densitySuite(page) {
         liveName: live ? (live.getAttribute('aria-label') || '') : null,
         paused: paused ? paused.textContent.trim() : null,
         statusSize: status ? parseFloat(getComputedStyle(status).fontSize) : null,
-        statusBelowTitle: !!status && !!title &&
-          status.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1,
+        statusBesideTitle: !!status && !!title &&
+          status.getBoundingClientRect().top >= title.getBoundingClientRect().top - 1 &&
+          status.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 4,
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
         upButton: !!document.querySelector('.explorer-controls .icon-button')
@@ -2685,10 +2742,10 @@ export async function densitySuite(page) {
           scanHeaderState.liveName === "Resume live updates" &&
           scanHeaderState.paused === "Paused" &&
           scanHeaderState.statusSize === 12 &&
-          scanHeaderState.statusBelowTitle,
+          scanHeaderState.statusBesideTitle,
         {
           phase: 5,
-          expected: "one 12px status line under the title with a named live control and its paused state",
+          expected: "one 12px status line beside the title with a named live control and its paused state",
           actual: scanHeaderState,
           selector: ".scan-head-status",
           target: "src/features/scan/ScanPage.tsx",
@@ -3443,6 +3500,37 @@ export async function densitySuite(page) {
     ),
   );
 
+  await setWindowSize(page, 1440, 900);
+  await sleep(350);
+  const cleanupNoteAnchor = await page.evaluate(`(function(){
+    var scroll = document.querySelector('.cleanup-page .page-scroll');
+    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    if (!scroll || !note) return null;
+    var scrollRect = scroll.getBoundingClientRect();
+    var noteRect = note.getBoundingClientRect();
+    return {
+      fits: scroll.scrollHeight <= scroll.clientHeight + 1,
+      gap: Math.round(scrollRect.bottom - noteRect.bottom)
+    };
+  })()`);
+  checks.push(
+    check(
+      "density.cleanup-note-anchor",
+      cleanupNoteAnchor != null &&
+        cleanupNoteAnchor.fits === true &&
+        cleanupNoteAnchor.gap >= 0 &&
+        cleanupNoteAnchor.gap <= 64,
+      {
+        phase: 5,
+        expected: "the closing safety note sits at the end of the cleanup page, not on the catalogue's last row",
+        actual: cleanupNoteAnchor,
+        selector: ".cleanup-page .cleanup-safety-note",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+  await setWindowSize(page, 980, 640);
+
   await goRoute(page, "#/help", ".help-page");
   await sleep(300);
   const helpIndex = await page.evaluate(`(function(){
@@ -4051,9 +4139,8 @@ export async function densitySuite(page) {
       })()`);
 
       await goRoute(page, "#/", ".home-page");
-      await page.reload();
-      await page.waitForSelector(".recent-row", 8000);
-      await sleep(500);
+      await reloadFor(page, ".recent-row");
+      await sleep(300);
       liveState.home = await page.evaluate(`(function(){
         var row = document.querySelector('.recent-row');
         return row ? {
@@ -4065,9 +4152,8 @@ export async function densitySuite(page) {
       })()`);
 
       await goRoute(page, "#/history", ".history-table");
-      await page.reload();
-      await page.waitForSelector(".history-table-row", 8000);
-      await sleep(500);
+      await reloadFor(page, ".history-table-row");
+      await sleep(300);
       liveState.history = await page.evaluate(`(function(){
         var row = document.querySelector('.history-table-row');
         var cell = row ? row.querySelector('.history-table-state') : null;
@@ -4095,9 +4181,8 @@ export async function densitySuite(page) {
       })()`);
 
       await goRoute(page, "#/", ".home-page");
-      await page.reload();
-      await page.waitForSelector(".recent-row", 8000);
-      await sleep(500);
+      await reloadFor(page, ".recent-row");
+      await sleep(300);
       liveState.homeWatching = await page.evaluate(`(function(){
         var row = document.querySelector('.recent-row');
         return row ? {
@@ -4109,9 +4194,8 @@ export async function densitySuite(page) {
       })()`);
 
       await goRoute(page, "#/history", ".history-table");
-      await page.reload();
-      await page.waitForSelector(".history-table-row", 8000);
-      await sleep(500);
+      await reloadFor(page, ".history-table-row");
+      await sleep(300);
       liveState.historyWatching = await page.evaluate(`(function(){
         var row = document.querySelector('.history-table-row');
         var cell = row ? row.querySelector('.history-table-state') : null;

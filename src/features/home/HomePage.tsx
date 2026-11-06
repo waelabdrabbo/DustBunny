@@ -57,10 +57,10 @@ import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
 /**
- * The home panel is a glance: a handful of places, each with its latest run.
- * Whole-volume runs stay on their disk rows instead.
+ * The home panel is a glance: the three latest places, each with its latest
+ * run. Whole-volume runs stay on their disk rows instead.
  */
-const RECENT_LOCATIONS = 5;
+const RECENT_LOCATIONS = 3;
 
 export default function HomePage() {
   const { t, i18n } = useTranslation();
@@ -421,7 +421,7 @@ export default function HomePage() {
       {firstRun ? null : recentSection}
 
       {isTauri() ? (
-        <>
+        <div className="home-foot">
           <p className="home-hint">
             <FolderDown size={16} aria-hidden="true" />
             <span>{t("home.dropHint")}</span>
@@ -430,7 +430,7 @@ export default function HomePage() {
             <ShieldCheck size={14} aria-hidden="true" />
             <span>{t("home.localOnly")}</span>
           </p>
-        </>
+        </div>
       ) : null}
     </Page>
   );

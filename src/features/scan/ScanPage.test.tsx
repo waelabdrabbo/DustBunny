@@ -697,7 +697,7 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-clean-state")).toBeNull();
   });
 
-  it("puts the status and live control under the title and the secondary actions in the menu", async () => {
+  it("puts the status and live control beside the title and the secondary actions in the menu", async () => {
     feed.summary = {
       ...makeSummary("complete"),
       live: {
