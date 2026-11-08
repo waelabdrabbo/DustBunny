@@ -4830,7 +4830,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  flex: 1;
+  flex: 0 1 auto;
+  max-block-size: 100%;
   min-block-size: 0;
 }
 
@@ -4887,7 +4888,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   grid-template-rows: minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
-  flex: 1;
+  flex: 1 1 auto;
   min-block-size: 0;
 }
 
@@ -4996,6 +4997,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-self: start;
+  max-block-size: 100%;
   min-block-size: 0;
 }
 
@@ -5088,7 +5091,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .cleanup-items {
-  flex: 1;
+  flex: 1 1 auto;
   min-block-size: 0;
   overflow: auto;
   scroll-padding-block: 8px;
@@ -5295,7 +5298,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   align-items: center;
   gap: 16px;
   padding: 12px 16px;
-  margin-block-start: 16px;
   border-block-start: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
 }

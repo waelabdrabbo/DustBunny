@@ -147,8 +147,9 @@ function scanFillPass(metrics) {
 }
 
 /**
- * How the cleanup workspace fills its pane: the rows and the category rail
- * scroll inside it, and the footer stays pinned to the ledger's bottom edge.
+ * How the cleanup workspace fills its pane: the panel hugs its rows when they
+ * fit, the rows and rail scroll inside when they do not, and the footer follows
+ * the last row.
  */
 async function cleanupFillMetrics(page, scope) {
   return page.evaluate(`(function(scope){
@@ -160,14 +161,14 @@ async function cleanupFillMetrics(page, scope) {
     var rail = workspace.querySelector('.cleanup-rail');
     if (!ledger || !items || !summary || !rail) return null;
     var slots = items.querySelectorAll('.cleanup-item-slot');
-    var lastRow = slots.length ? slots[slots.length - 1] : null;
     var categories = rail.querySelectorAll('.cleanup-cat');
     var lastCategory = categories.length ? categories[categories.length - 1] : null;
+    var content = items.lastElementChild;
     var ledgerBox = ledger.getBoundingClientRect();
     var itemsBox = items.getBoundingClientRect();
     var summaryBox = summary.getBoundingClientRect();
     var railBox = rail.getBoundingClientRect();
-    var rowBox = lastRow ? lastRow.getBoundingClientRect() : null;
+    var contentBox = content ? content.getBoundingClientRect() : null;
     var categoryBox = lastCategory ? lastCategory.getBoundingClientRect() : null;
     var scroller = ledger.closest('.page-scroll, .scan-tabpanel');
     var stacked = railBox.bottom <= ledgerBox.top + 1;
@@ -185,7 +186,7 @@ async function cleanupFillMetrics(page, scope) {
       rows: slots.length,
       categories: categories.length,
       ledgerHeight: Math.round(ledgerBox.height),
-      ledgerVoid: rowBox ? Math.round(summaryBox.top - rowBox.bottom) : null,
+      ledgerVoid: contentBox ? Math.round(summaryBox.top - contentBox.bottom) : null,
       footerGap: Math.round(ledgerBox.bottom - summaryBox.bottom),
       itemsScrolls: items.scrollHeight > items.clientHeight + 1,
       itemsOverflowY: getComputedStyle(items).overflowY,
@@ -206,6 +207,8 @@ function cleanupFillPass(metrics) {
     metrics.rows > 0 &&
     metrics.footerGap >= 0 &&
     metrics.footerGap <= 1 &&
+    (metrics.itemsScrolls ||
+      (metrics.ledgerVoid != null && metrics.ledgerVoid <= 1)) &&
     metrics.itemsOverflowY === "auto" &&
     (metrics.paneOverflow == null || metrics.paneOverflow <= 1) &&
     metrics.railVoid != null &&
@@ -4017,7 +4020,7 @@ export async function densitySuite(page) {
       {
         phase: 2,
         expected:
-          "the smart-scan results fill the cleanup page and the embedded scan tab: the list and rail scroll inside, the footer stays pinned, and the rail keeps its top edge at both window sizes",
+          "the cleanup panel hugs its rows on the smart-scan page and the embedded scan tab, the list and rail scroll inside when they overflow, the footer follows the last row, and the rail keeps its top edge at both window sizes",
         actual: {
           embedded: embeddedCleanupFill,
           page: pageCleanupFill,
@@ -4060,8 +4063,6 @@ export async function densitySuite(page) {
     check(
       "density.cleanup-footer",
       cleanupFill.note &&
-        cleanupFill.noteGap >= 0 &&
-        cleanupFill.noteGap <= 24 &&
         cleanupFill.pageOverflow === "hidden" &&
         cleanupFill.pageRestTop === 0 &&
         cleanupFill.noteVisible &&
@@ -4072,7 +4073,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "smart-scan results fill the window: the list scrolls inside it and the safety note stays on screen without the page scrolling",
+          "smart-scan results keep the cleanup table compact, the safety note stays at the page foot without the page scrolling, and the list owns any overflow",
         actual: cleanupFill,
         selector: ".cleanup-page .page-scroll",
         target: "src/features/cleanup/CleanupPage.tsx",
