@@ -202,6 +202,12 @@ pub fn list_volumes_with_disks() -> Vec<VolumeInfo> {
     volumes
 }
 
+/// Forget the per-disk identities, so a mount event re-reads them.
+pub fn invalidate_disk_identity_cache() {
+    #[cfg(target_os = "macos")]
+    disk_identity::invalidate();
+}
+
 /// Mounts that appeared or disappeared between two listings.
 ///
 /// Identity is the mount path, so a volume whose usage moved is not a change
@@ -220,15 +226,21 @@ pub fn volume_changes(previous: &[VolumeInfo], current: &[VolumeInfo]) -> Volume
         name: volume.name.clone(),
         mount: volume.mount.clone(),
     };
-    let added = current
-        .iter()
-        .filter(|volume| !previous_keys.contains(&path_key(Path::new(&volume.mount))))
-        .map(change)
+    let keyed = |volumes: &[VolumeInfo]| -> Vec<(Vec<u8>, VolumeChange)> {
+        volumes
+            .iter()
+            .map(|volume| (path_key(Path::new(&volume.mount)), change(volume)))
+            .collect()
+    };
+    let added = keyed(current)
+        .into_iter()
+        .filter(|(key, _)| !previous_keys.contains(key))
+        .map(|(_, change)| change)
         .collect();
-    let removed = previous
-        .iter()
-        .filter(|volume| !current_keys.contains(&path_key(Path::new(&volume.mount))))
-        .map(change)
+    let removed = keyed(previous)
+        .into_iter()
+        .filter(|(key, _)| !current_keys.contains(key))
+        .map(|(_, change)| change)
         .collect();
     VolumeChanges { added, removed }
 }
@@ -354,9 +366,23 @@ mod disk_identity {
     use super::{DiskIdentity, VolumeInfo};
     use plist::Value;
     use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /// `diskutil info` costs 110-200 ms per disk; its answer only changes on a
+    /// mount event, which invalidates this cache.
+    static IDENTITIES: Mutex<Option<HashMap<String, Option<DiskIdentity>>>> = Mutex::new(None);
+
+    pub(super) fn invalidate() {
+        if let Ok(mut cache) = IDENTITIES.lock() {
+            *cache = None;
+        }
+    }
 
     pub(super) fn assign(volumes: &mut [VolumeInfo]) {
-        let mut cache: HashMap<String, Option<DiskIdentity>> = HashMap::new();
+        let mut guard = IDENTITIES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = guard.get_or_insert_with(HashMap::new);
         for volume in volumes.iter_mut().filter(|volume| !volume.network) {
             let Some(device) = mount_device(&volume.mount) else {
                 continue;

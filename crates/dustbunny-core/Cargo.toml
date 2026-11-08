@@ -21,14 +21,10 @@ os_str_bytes = { workspace = true, features = ["conversions"] }
 sysinfo.workspace = true
 crossbeam-channel.workspace = true
 notify.workspace = true
-nucleo-matcher.workspace = true
-memmap2.workspace = true
-bytemuck.workspace = true
 base64.workspace = true
 crc32fast.workspace = true
 trash.workspace = true
 directories.workspace = true
-fs2.workspace = true
 tracing.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -45,3 +41,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
 ] }
+
+[[bench]]
+name = "core"
+harness = false

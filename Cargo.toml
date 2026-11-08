@@ -23,14 +23,10 @@ os_str_bytes = "7"
 sysinfo = "0.39"
 crossbeam-channel = "0.5"
 notify = "8"
-nucleo-matcher = "0.3"
-memmap2 = "0.9"
-bytemuck = { version = "1", features = ["derive"] }
 base64 = "0.22"
 crc32fast = "1"
 trash = "5"
 directories = "6"
-fs2 = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4.6", features = ["derive"] }

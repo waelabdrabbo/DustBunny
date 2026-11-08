@@ -10,7 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -364,22 +364,36 @@ impl SnapshotStore {
     /// Persist what a watcher observed since the scan finished. The measurement
     /// the scan recorded — totals and catalog — stays as written, so comparing
     /// two runs compares what each of them measured; only the live block and
-    /// its timestamp move. A snapshot that keeps a tree keeps it current.
-    pub fn persist_live_state(&self, id: &str, live: &LiveStateMeta, tree: &Tree) -> Result<()> {
+    /// its timestamp move. A caller that already holds the tree passes it, so
+    /// a snapshot that keeps one stays current.
+    pub fn persist_live_state(
+        &self,
+        id: &str,
+        live: &LiveStateMeta,
+        tree: Option<&Tree>,
+    ) -> Result<()> {
         let dir = self.snapshot_dir(id);
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
         }
-        let tree_path = dir.join(TREE_FILE);
-        if tree_path.is_file() {
-            write_tree_atomic(&tree_path, tree)?;
+        if let Some(tree) = tree {
+            let tree_path = dir.join(TREE_FILE);
+            if tree_path.is_file() {
+                write_tree_atomic(&tree_path, tree)?;
+            }
         }
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
         meta.live = live.clone();
         meta.updated_at = Some(crate::now_rfc3339());
         write_json_atomic(&meta_path, &meta)?;
         Ok(())
+    }
+
+    /// Whether this snapshot still carries a tree file that has to move with
+    /// the record. Desktop records keep only their measurement.
+    pub fn keeps_tree(&self, id: &str) -> bool {
+        self.snapshot_dir(id).join(TREE_FILE).is_file()
     }
 
     /// Rewrite a snapshot that keeps a tree after its entries changed, so the
@@ -455,24 +469,37 @@ impl SnapshotStore {
         Ok(removed)
     }
 
-    pub fn total_bytes(&self) -> u64 {
-        let Ok(metas) = self.list() else {
-            return 0;
-        };
-        let mut total = 0u64;
-        for meta in metas {
-            let dir = self.snapshot_dir(&meta.id);
-            let tree = dir.join(TREE_FILE);
-            if let Ok(metadata) = fs::metadata(tree) {
-                total = total.saturating_add(metadata.len());
+    /// Stored scans and the bytes their records occupy, in one directory pass.
+    pub fn usage(&self) -> Result<(usize, u64)> {
+        let mut count = 0usize;
+        let mut bytes = 0u64;
+        if !self.paths.scans.is_dir() {
+            return Ok((count, bytes));
+        }
+        for entry in fs::read_dir(&self.paths.scans)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
             }
-            for name in [META_FILE, COVERAGE_FILE, LIVE_FILE] {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let dir = entry.path();
+            if !dir.join(META_FILE).is_file() {
+                continue;
+            }
+            count += 1;
+            for name in [TREE_FILE, META_FILE, COVERAGE_FILE, LIVE_FILE] {
                 if let Ok(metadata) = fs::metadata(dir.join(name)) {
-                    total = total.saturating_add(metadata.len());
+                    bytes = bytes.saturating_add(metadata.len());
                 }
             }
         }
-        total
+        Ok((count, bytes))
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.usage().map(|(_, bytes)| bytes).unwrap_or(0)
     }
 
     pub fn resolve_snapshot_id(&self, id: &str) -> Result<String> {
@@ -498,22 +525,48 @@ pub fn read_tree_file(path: &Path) -> Result<Tree> {
     read_tree(path)
 }
 
+const TREE_HEADER_LEN: u64 = 24;
+
+struct CrcWriter<W: Write> {
+    inner: W,
+    hasher: crc32fast::Hasher,
+}
+
+impl<W: Write> Write for CrcWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.hasher.update(&buf[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
     let uncompressed = postcard::to_stdvec(tree)
         .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))?;
-    let compressed = zstd::stream::encode_all(std::io::Cursor::new(&uncompressed), 3)
-        .map_err(|err| Error::Internal(format!("cannot compress scan tree: {err}")))?;
-    let crc = crc32fast::hash(&compressed);
-    let mut out = Vec::with_capacity(24 + compressed.len());
-    out.extend_from_slice(TREE_MAGIC);
-    out.extend_from_slice(&TREE_FORMAT_VERSION.to_le_bytes());
-    out.extend_from_slice(&crc.to_le_bytes());
-    out.extend_from_slice(&(uncompressed.len() as u64).to_le_bytes());
-    out.extend_from_slice(&compressed);
     let tmp = path.with_extension("tmp");
     {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(&out)?;
+        file.write_all(&[0; TREE_HEADER_LEN as usize])?;
+        let writer = CrcWriter {
+            inner: file,
+            hasher: crc32fast::Hasher::new(),
+        };
+        let mut encoder = zstd::stream::write::Encoder::new(writer, 3)?;
+        encoder.write_all(&uncompressed)?;
+        let mut writer = encoder.finish()?;
+        let crc = writer.hasher.finalize();
+        let file = &mut writer.inner;
+        file.seek(SeekFrom::Start(0))?;
+        let mut header = [0u8; TREE_HEADER_LEN as usize];
+        header[..8].copy_from_slice(TREE_MAGIC);
+        header[8..12].copy_from_slice(&TREE_FORMAT_VERSION.to_le_bytes());
+        header[12..16].copy_from_slice(&crc.to_le_bytes());
+        header[16..24].copy_from_slice(&(uncompressed.len() as u64).to_le_bytes());
+        file.write_all(&header)?;
         file.sync_all()?;
     }
     fs::rename(&tmp, path)?;
@@ -522,7 +575,7 @@ fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
 
 fn read_tree(path: &Path) -> Result<Tree> {
     let bytes = fs::read(path)?;
-    if bytes.len() < 24 {
+    if bytes.len() < TREE_HEADER_LEN as usize {
         return Err(Error::DataCorrupt("scan tree is truncated".into()));
     }
     if &bytes[..8] != TREE_MAGIC {
@@ -545,8 +598,11 @@ fn read_tree(path: &Path) -> Result<Tree> {
     if crc32fast::hash(compressed) != crc {
         return Err(Error::DataCorrupt("scan tree checksum mismatch".into()));
     }
-    let decoded = zstd::stream::decode_all(std::io::Cursor::new(compressed))
+    let mut decompressor = zstd::bulk::Decompressor::new()?;
+    let decoded = decompressor
+        .decompress(compressed, uncompressed_len as usize)
         .map_err(|err| Error::DataCorrupt(format!("cannot decompress scan tree: {err}")))?;
+    drop(bytes);
     if decoded.len() as u64 != uncompressed_len {
         return Err(Error::DataCorrupt("scan tree length mismatch".into()));
     }
@@ -680,10 +736,7 @@ mod tests {
             updated_at: Some(crate::now_rfc3339()),
             ..LiveStateMeta::default()
         };
-        {
-            let tree = prepared.tree.read().unwrap();
-            store.persist_live_state(&meta.id, &live, &tree).unwrap();
-        }
+        store.persist_live_state(&meta.id, &live, None).unwrap();
         let updated = store.load_meta(&meta.id).unwrap();
         assert_eq!(updated.live.removed, 1);
         assert_eq!(updated.live.net_allocated, -34);
@@ -770,10 +823,7 @@ mod tests {
             updated_at: Some(crate::now_rfc3339()),
             ..LiveStateMeta::default()
         };
-        {
-            let tree = prepared.tree.read().unwrap();
-            store.persist_live_state(&meta.id, &live, &tree).unwrap();
-        }
+        store.persist_live_state(&meta.id, &live, None).unwrap();
         let updated = store.load_meta(&meta.id).unwrap();
 
         assert_eq!(updated.totals.allocated, meta.totals.allocated);
@@ -817,7 +867,9 @@ mod tests {
             let id = tree.find_by_path(&big).unwrap();
             tree.remove_subtree(id);
             assert!(tree.ensure_consistent());
-            store.persist_live_state(&base.id, &live, &tree).unwrap();
+            store
+                .persist_live_state(&base.id, &live, Some(&tree))
+                .unwrap();
         }
 
         let second = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();

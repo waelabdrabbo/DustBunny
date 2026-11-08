@@ -4,11 +4,16 @@
 //! mount table and emits only when its set changes. Disk identity stays out of
 //! the poll: the frontend reads it through `volumes_list` when it refreshes.
 
+use crate::state::AppState;
+use dustbunny_core::scan::ScanStatus;
 use dustbunny_core::volumes::{list_volumes, volume_changes};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// Idle polling is only here to catch mounts the platform does not announce; a
+/// running scan needs the change before it finishes, so it polls faster.
+const POLL_INTERVAL: Duration = Duration::from_secs(5);
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// A container or disk image mounts its volumes in quick succession; waiting for
 /// the burst keeps one appearance to one event.
@@ -26,7 +31,11 @@ pub fn start(app: AppHandle) {
 fn watch(app: AppHandle) {
     let mut known = list_volumes();
     loop {
-        std::thread::sleep(POLL_INTERVAL);
+        std::thread::sleep(if scan_running(&app) {
+            ACTIVE_POLL_INTERVAL
+        } else {
+            POLL_INTERVAL
+        });
         let current = list_volumes();
         if volume_changes(&known, &current).is_empty() {
             known = current;
@@ -44,6 +53,21 @@ fn watch(app: AppHandle) {
             removed = changes.removed.len(),
             "mounted volumes changed"
         );
+        dustbunny_core::volumes::invalidate_disk_identity_cache();
+        app.state::<AppState>().invalidate_cleanup_caches();
         let _ = app.emit("volumes-changed", changes);
     }
+}
+
+fn scan_running(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    state
+        .scans
+        .lock()
+        .map(|scans| {
+            scans
+                .values()
+                .any(|view| view.status() == ScanStatus::Scanning)
+        })
+        .unwrap_or(false)
 }

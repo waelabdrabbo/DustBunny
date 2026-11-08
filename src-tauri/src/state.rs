@@ -1,5 +1,6 @@
 use dustbunny_core::Error;
-use dustbunny_core::cleanup::CleanupPlan;
+use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
+use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
@@ -24,6 +25,7 @@ pub struct ScanView {
     pub live: Mutex<LiveStateMeta>,
     pub live_stop: Mutex<Option<Arc<AtomicBool>>>,
     pub revision: AtomicU64,
+    last_used: AtomicU64,
 }
 
 impl ScanView {
@@ -50,6 +52,7 @@ impl ScanView {
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
             revision: AtomicU64::new(0),
+            last_used: AtomicU64::new(0),
         }
     }
 
@@ -70,6 +73,24 @@ impl ScanView {
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
             revision: AtomicU64::new(0),
+            last_used: AtomicU64::new(0),
+        }
+    }
+
+    fn touch(&self, clock: u64) {
+        self.last_used.store(clock, Ordering::Relaxed);
+    }
+
+    fn eviction_facts(&self) -> EvictionFacts {
+        EvictionFacts {
+            scanning: self.status() == ScanStatus::Scanning,
+            watcher: self
+                .live_stop
+                .lock()
+                .map(|slot| slot.is_some())
+                .unwrap_or(true),
+            saved: self.meta.lock().map(|slot| slot.is_some()).unwrap_or(false),
+            last_used: self.last_used.load(Ordering::Relaxed),
         }
     }
 
@@ -182,6 +203,35 @@ pub struct IndexData {
     pub tree: Arc<RwLock<Tree>>,
 }
 
+/// At most this many views keep a tree in memory; older saved ones reload
+/// from the record when they are opened again.
+const MAX_LOADED_VIEWS: usize = 2;
+
+#[derive(Clone, Copy, Debug)]
+struct EvictionFacts {
+    scanning: bool,
+    watcher: bool,
+    saved: bool,
+    last_used: u64,
+}
+
+fn pick_eviction(entries: impl Iterator<Item = (String, EvictionFacts)>) -> Option<String> {
+    entries
+        .filter(|(_, facts)| !facts.scanning && !facts.watcher && facts.saved)
+        .min_by_key(|(_, facts)| facts.last_used)
+        .map(|(id, _)| id)
+}
+
+/// The last cleanup scan, so revisiting the panel does not walk the tree and
+/// read duplicate content again. Keyed by the tree state it was built from.
+pub struct CleanupCache {
+    pub scan_id: String,
+    pub revision: u64,
+    pub allocated: u64,
+    pub files: u32,
+    pub scan: CleanupScan,
+}
+
 pub struct AppState {
     pub store: SnapshotStore,
     pub settings: RwLock<Settings>,
@@ -189,7 +239,10 @@ pub struct AppState {
     pub index: Mutex<Option<Arc<IndexData>>>,
     pub index_status: Mutex<IndexStatus>,
     pub index_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
-    pub cleanup_plans: Mutex<HashMap<String, CleanupPlan>>,
+    pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
+    pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
+    cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
+    usage_clock: AtomicU64,
     pub startup_scan: Option<String>,
     pub startup_path: Option<String>,
     pub startup_tab: Option<String>,
@@ -268,6 +321,9 @@ impl AppState {
             index_status: Mutex::new(index_status),
             index_cancel: Mutex::new(None),
             cleanup_plans: Mutex::new(HashMap::new()),
+            cleanup_cache: Mutex::new(None),
+            cleanup_environment: Mutex::new(None),
+            usage_clock: AtomicU64::new(0),
             startup_scan,
             startup_path,
             startup_tab,
@@ -284,17 +340,62 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// The platform's cleanup profile and installed-app catalog. Walking
+    /// `/Applications` and parsing a plist per bundle is worth keeping.
+    pub fn cleanup_environment(&self) -> Arc<CleanupEnvironment> {
+        if let Ok(mut slot) = self.cleanup_environment.lock() {
+            if let Some(environment) = slot.as_ref() {
+                return Arc::clone(environment);
+            }
+            let environment = Arc::new(CleanupEnvironment::discover(vec![
+                self.store.paths.root.clone(),
+            ]));
+            *slot = Some(Arc::clone(&environment));
+            return environment;
+        }
+        Arc::new(CleanupEnvironment::discover(vec![
+            self.store.paths.root.clone(),
+        ]))
+    }
+
+    pub fn invalidate_cleanup_caches(&self) {
+        if let Ok(mut slot) = self.cleanup_environment.lock() {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.cleanup_cache.lock() {
+            *slot = None;
+        }
+    }
+
+    fn tick(&self) -> u64 {
+        self.usage_clock.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     pub fn remember(&self, view: Arc<ScanView>) {
-        if let Ok(mut scans) = self.scans.lock() {
-            scans.insert(view.id.clone(), view);
+        let Ok(mut scans) = self.scans.lock() else {
+            return;
+        };
+        view.touch(self.tick());
+        scans.insert(view.id.clone(), view);
+        while scans.len() > MAX_LOADED_VIEWS {
+            let target = pick_eviction(
+                scans
+                    .values()
+                    .map(|view| (view.id.clone(), view.eviction_facts())),
+            );
+            let Some(id) = target else {
+                break;
+            };
+            scans.remove(&id);
+            tracing::debug!(scan_id = %id, "evicted a loaded scan tree");
         }
     }
 
     pub fn get_loaded(&self, id: &str) -> Option<Arc<ScanView>> {
-        self.scans
-            .lock()
-            .ok()
-            .and_then(|scans| scans.get(id).cloned())
+        let scans = self.scans.lock().ok()?;
+        let view = scans.get(id).cloned()?;
+        view.touch(self.tick());
+        Some(view)
     }
 
     pub fn get_or_load(&self, id: &str) -> Result<Arc<ScanView>, Error> {
@@ -334,5 +435,102 @@ impl AppState {
                 view.stop_live();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(saved: bool, last_used: u64) -> EvictionFacts {
+        EvictionFacts {
+            scanning: false,
+            watcher: false,
+            saved,
+            last_used,
+        }
+    }
+
+    fn entry(id: &str, facts: EvictionFacts) -> (String, EvictionFacts) {
+        (id.to_owned(), facts)
+    }
+
+    #[test]
+    fn evicts_the_least_recently_used_saved_view() {
+        let target = pick_eviction(
+            [
+                entry("new", facts(true, 30)),
+                entry("old", facts(true, 10)),
+                entry("mid", facts(true, 20)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(target.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn never_evicts_a_scanning_view() {
+        let target = pick_eviction(
+            [
+                entry(
+                    "scanning",
+                    EvictionFacts {
+                        scanning: true,
+                        ..facts(true, 1)
+                    },
+                ),
+                entry("saved", facts(true, 9)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(target.as_deref(), Some("saved"));
+    }
+
+    #[test]
+    fn never_evicts_a_view_with_a_watcher() {
+        let target = pick_eviction(
+            [
+                entry(
+                    "watched",
+                    EvictionFacts {
+                        watcher: true,
+                        ..facts(true, 1)
+                    },
+                ),
+                entry("saved", facts(true, 9)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(target.as_deref(), Some("saved"));
+    }
+
+    #[test]
+    fn never_evicts_a_session_only_view() {
+        let target = pick_eviction(
+            [
+                entry("session", facts(false, 1)),
+                entry("saved", facts(true, 9)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(target.as_deref(), Some("saved"));
+    }
+
+    #[test]
+    fn keeps_everything_when_nothing_is_evictable() {
+        let target = pick_eviction(
+            [
+                entry(
+                    "watched",
+                    EvictionFacts {
+                        watcher: true,
+                        ..facts(true, 1)
+                    },
+                ),
+                entry("session", facts(false, 2)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(target, None);
     }
 }

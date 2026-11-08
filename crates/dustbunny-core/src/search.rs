@@ -9,6 +9,8 @@ use crate::platform::EntryKind;
 use crate::tree::{NodeId, Tree, query_mask};
 use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,8 +39,21 @@ pub struct SearchResponse {
 #[derive(Clone, Debug, Default)]
 struct Term {
     text: String,
+    lower: String,
     exact_case: bool,
     path_only: bool,
+}
+
+impl Term {
+    fn new(text: String, exact_case: bool, path_only: bool) -> Self {
+        let lower = text.to_lowercase();
+        Self {
+            text,
+            lower,
+            exact_case,
+            path_only,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -99,11 +114,7 @@ impl Filters {
             } else if let Some(value) = body.strip_prefix("in:") {
                 filters.in_path = Some(value.trim_end_matches('/').to_owned());
             } else if let Some(value) = body.strip_prefix("name:") {
-                let term = Term {
-                    text: value.to_owned(),
-                    exact_case: false,
-                    path_only: false,
-                };
+                let term = Term::new(value.to_owned(), false, false);
                 if negative {
                     filters.negative_terms.push(term);
                 } else {
@@ -112,11 +123,7 @@ impl Filters {
             } else {
                 let exact_case = body.starts_with('\'');
                 let text = body.trim_start_matches('\'').to_owned();
-                let term = Term {
-                    text,
-                    exact_case,
-                    path_only: false,
-                };
+                let term = Term::new(text, exact_case, false);
                 if negative {
                     filters.negative_terms.push(term);
                 } else {
@@ -131,31 +138,38 @@ impl Filters {
         if self.types.is_empty() {
             return true;
         }
-        let extension = extension.to_ascii_lowercase();
         self.types.iter().any(|wanted| match wanted.as_str() {
             "file" => kind == EntryKind::File,
             "dir" | "folder" => kind == EntryKind::Directory,
             "symlink" => kind == EntryKind::Symlink,
-            "image" => [
-                "jpg", "jpeg", "png", "gif", "webp", "heic", "tiff", "bmp", "svg",
-            ]
-            .contains(&extension.as_str()),
-            "video" => ["mp4", "mov", "mkv", "avi", "webm", "m4v"].contains(&extension.as_str()),
-            "audio" => {
-                ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"].contains(&extension.as_str())
-            }
-            "archive" => {
-                ["zip", "tar", "gz", "7z", "rar", "bz2", "xz", "zst"].contains(&extension.as_str())
-            }
-            "code" => [
-                "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "cc", "cpp", "h", "hpp",
-                "rb", "php", "swift", "kt", "cs", "sh", "toml", "json", "yaml", "yml",
-            ]
-            .contains(&extension.as_str()),
-            "text" => [
-                "txt", "md", "log", "csv", "json", "toml", "yaml", "yml", "html", "css",
-            ]
-            .contains(&extension.as_str()),
+            "image" => extension_in(
+                extension,
+                &[
+                    "jpg", "jpeg", "png", "gif", "webp", "heic", "tiff", "bmp", "svg",
+                ],
+            ),
+            "video" => extension_in(extension, &["mp4", "mov", "mkv", "avi", "webm", "m4v"]),
+            "audio" => extension_in(
+                extension,
+                &["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"],
+            ),
+            "archive" => extension_in(
+                extension,
+                &["zip", "tar", "gz", "7z", "rar", "bz2", "xz", "zst"],
+            ),
+            "code" => extension_in(
+                extension,
+                &[
+                    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "cc", "cpp", "h",
+                    "hpp", "rb", "php", "swift", "kt", "cs", "sh", "toml", "json", "yaml", "yml",
+                ],
+            ),
+            "text" => extension_in(
+                extension,
+                &[
+                    "txt", "md", "log", "csv", "json", "toml", "yaml", "yml", "html", "css",
+                ],
+            ),
             _ => false,
         })
     }
@@ -206,9 +220,14 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
         .filter(|term| !term.text.is_empty())
         .filter_map(|term| query_mask(&term.text))
         .try_fold(0u64, |acc, next| Some(acc | next));
-    let needs_path = filters.path_glob.is_some() || filters.in_path.is_some();
-    let mut hits: Vec<SearchHit> = Vec::new();
+    let needs_path = filters.path_glob.is_some()
+        || filters.in_path.is_some()
+        || filters.terms.iter().any(|term| term.path_only)
+        || filters.negative_terms.iter().any(|term| term.path_only);
+    let wants_extension = !filters.types.is_empty() || !filters.extensions.is_empty();
+    let mut ranked: BinaryHeap<Reverse<Ranked<'_>>> = BinaryHeap::new();
     let mut total_matched = 0usize;
+    let mut lower = String::new();
 
     for (index, node) in tree.nodes.iter().enumerate() {
         if node.dead || index == tree.root_id as usize {
@@ -221,18 +240,27 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
             continue;
         }
         let id = index as NodeId;
-        let name = tree.name(id);
-        let extension = extension_of(&name);
-        if !filters.type_matches(node.kind, &extension) {
-            continue;
-        }
-        if !filters.extensions.is_empty()
-            && !filters
-                .extensions
-                .iter()
-                .any(|wanted| wanted.eq_ignore_ascii_case(&extension))
-        {
-            continue;
+        let lossy;
+        let name = match std::str::from_utf8(tree.name_bytes(id)) {
+            Ok(name) => name,
+            Err(_) => {
+                lossy = String::from_utf8_lossy(tree.name_bytes(id));
+                lossy.as_ref()
+            }
+        };
+        if wants_extension {
+            let extension = extension_of(name);
+            if !filters.type_matches(node.kind, extension) {
+                continue;
+            }
+            if !filters.extensions.is_empty()
+                && !filters
+                    .extensions
+                    .iter()
+                    .any(|wanted| wanted.eq_ignore_ascii_case(extension))
+            {
+                continue;
+            }
         }
         if !filters.size_matches(node.size) || !filters.mtime_matches(node.mtime) {
             continue;
@@ -258,12 +286,8 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
             if term.text.is_empty() {
                 continue;
             }
-            let haystack = if term.path_only { &path } else { &name };
-            let Some(value) = score_term(
-                haystack,
-                &term.text,
-                term.exact_case || filters.case_sensitive,
-            ) else {
+            let haystack = if term.path_only { path.as_str() } else { name };
+            let Some(value) = score_term(haystack, term, filters.case_sensitive, &mut lower) else {
                 matched_all = false;
                 break;
             };
@@ -274,14 +298,8 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
         }
         let mut excluded = false;
         for term in &filters.negative_terms {
-            let haystack = if term.path_only { &path } else { &name };
-            if score_term(
-                haystack,
-                &term.text,
-                term.exact_case || filters.case_sensitive,
-            )
-            .is_some()
-            {
+            let haystack = if term.path_only { path.as_str() } else { name };
+            if score_term(haystack, term, filters.case_sensitive, &mut lower).is_some() {
                 excluded = true;
                 break;
             }
@@ -293,38 +311,98 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
             score += 10;
         }
         total_matched += 1;
-        hits.push(SearchHit {
+        if limit == 0 {
+            continue;
+        }
+        let candidate = Ranked {
+            tree,
             node_id: id,
-            parent_id: node.parent,
-            name,
-            path: if path.is_empty() {
-                tree.display_path(id)
-            } else {
-                path
-            },
-            kind: kind_label(node.kind).to_owned(),
-            size: node.size,
-            allocated: node.allocated,
-            mtime: node.mtime,
-            is_dir: node.kind == EntryKind::Directory,
             score,
-        });
+            allocated: node.allocated,
+        };
+        if ranked.len() < limit {
+            ranked.push(Reverse(candidate));
+        } else if let Some(Reverse(worst)) = ranked.peek()
+            && candidate > *worst
+        {
+            ranked.pop();
+            ranked.push(Reverse(candidate));
+        }
     }
 
+    let mut hits: Vec<SearchHit> = ranked
+        .into_iter()
+        .map(|Reverse(ranked)| {
+            let node = &tree.nodes[ranked.node_id as usize];
+            SearchHit {
+                node_id: ranked.node_id,
+                parent_id: node.parent,
+                name: tree.name(ranked.node_id),
+                path: tree.display_path(ranked.node_id),
+                kind: kind_label(node.kind).to_owned(),
+                size: node.size,
+                allocated: node.allocated,
+                mtime: node.mtime,
+                is_dir: node.kind == EntryKind::Directory,
+                score: ranked.score,
+            }
+        })
+        .collect();
     hits.sort_unstable_by(|a, b| {
         b.score
             .cmp(&a.score)
             .then_with(|| b.allocated.cmp(&a.allocated))
             .then_with(|| a.name.cmp(&b.name))
     });
-    let truncated = hits.len() > limit;
-    hits.truncate(limit);
+    let truncated = total_matched > limit;
     SearchResponse {
         query: query.to_owned(),
         hits,
         total_matched,
         took_ms: started.elapsed().as_millis() as u64,
         truncated,
+    }
+}
+
+/// A candidate held in the bounded top-K heap. Greater is better, so a
+/// `BinaryHeap<Reverse<Ranked>>` keeps the worst survivor at its top.
+struct Ranked<'a> {
+    tree: &'a Tree,
+    node_id: NodeId,
+    score: i32,
+    allocated: u64,
+}
+
+impl Ord for Ranked<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.score
+            .cmp(&other.score)
+            .then_with(|| self.allocated.cmp(&other.allocated))
+            .then_with(|| compare_names(self.tree, other.node_id, self.node_id))
+    }
+}
+
+impl PartialOrd for Ranked<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ranked<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Ranked<'_> {}
+
+fn compare_names(tree: &Tree, a: NodeId, b: NodeId) -> Ordering {
+    match (
+        std::str::from_utf8(tree.name_bytes(a)),
+        std::str::from_utf8(tree.name_bytes(b)),
+    ) {
+        (Ok(left), Ok(right)) => left.cmp(right),
+        _ => tree.name(a).cmp(&tree.name(b)),
     }
 }
 
@@ -426,32 +504,47 @@ fn parse_mtime_filter(value: &str) -> (Option<u64>, Option<u64>) {
     }
 }
 
-fn score_term(haystack: &str, needle: &str, exact_case: bool) -> Option<i32> {
+fn score_term(
+    haystack: &str,
+    term: &Term,
+    case_sensitive: bool,
+    lower: &mut String,
+) -> Option<i32> {
+    if term.text.is_empty() {
+        return Some(0);
+    }
+    if term.exact_case || case_sensitive {
+        return if haystack == term.text {
+            Some(1000)
+        } else if haystack.starts_with(term.text.as_str()) {
+            Some(800)
+        } else if haystack.contains(term.text.as_str()) {
+            Some(600)
+        } else {
+            None
+        };
+    }
+    lower.clear();
+    if haystack.is_ascii() {
+        lower.push_str(haystack);
+        lower.make_ascii_lowercase();
+    } else {
+        lower.extend(haystack.chars().flat_map(char::to_lowercase));
+    }
+    let needle = term.lower.as_str();
     if needle.is_empty() {
         return Some(0);
     }
-    if exact_case {
-        if haystack == needle {
-            return Some(1000);
-        }
-        if haystack.starts_with(needle) {
-            return Some(800);
-        }
-        if haystack.contains(needle) {
-            return Some(600);
-        }
-        return None;
-    }
-    let haystack = haystack.to_lowercase();
-    let needle = needle.to_lowercase();
-    if haystack == needle {
+    if lower == needle {
         Some(1000)
-    } else if haystack.starts_with(&needle) {
+    } else if lower.starts_with(needle) {
         Some(800)
-    } else if haystack.contains(&needle) {
+    } else if lower.contains(needle) {
         Some(600)
+    } else if fuzzy_subsequence(lower.as_str(), needle) {
+        Some(300)
     } else {
-        fuzzy_subsequence(&haystack, &needle).then_some(300)
+        None
     }
 }
 
@@ -469,10 +562,16 @@ fn fuzzy_subsequence(haystack: &str, needle: &str) -> bool {
     true
 }
 
-fn extension_of(name: &str) -> String {
+fn extension_of(name: &str) -> &str {
     name.rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .map(|(_, extension)| extension)
         .unwrap_or_default()
+}
+
+fn extension_in(extension: &str, wanted: &[&str]) -> bool {
+    wanted
+        .iter()
+        .any(|candidate| extension.eq_ignore_ascii_case(candidate))
 }
 
 fn kind_label(kind: EntryKind) -> &'static str {

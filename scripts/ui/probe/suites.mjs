@@ -877,6 +877,89 @@ export async function interactionsSuite(page) {
     );
   }
 
+  // The chart is event-driven: opening a scan builds its layout, then an idle
+  // page must not rebuild it.
+  const layoutScanId = await ensureScan(page);
+  if (layoutScanId) {
+    const before = await appCommand(page, "dev_layout_calls");
+    await sleep(3500);
+    const after = await appCommand(page, "dev_layout_calls");
+    checks.push(
+      check("layout.idle-refetch", before >= 1 && after === before, {
+        phase: 3,
+        expected: "one or more layout builds, none while the page sits idle",
+        actual: { before, after },
+        selector: ".chart-canvas-host",
+        target: "src/features/scan/ScanPage.tsx",
+      }),
+    );
+  } else {
+    checks.push(
+      skipped("layout.idle-refetch", {
+        phase: 3,
+        target: "src/features/scan/ScanPage.tsx",
+      }),
+    );
+  }
+
+  // Hovering redraws slices, not the backing store.
+  if (layoutScanId) {
+    await ensureScan(page);
+    await sleep(600);
+    const canvasReady = await page.evaluate(`(function(){
+      window.__canvasWrites = 0;
+      var proto = HTMLCanvasElement.prototype;
+      var desc = Object.getOwnPropertyDescriptor(proto, 'width');
+      if (!desc || !desc.set || proto.__canvasCounted) return !!desc;
+      Object.defineProperty(proto, 'width', {
+        configurable: true,
+        get: desc.get,
+        set: function (value) {
+          window.__canvasWrites += 1;
+          return desc.set.call(this, value);
+        }
+      });
+      proto.__canvasCounted = true;
+      return true;
+    })()`);
+    await sleep(300);
+    await page.evaluate(`window.__canvasWrites = 0`);
+    const hovered = await page.evaluate(`(function(){
+      var canvas = document.querySelector('.chart-canvas-host canvas');
+      if (!canvas) return false;
+      var rect = canvas.getBoundingClientRect();
+      for (var index = 0; index < 24; index += 1) {
+        var x = rect.left + rect.width * (0.3 + 0.02 * (index % 10));
+        var y = rect.top + rect.height * (0.4 + 0.01 * (index % 5));
+        canvas.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true,
+          clientX: x,
+          clientY: y,
+          pointerType: 'mouse'
+        }));
+      }
+      return true;
+    })()`);
+    await sleep(300);
+    const canvasWrites = await page.evaluate(`window.__canvasWrites`);
+    checks.push(
+      check("chart.hover-keeps-backing-store", canvasReady === true && hovered === true && canvasWrites === 0, {
+        phase: 5,
+        expected: "zero canvas width writes during a hover sweep",
+        actual: { canvasReady, hovered, canvasWrites },
+        selector: ".chart-canvas-host canvas",
+        target: "src/charts/SunburstCanvas.tsx",
+      }),
+    );
+  } else {
+    checks.push(
+      skipped("chart.hover-keeps-backing-store", {
+        phase: 5,
+        target: "src/charts/SunburstCanvas.tsx",
+      }),
+    );
+  }
+
   // Context menu: the page menu is suppressed and the app menu renders in place.
   await goRoute(page, "#/history", ".history-table-row");
   const contextResult = await page.evaluate(contextMenuScript(".history-table-row"));

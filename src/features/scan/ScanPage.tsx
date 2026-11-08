@@ -182,7 +182,6 @@ export default function ScanPage() {
     // A drill keeps the chart mounted on the layout it is leaving, so the new
     // focus morphs out of it instead of arriving as a fresh entrance.
     placeholderData: keepPreviousData,
-    refetchInterval: summary.data?.status === "scanning" ? 1000 : false,
   });
 
   useEffect(() => {

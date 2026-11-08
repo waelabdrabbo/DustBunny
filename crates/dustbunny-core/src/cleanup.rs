@@ -257,8 +257,8 @@ const OLD_SECONDS: i64 = 30 * 24 * 60 * 60;
 const OLD_FILE_SECONDS: i64 = 365 * 24 * 60 * 60;
 const OLD_FILE_MIN_BYTES: u64 = 10 * 1024 * 1024;
 const DUPLICATE_MIN_BYTES: u64 = 64 * 1024;
-const DUPLICATE_MAX_FILES: usize = 4000;
-const DUPLICATE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const DUPLICATE_MAX_FILES: usize = 2000;
+const DUPLICATE_MAX_BYTES: u64 = 128 * 1024 * 1024;
 const DUPLICATE_MAX_ITEMS: usize = 1000;
 /// Duplicates are merged on top of the structural cap, so a scan that already
 /// filled its item budget still surfaces its redundant copies.

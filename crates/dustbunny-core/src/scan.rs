@@ -17,10 +17,10 @@ use crate::volumes::{
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -417,14 +417,17 @@ where
     };
 
     let workers = prepared.options.workers.clamp(1, 32);
-    let (job_tx, job_rx): (Sender<Job>, Receiver<Job>) = unbounded();
-    let (result_tx, result_rx): (Sender<WorkerResult>, Receiver<WorkerResult>) = unbounded();
+    // Workers outrun the coordinator on a warm cache; a bounded pipeline turns
+    // that into backpressure instead of queueing whole directories in memory.
+    let capacity = workers * 4;
+    let (job_tx, job_rx): (Sender<Job>, Receiver<Job>) = bounded(capacity);
+    let (result_tx, result_rx): (Sender<WorkerResult>, Receiver<WorkerResult>) = bounded(capacity);
 
     let worker_context = WorkerContext {
         cancel: Arc::clone(&prepared.cancel),
         globs: Arc::clone(&globs),
         mounts: Arc::clone(&prepared.mounts),
-        app_data,
+        app_key: app_data.as_ref().map(|path| path_key(path)),
         include_hidden: prepared.options.include_hidden,
         cross_filesystems: prepared.options.cross_filesystems,
     };
@@ -444,15 +447,15 @@ where
     }
 
     let mut pending: u64 = prepared.roots.len() as u64;
-    for root in &prepared.roots {
-        job_tx
-            .send(Job {
-                node_id: root.node_id,
-                path: root.path.clone(),
-                device: root.device,
-            })
-            .map_err(|_| crate::Error::internal("scan workers stopped early"))?;
-    }
+    let mut backlog: VecDeque<Job> = prepared
+        .roots
+        .iter()
+        .map(|root| Job {
+            node_id: root.node_id,
+            path: root.path.clone(),
+            device: root.device,
+        })
+        .collect();
 
     let mut canceled = false;
     while pending > 0 {
@@ -460,6 +463,7 @@ where
             canceled = true;
             break;
         }
+        flush_jobs(&job_tx, &mut backlog)?;
         let result = match result_rx.recv_timeout(Duration::from_millis(150)) {
             Ok(result) => result,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
@@ -517,6 +521,7 @@ where
             .tree
             .write()
             .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+        let mut new_jobs: Vec<Job> = Vec::new();
         for entry in result.entries {
             let mut allocated = entry.allocated;
             let mut flags = entry.flags;
@@ -531,7 +536,7 @@ where
             }
 
             let new_entry = NewEntry {
-                name: entry.name.clone(),
+                name: entry.name,
                 kind: entry.kind,
                 flags,
                 size: entry.size,
@@ -548,16 +553,11 @@ where
                     accumulator.progress.total_dirs = tree.total_dirs;
                     if let Some(child_path) = entry.child_path {
                         pending += 1;
-                        if job_tx
-                            .send(Job {
-                                node_id: new_id,
-                                path: child_path,
-                                device: entry.child_device,
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
+                        new_jobs.push(Job {
+                            node_id: new_id,
+                            path: child_path,
+                            device: entry.child_device,
+                        });
                     }
                 }
                 EntryKind::File => {
@@ -580,6 +580,9 @@ where
         accumulator.progress.current_path = result.current_path;
         drop(tree);
 
+        backlog.extend(new_jobs);
+        flush_jobs(&job_tx, &mut backlog)?;
+
         let now = Instant::now();
         if now.duration_since(accumulator.last_emit) >= Duration::from_millis(250) {
             let progress = current_progress(prepared, &accumulator);
@@ -592,11 +595,11 @@ where
     }
 
     drop(job_tx);
+    drop(result_tx);
+    drop(result_rx);
     for handle in worker_handles {
         let _ = handle.join();
     }
-    drop(result_tx);
-    while result_rx.try_recv().is_ok() {}
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let status = if canceled {
@@ -775,9 +778,28 @@ struct WorkerContext {
     cancel: Arc<AtomicBool>,
     globs: Arc<GlobSet>,
     mounts: Arc<HashSet<Vec<u8>>>,
-    app_data: Option<PathBuf>,
+    app_key: Option<Vec<u8>>,
     include_hidden: bool,
     cross_filesystems: bool,
+}
+
+/// Hand queued directories to the workers without blocking the coordinator:
+/// a full job channel is backpressure, not a reason to wait while results are
+/// also waiting to be read.
+fn flush_jobs(tx: &Sender<Job>, backlog: &mut VecDeque<Job>) -> Result<(), crate::Error> {
+    while let Some(job) = backlog.pop_front() {
+        match tx.try_send(job) {
+            Ok(()) => {}
+            Err(crossbeam_channel::TrySendError::Full(job)) => {
+                backlog.push_front(job);
+                break;
+            }
+            Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                return Err(crate::Error::internal("scan workers stopped early"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: WorkerContext) {
@@ -815,24 +837,24 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                     let name = entry.file_name();
                     let name_bytes = OsBytes::from_os(&name).0;
                     current_path = path.display().to_string();
-                    if let Some(app_data) = &context.app_data {
-                        let app_key = path_key(app_data);
-                        let path_key = path_key(&path);
-                        if path_key.starts_with(&app_key) {
-                            excluded_entries += 1;
-                            continue;
-                        }
+                    let key = if context.app_key.is_some() || !context.mounts.is_empty() {
+                        Some(path_key(&path))
+                    } else {
+                        None
+                    };
+                    if let (Some(app_key), Some(key)) = (&context.app_key, &key)
+                        && key.starts_with(app_key)
+                    {
+                        excluded_entries += 1;
+                        continue;
                     }
                     if context.globs.is_match(&path) {
                         excluded_entries += 1;
                         continue;
                     }
-                    if !context.include_hidden {
-                        let name_display = name.to_string_lossy();
-                        if name_display.starts_with('.') {
-                            excluded_entries += 1;
-                            continue;
-                        }
+                    if !context.include_hidden && name_bytes.starts_with(b".") {
+                        excluded_entries += 1;
+                        continue;
                     }
                     let metadata = match entry.metadata() {
                         Ok(metadata) => metadata,
@@ -847,7 +869,7 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                         }
                     };
                     let kind = entry_kind(metadata.file_type());
-                    let mut flags = hidden_flag(&name.to_string_lossy(), &metadata);
+                    let mut flags = hidden_flag(&name_bytes, &metadata);
                     let sized: SizedMeta = sized_meta(&metadata, &path);
                     let mut allocated = sized.allocated;
                     let mut size = sized.size;
@@ -856,8 +878,8 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                     match kind {
                         EntryKind::Directory => {
                             let device_changed = crosses_filesystem(job.device, &metadata);
-                            let is_mount = !context.mounts.is_empty()
-                                && context.mounts.contains(&path_key(&path));
+                            let is_mount =
+                                key.as_ref().is_some_and(|key| context.mounts.contains(key));
                             if skips_mount(is_mount, device_changed, context.cross_filesystems) {
                                 if is_mount && !device_changed {
                                     mount_aliases += 1;
@@ -1019,6 +1041,27 @@ mod tests {
         let tree = prepared.tree.read().unwrap();
         assert!(tree.ensure_consistent());
         assert!(!tree.scan_roots().is_empty());
+        drop(tree);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scans_a_wide_tree_without_stalling() {
+        let root = temp_root("wide");
+        for dir in 0..120 {
+            let path = root.join(format!("dir-{dir:03}"));
+            fs::create_dir_all(&path).unwrap();
+            for file in 0..4 {
+                fs::write(path.join(format!("file-{file}.txt")), b"row").unwrap();
+            }
+        }
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.files, 480);
+        assert!(outcome.progress.dirs_visited >= 121);
+        let tree = prepared.tree.read().unwrap();
+        assert!(tree.ensure_consistent());
         drop(tree);
         let _ = fs::remove_dir_all(root);
     }

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,11 @@ import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, on
 import { errorMessage } from "@/lib/errors";
 import { dirForLocale } from "@/lib/format";
 import { volumeChangeLabels } from "@/lib/volumes";
+import {
+  discardInvalidations,
+  flushInvalidations,
+  invalidateSoon,
+} from "@/lib/queryInvalidation";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
 import { installApplicationMenu } from "@/lib/native-menu";
@@ -14,12 +19,13 @@ import { appReady, setWindowTheme } from "@/lib/window";
 import { applyTheme, useAppStore } from "@/lib/store";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
-import ScanPage from "@/features/scan/ScanPage";
-import HistoryPage from "@/features/history/HistoryPage";
-import SettingsPage from "@/features/settings/SettingsPage";
-import HelpPage from "@/features/help/HelpPage";
-import CleanupPage from "@/features/cleanup/CleanupPage";
 import { useStartScan } from "@/features/scan/useStartScan";
+
+const ScanPage = lazy(() => import("@/features/scan/ScanPage"));
+const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
+const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
+const HelpPage = lazy(() => import("@/features/help/HelpPage"));
+const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 import type { ScanSummary } from "@/lib/types";
 
 export default function App() {
@@ -170,7 +176,8 @@ export default function App() {
               }
             : previous,
         );
-        void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
+        invalidateSoon(queryClient, ["layout", scan_id]);
+        invalidateSoon(queryClient, ["children", scan_id]);
       }),
       onScanSaving(({ scan_id }) => {
         if (disposed) return;
@@ -198,9 +205,9 @@ export default function App() {
         queryClient.setQueryData<ScanSummary>(["scan", scan_id], (previous) =>
           previous ? { ...previous, live, totals: totals ?? previous.totals } : previous,
         );
-        void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
-        void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });
-        void queryClient.invalidateQueries({ queryKey: ["coverage", scan_id] });
+        invalidateSoon(queryClient, ["layout", scan_id]);
+        invalidateSoon(queryClient, ["children", scan_id]);
+        invalidateSoon(queryClient, ["coverage", scan_id]);
       }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;
@@ -223,6 +230,7 @@ export default function App() {
       onScanFinished(({ scan_id, summary, saved }) => {
         if (disposed) return;
         queryClient.setQueryData(["scan", scan_id], summary);
+        flushInvalidations(queryClient);
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["coverage", scan_id] });
@@ -248,6 +256,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      discardInvalidations(queryClient);
       for (const cleanup of unlisten) cleanup();
     };
   }, [navigate, queryClient, t, toast]);
@@ -268,16 +277,18 @@ export default function App() {
 
   return (
     <DirectionProvider dir={dirForLocale(locale)}>
-      <Routes>
-        <Route element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}>
-          <Route index element={<HomePage />} />
-          <Route path="scan/:scanId" element={<ScanPage />} />
-          <Route path="cleanup" element={<CleanupPage />} />
-          <Route path="history" element={<HistoryPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="help" element={<HelpPage />} />
-        </Route>
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}>
+            <Route index element={<HomePage />} />
+            <Route path="scan/:scanId" element={<ScanPage />} />
+            <Route path="cleanup" element={<CleanupPage />} />
+            <Route path="history" element={<HistoryPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="help" element={<HelpPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
     </DirectionProvider>
   );
 }

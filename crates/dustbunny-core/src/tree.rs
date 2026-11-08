@@ -125,7 +125,7 @@ impl Tree {
     }
 
     pub fn name(&self, id: NodeId) -> String {
-        OsBytes::from(self.name_bytes(id).to_vec()).display()
+        String::from_utf8_lossy(self.name_bytes(id)).into_owned()
     }
 
     pub fn kind(&self, id: NodeId) -> EntryKind {

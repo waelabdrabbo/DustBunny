@@ -37,6 +37,25 @@ The harness is not part of `pnpm test`; it needs the `e2e-testing` Cargo feature
 window, and macOS Screen Recording permission for native screenshots. It is intentionally not
 wired into release builds. Windows/Linux native interaction remains manual.
 
+## Performance benchmarks
+
+The audit in [`docs/performance-audit.md`](performance-audit.md) is tracked by two harnesses.
+
+```bash
+# In-memory micro-benchmarks: search, store round trip, catalog, cleanup walks.
+cargo bench -p dustbunny-core               # all cases
+cargo bench -p dustbunny-core -- search     # one group
+cargo bench -p dustbunny-core -- --json     # machine-readable lines
+
+# End-to-end release CLI: scan with/without save, broad and narrow search, index.
+scripts/perf/bench.sh --compare             # diff against scripts/perf/baseline.json
+scripts/perf/bench.sh --save-baseline       # move the baseline after an accepted change
+```
+
+The micro-benchmarks build a 490k-node tree in memory and report median and best wall time;
+`scripts/perf/bench.sh` records wall time, user and system CPU, and peak RSS per case. Both are
+diagnostic: keep them out of CI unless a hosted runner has stable timing.
+
 ## Manual macOS checklist
 
 1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-app -- --path /tmp/fixture`.

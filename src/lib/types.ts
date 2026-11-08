@@ -216,7 +216,6 @@ export interface NodeSummary {
   size: number;
   allocated: number;
   mtime: number;
-  child_count: number;
   file_count: number;
   dir_count: number;
   flags: number;
@@ -231,7 +230,6 @@ export interface LayoutNode {
   size: number;
   allocated: number;
   mtime: number;
-  child_count: number;
   file_count: number;
   dir_count: number;
   flags: number;
@@ -260,7 +258,6 @@ export interface NodeRow {
   size: number;
   allocated: number;
   mtime: number;
-  child_count: number;
   file_count: number;
   flags: number;
   is_dir: boolean;

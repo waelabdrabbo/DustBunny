@@ -183,8 +183,12 @@ export default function SunburstCanvas({
     const animator = animatorRef.current;
     if (!canvas || !layout || !animator) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(size.width * dpr);
-    canvas.height = Math.floor(size.height * dpr);
+    // Resizing the backing store also clears it, so only do it when the pixel
+    // size actually changes; every other draw clears the context itself.
+    const pixelWidth = Math.floor(size.width * dpr);
+    const pixelHeight = Math.floor(size.height * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     canvas.style.width = `${size.width}px`;
     canvas.style.height = `${size.height}px`;
     const ctx = canvas.getContext("2d");

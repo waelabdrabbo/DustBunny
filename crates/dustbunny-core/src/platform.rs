@@ -90,7 +90,7 @@ pub fn sized_meta(metadata: &Metadata, path: &Path) -> SizedMeta {
     }
 }
 
-pub fn hidden_flag(name: &str, metadata: &Metadata) -> u16 {
+pub fn hidden_flag(name: &[u8], metadata: &Metadata) -> u16 {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -100,7 +100,7 @@ pub fn hidden_flag(name: &str, metadata: &Metadata) -> u16 {
     }
     #[cfg(not(windows))]
     let _ = metadata;
-    if name.starts_with('.') {
+    if name.first() == Some(&b'.') {
         FLAG_HIDDEN
     } else {
         0

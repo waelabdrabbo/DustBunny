@@ -5,14 +5,14 @@
 //! event so the frontend can refresh layouts and ledgers without a rescan.
 
 use crate::state::ScanView;
-use crossbeam_channel::{RecvTimeoutError, unbounded};
+use crossbeam_channel::{RecvTimeoutError, bounded};
 use dustbunny_core::paths::{OsBytes, path_key};
 use dustbunny_core::platform::{
     EntryKind, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_filesystem, device_id,
     entry_kind, hidden_flag, is_cloud_placeholder, sized_meta,
 };
 use dustbunny_core::scan::{PreparedScan, ScanOptions};
-use dustbunny_core::store::{SnapshotMeta, SnapshotStore, SnapshotTotals};
+use dustbunny_core::store::{LiveStateMeta, SnapshotMeta, SnapshotStore, SnapshotTotals};
 use dustbunny_core::tree::{NewEntry, NodeId, Tree};
 use dustbunny_core::volumes::{mount_points, skips_mount};
 use dustbunny_core::{Error, now_rfc3339};
@@ -21,14 +21,14 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 /// How often a live batch writes the watcher's figures back to the record. The
-/// measurement the scan took is never rewritten.
-const PERSIST_INTERVAL: Duration = Duration::from_secs(3);
+/// measurement the scan took is never rewritten, and pausing flushes the rest.
+const PERSIST_INTERVAL: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub struct LiveConfig {
@@ -163,11 +163,30 @@ fn run(
     config: LiveConfig,
     stop: Arc<AtomicBool>,
 ) -> Result<(), Error> {
-    let (tx, rx) = unbounded();
-    let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |event| {
-        let _ = tx.send(event);
-    })
-    .map_err(|err| Error::internal(format!("cannot create filesystem watcher: {err}")))?;
+    // The callback only records paths and rings a one-slot bell, so a burst of
+    // events cannot queue unbounded notifications behind a busy batch.
+    let events: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
+    let watcher_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let (tx, rx) = bounded(1);
+    let callback_events = Arc::clone(&events);
+    let callback_error = Arc::clone(&watcher_error);
+    let mut watcher: RecommendedWatcher =
+        notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            match event {
+                Ok(event) => {
+                    if let Ok(mut paths) = callback_events.lock() {
+                        paths.extend(event.paths);
+                    }
+                }
+                Err(err) => {
+                    if let Ok(mut slot) = callback_error.lock() {
+                        *slot = Some(err.to_string());
+                    }
+                }
+            }
+            let _ = tx.try_send(());
+        })
+        .map_err(|err| Error::internal(format!("cannot create filesystem watcher: {err}")))?;
     for (root, _) in &config.roots {
         watcher
             .watch(root, RecursiveMode::Recursive)
@@ -198,9 +217,15 @@ fn run(
             break;
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Ok(event)) => {
-                last_event = Instant::now();
-                for path in event.paths {
+            Ok(()) => {
+                let paths: Vec<PathBuf> = events
+                    .lock()
+                    .map(|mut paths| paths.drain().collect())
+                    .unwrap_or_default();
+                if !paths.is_empty() {
+                    last_event = Instant::now();
+                }
+                for path in paths {
                     if is_ignored(path.as_path(), &roots, &excludes, app_data.as_deref()) {
                         continue;
                     }
@@ -217,22 +242,22 @@ fn run(
                     }
                 }
             }
-            Ok(Err(err)) => {
-                let mut live = view.live();
-                live.state = "out_of_sync".to_owned();
-                view.set_live(live.clone());
-                let _ = app.emit(
-                    "scan-live-changed",
-                    json!({
-                        "scan_id": view.id,
-                        "live": live,
-                        "error": err.to_string(),
-                        "revision": view.revision(),
-                    }),
-                );
-            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(error) = watcher_error.lock().ok().and_then(|mut slot| slot.take()) {
+            let mut live = view.live();
+            live.state = "out_of_sync".to_owned();
+            view.set_live(live.clone());
+            let _ = app.emit(
+                "scan-live-changed",
+                json!({
+                    "scan_id": view.id,
+                    "live": live,
+                    "error": error,
+                    "revision": view.revision(),
+                }),
+            );
         }
 
         let due = !pending.is_empty()
@@ -259,11 +284,30 @@ fn run(
                     continue;
                 }
                 let listing = list_dir(&dir, &config, &excludes, app_data.as_deref(), &roots);
+                let prepared = match &listing {
+                    Ok(listing) => view
+                        .tree
+                        .read()
+                        .map(|tree| {
+                            prepare_listing(
+                                &tree,
+                                &dir,
+                                listing,
+                                &config,
+                                &excludes,
+                                app_data.as_deref(),
+                                &roots,
+                            )
+                        })
+                        .unwrap_or_default(),
+                    Err(_) => PreparedListing::default(),
+                };
                 let result = view.tree.write().map(|mut tree| {
                     refresh_dir(
                         &mut tree,
                         &dir,
                         listing,
+                        prepared,
                         &config,
                         &excludes,
                         app_data.as_deref(),
@@ -336,11 +380,7 @@ fn run(
                     }),
                 );
                 if last_persist.elapsed() >= PERSIST_INTERVAL {
-                    if let Ok(tree) = view.tree.read()
-                        && let Err(err) = store.persist_live_state(&view.id, &live, &tree)
-                    {
-                        tracing::debug!(?err, "cannot persist live scan state");
-                    }
+                    persist_live(&store, &view, &live);
                     last_persist = Instant::now();
                 }
             }
@@ -351,9 +391,26 @@ fn run(
     let mut live = view.live();
     if live.state == "watching" || live.state == "out_of_sync" {
         live.state = "paused".to_owned();
-        view.set_live(live);
+        view.set_live(live.clone());
     }
+    persist_live(&store, &view, &live);
     Ok(())
+}
+
+/// Write what the watcher has seen back to the record. A record without a tree
+/// needs no tree lock, so the periodic write never parks a reader behind it.
+fn persist_live(store: &SnapshotStore, view: &ScanView, live: &LiveStateMeta) {
+    let tree = if store.keeps_tree(&view.id) {
+        let Ok(tree) = view.tree.read() else {
+            return;
+        };
+        Some(tree)
+    } else {
+        None
+    };
+    if let Err(err) = store.persist_live_state(&view.id, live, tree.as_deref()) {
+        tracing::debug!(?err, "cannot persist live scan state");
+    }
 }
 
 fn is_under_roots(path: &Path, roots: &[(PathBuf, u64)]) -> bool {
@@ -481,10 +538,194 @@ fn removed_entries(node: &dustbunny_core::tree::Node) -> u64 {
 /// Reconcile one directory's listing with the tree under the write lock. The
 /// children are indexed by name once, so the work is linear in the directory
 /// size instead of the product of its children and its listing.
+/// One entry and its subtree, read without the tree lock held so a large drop
+/// cannot park every reader behind the walk.
+struct PreparedEntry {
+    entry: NewEntry,
+    denied: bool,
+    children: Vec<PreparedEntry>,
+}
+
+#[derive(Default)]
+struct PreparedListing {
+    entries: HashMap<Vec<u8>, PreparedEntry>,
+    errors: bool,
+}
+
+/// Read every entry in `listing` that is not already a known directory, and its
+/// subtree, before the caller takes the write lock.
+fn prepare_listing(
+    tree: &Tree,
+    dir: &Path,
+    listing: &DirListing,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+) -> PreparedListing {
+    let mut prepared = PreparedListing::default();
+    let Some(dir_id) = tree.find_by_path(dir) else {
+        return prepared;
+    };
+    for entry in &listing.entries {
+        if entry.kind != EntryKind::Directory {
+            continue;
+        }
+        if tree
+            .find_child(dir_id, &entry.name)
+            .is_some_and(|id| tree.kind(id) == EntryKind::Directory)
+        {
+            continue;
+        }
+        let subtree = prepare_entry(
+            &entry.path,
+            &entry.name,
+            &entry.metadata,
+            entry.kind,
+            config,
+            excludes,
+            app_data,
+            roots,
+            &mut prepared,
+        );
+        prepared.entries.insert(entry.name.clone(), subtree);
+    }
+    prepared
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_entry(
+    path: &Path,
+    name: &[u8],
+    metadata: &std::fs::Metadata,
+    kind: EntryKind,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+    listing: &mut PreparedListing,
+) -> PreparedEntry {
+    let entry = entry_from_metadata(name, path, metadata, kind);
+    let mut prepared = PreparedEntry {
+        entry,
+        denied: false,
+        children: Vec::new(),
+    };
+    if kind != EntryKind::Directory {
+        return prepared;
+    }
+    let root_device = root_device_for(path, roots);
+    let reader = match std::fs::read_dir(path) {
+        Ok(reader) => reader,
+        Err(_) => {
+            prepared.denied = true;
+            return prepared;
+        }
+    };
+    for child in reader.flatten() {
+        let child_path = child.path();
+        if is_ignored(&child_path, roots, excludes, app_data) {
+            continue;
+        }
+        let child_name = OsBytes::from_os(&child.file_name()).0;
+        if !config.options.include_hidden && child_name.starts_with(b".") {
+            continue;
+        }
+        let Ok(child_meta) = child.metadata() else {
+            listing.errors = true;
+            continue;
+        };
+        let child_kind = entry_kind(child_meta.file_type());
+        if child_kind == EntryKind::Directory
+            && skips_mount(
+                config.mounts.contains(&path_key(&child_path)),
+                crosses_filesystem(root_device, &child_meta),
+                config.options.cross_filesystems,
+            )
+        {
+            continue;
+        }
+        let child_entry = prepare_entry(
+            &child_path,
+            &child_name,
+            &child_meta,
+            child_kind,
+            config,
+            excludes,
+            app_data,
+            roots,
+            listing,
+        );
+        prepared.children.push(child_entry);
+    }
+    prepared
+}
+
+/// Insert a subtree read earlier. No filesystem call happens under the lock.
+fn insert_prepared(
+    tree: &mut Tree,
+    parent: NodeId,
+    prepared: PreparedEntry,
+    stats: &mut ChangeStats,
+) {
+    let Some(node_id) = tree.insert_entry(parent, prepared.entry) else {
+        return;
+    };
+    stats.added += 1;
+    if prepared.denied {
+        tree.set_denied(node_id);
+    }
+    for child in prepared.children {
+        insert_prepared(tree, node_id, child, stats);
+    }
+}
+
+fn entry_from_metadata(
+    name: &[u8],
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    kind: EntryKind,
+) -> NewEntry {
+    let mut flags = hidden_flag(name, metadata);
+    let sized = sized_meta(metadata, path);
+    let mut size = sized.size;
+    let mut allocated = sized.allocated;
+    match kind {
+        EntryKind::Directory => {
+            size = 0;
+            allocated = 0;
+        }
+        EntryKind::Symlink => {
+            flags |= FLAG_SYMLINK;
+            allocated = 0;
+        }
+        EntryKind::Other => {
+            flags |= FLAG_SPECIAL;
+            allocated = 0;
+        }
+        EntryKind::File => {
+            if is_cloud_placeholder(metadata) {
+                flags |= FLAG_PLACEHOLDER;
+                allocated = 0;
+            }
+        }
+    }
+    NewEntry {
+        name: name.to_vec(),
+        kind,
+        flags,
+        size,
+        allocated,
+        mtime: mtime_seconds(metadata),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn refresh_dir(
     tree: &mut Tree,
     dir: &Path,
     listing: std::io::Result<DirListing>,
+    mut prepared: PreparedListing,
     config: &LiveConfig,
     excludes: &GlobSet,
     app_data: Option<&Path>,
@@ -504,7 +745,7 @@ fn refresh_dir(
         }
     };
     let mut stats = ChangeStats {
-        errors: listing.errors,
+        errors: listing.errors || prepared.errors,
         ..ChangeStats::default()
     };
     let mut existing: HashMap<Vec<u8>, NodeId> = tree
@@ -535,20 +776,23 @@ fn refresh_dir(
             tree.remove_subtree(existing_id);
             stats.removed += removed_entries(&existing_node);
         }
-        add_entry(
-            tree,
-            dir_id,
-            &entry.path,
-            &entry.name,
-            &entry.metadata,
-            entry.kind,
-            config,
-            excludes,
-            app_data,
-            roots,
-            &mut stats,
-            true,
-        )?;
+        match prepared.entries.remove(&entry.name) {
+            Some(subtree) => insert_prepared(tree, dir_id, subtree, &mut stats),
+            None => add_entry(
+                tree,
+                dir_id,
+                &entry.path,
+                &entry.name,
+                &entry.metadata,
+                entry.kind,
+                config,
+                excludes,
+                app_data,
+                roots,
+                &mut stats,
+                true,
+            )?,
+        }
     }
 
     // Whatever the listing no longer names is gone from the directory.
@@ -578,41 +822,8 @@ fn add_entry(
     stats: &mut ChangeStats,
     recurse: bool,
 ) -> Result<(), Error> {
-    let mut flags = hidden_flag(&String::from_utf8_lossy(name), metadata);
-    let sized = sized_meta(metadata, path);
-    let mut size = sized.size;
-    let mut allocated = sized.allocated;
-    match kind {
-        EntryKind::Directory => {
-            size = 0;
-            allocated = 0;
-        }
-        EntryKind::Symlink => {
-            flags |= FLAG_SYMLINK;
-            allocated = 0;
-        }
-        EntryKind::Other => {
-            flags |= FLAG_SPECIAL;
-            allocated = 0;
-        }
-        EntryKind::File => {
-            if is_cloud_placeholder(metadata) {
-                flags |= FLAG_PLACEHOLDER;
-                allocated = 0;
-            }
-        }
-    }
-    let Some(node_id) = tree.insert_entry(
-        parent,
-        NewEntry {
-            name: name.to_vec(),
-            kind,
-            flags,
-            size,
-            allocated,
-            mtime: mtime_seconds(metadata),
-        },
-    ) else {
+    let Some(node_id) = tree.insert_entry(parent, entry_from_metadata(name, path, metadata, kind))
+    else {
         return Ok(());
     };
     stats.added += 1;
@@ -729,11 +940,27 @@ mod tests {
 
         fn refresh_path(&self, dir: &Path) -> ChangeStats {
             let listing = list_dir(dir, &self.config, &self.excludes, None, &self.roots);
+            let prepared = match &listing {
+                Ok(listing) => {
+                    let tree = self.tree.read().unwrap();
+                    prepare_listing(
+                        &tree,
+                        dir,
+                        listing,
+                        &self.config,
+                        &self.excludes,
+                        None,
+                        &self.roots,
+                    )
+                }
+                Err(_) => PreparedListing::default(),
+            };
             let mut tree = self.tree.write().unwrap();
             refresh_dir(
                 &mut tree,
                 dir,
                 listing,
+                prepared,
                 &self.config,
                 &self.excludes,
                 None,
@@ -866,6 +1093,7 @@ mod tests {
             &mut tree,
             &fixture.root,
             Err(err),
+            PreparedListing::default(),
             &fixture.config,
             &fixture.excludes,
             None,

@@ -13,8 +13,17 @@ const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 
+/** A flat options object as a cache key, without a JSON pass per call. */
+function optionsKey(options: object): string {
+  let key = "";
+  for (const name in options) {
+    key += `${name}=${String((options as Record<string, unknown>)[name])};`;
+  }
+  return key;
+}
+
 function numberFormat(locale: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
-  const key = `${locale}\u0000${JSON.stringify(options)}`;
+  const key = `${locale}\u0000${optionsKey(options)}`;
   const cached = numberFormats.get(key);
   if (cached) return cached;
   const format = new Intl.NumberFormat(locale, options);
@@ -23,7 +32,7 @@ function numberFormat(locale: string, options: Intl.NumberFormatOptions): Intl.N
 }
 
 function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${locale}\u0000${JSON.stringify(options)}`;
+  const key = `${locale}\u0000${optionsKey(options)}`;
   const cached = dateFormats.get(key);
   if (cached) return cached;
   const format = new Intl.DateTimeFormat(locale, options);
@@ -123,7 +132,7 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatSpeed(filesPerSecond: number, locale = "en"): string {
-  return ltr(`${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`);
+  return ltr(`${numberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`);
 }
 
 export function shortName(name: string): string {

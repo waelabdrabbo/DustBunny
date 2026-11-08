@@ -1,5 +1,5 @@
 use crate::open;
-use crate::state::{AppState, IndexData, IndexStatus, ScanView};
+use crate::state::{AppState, CleanupCache, IndexData, IndexStatus, ScanView};
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
@@ -9,7 +9,6 @@ use dustbunny_core::cleanup::{
     read_summary, scan_tree_for_cleanup, summarize_journal, trash_paths, validate_path_for_cleanup,
     write_summary,
 };
-use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
@@ -76,6 +75,16 @@ where
         .map_err(|err| ApiError::from(format!("{task} task failed: {err}")))?
 }
 
+#[derive(Clone, Debug, Default)]
+struct StartupFields {
+    scan: Option<String>,
+    path: Option<String>,
+    tab: Option<String>,
+    search: bool,
+    search_query: Option<String>,
+    route: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AppInfo {
     pub name: String,
@@ -122,11 +131,10 @@ pub struct NodeSummary {
     pub parent_id: NodeId,
     pub name: String,
     pub path: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub size: u64,
     pub allocated: u64,
     pub mtime: i64,
-    pub child_count: u32,
     pub file_count: u32,
     pub dir_count: u32,
     pub flags: u16,
@@ -138,11 +146,10 @@ pub struct NodeSummary {
 pub struct LayoutNode {
     pub id: NodeId,
     pub name: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub size: u64,
     pub allocated: u64,
     pub mtime: i64,
-    pub child_count: u32,
     pub file_count: u32,
     pub dir_count: u32,
     pub flags: u16,
@@ -169,11 +176,10 @@ pub struct NodeRow {
     pub id: NodeId,
     pub name: String,
     pub path: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub size: u64,
     pub allocated: u64,
     pub mtime: i64,
-    pub child_count: u32,
     pub file_count: u32,
     pub flags: u16,
     pub is_dir: bool,
@@ -331,26 +337,70 @@ pub fn update_restart(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn app_info(state: State<'_, AppState>) -> AppInfo {
-    AppInfo {
-        name: dustbunny_core::APP_NAME.to_owned(),
-        version: dustbunny_core::APP_VERSION.to_owned(),
-        data_dir: state.store.paths.root.display().to_string(),
-        home_dir: dustbunny_core::volumes::home_dir().map(|path| path.display().to_string()),
-        common_dirs: dustbunny_core::volumes::common_dirs(),
-        startup_scan: state.startup_scan.clone(),
-        startup_path: state.startup_path.clone(),
-        startup_tab: state.startup_tab.clone(),
-        startup_search: state.startup_search,
-        startup_search_query: state.startup_search_query.clone(),
-        startup_route: state.startup_route.clone(),
-        snapshot_count: state.store.list().map(|list| list.len()).unwrap_or(0),
-        snapshot_bytes: state.store.total_bytes(),
-        platform: std::env::consts::OS.to_owned(),
-        arch: std::env::consts::ARCH.to_owned(),
-        debug: cfg!(debug_assertions),
-        window_material: window_chrome::material().to_owned(),
-    }
+pub async fn app_info(app: AppHandle) -> AppInfo {
+    let (store, data_dir, startup) = {
+        let state = app.state::<AppState>();
+        (
+            state.store.clone(),
+            state.store.paths.root.display().to_string(),
+            StartupFields {
+                scan: state.startup_scan.clone(),
+                path: state.startup_path.clone(),
+                tab: state.startup_tab.clone(),
+                search: state.startup_search,
+                search_query: state.startup_search_query.clone(),
+                route: state.startup_route.clone(),
+            },
+        )
+    };
+    let fallback = startup.clone();
+    let fallback_dir = data_dir.clone();
+
+    off_thread("app info", move || {
+        let (snapshot_count, snapshot_bytes) = store.usage().unwrap_or((0, 0));
+        Ok(AppInfo {
+            name: dustbunny_core::APP_NAME.to_owned(),
+            version: dustbunny_core::APP_VERSION.to_owned(),
+            data_dir: data_dir.clone(),
+            home_dir: dustbunny_core::volumes::home_dir().map(|path| path.display().to_string()),
+            common_dirs: dustbunny_core::volumes::common_dirs(),
+            startup_scan: startup.scan.clone(),
+            startup_path: startup.path.clone(),
+            startup_tab: startup.tab.clone(),
+            startup_search: startup.search,
+            startup_search_query: startup.search_query.clone(),
+            startup_route: startup.route.clone(),
+            snapshot_count,
+            snapshot_bytes,
+            platform: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            debug: cfg!(debug_assertions),
+            window_material: window_chrome::material().to_owned(),
+        })
+    })
+    .await
+    .unwrap_or_else(|err| {
+        tracing::warn!(?err, "cannot read app info");
+        AppInfo {
+            name: dustbunny_core::APP_NAME.to_owned(),
+            version: dustbunny_core::APP_VERSION.to_owned(),
+            data_dir: fallback_dir,
+            home_dir: None,
+            common_dirs: Vec::new(),
+            startup_scan: fallback.scan,
+            startup_path: fallback.path,
+            startup_tab: fallback.tab,
+            startup_search: fallback.search,
+            startup_search_query: fallback.search_query,
+            startup_route: fallback.route,
+            snapshot_count: 0,
+            snapshot_bytes: 0,
+            platform: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            debug: cfg!(debug_assertions),
+            window_material: window_chrome::material().to_owned(),
+        }
+    })
 }
 
 #[tauri::command]
@@ -796,6 +846,9 @@ pub async fn scan_get(app: AppHandle, scan_id: String) -> ApiResult<ScanSummary>
     .await
 }
 
+#[cfg(feature = "e2e-testing")]
+static LAYOUT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[tauri::command]
 pub async fn scan_get_layout(
     app: AppHandle,
@@ -805,12 +858,35 @@ pub async fn scan_get_layout(
     max_children: Option<u32>,
     metric: Option<String>,
 ) -> ApiResult<LayoutResponse> {
+    #[cfg(feature = "e2e-testing")]
+    LAYOUT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     off_thread("scan layout", move || {
         let state = app.state::<AppState>();
         scan_layout(&state, scan_id, focus, depth, max_children, metric)
     })
     .await
 }
+
+/// How many layouts this run built; the native probe uses it to prove the
+/// chart is event-driven and not polled.
+#[tauri::command]
+pub fn dev_layout_calls() -> ApiResult<u64> {
+    require_e2e()?;
+    #[cfg(feature = "e2e-testing")]
+    {
+        Ok(LAYOUT_CALLS.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(not(feature = "e2e-testing"))]
+    {
+        Ok(0)
+    }
+}
+
+/// A running scan rebuilds the chart every few hundred milliseconds. A few
+/// hundred nodes keeps each response small while the shape grows; the finished
+/// scan gets the full budget.
+const SCANNING_LAYOUT_BUDGET: usize = 800;
+const FULL_LAYOUT_BUDGET: usize = 5000;
 
 fn scan_layout(
     state: &AppState,
@@ -835,7 +911,11 @@ fn scan_layout(
     } else {
         ChildSort::AllocatedDesc
     };
-    let mut budget = 5000usize;
+    let mut budget = if view.status() == ScanStatus::Scanning {
+        SCANNING_LAYOUT_BUDGET
+    } else {
+        FULL_LAYOUT_BUDGET
+    };
     let mut truncated = false;
     let focus_node = build_layout_node(
         &tree,
@@ -954,9 +1034,11 @@ fn children_page(
     };
     let offset = offset.min(total);
     let end = offset.saturating_add(limit).min(total);
+    // Every row shares the page's parent, so its path is built once.
+    let parent_path = tree.display_path(node);
     let rows = ids[offset..end]
         .iter()
-        .map(|id| node_row(tree, *id))
+        .map(|id| node_row(tree, &parent_path, *id))
         .collect();
     Ok(ChildrenPage {
         scan_id: scan_id.to_owned(),
@@ -1027,8 +1109,25 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
+        let revision = view.revision();
+        let (allocated, files) = {
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            (tree.total_allocated, tree.total_files)
+        };
+        if let Ok(slot) = state.cleanup_cache.lock()
+            && let Some(cached) = slot.as_ref()
+            && cached.scan_id == view.id
+            && cached.revision == revision
+            && cached.allocated == allocated
+            && cached.files == files
+        {
+            return Ok(cached.scan.clone());
+        }
         let options = DuplicateOptions::default();
-        let environment = CleanupEnvironment::discover(vec![state.store.paths.root.clone()]);
+        let environment = state.cleanup_environment();
         let (mut scan, candidates) = {
             let tree = view
                 .tree
@@ -1057,6 +1156,15 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
         let record = CleanupSummaryRecord::from_scan(&scan, scope);
         if let Err(err) = write_summary(&cleanup_summary_path(&state), &record) {
             tracing::warn!(?err, scan_id = %scan.scan_id, "cannot write cleanup summary");
+        }
+        if let Ok(mut slot) = state.cleanup_cache.lock() {
+            *slot = Some(Arc::new(CleanupCache {
+                scan_id: view.id.clone(),
+                revision,
+                allocated,
+                files,
+                scan: scan.clone(),
+            }));
         }
         Ok(scan)
     })
@@ -1136,10 +1244,12 @@ fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<C
             item.safety = *safety;
         }
     }
+    let plan = Arc::new(plan);
     if let Ok(mut slot) = state.cleanup_plans.lock() {
-        slot.insert(plan.token.clone(), plan.clone());
+        slot.retain(|_, existing| existing.scan_id != plan.scan_id);
+        slot.insert(plan.token.clone(), Arc::clone(&plan));
     }
-    Ok(plan)
+    Ok((*plan).clone())
 }
 
 /// The roots a cleanup plan is validated against: the saved record when there
@@ -1239,7 +1349,8 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
             live.updated_at = Some(dustbunny_core::now_rfc3339());
             view.set_live(live.clone());
             let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
-            if saved && let Err(err) = state.store.persist_live_state(&view.id, &live, &tree) {
+            if saved && let Err(err) = state.store.persist_live_state(&view.id, &live, Some(&tree))
+            {
                 tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
             }
         }
@@ -1376,14 +1487,18 @@ pub fn settings_get(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn settings_set(state: State<'_, AppState>, settings: Settings) -> ApiResult<Settings> {
-    let mut settings = settings;
-    settings.sanitize();
-    settings.save(&state.store.paths.settings_file)?;
-    if let Ok(mut slot) = state.settings.write() {
-        *slot = settings.clone();
-    }
-    Ok(settings)
+pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Settings> {
+    off_thread("settings save", move || {
+        let state = app.state::<AppState>();
+        let mut settings = settings;
+        settings.sanitize();
+        settings.save(&state.store.paths.settings_file)?;
+        if let Ok(mut slot) = state.settings.write() {
+            *slot = settings.clone();
+        }
+        Ok(settings)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1470,11 +1585,10 @@ fn node_summary(tree: &Tree, id: NodeId) -> NodeSummary {
         } else {
             tree.display_path(id)
         },
-        kind: kind_label(node.kind).to_owned(),
+        kind: kind_label(node.kind),
         size: node.size,
         allocated: node.allocated,
         mtime: node.mtime,
-        child_count: tree.child_count(id) as u32,
         file_count: node.file_count,
         dir_count: node.dir_count,
         flags: node.flags,
@@ -1483,17 +1597,34 @@ fn node_summary(tree: &Tree, id: NodeId) -> NodeSummary {
     }
 }
 
-fn node_row(tree: &Tree, id: NodeId) -> NodeRow {
+/// Join a page's parent path and a row's name without rebuilding the row's
+/// whole ancestor chain. The virtual root has no path, so its children keep
+/// their own absolute scan root name.
+fn child_path(parent_path: &str, name: &str, id: NodeId, tree: &Tree) -> String {
+    if parent_path.is_empty() {
+        return tree.display_path(id);
+    }
+    let separator = if cfg!(windows) { '\\' } else { '/' };
+    let mut path = String::with_capacity(parent_path.len() + name.len() + 1);
+    path.push_str(parent_path);
+    if !parent_path.ends_with(separator) {
+        path.push(separator);
+    }
+    path.push_str(name);
+    path
+}
+
+fn node_row(tree: &Tree, parent_path: &str, id: NodeId) -> NodeRow {
     let node = &tree.nodes[id as usize];
+    let name = tree.name(id);
     NodeRow {
         id,
-        name: tree.name(id),
-        path: tree.display_path(id),
-        kind: kind_label(node.kind).to_owned(),
+        path: child_path(parent_path, &name, id, tree),
+        name,
+        kind: kind_label(node.kind),
         size: node.size,
         allocated: node.allocated,
         mtime: node.mtime,
-        child_count: tree.child_count(id) as u32,
         file_count: node.file_count,
         flags: node.flags,
         is_dir: node.kind == EntryKind::Directory,
@@ -1548,11 +1679,10 @@ fn build_layout_node(
             let mut other = LayoutNode {
                 id: u32::MAX - 1,
                 name: String::new(),
-                kind: "other".to_owned(),
+                kind: "other",
                 size: 0,
                 allocated: 0,
                 mtime: 0,
-                child_count: hidden,
                 file_count: 0,
                 dir_count: 0,
                 flags: 0,
@@ -1581,11 +1711,10 @@ fn build_layout_node(
         } else {
             tree.name(id)
         },
-        kind: kind_label(node.kind).to_owned(),
+        kind: kind_label(node.kind),
         size: node.size,
         allocated: node.allocated,
         mtime: node.mtime,
-        child_count: tree.child_count(id) as u32,
         file_count: node.file_count,
         dir_count: node.dir_count,
         flags: node.flags,
@@ -1785,6 +1914,14 @@ mod tests {
     }
 
     #[test]
+    fn child_paths_join_without_a_double_separator() {
+        let tree = Tree::new();
+        assert_eq!(child_path("/Users/x", "docs", 0, &tree), "/Users/x/docs");
+        assert_eq!(child_path("/", "bin", 0, &tree), "/bin");
+        assert_eq!(child_path("/Users/x/", "docs", 0, &tree), "/Users/x/docs");
+    }
+
+    #[test]
     fn layout_shows_the_largest_children_and_folds_the_rest() {
         let (tree, root) = ranked_tree(20);
         let mut budget = 5000;
@@ -1806,7 +1943,7 @@ mod tests {
         assert_eq!(shown, [2000, 1900, 1800, 1700, 1600]);
         let other = node.children.last().unwrap();
         assert!(other.is_other);
-        assert_eq!(other.child_count, 15);
+        assert_eq!(other.other_count, 15);
         assert_eq!(other.allocated, (1..=15).sum::<u64>() * 100);
         assert_eq!(other.size, other.allocated);
         assert_eq!(other.file_count, 15);
@@ -1815,7 +1952,6 @@ mod tests {
         // The fold keeps every byte: nothing is double counted or dropped.
         let folded: u64 = node.children.iter().map(|child| child.allocated).sum();
         assert_eq!(folded, node.allocated);
-        assert_eq!(node.child_count, 20);
     }
 
     #[test]

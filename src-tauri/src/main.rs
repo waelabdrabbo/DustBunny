@@ -138,6 +138,7 @@ fn main() {
             commands::update_restart,
             commands::dev_set_window_size,
             commands::dev_window_info,
+            commands::dev_layout_calls,
             commands::dev_request_close,
             commands::dev_show_window,
             commands::set_window_theme,
