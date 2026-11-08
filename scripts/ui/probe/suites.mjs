@@ -615,9 +615,17 @@ export async function interactionsSuite(page) {
     }),
   );
 
-  // The explorer's scoped search seeds the in: filter and keeps the scan source.
+  // The explorer's scoped search keeps the folder out of the field and stays in
+  // the scan source, but still limits every result to that folder.
   try {
-    await ensureScan(page);
+    const scopedScanId = await ensureScan(page);
+    const scopedScan = scopedScanId
+      ? await appCommand(page, "scan_get", { scanId: scopedScanId }).catch(() => null)
+      : null;
+    const rootPath =
+      scopedScan && scopedScan.roots && scopedScan.roots[0]
+        ? scopedScan.roots[0].display_path
+        : null;
     await page.waitForSelector(".explorer-controls .button", 6000);
     const scopedButton = await page.evaluate(`(function(){
       var button = Array.prototype.find.call(
@@ -629,25 +637,37 @@ export async function interactionsSuite(page) {
     if (scopedButton) {
       await page.click(".explorer-controls .button");
       await page.waitForSelector(".search-dialog", 4000);
+      await page.waitForSelector(".search-result-path", 4000).catch(() => {});
       await sleep(300);
       const scoped = await page.evaluate(`(function(){
         var input = document.querySelector('.search-bar input');
         var active = document.querySelector('.search-source.is-active');
         return {
           value: input ? input.value : null,
-          source: active ? active.textContent.trim() : null
+          source: active ? active.textContent.trim() : null,
+          paths: Array.prototype.map.call(
+            document.querySelectorAll('.search-result-path'),
+            function (node) { return node.textContent.trim(); }
+          )
         };
       })()`);
       await page.keyboard.press("Escape");
       await sleep(200);
+      const scopedPass =
+        scoped.value === "" &&
+        /this scan/i.test(scoped.source || "") &&
+        rootPath != null &&
+        scoped.paths.length > 0 &&
+        scoped.paths.every(function (path) { return path.startsWith(rootPath); });
       checks.push(
         check(
           "search.scoped-folder",
-          /^in:"/.test(scoped.value || "") && /this scan/i.test(scoped.source || ""),
+          scopedPass,
           {
             phase: 2,
-            expected: "the folder search seeds an in: filter in the scan source",
-            actual: { button: scopedButton, ...scoped },
+            expected:
+              "the folder search keeps the folder as a hidden scope, stays in the scan source, and lists only matching paths inside it",
+            actual: { button: scopedButton, rootPath, ...scoped },
             selector: ".explorer-controls .button",
             target: "src/features/scan/ScanPage.tsx",
           },
