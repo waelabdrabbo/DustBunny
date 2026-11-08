@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-/// How often a live batch rebuilds the stored file-type catalog. The walk is
-/// proportional to the whole tree, so it does not run on every batch.
-const CATALOG_INTERVAL: Duration = Duration::from_secs(60);
+/// How often a live batch writes the watcher's figures back to the record. The
+/// measurement the scan took is never rewritten.
+const PERSIST_INTERVAL: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub struct LiveConfig {
@@ -192,7 +192,6 @@ fn run(
     let mut last_event = Instant::now();
     let mut last_process = Instant::now();
     let mut last_persist = Instant::now() - Duration::from_secs(30);
-    let mut last_catalog = Instant::now() - CATALOG_INTERVAL;
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -336,24 +335,11 @@ fn run(
                         },
                     }),
                 );
-                if last_persist.elapsed() >= Duration::from_secs(3) {
-                    if let Ok(tree) = view.tree.read() {
-                        // The catalog is a whole-tree pass; the totals and live
-                        // counters are what every live batch has to land.
-                        let refresh_catalog = last_catalog.elapsed() >= CATALOG_INTERVAL;
-                        let persisted = if refresh_catalog {
-                            store.persist_live_catalog(&view.id, &tree, totals, &live)
-                        } else {
-                            store.persist_live(&view.id, &tree, totals, &live)
-                        };
-                        match persisted {
-                            Ok(()) => {
-                                if refresh_catalog {
-                                    last_catalog = Instant::now();
-                                }
-                            }
-                            Err(err) => tracing::debug!(?err, "cannot persist live scan tree"),
-                        }
+                if last_persist.elapsed() >= PERSIST_INTERVAL {
+                    if let Ok(tree) = view.tree.read()
+                        && let Err(err) = store.persist_live_state(&view.id, &live, &tree)
+                    {
+                        tracing::debug!(?err, "cannot persist live scan state");
                     }
                     last_persist = Instant::now();
                 }

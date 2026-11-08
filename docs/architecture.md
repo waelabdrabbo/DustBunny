@@ -32,7 +32,7 @@ Arena nodes have stable IDs for a session. Directories keep child vectors separa
 - `coverage.json` — full coverage report and issues.
 - Writes use temp files and atomic rename.
 
-Live changes are applied in memory and update `meta.json` on a debounce; the file-type catalog that history comparisons use is rebuilt on a slower cadence than the totals. Snapshots that keep a tree (CLI) also persist `tree.bin`. Cleanup removes nodes and updates the record's numbers.
+Live changes are applied in memory and record their counters in `meta.json` on a debounce. The totals and the file-type catalog that history comparisons use stay as the scan measured them, so a later run is still compared against the state this one found. Snapshots that keep a tree (CLI) also persist `tree.bin`, and the CLI's clean rewrites those full snapshots. Cleanup removes nodes from the tree and reports the removal through the same live counters.
 
 ## Live tree
 

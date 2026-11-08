@@ -394,7 +394,7 @@
     "noFileChanges": "No file sizes changed.",
     "noTypeChanges": "No file types changed.",
     "showMore": "Show {{count}} more",
-    "catalogNote": "Only the largest folders and files each scan recorded are compared, so a path can also appear because it grew into that list.",
+    "catalogNote": "Only the largest folders and files each scan recorded are compared; a change below those lists shows in the totals only.",
     "detailMissing": "Only totals were recorded for at least one of these scans, so folders, files, and types cannot be compared. Two newer scans show them.",
     "sparklineLabel": "Space over time: {{first}} → {{last}} across {{count}} scans"
   },

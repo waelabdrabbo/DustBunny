@@ -1,6 +1,6 @@
 //! Versioned, crash-safe scan snapshot storage.
 
-use crate::coverage::{Confidence, CoverageReport, LiveCoverage, RootCoverage, ScanScope};
+use crate::coverage::{Confidence, CoverageReport, RootCoverage, ScanScope};
 use crate::error::{Error, Result};
 use crate::paths::{OsBytes, path_key};
 use crate::scan::{PreparedScan, ScanOptions, ScanOutcome, ScanStatus};
@@ -119,6 +119,8 @@ pub struct SnapshotMeta {
     pub coverage: CoverageSummary,
     pub duration_ms: u64,
     pub pinned: bool,
+    /// Changes a watcher or a cleanup applied after the scan finished. The
+    /// totals above stay as the scan measured them.
     pub live: LiveStateMeta,
     /// What a comparison can still name without the tree. Records written
     /// before the catalog existed have none.
@@ -355,62 +357,15 @@ impl SnapshotStore {
         Ok(meta)
     }
 
-    pub fn update_live(&self, id: &str, live: &LiveCoverage, totals: SnapshotTotals) -> Result<()> {
-        let dir = self.snapshot_dir(id);
-        let path = dir.join(META_FILE);
-        let mut meta: SnapshotMeta = read_json(&path)?;
-        meta.live = LiveStateMeta {
-            enabled: live.enabled,
-            state: live.state.clone(),
-            added: live.added,
-            removed: live.removed,
-            modified: live.modified,
-            net_allocated: live.net_allocated,
-            updated_at: live.updated_at.clone(),
-        };
-        meta.updated_at = Some(crate::now_rfc3339());
-        meta.totals = totals;
-        write_json_atomic(&path, &meta)?;
-        Ok(())
-    }
-
     pub fn live_log_path(&self, id: &str) -> PathBuf {
         self.snapshot_dir(id).join(LIVE_FILE)
     }
 
-    /// Persist the current live totals over the snapshot, and refresh its tree
-    /// when this snapshot keeps one. History records update their numbers only.
-    pub fn persist_live(
-        &self,
-        id: &str,
-        tree: &Tree,
-        totals: SnapshotTotals,
-        live: &LiveStateMeta,
-    ) -> Result<()> {
-        self.persist_live_inner(id, tree, totals, live, false)
-    }
-
-    /// [`Self::persist_live`] plus a fresh file-type catalog. The catalog walks
-    /// the whole tree, so live batches ask for it on a slower cadence than the
-    /// totals; cleanup results rebuild it because they removed entries.
-    pub fn persist_live_catalog(
-        &self,
-        id: &str,
-        tree: &Tree,
-        totals: SnapshotTotals,
-        live: &LiveStateMeta,
-    ) -> Result<()> {
-        self.persist_live_inner(id, tree, totals, live, true)
-    }
-
-    fn persist_live_inner(
-        &self,
-        id: &str,
-        tree: &Tree,
-        totals: SnapshotTotals,
-        live: &LiveStateMeta,
-        rebuild_catalog: bool,
-    ) -> Result<()> {
+    /// Persist what a watcher observed since the scan finished. The measurement
+    /// the scan recorded — totals and catalog — stays as written, so comparing
+    /// two runs compares what each of them measured; only the live block and
+    /// its timestamp move. A snapshot that keeps a tree keeps it current.
+    pub fn persist_live_state(&self, id: &str, live: &LiveStateMeta, tree: &Tree) -> Result<()> {
         let dir = self.snapshot_dir(id);
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
@@ -421,11 +376,33 @@ impl SnapshotStore {
             write_tree_atomic(&tree_path, tree)?;
         }
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
-        meta.totals = totals;
         meta.live = live.clone();
-        if rebuild_catalog || meta.catalog.is_none() {
-            meta.catalog = Some(crate::catalog::build(tree));
+        meta.updated_at = Some(crate::now_rfc3339());
+        write_json_atomic(&meta_path, &meta)?;
+        Ok(())
+    }
+
+    /// Rewrite a snapshot that keeps a tree after its entries changed, so the
+    /// tree on disk and the totals and catalog rolled up from it stay in step.
+    /// History records have no tree; they keep their measurement and use
+    /// [`Self::persist_live_state`].
+    pub fn persist_snapshot(
+        &self,
+        id: &str,
+        tree: &Tree,
+        totals: SnapshotTotals,
+        live: &LiveStateMeta,
+    ) -> Result<()> {
+        let dir = self.snapshot_dir(id);
+        let meta_path = dir.join(META_FILE);
+        if !meta_path.is_file() {
+            return Err(Error::NotFound(format!("scan snapshot {id}")));
         }
+        write_tree_atomic(&dir.join(TREE_FILE), tree)?;
+        let mut meta: SnapshotMeta = read_json(&meta_path)?;
+        meta.totals = totals;
+        meta.catalog = Some(crate::catalog::build(tree));
+        meta.live = live.clone();
         meta.updated_at = Some(crate::now_rfc3339());
         write_json_atomic(&meta_path, &meta)?;
         Ok(())
@@ -695,29 +672,74 @@ mod tests {
             crate::filetypes::FileType::Document
         );
 
-        let totals = SnapshotTotals {
-            logical: 12,
-            allocated: 34,
-            files: 5,
-            dirs: 6,
+        let live = LiveStateMeta {
+            enabled: true,
+            state: "watching".to_owned(),
+            removed: 1,
+            net_allocated: -34,
+            updated_at: Some(crate::now_rfc3339()),
+            ..LiveStateMeta::default()
         };
         {
             let tree = prepared.tree.read().unwrap();
-            store
-                .persist_live(&meta.id, &tree, totals.clone(), &meta.live)
-                .unwrap();
+            store.persist_live_state(&meta.id, &live, &tree).unwrap();
         }
         let updated = store.load_meta(&meta.id).unwrap();
-        assert_eq!(updated.totals.allocated, 34);
+        assert_eq!(updated.live.removed, 1);
+        assert_eq!(updated.live.net_allocated, -34);
+        assert!(updated.updated_at.is_some());
         assert!(!dir.join("tree.bin").exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }
 
     #[test]
-    fn live_persist_rebuilds_the_catalog_only_when_asked() {
-        let (prepared, outcome, root) = prepared_fixture("catalog");
-        let data = temp_root("catalog-data");
+    fn tree_snapshots_keep_the_tree_and_numbers_together() {
+        let (prepared, outcome, root) = prepared_fixture("snapshot-update");
+        let root = fs::canonicalize(&root).unwrap();
+        let data = temp_root("snapshot-update-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_scan(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        assert!(store.has_tree(&meta.id));
+
+        fs::remove_file(root.join("a.txt")).unwrap();
+        let mut tree = prepared.tree.write().unwrap();
+        let file = tree.find_by_path(&root.join("a.txt")).unwrap();
+        tree.remove_subtree(file);
+        let totals = SnapshotTotals {
+            logical: tree.total_logical,
+            allocated: tree.total_allocated,
+            files: tree.total_files,
+            dirs: tree.total_dirs,
+        };
+        store
+            .persist_snapshot(&meta.id, &tree, totals.clone(), &meta.live)
+            .unwrap();
+        drop(tree);
+
+        let loaded = store.load(&meta.id).unwrap();
+        assert_eq!(loaded.meta.totals.files, totals.files);
+        assert_eq!(loaded.tree.total_files, totals.files);
+        assert!(
+            !loaded
+                .meta
+                .catalog
+                .as_ref()
+                .unwrap()
+                .files
+                .iter()
+                .any(|entry| entry.path.ends_with("a.txt"))
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn live_state_leaves_the_measurement_alone() {
+        let (prepared, outcome, root) = prepared_fixture("measurement");
+        let data = temp_root("measurement-data");
         let store = SnapshotStore::open(Some(data.clone())).unwrap();
         let meta = store
             .save_record(&prepared, &outcome, &crate::now_rfc3339())
@@ -740,30 +762,83 @@ mod tests {
             )
             .unwrap();
         }
-        let totals = SnapshotTotals {
-            logical: 21,
-            allocated: 6144,
-            files: 2,
-            dirs: 1,
+        let live = LiveStateMeta {
+            enabled: true,
+            state: "watching".to_owned(),
+            added: 1,
+            net_allocated: 4096,
+            updated_at: Some(crate::now_rfc3339()),
+            ..LiveStateMeta::default()
         };
         {
             let tree = prepared.tree.read().unwrap();
-            store
-                .persist_live(&meta.id, &tree, totals.clone(), &meta.live)
-                .unwrap();
+            store.persist_live_state(&meta.id, &live, &tree).unwrap();
         }
-        let totals_only = store.load_meta(&meta.id).unwrap();
-        {
-            let tree = prepared.tree.read().unwrap();
-            store
-                .persist_live_catalog(&meta.id, &tree, totals, &meta.live)
-                .unwrap();
-        }
-        let with_catalog = store.load_meta(&meta.id).unwrap();
+        let updated = store.load_meta(&meta.id).unwrap();
 
-        assert_eq!(types(&totals_only), types(&meta));
-        assert_eq!(with_catalog.totals.allocated, 6144);
-        assert!(types(&with_catalog) > types(&meta));
+        assert_eq!(updated.totals.allocated, meta.totals.allocated);
+        assert_eq!(updated.totals.files, meta.totals.files);
+        assert_eq!(types(&updated), types(&meta));
+        assert_eq!(updated.catalog.as_ref().unwrap().files.len(), 1);
+        assert_eq!(updated.live.added, 1);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_cleanup_reads_as_a_change_between_two_scans() {
+        let root = temp_root("cleanup-compare");
+        fs::write(root.join("big.iso"), vec![9u8; 8192]).unwrap();
+        fs::write(root.join("keep.txt"), b"keep").unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        let big = root.join("big.iso");
+        let data = temp_root("cleanup-compare-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+
+        let first = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&first, |_| {}).unwrap();
+        let base = store
+            .save_record(&first, &outcome, &crate::now_rfc3339())
+            .unwrap();
+
+        // Trash the file: the scan's tree drops it and its record logs the
+        // removal, while the measurement the scan made stays in place.
+        fs::remove_file(&big).unwrap();
+        let live = LiveStateMeta {
+            enabled: true,
+            state: "watching".to_owned(),
+            removed: 1,
+            net_allocated: -8192,
+            updated_at: Some(crate::now_rfc3339()),
+            ..LiveStateMeta::default()
+        };
+        {
+            let mut tree = first.tree.write().unwrap();
+            let id = tree.find_by_path(&big).unwrap();
+            tree.remove_subtree(id);
+            assert!(tree.ensure_consistent());
+            store.persist_live_state(&base.id, &live, &tree).unwrap();
+        }
+
+        let second = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let outcome = run_scan(&second, |_| {}).unwrap();
+        let target = store
+            .save_record(&second, &outcome, &crate::now_rfc3339())
+            .unwrap();
+
+        let comparison = crate::diff::compare_history(&store.load_meta(&base.id).unwrap(), &target);
+        assert_eq!(comparison.file_delta, -1);
+        assert_eq!(
+            comparison.net_allocated,
+            target.totals.allocated as i64 - base.totals.allocated as i64
+        );
+        assert!(comparison.net_allocated < 0);
+        assert!(
+            comparison
+                .file_changes
+                .iter()
+                .any(|change| change.path.ends_with("big.iso"))
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }

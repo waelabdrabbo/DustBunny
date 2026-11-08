@@ -4,6 +4,8 @@
 //! down: its largest folders and files, and how its bytes split across file
 //! types. Both lists are capped, which is why a comparison describes them as
 //! the largest recorded entries rather than as the complete set of changes.
+//! A path only one run recorded counts only above the other run's cutoff; at
+//! or below it the other list never reached that entry.
 
 use crate::filetypes::{FileType, classify};
 use crate::platform::EntryKind;
@@ -103,11 +105,26 @@ pub fn build(tree: &Tree) -> ScanCatalog {
     }
 }
 
-/// Compare two recorded entry lists. Only paths whose bytes differ make a row;
-/// rows are ordered by the size of the change.
-pub fn compare_entries(base: &[CatalogEntry], target: &[CatalogEntry]) -> Vec<CatalogChange> {
+/// Compare two recorded entry lists. Only paths whose bytes differ make a row.
+///
+/// A path only one run recorded is a change only when it is larger than the
+/// other run's cutoff: a capped list drops everything at or below its smallest
+/// entry, so an entry below that line may simply have gone unrecorded rather
+/// than been added or removed. `capacity` is the cap both lists were built
+/// with, which tells a full list from a run that had nothing left to drop.
+pub fn compare_entries(
+    base: &[CatalogEntry],
+    target: &[CatalogEntry],
+    capacity: usize,
+) -> Vec<CatalogChange> {
+    let base_cutoff = cutoff(base, capacity);
+    let target_cutoff = cutoff(target, capacity);
+    let recorded = |list: &[CatalogEntry], path: &str| list.iter().any(|entry| entry.path == path);
     let mut rows: Vec<CatalogChange> = Vec::new();
     for entry in base {
+        if !recorded(target, &entry.path) && below(entry.allocated, target_cutoff) {
+            continue;
+        }
         rows.push(CatalogChange {
             path: entry.path.clone(),
             base_allocated: entry.allocated,
@@ -121,12 +138,17 @@ pub fn compare_entries(base: &[CatalogEntry], target: &[CatalogEntry]) -> Vec<Ca
                 row.target_allocated = entry.allocated;
                 row.delta = entry.allocated as i64 - row.base_allocated as i64;
             }
-            None => rows.push(CatalogChange {
-                path: entry.path.clone(),
-                base_allocated: 0,
-                target_allocated: entry.allocated,
-                delta: entry.allocated as i64,
-            }),
+            None => {
+                if below(entry.allocated, base_cutoff) {
+                    continue;
+                }
+                rows.push(CatalogChange {
+                    path: entry.path.clone(),
+                    base_allocated: 0,
+                    target_allocated: entry.allocated,
+                    delta: entry.allocated as i64,
+                });
+            }
         }
     }
     rows.retain(|row| row.delta != 0);
@@ -137,6 +159,19 @@ pub fn compare_entries(base: &[CatalogEntry], target: &[CatalogEntry]) -> Vec<Ca
             .then_with(|| a.path.cmp(&b.path))
     });
     rows
+}
+
+/// The smallest size a list recorded, when the list is full and so dropped
+/// entries. An empty or short list recorded everything it found.
+fn cutoff(entries: &[CatalogEntry], capacity: usize) -> Option<u64> {
+    if entries.len() < capacity {
+        return None;
+    }
+    entries.iter().map(|entry| entry.allocated).min()
+}
+
+fn below(size: u64, cutoff: Option<u64>) -> bool {
+    cutoff.is_some_and(|cutoff| size <= cutoff)
 }
 
 pub fn compare_types(base: &[TypeTotal], target: &[TypeTotal]) -> Vec<TypeChange> {
@@ -317,7 +352,7 @@ mod tests {
                 allocated: 400,
             },
         ];
-        let rows = compare_entries(&base, &target);
+        let rows = compare_entries(&base, &target, MAX_FILES);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].path, "/c");
         assert_eq!(rows[0].delta, 400);
@@ -325,6 +360,40 @@ mod tests {
         assert_eq!(rows[1].delta, -40);
         assert_eq!(rows[1].base_allocated, 50);
         assert_eq!(rows[1].target_allocated, 10);
+    }
+
+    #[test]
+    fn ignores_a_path_that_only_entered_a_full_list() {
+        let fixed = |index: u32| CatalogEntry {
+            path: format!("/big-{index}"),
+            allocated: 1_000,
+        };
+        let mut base: Vec<CatalogEntry> = (0..MAX_FILES as u32 - 1).map(fixed).collect();
+        base.push(CatalogEntry {
+            path: "/large.iso".into(),
+            allocated: 5_000,
+        });
+        let mut target: Vec<CatalogEntry> = (0..MAX_FILES as u32 - 1).map(fixed).collect();
+        target.push(CatalogEntry {
+            path: "/promoted.ipa".into(),
+            allocated: 900,
+        });
+
+        let rows = compare_entries(&base, &target, MAX_FILES);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "/large.iso");
+        assert_eq!(rows[0].delta, -5_000);
+    }
+
+    #[test]
+    fn a_short_list_reports_every_missing_path() {
+        let base = vec![CatalogEntry {
+            path: "/a".into(),
+            allocated: 10,
+        }];
+        let rows = compare_entries(&base, &[], MAX_FILES);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "/a");
     }
 
     #[test]

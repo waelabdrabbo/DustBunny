@@ -5,7 +5,7 @@
 //! largest changes are retained for the UI ledger.
 
 use crate::catalog::TypeChange;
-use crate::catalog::{CatalogChange, compare_entries, compare_types};
+use crate::catalog::{CatalogChange, MAX_DIRS, MAX_FILES, compare_entries, compare_types};
 use crate::platform::EntryKind;
 use crate::store::SnapshotMeta;
 use crate::tree::{NodeId, Tree};
@@ -422,8 +422,8 @@ pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryCom
     let detail_recorded = base.catalog.is_some() && target.catalog.is_some();
     let (folder_changes, file_changes, type_changes) = match (&base.catalog, &target.catalog) {
         (Some(base_catalog), Some(target_catalog)) => (
-            compare_entries(&base_catalog.dirs, &target_catalog.dirs),
-            compare_entries(&base_catalog.files, &target_catalog.files),
+            compare_entries(&base_catalog.dirs, &target_catalog.dirs, MAX_DIRS),
+            compare_entries(&base_catalog.files, &target_catalog.files, MAX_FILES),
             compare_types(&base_catalog.types, &target_catalog.types),
         ),
         _ => (Vec::new(), Vec::new(), Vec::new()),

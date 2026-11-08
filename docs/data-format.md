@@ -10,13 +10,18 @@ All formats carry an explicit version and are written atomically.
 - `created_at`, `finished_at`, `updated_at`
 - `status` (`scanning|complete|canceled|failed`)
 - roots and full scan scope/options
-- totals (logical, allocated, files, dirs)
+- totals (logical, allocated, files, dirs) as the scan measured them
 - coverage summary and confidence
-- pinned flag and live state
+- pinned flag and the live block: watcher state plus the added, removed,
+  modified, and net-allocated counters for changes applied after the scan,
+  with their timestamp. Those counters never rewrite the totals or the
+  catalog, so comparing two runs compares what each of them measured.
 - `catalog`: the largest 40 folders and 40 files by allocated bytes (scan roots
   excluded, since they only restate the totals), plus bytes and file count per
   file type. A comparison uses it to name what changed without the tree; records
-  written before it existed have no catalog, and their comparisons say so.
+  written before it existed have no catalog, and their comparisons say so. A
+  path only one run recorded only counts as a change above the other run's
+  smallest recorded entry, since a full list drops everything below that line.
   `meta.json` stays a few kilobytes, so listing a long history stays cheap.
 
 `tree.bin`:
@@ -47,4 +52,4 @@ Desktop scans are history records: `meta.json` + `coverage.json` with no `tree.b
 
 ## Live updates
 
-History records update `meta.json` on a debounce; snapshots that keep a tree (CLI) also rewrite `tree.bin`. Future versions can add an append-only live journal for crash replay without changing the public command surface.
+History records rewrite `meta.json` on a debounce to keep the live counters and their timestamp current; the recorded totals and catalog do not change. Snapshots that keep a tree (CLI) also rewrite `tree.bin`, and the CLI's clean rewrites their rolled-up numbers with it. Future versions can add an append-only live journal for crash replay without changing the public command surface.

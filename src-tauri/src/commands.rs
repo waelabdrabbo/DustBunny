@@ -1217,6 +1217,7 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
             .tree
             .write()
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let before = (tree.total_allocated, tree.total_files, tree.total_dirs);
         for item in &plan.items {
             if !Path::new(&item.path).exists()
                 && tree
@@ -1227,20 +1228,20 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
                 tree.remove_subtree(item.node_id);
             }
         }
-        let totals = SnapshotTotals {
-            logical: tree.total_logical,
-            allocated: tree.total_allocated,
-            files: tree.total_files,
-            dirs: tree.total_dirs,
-        };
-        let live = view.live();
-        let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
-        if saved
-            && let Err(err) = state
-                .store
-                .persist_live_catalog(&view.id, &tree, totals, &live)
-        {
-            tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
+        let removed = (before.1.saturating_sub(tree.total_files)
+            + before.2.saturating_sub(tree.total_dirs)) as u64;
+        if removed > 0 || tree.total_allocated != before.0 {
+            let mut live = view.live();
+            live.removed = live.removed.saturating_add(removed);
+            live.net_allocated = live
+                .net_allocated
+                .saturating_add(tree.total_allocated as i64 - before.0 as i64);
+            live.updated_at = Some(dustbunny_core::now_rfc3339());
+            view.set_live(live.clone());
+            let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
+            if saved && let Err(err) = state.store.persist_live_state(&view.id, &live, &tree) {
+                tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
+            }
         }
     }
     view.bump_revision();
