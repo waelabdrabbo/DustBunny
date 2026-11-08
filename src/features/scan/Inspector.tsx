@@ -41,6 +41,8 @@ interface Props {
   locale: string;
   onFocus: (id: number) => void;
   onReveal: (path: string) => void;
+  /** Remote scans cannot open, reveal, or delete a remote path. */
+  readOnly?: boolean;
   /** Space in use that no child accounts for; only a volume root has it. */
   hiddenSpace?: { bytes: number; onOpen: () => void } | null;
   revealGroup?: {
@@ -69,7 +71,7 @@ interface ChildRowProps {
   locale: string;
   menuItems: ContextMenuEntry[];
   onOpen: () => void;
-  onTrash: () => void;
+  onTrash?: () => void;
 }
 
 export default function Inspector({
@@ -79,6 +81,7 @@ export default function Inspector({
   locale,
   onFocus,
   onReveal,
+  readOnly = false,
   hiddenSpace,
   revealGroup,
 }: Props) {
@@ -205,45 +208,54 @@ export default function Inspector({
         {children.isError ? <p className="form-error">{String(children.error)}</p> : null}
         {(children.data?.rows ?? []).map((row, index) => {
           const fraction = percentOf(rowBytes(row, metric), total);
-          const menuItems: ContextMenuEntry[] = [
-            {
-              label: t("common.open"),
-              onSelect: () => (row.is_dir ? onFocus(row.id) : onReveal(row.path)),
-            },
-            {
-              label: revealLabel,
-              onSelect: () => onReveal(row.path),
-            },
-            {
-              label: t("shortcuts.copyPath"),
-              onSelect: () => void copyPath(row.path),
-            },
-          ];
-          if (row.is_dir) {
+          const openRow = () => {
+            if (row.is_dir) onFocus(row.id);
+            else if (!readOnly) onReveal(row.path);
+          };
+          const menuItems: ContextMenuEntry[] = [];
+          if (!readOnly) {
             menuItems.push(
               {
-                label: t("search.inFolder"),
-                icon: <Search size={14} />,
-                onSelect: () => {
-                  const store = useAppStore.getState();
-                  store.openSearchInFolder(row.path);
-                },
+                label: t("common.open"),
+                onSelect: openRow,
               },
               {
-                label: t("home.scanFolder"),
-                onSelect: () => scan([row.path]),
+                label: revealLabel,
+                onSelect: () => onReveal(row.path),
               },
             );
           }
-          menuItems.push(
-            { separator: true },
-            {
-              label: t("inspector.trash"),
-              icon: <Trash2 size={14} />,
-              danger: true,
-              onSelect: () => void requestTrash(row),
-            },
-          );
+          menuItems.push({
+            label: t("shortcuts.copyPath"),
+            onSelect: () => void copyPath(row.path),
+          });
+          if (row.is_dir) {
+            menuItems.push({
+              label: t("search.inFolder"),
+              icon: <Search size={14} />,
+              onSelect: () => {
+                const store = useAppStore.getState();
+                store.openSearchInFolder(row.path);
+              },
+            });
+            if (!readOnly) {
+              menuItems.push({
+                label: t("home.scanFolder"),
+                onSelect: () => scan([row.path]),
+              });
+            }
+          }
+          if (!readOnly) {
+            menuItems.push(
+              { separator: true },
+              {
+                label: t("inspector.trash"),
+                icon: <Trash2 size={14} />,
+                danger: true,
+                onSelect: () => void requestTrash(row),
+              },
+            );
+          }
           return (
             <ChildRow
               key={row.id}
@@ -253,8 +265,8 @@ export default function Inspector({
               fraction={fraction}
               locale={locale}
               menuItems={menuItems}
-              onOpen={() => (row.is_dir ? onFocus(row.id) : onReveal(row.path))}
-              onTrash={() => void requestTrash(row)}
+              onOpen={openRow}
+              onTrash={readOnly ? undefined : () => void requestTrash(row)}
             />
           );
         })}
@@ -317,7 +329,7 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
+    if (!onTrash || event.button !== 0) return;
     gesture.current = {
       active: true,
       locked: false,
@@ -328,6 +340,7 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!onTrash) return;
     const current = gesture.current;
     if (!current.active || current.pointerId !== event.pointerId) return;
     const dx = event.clientX - current.startX;
@@ -361,7 +374,7 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
     suppressClickUntil.current = performance.now() + 350;
     const commit = !cancelled && offsetRef.current >= SWIPE_COMMIT;
     reset();
-    if (commit) onTrash();
+    if (commit) onTrash?.();
   };
 
   const onClick = () => {
@@ -376,9 +389,11 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
       data-armed={offset >= SWIPE_COMMIT}
       style={{ "--swipe": `${signedOffset}px` } as CSSProperties}
     >
-      <span className="child-trash" aria-hidden="true">
-        <Trash2 size={16} />
-      </span>
+      {onTrash ? (
+        <span className="child-trash" aria-hidden="true">
+          <Trash2 size={16} />
+        </span>
+      ) : null}
       <ContextMenu items={menuItems}>
         <button
           type="button"
@@ -395,7 +410,7 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
           }}
           onDragStart={(event) => event.preventDefault()}
           onKeyDown={(event) => {
-            if (event.key !== "Delete") return;
+            if (event.key !== "Delete" || !onTrash) return;
             event.preventDefault();
             event.stopPropagation();
             onTrash();

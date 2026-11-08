@@ -95,11 +95,34 @@ export interface ScanProgress {
   total_dirs: number;
 }
 
+export type RootSource = "local" | "ssh" | "cloud";
+export type SshAuthMethod = "agent" | "key" | "password";
+
+export type ScanOrigin =
+  | { kind: "local" }
+  | {
+      kind: "ssh";
+      host: string;
+      port: number;
+      user: string;
+      root: string;
+      auth: SshAuthMethod;
+      key_path?: string | null;
+    }
+  | {
+      kind: "cloud";
+      remote: string;
+      path: string;
+      provider?: string | null;
+    };
+
 export interface RootCoverage {
   display_path: string;
   path_b64: string;
   volume_id: string | null;
   is_volume_root: boolean;
+  source?: RootSource;
+  read_only?: boolean;
 }
 
 export interface ScanOptions {
@@ -189,6 +212,8 @@ export interface SnapshotMeta {
   duration_ms: number;
   pinned: boolean;
   live: LiveStateMeta;
+  /** Absent on records written before remote scans existed. */
+  origin?: ScanOrigin;
   /** Absent on records written before the catalog existed. */
   catalog?: ScanCatalog | null;
 }
@@ -205,6 +230,7 @@ export interface ScanSummary {
   live: LiveStateMeta;
   saved: boolean;
   created_at: string | null;
+  origin?: ScanOrigin;
 }
 
 export interface NodeSummary {
@@ -572,6 +598,27 @@ export interface UpdateInfo {
   body: string | null;
 }
 
+export interface SshStartSource {
+  kind: "ssh";
+  host: string;
+  port: number;
+  user: string;
+  root: string;
+  method: SshAuthMethod;
+  path?: string;
+  passphrase?: string;
+  password?: string;
+}
+
+export interface CloudStartSource {
+  kind: "cloud";
+  remote: string;
+  path: string;
+  provider?: string | null;
+}
+
+export type StartSource = SshStartSource | CloudStartSource;
+
 export interface StartScanRequest {
   roots: string[];
   include_hidden?: boolean;
@@ -579,4 +626,86 @@ export interface StartScanRequest {
   exclude_patterns?: string[];
   live_updates?: boolean;
   save?: boolean;
+  source?: StartSource;
+}
+
+export interface SshTestRequest {
+  host: string;
+  port: number;
+  user: string;
+  root: string;
+  method: SshAuthMethod;
+  path?: string;
+  passphrase?: string;
+  password?: string;
+}
+
+export type SshProbeResponse =
+  | { status: "ok"; home_dir: string; resolved_root: string; banner: string | null }
+  | {
+      status: "host_key_unknown";
+      token: string;
+      host: string;
+      port: number;
+      algorithm: string;
+      fingerprint: string;
+      public_key: string;
+    }
+  | {
+      status: "host_key_mismatch";
+      host: string;
+      port: number;
+      presented: string;
+      presented_fingerprint: string;
+      expected: string[];
+    }
+  | { status: "passphrase_required" }
+  | { status: "auth_failed"; message: string }
+  | { status: "unreachable"; message: string }
+  | { status: "no_sftp"; message: string };
+
+export interface SshDir {
+  name: string;
+  path: string;
+}
+
+export interface SshDirsResponse {
+  path: string;
+  dirs: SshDir[];
+}
+
+export interface CloudRemote {
+  name: string;
+  provider: string;
+  description: string | null;
+}
+
+export interface CloudDir {
+  name: string;
+  path: string;
+  is_bucket: boolean;
+}
+
+export interface LocalSync {
+  name: string;
+  provider: string;
+  path: string;
+}
+
+export interface CloudStatus {
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  config_path: string | null;
+  remotes: CloudRemote[];
+  local_sync: LocalSync[];
+  error: string | null;
+}
+
+export interface CloudConnectEvent {
+  provider: string;
+  state: "starting" | "authorizing" | "finished" | "failed" | "canceled";
+  remote: string;
+  url: string | null;
+  message: string | null;
 }

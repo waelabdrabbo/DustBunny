@@ -4,6 +4,7 @@ use crate::coverage::{Confidence, CoverageReport, RootCoverage, ScanScope};
 use crate::error::{Error, Result};
 use crate::paths::{OsBytes, path_key};
 use crate::scan::{PreparedScan, ScanOptions, ScanOutcome, ScanStatus};
+use crate::source::ScanOrigin;
 use crate::tree::Tree;
 use crate::{SNAPSHOT_FORMAT_VERSION, TREE_FORMAT_VERSION};
 use base64::Engine;
@@ -122,6 +123,10 @@ pub struct SnapshotMeta {
     /// Changes a watcher or a cleanup applied after the scan finished. The
     /// totals above stay as the scan measured them.
     pub live: LiveStateMeta,
+    /// Where this run read from. Records written before remote scans existed
+    /// are local.
+    #[serde(default)]
+    pub origin: ScanOrigin,
     /// What a comparison can still name without the tree. Records written
     /// before the catalog existed have none.
     #[serde(default)]
@@ -244,7 +249,11 @@ impl SnapshotStore {
                     },
                     ..LiveStateMeta::default()
                 },
-                catalog: Some(crate::catalog::build(&tree)),
+                catalog: Some(crate::catalog::build_with(
+                    &tree,
+                    prepared.origin.is_remote(),
+                )),
+                origin: prepared.origin.clone(),
             };
             if include_tree {
                 write_tree_atomic(&tmp_dir.join(TREE_FILE), &tree)?;
@@ -704,6 +713,29 @@ mod tests {
         let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
         let outcome = run_scan(&prepared, |_| {}).unwrap();
         (prepared, outcome, root)
+    }
+
+    #[test]
+    fn loads_format_one_records_as_local() {
+        let (prepared, outcome, root) = prepared_fixture("v1");
+        let data = temp_root("v1-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_record(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let path = store.snapshot_dir(&meta.id).join(META_FILE);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["format"] = serde_json::json!(1);
+        if let Some(object) = value.as_object_mut() {
+            object.remove("origin");
+        }
+        fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+        let loaded = store.load_meta(&meta.id).unwrap();
+        assert_eq!(loaded.format, 1);
+        assert_eq!(loaded.origin, crate::source::ScanOrigin::Local);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]

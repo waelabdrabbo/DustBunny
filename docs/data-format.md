@@ -12,6 +12,7 @@ All formats carry an explicit version and are written atomically.
 - roots and full scan scope/options
 - totals (logical, allocated, files, dirs) as the scan measured them
 - coverage summary and confidence
+- origin: `local`, `ssh` (host, port, user, root, auth kind, optional key path), or `cloud` (rclone remote, path, optional provider). Passwords, passphrases, and cloud tokens are never stored here.
 - pinned flag and the live block: watcher state plus the added, removed,
   modified, and net-allocated counters for changes applied after the scan,
   with their timestamp. Those counters never rewrite the totals or the
@@ -34,13 +35,15 @@ u64       uncompressed length
 ...       zstd(postcard(Tree))
 ```
 
-`coverage.json`: full report with counts, scope/volume coverage, confidence, issues, and live delta. Paths are stored both as display strings and base64 raw platform bytes (`path_b64`).
+`coverage.json`: full report with counts, scope/volume coverage, confidence, issues, and live delta. Each root also carries `source` (`local|ssh|cloud`) and `read_only`; older records default to local and writable. Paths are stored both as display strings and base64 raw platform bytes (`path_b64`).
 
 Desktop scans are history records: `meta.json` + `coverage.json` with no `tree.bin`. The scan itself stays in memory for the session, and opening a record later starts a fresh scan. `tree.bin` is written by `dustbunny scan` (CLI) and by older builds; the desktop app deletes persisted trees on launch, keeping the records, unless `DUSTBUNNY_KEEP_TREES` is set for the UI audit.
 
 ## Dust Index
 
 `data/search/index/meta.json` + `tree.bin` (same tree encoding). Index format is separate from snapshot format; incompatible versions trigger a rebuild.
+
+Snapshot format 2 adds `origin` and the root source fields. Version 1 records load unchanged and are treated as local scans; there is no rewrite. The tree encoding stays at format 1.
 
 ## Settings
 

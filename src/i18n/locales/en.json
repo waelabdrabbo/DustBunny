@@ -181,7 +181,10 @@
     "checkedWhen": "Checked {{when}}",
     "checkedBeforeScan": "Before your last scan",
     "lastRun": "Last scan: {{where}} · {{when}}",
-    "localOnly": "Everything stays on this computer. No telemetry, ever."
+    "localOnly": "Local scans stay on this computer. Remote scans only read names and sizes from the source you choose.",
+    "startRemote": "Remote location",
+    "startRemoteMeta": "SSH server or cloud drive",
+    "remoteButton": "Remote scans"
   },
   "volumes": {
     "connected": "Volume connected",
@@ -253,7 +256,8 @@
     "inUse": "in use",
     "legend": "Chart colors",
     "hint": "Click a slice to zoom · Backspace to go up",
-    "hintDismiss": "Hide tip"
+    "hintDismiss": "Hide tip",
+    "size": "Size"
   },
   "inspector": {
     "resize": "Resize details panel",
@@ -341,7 +345,8 @@
     "confidenceHighShort": "Nearly complete",
     "confidenceMediumShort": "Partial",
     "confidenceLowShort": "Limited",
-    "unavailable": "Coverage becomes available when the scan finishes."
+    "unavailable": "Coverage becomes available when the scan finishes.",
+    "remoteNote": "Server and cloud sources report logical size only. Allocated bytes equal size, and volume usage is not recorded."
   },
   "history": {
     "title": "History",
@@ -571,7 +576,7 @@
     "about": "About",
     "version": "Version",
     "platform": "Platform",
-    "privacy": "DustBunny is local-first: scans, history, and the index never leave this computer. No telemetry. Only update checks use the network.",
+    "privacy": "DustBunny is local-first: local scans, history, and the index never leave this computer. No telemetry. Update checks, SSH scans, and cloud scans through rclone are the only network callers.",
     "saved": "Settings saved.",
     "saving": "Saving…",
     "autoSave": "Changes save automatically",
@@ -628,7 +633,7 @@
     "cli": "Command line",
     "cliBody": "The same dustbunny binary can scan, print history, compare, search, and clean without opening a window. Run dustbunny --help for the full reference.",
     "privacy": "Privacy and data",
-    "privacyBody": "Scans and the search index stay on this computer. No telemetry is sent. Only update checks contact the configured release feed.",
+    "privacyBody": "Local scans and the search index stay on this computer. No telemetry is sent. Update checks, an SSH server you choose, and the rclone process you configure are the only network callers; remote runs only read names and sizes.",
     "troubleshooting": "Troubleshooting",
     "fda": "macOS shows folders as denied",
     "fdaBody": "Grant DustBunny Full Disk Access in System Settings → Privacy & Security, quit the app, and relaunch. Coverage will list anything still unreadable.",
@@ -640,7 +645,9 @@
     "shortcutGlobal": "Global",
     "shortcutScan": "Scan and chart",
     "shortcutSearch": "Search",
-    "shortcutCleanup": "Cleanup"
+    "shortcutCleanup": "Cleanup",
+    "remote": "Scanning a server or cloud drive",
+    "remoteBody": "Choose Remote scans on the home screen to scan an SSH server over SFTP or a cloud drive through rclone. Remote scans are read-only and point-in-time: they do not watch for changes, cannot be cleaned up, and never download file contents. Passwords and key passphrases are kept in memory only; cloud tokens stay in rclone's config."
   },
   "shortcuts": {
     "search": "Open global search",
@@ -685,5 +692,68 @@
     "settings": "Settings could not be loaded.",
     "pathMissing": "That path no longer exists.",
     "emptyRoots": "Choose at least one location."
+  },
+  "connections": {
+    "title": "Remote scans",
+    "subtitle": "Scan a server or cloud drive without copying its files.",
+    "checkAgain": "Check again",
+    "sshTitle": "SSH server",
+    "sshHint": "Uses SFTP over your existing keys, agent, or a password.",
+    "host": "Host",
+    "port": "Port",
+    "user": "User",
+    "auth": "Authentication",
+    "authAgent": "SSH agent",
+    "authKey": "Private key",
+    "authPassword": "Password",
+    "keyPath": "Private key file",
+    "chooseKey": "Choose key",
+    "password": "Password",
+    "passwordHint": "Kept in memory for this connection only; never saved.",
+    "passphrase": "Key passphrase",
+    "passphraseRequired": "This key needs a passphrase.",
+    "folder": "Remote folder",
+    "folderPlaceholder": "~ or /home/you",
+    "browse": "Browse",
+    "test": "Test connection",
+    "scan": "Scan",
+    "connected": "Connected. Choose Scan to measure this folder.",
+    "hostKeyUnknown": "This host is not trusted yet. Confirm the fingerprint before sending credentials:",
+    "hostKeyMismatch": "The host key changed. DustBunny refused to authenticate:",
+    "trustHost": "Trust this host and continue",
+    "readOnlyHint": "Remote scans only read names and sizes. Nothing is downloaded, changed, or deleted.",
+    "cloudTitle": "Cloud drives",
+    "cloudHint": "Provided by rclone, which keeps the provider credentials.",
+    "rcloneMissing": "rclone is not installed or is not on PATH.",
+    "rcloneInstallHint": "Install rclone, connect a provider in rclone config, then choose Check again.",
+    "rcloneSite": "rclone.org",
+    "connectProvider": "Connect {{provider}}",
+    "connectProviderShort": "Connect {{provider}}",
+    "browserHint": "Finish the authorization in your browser. This window will update when rclone returns.",
+    "openAuthorization": "Open authorization page",
+    "connectState": {
+      "starting": "Starting rclone…",
+      "authorizing": "Waiting for the browser…",
+      "finished": "Connected.",
+      "failed": "The connection failed.",
+      "canceled": "Canceled."
+    },
+    "noRemotes": "No rclone remotes yet. Connect a provider above, or configure one with rclone config.",
+    "localSync": "Synced folders on this computer",
+    "localSyncHint": "These folders are already on disk. Cloud-only files may be incomplete.",
+    "recentTitle": "Recent remote scans",
+    "recentHint": "Reconnect to measure the same source again.",
+    "noRecent": "No remote scans yet.",
+    "reconnectTitle": "Reconnect",
+    "reconnectHint": "Confirm the connection details before scanning again.",
+    "browseHint": "Choose a folder on the remote.",
+    "up": "Up",
+    "folderPath": "Folder path",
+    "go": "Go",
+    "noFolders": "No folders here.",
+    "useFolder": "Use this folder",
+    "browseSshTitle": "Browse the server",
+    "browseCloudTitle": "Browse the cloud drive",
+    "remoteBadge": "Remote · read-only"
   }
 }

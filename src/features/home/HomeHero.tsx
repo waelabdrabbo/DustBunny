@@ -1,5 +1,6 @@
 import {
   ChevronRight,
+  Cloud,
   Download,
   HardDrive,
   History,
@@ -79,6 +80,7 @@ interface StartPanelProps {
   locale: string;
   choosing: boolean;
   onScan: (path: string) => void;
+  onRemote?: () => void;
 }
 
 /** First run: one click to a scan, with no folder picker in the way. */
@@ -89,6 +91,7 @@ export function StartPanel({
   locale,
   choosing,
   onScan,
+  onRemote,
 }: StartPanelProps) {
   const { t } = useTranslation();
   const cards = [
@@ -119,6 +122,17 @@ export function StartPanel({
         />
         );
       }),
+    onRemote ? (
+      <StartCard
+        key="remote"
+        start="remote"
+        icon={Cloud}
+        title={t("home.startRemote")}
+        meta={t("home.startRemoteMeta")}
+        disabled={choosing}
+        onClick={onRemote}
+      />
+    ) : null,
   ].filter(Boolean);
 
   const fallback = volume ? (

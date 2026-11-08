@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { setLanguage } from "@/i18n";
 import { detectOs, type Os } from "./platform";
-import type { ChartKind, ChartMetric, SearchSource, Settings, Theme } from "./types";
+import type { ChartKind, ChartMetric, ScanOrigin, SearchSource, Settings, Theme } from "./types";
 
 export type ToastTone = "neutral" | "success" | "danger";
 export interface Toast {
@@ -28,6 +28,7 @@ interface AppUiState {
   searchFolder: string | null;
   activeScanId: string | null;
   cleanupScanId: string | null;
+  reconnectOrigin: ScanOrigin | null;
   toasts: Toast[];
   setTheme: (theme: Theme) => void;
   setLocale: (locale: string) => void;
@@ -44,6 +45,8 @@ interface AppUiState {
   openSearchInFolder: (folder: string) => void;
   setActiveScanId: (scanId: string | null) => void;
   setCleanupScanId: (scanId: string | null) => void;
+  openReconnect: (origin: ScanOrigin) => void;
+  closeReconnect: () => void;
   hydrateFromSettings: (settings: Settings) => void;
   toast: (toast: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
@@ -86,6 +89,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   searchFolder: null,
   activeScanId: null,
   cleanupScanId: null,
+  reconnectOrigin: null,
   toasts: [],
   setTheme: (theme) => {
     applyTheme(theme);
@@ -125,6 +129,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
+  openReconnect: (reconnectOrigin) => set({ reconnectOrigin }),
+  closeReconnect: () => set({ reconnectOrigin: null }),
   hydrateFromSettings: (settings) => {
     const locale = settings.locale ?? get().locale;
     applyTheme(settings.theme);

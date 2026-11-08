@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   ArrowUpRight,
+  Cloud,
   FolderDown,
   ShieldCheck,
   FolderOpen,
@@ -46,8 +47,11 @@ import {
 } from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
+import { useRemoteScan } from "@/features/connections/useRemoteScan";
+import { isRemoteSummary, originLabel, rootLabel, sourceLabel } from "@/lib/remote";
 import { useStartScan } from "@/features/scan/useStartScan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
+import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
@@ -76,7 +80,9 @@ export default function HomePage() {
   });
   const locale = i18n.language;
   const rescan = useRescan();
+  const { openOrigin } = useRemoteScan();
   const { scan, choose, choosing } = useStartScan();
+  const [remoteOpen, setRemoteOpen] = useState(false);
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
   const allVolumes = useMemo(() => volumes.data ?? [], [volumes.data]);
@@ -153,12 +159,15 @@ export default function HomePage() {
     ? summaryRecord.scope
     : (latest?.roots.map((root) => root.display_path) ?? []);
   const lastRunPath = lastRunScope[0] ?? null;
-  const lastRunWhere = lastRunPath
-    ? lastRunPath === (info.data?.home_dir ?? null)
-      ? t("cleanup.homeFolder")
-      : (volumeName(volumes.data, lastRunPath) ??
-        tildePath(compactPath(lastRunPath, 48), info.data?.home_dir))
-    : null;
+  const lastRunWhere =
+    latest && isRemoteSummary(latest) && latest.origin && !summaryRecord
+      ? originLabel(latest.origin)
+      : lastRunPath
+        ? lastRunPath === (info.data?.home_dir ?? null)
+          ? t("cleanup.homeFolder")
+          : (volumeName(volumes.data, lastRunPath) ??
+            tildePath(compactPath(lastRunPath, 48), info.data?.home_dir))
+        : null;
   const lastRunAt = summaryRecord?.computed_at ?? latest?.created_at ?? null;
   const measuredBeforeLatest = Boolean(
     summaryRecord &&
@@ -177,7 +186,11 @@ export default function HomePage() {
 
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
-    else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+    else if (isRemoteSummary(scan)) {
+      if (scan.origin) openOrigin(scan.origin);
+    } else {
+      rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+    }
   };
 
   useEffect(() => {
@@ -340,7 +353,7 @@ export default function HomePage() {
       else navigate("/cleanup");
       return;
     }
-    if (latest?.available) {
+    if (latest?.available && !isRemoteSummary(latest)) {
       navigate(`/scan/${latest.id}?tab=cleanup`);
       return;
     }
@@ -367,6 +380,14 @@ export default function HomePage() {
                 </button>
               }
             />
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() => setRemoteOpen(true)}
+            >
+              <Cloud size={16} />
+              {t("home.remoteButton")}
+            </button>
             <button
               type="button"
               className="button ghost"
@@ -402,6 +423,7 @@ export default function HomePage() {
             locale={locale}
             choosing={choosing}
             onScan={(path) => scan([path])}
+            onRemote={() => setRemoteOpen(true)}
           />
         ) : (
           <PayoffPanel
@@ -432,6 +454,7 @@ export default function HomePage() {
           </p>
         </div>
       ) : null}
+      <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
     </Page>
   );
 }
@@ -634,11 +657,20 @@ function RecentRow({
 }) {
   const { t } = useTranslation();
   const roots = scan.roots.map((root) => root.display_path);
-  const names = scan.roots.map((root) => volumeName(volumes, root.display_path));
+  const names = scan.roots.map((root) =>
+    root.source && root.source !== "local"
+      ? rootLabel(root)
+      : (volumeName(volumes, root.display_path) ?? rootLabel(root)),
+  );
   const path = roots.join(", ");
   const labels = roots.map((root, index) => names[index] ?? compactPath(root, 64));
   const accessible = roots.map((root, index) => names[index] ?? root).join(", ");
-  const action = scan.available ? t("common.open") : t("scan.rescan");
+  const remote = isRemoteSummary(scan);
+  const action = scan.available
+    ? t("common.open")
+    : remote
+      ? t("connections.reconnectTitle")
+      : t("scan.rescan");
   const live = liveState(scan.live, scan.available);
   const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
 
@@ -657,6 +689,9 @@ function RecentRow({
           <span className="sr-only">{accessible}</span>
           <span className="recent-meta">
             <span>{formatDate(scan.created_at, locale)}</span>
+            {remote && scan.roots[0] ? (
+              <span className="tag quiet">{sourceLabel(scan.roots[0])}</span>
+            ) : null}
             <LiveBadge state={live} />
             {previous && delta !== 0 ? (
               <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>

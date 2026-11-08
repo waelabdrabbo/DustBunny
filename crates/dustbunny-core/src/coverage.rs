@@ -1,6 +1,7 @@
 //! Coverage reporting: how much of the requested scope was actually read,
 //! and how much of the containing volume it represents.
 
+use crate::source::RootSource;
 use crate::volumes::VolumeSnapshot;
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,10 @@ pub struct RootCoverage {
     pub path_b64: String,
     pub volume_id: Option<String>,
     pub is_volume_root: bool,
+    #[serde(default)]
+    pub source: RootSource,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

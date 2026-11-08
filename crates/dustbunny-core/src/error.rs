@@ -14,6 +14,8 @@ pub enum ErrorKind {
     Safety,
     Busy,
     Canceled,
+    Remote,
+    Ssh,
     Internal,
 }
 
@@ -29,6 +31,8 @@ impl ErrorKind {
             Self::Safety => "safety_refused",
             Self::Busy => "busy",
             Self::Canceled => "canceled",
+            Self::Remote => "remote",
+            Self::Ssh => "ssh",
             Self::Internal => "internal",
         }
     }
@@ -63,6 +67,12 @@ pub enum Error {
     #[error("canceled")]
     Canceled,
 
+    #[error("remote scan error: {0}")]
+    Remote(String),
+
+    #[error("SSH error: {0}")]
+    Ssh(String),
+
     #[error("{0}")]
     Internal(String),
 
@@ -87,6 +97,8 @@ impl Error {
             Self::Safety(_) => ErrorKind::Safety,
             Self::Busy(_) => ErrorKind::Busy,
             Self::Canceled => ErrorKind::Canceled,
+            Self::Remote(_) => ErrorKind::Remote,
+            Self::Ssh(_) => ErrorKind::Ssh,
             Self::Internal(_) | Self::Json(_) => ErrorKind::Internal,
         }
     }

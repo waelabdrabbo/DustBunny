@@ -24,6 +24,8 @@ import { confirmDestructive } from "@/lib/confirm";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRescan } from "./useRescan";
+import { useRemoteScan } from "@/features/connections/useRemoteScan";
+import { isRemoteSummary, rootLabel, sourceLabel } from "@/lib/remote";
 import TrendSparkline from "./TrendSparkline";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Page from "@/app/Page";
@@ -76,8 +78,10 @@ export default function HistoryPage() {
     });
   };
   const rescan = useRescan();
+  const { openOrigin } = useRemoteScan();
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
+    else if (isRemoteSummary(scan) && scan.origin) openOrigin(scan.origin);
     else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
   };
 
@@ -151,8 +155,13 @@ export default function HistoryPage() {
           {locations.map((runs) => {
             const scan = runs[0]!;
             const previous = runs[1];
+            const remote = isRemoteSummary(scan);
             const path = scan.roots.map((root) => root.display_path).join(", ");
-            const names = scan.roots.map((root) => volumeName(volumes.data, root.display_path));
+            const names = scan.roots.map((root) =>
+              root.source && root.source !== "local"
+                ? rootLabel(root)
+                : (volumeName(volumes.data, root.display_path) ?? rootLabel(root)),
+            );
             const rootsLabel = scan.roots
               .map((root, index) => names[index] ?? root.display_path)
               .join(", ");
@@ -160,13 +169,17 @@ export default function HistoryPage() {
               .map((root, index) => names[index] ?? compactPath(root.display_path, 64))
               .join(", ");
             const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
-            const action = scan.available ? t("common.open") : t("scan.rescan");
+            const action = scan.available
+              ? t("common.open")
+              : remote
+                ? t("connections.reconnectTitle")
+                : t("scan.rescan");
             const scanLive = liveState(scan.live, scan.available);
             const menuItems: ContextMenuEntry[] = [
               { label: action, onSelect: () => openScan(scan) },
               {
                 label: revealLabel,
-                disabled: !path,
+                disabled: !path || remote,
                 onSelect: () => void api.revealPath(path),
               },
               {
@@ -213,6 +226,9 @@ export default function HistoryPage() {
                       <span aria-hidden="true">{shownRoots}</span>
                     </span>
                     <span className="history-table-sub">
+                      {remote && scan.roots[0] ? (
+                        <span className="tag quiet">{sourceLabel(scan.roots[0])}</span>
+                      ) : null}
                       <span>{formatDate(scan.created_at, locale)}</span>
                       <span>
                         {t("home.coverageLabel", {

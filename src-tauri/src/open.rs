@@ -57,3 +57,28 @@ pub fn reveal_path(path: &Path) -> Result<()> {
         .map(|_| ())
         .map_err(|err| Error::internal(format!("cannot reveal {}: {err}", path.display())))
 }
+
+pub fn open_url(url: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("explorer");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| Error::internal(format!("cannot open {url}: {err}")))
+}

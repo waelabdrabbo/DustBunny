@@ -5,6 +5,7 @@ use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
 use dustbunny_core::settings::Settings;
+use dustbunny_core::source::ScanOrigin;
 use dustbunny_core::store::{
     LiveStateMeta, LoadedSnapshot, SnapshotMeta, SnapshotStore, SnapshotTotals,
 };
@@ -12,6 +13,7 @@ use dustbunny_core::tree::Tree;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 
 pub struct ScanView {
     pub id: String,
@@ -172,6 +174,24 @@ impl ScanView {
             false
         }
     }
+
+    pub fn origin(&self) -> ScanOrigin {
+        self.meta
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|meta| meta.origin.clone()))
+            .or_else(|| {
+                self.prepared
+                    .lock()
+                    .ok()
+                    .and_then(|slot| slot.as_ref().map(|prepared| prepared.origin.clone()))
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.origin().is_remote()
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -232,6 +252,17 @@ pub struct CleanupCache {
     pub scan: CleanupScan,
 }
 
+pub struct SshChallenge {
+    pub host: String,
+    pub port: u16,
+    pub public_key: String,
+    pub created: Instant,
+}
+
+pub struct CloudConnectJob {
+    pub cancel: Arc<AtomicBool>,
+}
+
 pub struct AppState {
     pub store: SnapshotStore,
     pub settings: RwLock<Settings>,
@@ -241,6 +272,8 @@ pub struct AppState {
     pub index_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
     pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
+    pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
+    pub cloud_connect: Mutex<Option<Arc<CloudConnectJob>>>,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
     usage_clock: AtomicU64,
     pub startup_scan: Option<String>,
@@ -322,6 +355,8 @@ impl AppState {
             index_cancel: Mutex::new(None),
             cleanup_plans: Mutex::new(HashMap::new()),
             cleanup_cache: Mutex::new(None),
+            ssh_challenges: Mutex::new(HashMap::new()),
+            cloud_connect: Mutex::new(None),
             cleanup_environment: Mutex::new(None),
             usage_clock: AtomicU64::new(0),
             startup_scan,

@@ -49,6 +49,8 @@ import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
 import { MenuEntries, type ContextMenuEntry } from "@/components/ContextMenu";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
+import { useRemoteScan } from "@/features/connections/useRemoteScan";
+import { isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import "./scan.css";
 
@@ -146,7 +148,7 @@ export default function ScanPage() {
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId!),
-    enabled: Boolean(scanId) && summary.data?.status === "complete",
+    enabled: Boolean(scanId) && summary.data?.status === "complete" && !isRemoteSummary(summary.data),
     staleTime: 60_000,
   });
 
@@ -195,12 +197,17 @@ export default function ScanPage() {
   }, [focusId]);
 
   const data = summary.data;
+  const remote = isRemoteSummary(data);
+  useEffect(() => {
+    if (remote && tab === "cleanup") setTab("results");
+  }, [remote, tab]);
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
   const live = data?.live;
   const livePaused = live != null && liveState(live, true) === "paused";
-  const liveEnabled = Boolean(live?.enabled);
+  const liveEnabled = !remote && Boolean(live?.enabled);
   const hasScan = Boolean(data);
 
+  const remoteScan = useRemoteScan();
   const rescan = useMutation({
     mutationFn: () => api.startScan({ roots: rootPaths, save: true }),
     onSuccess: (next) => navigate(`/scan/${next.id}`),
@@ -425,9 +432,16 @@ export default function ScanPage() {
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
   const reclaimable =
     cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
-  const cleanupUnavailable = data.status === "complete" && cleanup.isError;
-  const cleanState = data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
-  const headStatusLabel = cleanupUnavailable ? t("history.recordOnly") : statusLabel;
+  const cleanupUnavailable = remote || (data.status === "complete" && cleanup.isError);
+  const cleanState =
+    !remote && data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
+  const tabs = remote ? SCAN_TABS.filter((value) => value !== "cleanup") : [...SCAN_TABS];
+  const rescanAction = () => {
+    if (remote && data.origin) remoteScan.openOrigin(data.origin);
+    else rescan.mutate();
+  };
+  const headStatusLabel =
+    remote || data.status !== "complete" ? statusLabel : cleanupUnavailable ? t("history.recordOnly") : statusLabel;
   const reviewLabel =
     reclaimable > 0
       ? t("scan.reviewSize", { size: formatBytes(reclaimable, locale) })
@@ -437,32 +451,32 @@ export default function ScanPage() {
       label: t("scan.openRoot"),
       icon: <FolderOpen size={15} />,
       onSelect: () => void reveal(primaryRoot),
-      disabled: !primaryRoot,
+      disabled: !primaryRoot || remote,
     },
     {
-      label: t("scan.rescan"),
+      label: remote ? t("connections.reconnectTitle") : t("scan.rescan"),
       icon: <RefreshCw size={15} />,
-      onSelect: () => rescan.mutate(),
+      onSelect: rescanAction,
       disabled: scanning || rescan.isPending,
     },
   ];
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
-    const current = SCAN_TABS.indexOf(tab);
+    const current = tabs.indexOf(tab);
     let next = current;
     if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
-      next = (current + 1) % SCAN_TABS.length;
+      next = (current + 1) % tabs.length;
     } else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
-      next = (current - 1 + SCAN_TABS.length) % SCAN_TABS.length;
+      next = (current - 1 + tabs.length) % tabs.length;
     } else if (event.key === "Home") {
       next = 0;
     } else if (event.key === "End") {
-      next = SCAN_TABS.length - 1;
+      next = tabs.length - 1;
     } else {
       return;
     }
     event.preventDefault();
-    setTab(SCAN_TABS[next]!);
+    setTab(tabs[next]!);
     event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
   };
 
@@ -494,6 +508,7 @@ export default function ScanPage() {
                     <span className="status-dot" />
                     {headStatusLabel}
                   </span>
+                  {remote ? <span className="tag quiet">{t("connections.remoteBadge")}</span> : null}
                   {showSaving ? (
                     <span className="scan-saving">
                       <Loader2 size={12} className="spin" />
@@ -559,11 +574,11 @@ export default function ScanPage() {
                 <button
                   type="button"
                   className="button primary"
-                  onClick={() => rescan.mutate()}
+                  onClick={rescanAction}
                   disabled={rescan.isPending}
                 >
                   {rescan.isPending ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
-                  {t("scan.rescan")}
+                  {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </button>
               ) : (
                 <button
@@ -601,7 +616,7 @@ export default function ScanPage() {
       }
     >
       <div className="scan-tabs" role="tablist" aria-label={t("scan.results")} onKeyDown={onTabKeyDown}>
-        {SCAN_TABS.map((value) => (
+        {tabs.map((value) => (
           <button
             key={value}
             id={`scan-tab-${value}`}
@@ -718,7 +733,10 @@ export default function ScanPage() {
               onValueChange={(value) => setChartMetric(value as ChartMetric)}
               aria-label={t("chart.metric")}
               options={[
-                { value: "allocated", label: t("chart.allocated") },
+                {
+                  value: "allocated",
+                  label: remote ? t("chart.size") : t("chart.allocated"),
+                },
                 { value: "logical", label: t("chart.logical") },
               ]}
             />
@@ -808,7 +826,7 @@ export default function ScanPage() {
                     locale={locale}
                     theme={theme}
                     onFocus={focusChartNode}
-                    onReveal={revealNode}
+                    onReveal={remote ? undefined : revealNode}
                     onUp={
                       hiddenFocus
                         ? () => setHiddenFocus(false)
@@ -834,7 +852,13 @@ export default function ScanPage() {
             </div>
             <footer className="chart-stage-totals">
               <Total
-                label={chartMetric === "logical" ? t("chart.logical") : t("chart.allocated")}
+                label={
+                  chartMetric === "logical"
+                    ? t("chart.logical")
+                    : remote
+                      ? t("chart.size")
+                      : t("chart.allocated")
+                }
                 value={formatBytes(metricBytes, locale)}
               />
               <Total label={t("inspector.files")} value={formatCount(data.totals.files, locale)} />
@@ -886,7 +910,12 @@ export default function ScanPage() {
       </TabPanel>
 
       <TabPanel value="coverage" active={tab === "coverage"} className="scan-tabpanel">
-        <CoveragePanel scanId={scanId} locale={locale} scanning={Boolean(scanning)} />
+        <CoveragePanel
+          scanId={scanId}
+          locale={locale}
+          scanning={Boolean(scanning)}
+          remote={remote}
+        />
       </TabPanel>
 
       <TabPanel value="history" active={tab === "history"} className="scan-tabpanel">

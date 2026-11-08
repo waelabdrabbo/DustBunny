@@ -1,0 +1,184 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import type { CloudStatus, SshProbeResponse } from "@/lib/types";
+import RemoteScanDialog from "./RemoteScanDialog";
+
+const feed = vi.hoisted(() => ({
+  status: null as unknown as CloudStatus,
+  probe: null as unknown as SshProbeResponse,
+  startScan: vi.fn(),
+  sshTest: vi.fn(),
+  sshTrust: vi.fn(),
+  cloudConnect: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    onCloudConnect: async () => () => {},
+    isTauri: () => true,
+    api: {
+      ...actual.api,
+      cloudStatus: async () => feed.status,
+      startScan: feed.startScan,
+      sshTest: feed.sshTest,
+      sshTrust: feed.sshTrust,
+      cloudConnect: feed.cloudConnect,
+      cloudConnectCancel: vi.fn(),
+      cloudBrowse: async () => [],
+      sshDirs: async () => ({ path: "~", dirs: [] }),
+      pickFile: async () => null,
+    },
+  };
+});
+
+const missing: CloudStatus = {
+  installed: false,
+  version: null,
+  path: null,
+  config_path: null,
+  remotes: [],
+  local_sync: [],
+  error: null,
+};
+
+const installed: CloudStatus = {
+  installed: true,
+  version: "1.66.0",
+  path: "/opt/homebrew/bin/rclone",
+  config_path: "/Users/me/.config/rclone/rclone.conf",
+  remotes: [{ name: "gdrive", provider: "drive", description: null }],
+  local_sync: [],
+  error: null,
+};
+
+function renderDialog() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <RemoteScanDialog open onOpenChange={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function openCloudTab() {
+  await userEvent.click(screen.getByRole("tab", { name: /cloud drives/i }));
+  return screen.findByRole("tabpanel", { name: /cloud drives/i });
+}
+
+describe("RemoteScanDialog", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.status = missing;
+    feed.startScan.mockReset();
+    feed.sshTest.mockReset();
+    feed.sshTrust.mockReset();
+    feed.cloudConnect.mockReset();
+  });
+
+  it("opens on SSH and explains how to install rclone on the cloud tab", async () => {
+    renderDialog();
+    expect(
+      await screen.findByRole("tabpanel", { name: /ssh server/i }),
+    ).toBeInTheDocument();
+    const cloud = await openCloudTab();
+    expect(
+      await within(cloud).findByText(/rclone is not installed/i),
+    ).toBeInTheDocument();
+    expect(within(cloud).getByText(/install rclone/)).toBeInTheDocument();
+  });
+
+  it("shows configured cloud remotes and scans one", async () => {
+    feed.status = installed;
+    feed.startScan.mockResolvedValue({ id: "scan-cloud" });
+    renderDialog();
+    const cloud = await openCloudTab();
+    const row = await within(cloud).findByText("gdrive");
+    expect(row).toBeInTheDocument();
+    await userEvent.click(
+      within(cloud).getAllByRole("button", { name: /^scan$/i })[0]!,
+    );
+    expect(feed.startScan).toHaveBeenCalledWith({
+      roots: [],
+      source: { kind: "cloud", remote: "gdrive", path: "", provider: "drive" },
+      save: true,
+    });
+  });
+
+  it("reuses an existing rclone remote instead of recreating it", async () => {
+    feed.status = installed;
+    feed.cloudConnect.mockResolvedValue({ started: false, remote: "gdrive" });
+    renderDialog();
+    const cloud = await openCloudTab();
+    await userEvent.click(
+      await within(cloud).findByRole("button", {
+        name: /connect google drive/i,
+      }),
+    );
+    await waitFor(() =>
+      expect(feed.cloudConnect).toHaveBeenCalledWith("google_drive"),
+    );
+    expect(
+      await screen.findByText(/browse the cloud drive/i),
+    ).toBeInTheDocument();
+  });
+
+  it("tests an SSH host, trusts its key, and starts the scan", async () => {
+    feed.sshTest
+      .mockResolvedValueOnce({
+        status: "host_key_unknown",
+        token: "token-1",
+        host: "example.com",
+        port: 22,
+        algorithm: "ssh-ed25519",
+        fingerprint: "SHA256:abc",
+        public_key: "ssh-ed25519 AAAA",
+      })
+      .mockResolvedValueOnce({
+        status: "ok",
+        home_dir: "/home/me",
+        resolved_root: "/srv/data",
+        banner: null,
+      });
+    feed.sshTrust.mockResolvedValue(undefined);
+    feed.startScan.mockResolvedValue({ id: "scan-ssh" });
+    renderDialog();
+    const form = await screen.findByRole("tabpanel", { name: /ssh server/i });
+    await userEvent.type(within(form).getByLabelText("Host"), "example.com");
+    await userEvent.type(within(form).getByLabelText("User"), "me");
+    await userEvent.click(
+      within(form).getByRole("button", { name: /test connection/i }),
+    );
+    expect(await within(form).findByText("SHA256:abc")).toBeInTheDocument();
+    await userEvent.click(
+      within(form).getByRole("button", { name: /trust this host/i }),
+    );
+    await waitFor(() => expect(feed.sshTrust).toHaveBeenCalledWith("token-1"));
+    await waitFor(() => expect(feed.sshTest).toHaveBeenCalledTimes(2));
+    await userEvent.click(
+      within(form).getByRole("button", { name: /^scan$/i }),
+    );
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roots: [],
+          source: expect.objectContaining({
+            kind: "ssh",
+            host: "example.com",
+            user: "me",
+            root: "/srv/data",
+          }),
+        }),
+      ),
+    );
+  });
+});

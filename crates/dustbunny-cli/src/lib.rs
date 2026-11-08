@@ -143,6 +143,8 @@ pub fn exit_code_for_error(err: &dustbunny_core::Error) -> i32 {
         dustbunny_core::ErrorKind::Busy => 7,
         dustbunny_core::ErrorKind::Io
         | dustbunny_core::ErrorKind::DataCorrupt
+        | dustbunny_core::ErrorKind::Remote
+        | dustbunny_core::ErrorKind::Ssh
         | dustbunny_core::ErrorKind::Internal => 1,
     }
 }

@@ -64,6 +64,12 @@ pub struct TypeChange {
 }
 
 pub fn build(tree: &Tree) -> ScanCatalog {
+    build_with(tree, false)
+}
+
+/// Build a catalog for a remote origin, where display paths use `/` on every
+/// platform.
+pub fn build_with(tree: &Tree, posix_paths: bool) -> ScanCatalog {
     let mut dirs = TopNodes::new(MAX_DIRS);
     let mut files = TopNodes::new(MAX_FILES);
     let mut type_bytes = [0u64; FileType::ALL.len()];
@@ -99,8 +105,8 @@ pub fn build(tree: &Tree) -> ScanCatalog {
     types.sort_by_key(|entry| std::cmp::Reverse(entry.bytes));
 
     ScanCatalog {
-        dirs: entries(tree, dirs.into_nodes()),
-        files: entries(tree, files.into_nodes()),
+        dirs: entries(tree, dirs.into_nodes(), posix_paths),
+        files: entries(tree, files.into_nodes(), posix_paths),
         types,
     }
 }
@@ -208,11 +214,11 @@ pub fn compare_types(base: &[TypeTotal], target: &[TypeTotal]) -> Vec<TypeChange
     rows
 }
 
-fn entries(tree: &Tree, top: Vec<(u64, NodeId)>) -> Vec<CatalogEntry> {
+fn entries(tree: &Tree, top: Vec<(u64, NodeId)>, posix_paths: bool) -> Vec<CatalogEntry> {
     let mut entries: Vec<CatalogEntry> = top
         .into_iter()
         .map(|(allocated, id)| CatalogEntry {
-            path: tree.display_path(id),
+            path: tree.display_path_for(id, posix_paths),
             allocated,
         })
         .collect();

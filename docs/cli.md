@@ -17,6 +17,8 @@ dustbunny completions <shell>
 dustbunny info
 ```
 
+Remote scans are desktop-only in this release: `scan` accepts local paths. The shared history still lists remote records, and the app can reconnect to them.
+
 Global flags: `--data-dir <DIR>`, `--no-color`. Machine output is available with `--json` on every command that returns data.
 
 ## Examples

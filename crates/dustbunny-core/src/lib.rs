@@ -14,9 +14,11 @@ pub mod filetypes;
 pub mod index;
 pub mod paths;
 pub mod platform;
+pub mod remote;
 pub mod scan;
 pub mod search;
 pub mod settings;
+pub mod source;
 pub mod store;
 pub mod tree;
 pub mod volumes;
@@ -30,7 +32,7 @@ use time::format_description::well_known::Rfc3339;
 pub const APP_NAME: &str = "DustBunny";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TREE_FORMAT_VERSION: u32 = 1;
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
 /// Return the current UTC time formatted as RFC 3339.
 pub fn now_rfc3339() -> String {

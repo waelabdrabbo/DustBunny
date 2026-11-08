@@ -1,1 +1,6 @@
 /* Scan-specific spacing is intentionally handled with the shared design tokens in app.css. */
+
+
+.coverage-remote-note {
+  margin-block: 0 14px;
+}

@@ -1,5 +1,7 @@
 use crate::open;
-use crate::state::{AppState, CleanupCache, IndexData, IndexStatus, ScanView};
+use crate::state::{
+    AppState, CleanupCache, CloudConnectJob, IndexData, IndexStatus, ScanView, SshChallenge,
+};
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
@@ -12,18 +14,27 @@ use dustbunny_core::cleanup::{
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
+use dustbunny_core::remote::rclone;
+use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
 use dustbunny_core::scan::{
-    ScanOptions, ScanProgress, ScanRequest, ScanStatus, prepare_scan, run_scan,
+    ScanOptions, ScanProgress, ScanRequest, ScanStatus, prepare_remote_scan, prepare_scan, run_scan,
 };
 use dustbunny_core::settings::Settings;
+use dustbunny_core::source::{
+    CloudTarget, RemoteSpec, ScanOrigin, SshAuthKind, SshConnect, SshSecret,
+};
 use dustbunny_core::store::{CoverageSummary, LiveStateMeta, SnapshotMeta, SnapshotTotals};
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -209,6 +220,7 @@ pub struct ScanSummary {
     pub live: LiveStateMeta,
     pub saved: bool,
     pub created_at: Option<String>,
+    pub origin: ScanOrigin,
 }
 
 #[derive(Debug, Deserialize)]
@@ -250,6 +262,7 @@ pub struct IndexBuildRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct StartScanRequest {
+    #[serde(default)]
     pub roots: Vec<String>,
     pub include_hidden: Option<bool>,
     pub cross_filesystems: Option<bool>,
@@ -257,10 +270,145 @@ pub struct StartScanRequest {
     pub live_updates: Option<bool>,
     #[serde(default = "default_save")]
     pub save: bool,
+    #[serde(default)]
+    pub source: Option<StartSource>,
 }
 
 fn default_save() -> bool {
     true
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StartSource {
+    Ssh(SshConnectRequest),
+    Cloud(CloudConnectRequest),
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct SshConnectRequest {
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    pub user: String,
+    #[serde(default)]
+    pub root: String,
+    #[serde(flatten)]
+    pub auth: SshAuthRequest,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum SshAuthRequest {
+    Agent,
+    Key {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    Password {
+        password: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct CloudConnectRequest {
+    pub remote: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+impl SshConnectRequest {
+    fn auth_parts(&self) -> (SshAuthKind, Option<String>, Option<String>) {
+        match &self.auth {
+            SshAuthRequest::Agent => (SshAuthKind::Agent, None, None),
+            SshAuthRequest::Key { path, passphrase } => (
+                SshAuthKind::Key,
+                path.clone().filter(|value| !value.is_empty()),
+                passphrase.clone().filter(|value| !value.is_empty()),
+            ),
+            SshAuthRequest::Password { password } => {
+                (SshAuthKind::Password, None, Some(password.clone()))
+            }
+        }
+    }
+
+    fn probe_request(&self) -> SshRequest {
+        let (auth, key_path, secret) = self.auth_parts();
+        SshRequest {
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            root: self.root.clone(),
+            auth,
+            key_path,
+            secret,
+        }
+    }
+
+    fn checked(&self) -> ApiResult<(SshAuthKind, Option<String>, Option<String>)> {
+        dustbunny_core::source::validate_ssh_host(&self.host)?;
+        dustbunny_core::source::validate_ssh_user(&self.user)?;
+        dustbunny_core::source::validate_ssh_root(&self.root)?;
+        dustbunny_core::source::validate_ssh_port(self.port)?;
+        Ok(self.auth_parts())
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SshProbeResponse {
+    Ok {
+        home_dir: String,
+        resolved_root: String,
+        banner: Option<String>,
+    },
+    HostKeyUnknown {
+        token: String,
+        host: String,
+        port: u16,
+        algorithm: String,
+        fingerprint: String,
+        public_key: String,
+    },
+    HostKeyMismatch {
+        host: String,
+        port: u16,
+        presented: String,
+        presented_fingerprint: String,
+        expected: Vec<String>,
+    },
+    PassphraseRequired,
+    AuthFailed {
+        message: String,
+    },
+    Unreachable {
+        message: String,
+    },
+    NoSftp {
+        message: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct SshDirsResponse {
+    pub path: String,
+    pub dirs: Vec<ssh::SshDir>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SshDirsRequest {
+    #[serde(flatten)]
+    pub connection: SshConnectRequest,
+    #[serde(default)]
+    pub directory: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -662,6 +810,482 @@ pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String
 }
 
 #[tauri::command]
+pub async fn pick_file(app: AppHandle, title: Option<String>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog()
+            .file()
+            .set_title(title.unwrap_or_else(|| "Choose a private key".to_owned()))
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+pub fn url_open(url: String) -> ApiResult<()> {
+    if !url.starts_with("https://") {
+        return Err(ApiError {
+            code: "invalid_url".to_owned(),
+            message: "only https links can be opened".to_owned(),
+        });
+    }
+    open::open_url(&url).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn remote_ssh_test(
+    app: AppHandle,
+    request: SshConnectRequest,
+) -> ApiResult<SshProbeResponse> {
+    off_thread("ssh test", move || {
+        let state = app.state::<AppState>();
+        request.checked()?;
+        let probe = ssh::probe(&request.probe_request());
+        Ok(match probe {
+            SshProbe::Ok {
+                home_dir,
+                resolved_root,
+                banner,
+            } => SshProbeResponse::Ok {
+                home_dir,
+                resolved_root,
+                banner,
+            },
+            SshProbe::HostKeyUnknown {
+                host,
+                port,
+                algorithm,
+                fingerprint,
+                public_key,
+            } => {
+                let token = uuid::Uuid::now_v7().to_string();
+                if let Ok(mut challenges) = state.ssh_challenges.lock() {
+                    challenges.retain(|_, challenge| {
+                        challenge.created.elapsed() < Duration::from_secs(300)
+                    });
+                    challenges.insert(
+                        token.clone(),
+                        SshChallenge {
+                            host: host.clone(),
+                            port,
+                            public_key: public_key.clone(),
+                            created: Instant::now(),
+                        },
+                    );
+                }
+                SshProbeResponse::HostKeyUnknown {
+                    token,
+                    host,
+                    port,
+                    algorithm,
+                    fingerprint,
+                    public_key,
+                }
+            }
+            SshProbe::HostKeyMismatch {
+                host,
+                port,
+                presented,
+                presented_fingerprint,
+                expected,
+            } => SshProbeResponse::HostKeyMismatch {
+                host,
+                port,
+                presented,
+                presented_fingerprint,
+                expected,
+            },
+            SshProbe::PassphraseRequired => SshProbeResponse::PassphraseRequired,
+            SshProbe::AuthFailed { message } => SshProbeResponse::AuthFailed { message },
+            SshProbe::Unreachable { message } => SshProbeResponse::Unreachable { message },
+            SshProbe::NoSftp { message } => SshProbeResponse::NoSftp { message },
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_ssh_trust(app: AppHandle, token: String) -> ApiResult<()> {
+    off_thread("ssh trust", move || {
+        let state = app.state::<AppState>();
+        let challenge = state
+            .ssh_challenges
+            .lock()
+            .ok()
+            .and_then(|mut challenges| challenges.remove(&token));
+        let Some(challenge) = challenge else {
+            return Err(ApiError {
+                code: "ssh_host_key".to_owned(),
+                message: "the host-key request expired; test the connection again".to_owned(),
+            });
+        };
+        if challenge.created.elapsed() >= Duration::from_secs(300) {
+            return Err(ApiError {
+                code: "ssh_host_key".to_owned(),
+                message: "the host-key request expired; test the connection again".to_owned(),
+            });
+        }
+        ssh::trust_host(&challenge.host, challenge.port, &challenge.public_key)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_ssh_dirs(request: SshDirsRequest) -> ApiResult<SshDirsResponse> {
+    off_thread("ssh dirs", move || {
+        request.connection.checked()?;
+        let probe = request.connection.probe_request();
+        let requested = request.directory.trim().to_owned();
+        let dirs = ssh::list_dirs(&probe, &requested)?;
+        Ok(SshDirsResponse {
+            path: if requested.is_empty() {
+                "~".to_owned()
+            } else {
+                requested
+            },
+            dirs,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_cloud_status() -> ApiResult<rclone::CloudStatus> {
+    tauri::async_runtime::spawn_blocking(rclone::status)
+        .await
+        .map_err(|err| ApiError::from(format!("cloud status task failed: {err}")))
+}
+
+#[tauri::command]
+pub async fn remote_cloud_browse(remote: String, path: String) -> ApiResult<Vec<rclone::CloudDir>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dustbunny_core::source::validate_cloud_remote(&remote)?;
+        dustbunny_core::source::validate_cloud_path(&path)?;
+        let bin = rclone::detect().ok_or_else(|| {
+            ApiError::from("rclone is not installed or is not on PATH".to_owned())
+        })?;
+        rclone::browse(&bin, &remote, &path).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|err| ApiError::from(format!("cloud browse task failed: {err}")))?
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CloudConnectStart {
+    pub started: bool,
+    pub remote: String,
+}
+
+#[tauri::command]
+pub async fn remote_cloud_connect(
+    app: AppHandle,
+    provider: String,
+) -> ApiResult<CloudConnectStart> {
+    let state = app.state::<AppState>();
+    let mut slot = state
+        .cloud_connect
+        .lock()
+        .map_err(|_| ApiError::from("cloud connection lock poisoned".to_owned()))?;
+    if slot.is_some() {
+        return Err(ApiError {
+            code: "busy".to_owned(),
+            message: "a cloud connection is already waiting for the browser".to_owned(),
+        });
+    }
+    let (remote, args) = match provider.as_str() {
+        "google_drive" => (
+            "dustbunny-gdrive",
+            rclone::connect_args("dustbunny-gdrive", "google_drive"),
+        ),
+        "onedrive" => (
+            "dustbunny-onedrive",
+            rclone::connect_args("dustbunny-onedrive", "onedrive"),
+        ),
+        "dropbox" => (
+            "dustbunny-dropbox",
+            rclone::connect_args("dustbunny-dropbox", "dropbox"),
+        ),
+        _ => ("", None),
+    };
+    let (Some(args), true) = (args, !remote.is_empty()) else {
+        return Err(ApiError {
+            code: "cloud_provider".to_owned(),
+            message: "configure this provider with rclone config, then choose Check again"
+                .to_owned(),
+        });
+    };
+    let remote = remote.to_owned();
+    let bin = rclone::detect()
+        .ok_or_else(|| ApiError::from("rclone is not installed or is not on PATH".to_owned()))?;
+    if rclone::remote_exists(&bin, &remote)? {
+        return Ok(CloudConnectStart {
+            started: false,
+            remote,
+        });
+    }
+    let job = Arc::new(CloudConnectJob {
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    *slot = Some(Arc::clone(&job));
+    drop(slot);
+
+    let remote_for_thread = remote.clone();
+    let provider_for_thread = provider.clone();
+    let app_for_thread = app.clone();
+    let job_for_thread = Arc::clone(&job);
+    if let Err(err) = std::thread::Builder::new()
+        .name("dustbunny-cloud-connect".to_owned())
+        .spawn(move || {
+            run_cloud_connect(
+                app_for_thread,
+                job_for_thread,
+                bin,
+                remote_for_thread,
+                provider_for_thread,
+                args,
+            );
+        })
+    {
+        clear_cloud_job(&app, &job);
+        return Err(ApiError::from(format!(
+            "cannot start the rclone connection: {err}"
+        )));
+    }
+    Ok(CloudConnectStart {
+        started: true,
+        remote,
+    })
+}
+
+#[tauri::command]
+pub fn remote_cloud_connect_cancel(state: State<'_, AppState>) -> ApiResult<bool> {
+    let job = state
+        .cloud_connect
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+    if let Some(job) = job {
+        job.cancel.store(true, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn run_cloud_connect(
+    app: AppHandle,
+    job: Arc<CloudConnectJob>,
+    bin: PathBuf,
+    remote: String,
+    provider: String,
+    args: Vec<String>,
+) {
+    let emit = |state: &str, url: Option<String>, message: Option<String>| {
+        let _ = app.emit(
+            "cloud-connect",
+            json!({
+                "provider": provider,
+                "state": state,
+                "remote": remote,
+                "url": url,
+                "message": message,
+            }),
+        );
+    };
+    emit("starting", None, None);
+    let mut command = rclone::command(&bin);
+    command
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = command.spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(err) => {
+            emit("failed", None, Some(format!("cannot start rclone: {err}")));
+            clear_cloud_job(&app, &job);
+            return;
+        }
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stderr_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut readers = Vec::new();
+    if let Some(stdout) = stdout {
+        let app = app.clone();
+        let remote = remote.clone();
+        let provider = provider.clone();
+        readers.push(std::thread::spawn(move || {
+            for line in BufReader::new(stdout)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                if let Some(url) = authorization_url(&line) {
+                    let _ = app.emit(
+                        "cloud-connect",
+                        json!({
+                            "provider": provider,
+                            "state": "authorizing",
+                            "remote": remote,
+                            "url": url,
+                            "message": null,
+                        }),
+                    );
+                }
+            }
+        }));
+    }
+    if let Some(stderr) = stderr {
+        let lines = Arc::clone(&stderr_lines);
+        let app = app.clone();
+        let remote = remote.clone();
+        let provider = provider.clone();
+        readers.push(std::thread::spawn(move || {
+            for line in BufReader::new(stderr)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                if let Some(url) = authorization_url(&line) {
+                    let _ = app.emit(
+                        "cloud-connect",
+                        json!({
+                            "provider": provider,
+                            "state": "authorizing",
+                            "remote": remote,
+                            "url": url,
+                            "message": null,
+                        }),
+                    );
+                }
+                if let Ok(mut slot) = lines.lock() {
+                    if slot.len() >= 20 {
+                        slot.remove(0);
+                    }
+                    slot.push(redact(&line));
+                }
+            }
+        }));
+    }
+
+    let started = Instant::now();
+    let mut canceled = false;
+    let mut timed_out = false;
+    let status = loop {
+        if job.cancel.load(Ordering::Relaxed) {
+            canceled = true;
+            let _ = child.kill();
+            break child.wait();
+        }
+        if started.elapsed() > Duration::from_secs(300) {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Err(err) => break Err(err),
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    clear_cloud_job(&app, &job);
+    if canceled {
+        emit(
+            "canceled",
+            None,
+            Some("the browser authorization was canceled".into()),
+        );
+        return;
+    }
+    if timed_out {
+        emit(
+            "failed",
+            None,
+            Some("the browser authorization timed out".into()),
+        );
+        return;
+    }
+    match status {
+        Ok(status) if status.success() => emit("finished", None, None),
+        Ok(status) => {
+            let message = if let Ok(lines) = stderr_lines.lock() {
+                lines
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                String::new()
+            };
+            emit(
+                "failed",
+                None,
+                Some(if message.is_empty() {
+                    format!("rclone exited with {}", status.code().unwrap_or(-1))
+                } else {
+                    message
+                }),
+            );
+        }
+        Err(err) => emit(
+            "failed",
+            None,
+            Some(format!("cannot wait for rclone: {err}")),
+        ),
+    }
+    let _ = provider;
+}
+
+fn clear_cloud_job(app: &AppHandle, job: &Arc<CloudConnectJob>) {
+    let state = app.state::<AppState>();
+    if let Ok(mut slot) = state.cloud_connect.lock()
+        && slot
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, job))
+    {
+        *slot = None;
+    }
+}
+
+fn authorization_url(line: &str) -> Option<String> {
+    let start = line.find("https://")?;
+    let url = line[start..]
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['.', ',', ')', ']']);
+    if url.len() > 16 {
+        Some(url.to_owned())
+    } else {
+        None
+    }
+}
+
+fn redact(line: &str) -> String {
+    let lower = line.to_lowercase();
+    if ["token", "pass", "secret", "private", "key_file"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        "[redacted]".to_owned()
+    } else {
+        line.trim().to_owned()
+    }
+}
+
+#[tauri::command]
 pub async fn scan_start(app: AppHandle, request: StartScanRequest) -> ApiResult<ScanSummary> {
     off_thread("scan start", move || {
         let state = app.state::<AppState>();
@@ -675,7 +1299,6 @@ fn start_scan(
     state: &AppState,
     request: StartScanRequest,
 ) -> ApiResult<ScanSummary> {
-    let roots: Vec<PathBuf> = request.roots.into_iter().map(PathBuf::from).collect();
     let settings = state.settings();
     let mut options = settings.to_scan_options();
     if let Some(include_hidden) = request.include_hidden {
@@ -690,7 +1313,84 @@ fn start_scan(
     if let Some(live_updates) = request.live_updates {
         options.live_updates = live_updates;
     }
-    let prepared = Arc::new(prepare_scan(ScanRequest::new(roots).with_options(options))?);
+    let prepared = match request.source {
+        Some(StartSource::Ssh(connection)) => {
+            let (auth, key_path, secret) = connection.checked()?;
+            let probe = ssh::probe(&connection.probe_request());
+            let resolved_root = match probe {
+                SshProbe::Ok { resolved_root, .. } => resolved_root,
+                other => return Err(ssh_probe_error(other)),
+            };
+            let origin = ScanOrigin::Ssh {
+                host: connection.host.clone(),
+                port: connection.port,
+                user: connection.user.clone(),
+                root: resolved_root.clone(),
+                auth,
+                key_path: key_path.clone(),
+            };
+            let secret = secret.map(|value| {
+                if auth == SshAuthKind::Password {
+                    SshSecret::Password(value)
+                } else {
+                    SshSecret::KeyPassphrase(value)
+                }
+            });
+            let target = SshConnect::new(
+                connection.host,
+                connection.port,
+                connection.user,
+                resolved_root,
+                auth,
+                key_path,
+                secret,
+            );
+            Arc::new(prepare_remote_scan(
+                origin,
+                RemoteSpec::Ssh(target),
+                options,
+            )?)
+        }
+        Some(StartSource::Cloud(connection)) => {
+            dustbunny_core::source::validate_cloud_remote(&connection.remote)?;
+            dustbunny_core::source::validate_cloud_path(&connection.path)?;
+            let bin = rclone::detect().ok_or_else(|| {
+                ApiError::from("rclone is not installed or is not on PATH".to_owned())
+            })?;
+            if !rclone::remote_exists(&bin, &connection.remote)? {
+                return Err(ApiError::from(format!(
+                    "the rclone remote {} is not configured",
+                    connection.remote
+                )));
+            }
+            let provider = connection.provider.clone().or_else(|| {
+                rclone::list_remotes(&bin).ok().and_then(|remotes| {
+                    remotes
+                        .into_iter()
+                        .find(|remote| remote.name == connection.remote)
+                        .map(|remote| remote.provider)
+                })
+            });
+            let origin = ScanOrigin::Cloud {
+                remote: connection.remote.clone(),
+                path: connection.path.clone(),
+                provider: provider.clone(),
+            };
+            Arc::new(prepare_remote_scan(
+                origin,
+                RemoteSpec::Cloud(CloudTarget::new(
+                    connection.remote,
+                    connection.path,
+                    provider,
+                )),
+                options,
+            )?)
+        }
+        None => {
+            let roots: Vec<PathBuf> = request.roots.into_iter().map(PathBuf::from).collect();
+            Arc::new(prepare_scan(ScanRequest::new(roots).with_options(options))?)
+        }
+    };
     state.stop_all_live();
     let view = Arc::new(ScanView::active(Arc::clone(&prepared)));
     state.remember(Arc::clone(&view));
@@ -785,6 +1485,46 @@ fn start_scan(
     Ok(summary_from_view(&view, false))
 }
 
+fn ssh_probe_error(probe: SshProbe) -> ApiError {
+    match probe {
+        SshProbe::Ok { .. } => ApiError {
+            code: "ssh".to_owned(),
+            message: "the SSH probe succeeded unexpectedly".to_owned(),
+        },
+        SshProbe::HostKeyUnknown { fingerprint, .. } => ApiError {
+            code: "ssh_host_key".to_owned(),
+            message: format!(
+                "the server host key is not trusted ({fingerprint}); test the connection and trust it first"
+            ),
+        },
+        SshProbe::HostKeyMismatch {
+            presented_fingerprint,
+            ..
+        } => ApiError {
+            code: "ssh_host_key_mismatch".to_owned(),
+            message: format!(
+                "the server host key changed ({presented_fingerprint}); refusing to connect"
+            ),
+        },
+        SshProbe::PassphraseRequired => ApiError {
+            code: "ssh_passphrase_required".to_owned(),
+            message: "the private key needs a passphrase".to_owned(),
+        },
+        SshProbe::AuthFailed { message } => ApiError {
+            code: "ssh_auth".to_owned(),
+            message,
+        },
+        SshProbe::Unreachable { message } => ApiError {
+            code: "ssh_unreachable".to_owned(),
+            message,
+        },
+        SshProbe::NoSftp { message } => ApiError {
+            code: "ssh_no_sftp".to_owned(),
+            message,
+        },
+    }
+}
+
 #[tauri::command]
 pub fn scan_cancel(state: State<'_, AppState>, scan_id: String) -> ApiResult<bool> {
     let view = state.get_or_load(&scan_id)?;
@@ -820,6 +1560,12 @@ pub async fn scan_set_live(
     off_thread("scan live", move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
+        if view.is_remote() {
+            return Err(ApiError {
+                code: "remote_read_only".to_owned(),
+                message: "live updates are not available for remote scans".to_owned(),
+            });
+        }
         if enabled {
             let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
             if let Some(prepared) = prepared {
@@ -902,6 +1648,7 @@ fn scan_layout(
         .read()
         .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
     let focus = tree.fit_to_root(focus);
+    let posix = view.is_remote();
     let depth = depth.unwrap_or(4).clamp(1, 7);
     let max_children = max_children.unwrap_or(12).clamp(2, 60) as usize;
     let by_logical = metric.as_deref() == Some("logical");
@@ -933,7 +1680,7 @@ fn scan_layout(
         .map(|node| node.parent)
         .unwrap_or(tree.root_id);
     while current != tree.root_id && (current as usize) < tree.nodes.len() {
-        ancestors.push(node_summary(&tree, current));
+        ancestors.push(node_summary(&tree, current, posix));
         let next = tree.nodes[current as usize].parent;
         if next == current {
             break;
@@ -998,9 +1745,11 @@ fn scan_children(
         offset,
         limit,
         filter.as_deref(),
+        view.is_remote(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn children_page(
     tree: &Tree,
     scan_id: &str,
@@ -1009,6 +1758,7 @@ fn children_page(
     offset: Option<usize>,
     limit: Option<usize>,
     filter: Option<&str>,
+    posix: bool,
 ) -> ApiResult<ChildrenPage> {
     if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
         return Err(ApiError::from("node no longer exists".to_owned()));
@@ -1035,10 +1785,10 @@ fn children_page(
     let offset = offset.min(total);
     let end = offset.saturating_add(limit).min(total);
     // Every row shares the page's parent, so its path is built once.
-    let parent_path = tree.display_path(node);
+    let parent_path = tree.display_path_for(node, posix);
     let rows = ids[offset..end]
         .iter()
-        .map(|id| node_row(tree, &parent_path, *id))
+        .map(|id| node_row(tree, &parent_path, *id, posix))
         .collect();
     Ok(ChildrenPage {
         scan_id: scan_id.to_owned(),
@@ -1067,7 +1817,7 @@ pub async fn scan_get_node(
         if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
             return Err(ApiError::from("node no longer exists".to_owned()));
         }
-        Ok(node_summary(&tree, node))
+        Ok(node_summary(&tree, node, view.is_remote()))
     })
     .await
 }
@@ -1109,6 +1859,12 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
+        if view.is_remote() {
+            return Err(ApiError {
+                code: "remote_read_only".to_owned(),
+                message: "cleanup is not available for remote scans".to_owned(),
+            });
+        }
         let revision = view.revision();
         let (allocated, files) = {
             let tree = view
@@ -1221,6 +1977,12 @@ pub async fn cleanup_preview(
 
 fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<CleanupPlan> {
     let view = state.get_or_load(&request.scan_id)?;
+    if view.is_remote() {
+        return Err(ApiError {
+            code: "remote_read_only".to_owned(),
+            message: "cleanup is not available for remote scans".to_owned(),
+        });
+    }
     let scope_roots = cleanup_scope_roots(&view);
     let tree = view
         .tree
@@ -1378,10 +2140,11 @@ pub async fn search_scan(
             .tree
             .read()
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-        Ok(dustbunny_core::search::search_tree(
+        Ok(dustbunny_core::search::search_tree_with(
             &tree,
             &query,
             limit.unwrap_or(100).clamp(1, 500),
+            view.is_remote(),
         ))
     })
     .await
@@ -1558,6 +2321,11 @@ fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
                         .unwrap_or_else(|_| dustbunny_core::now_rfc3339())
                 })
             }),
+        origin: meta
+            .as_ref()
+            .map(|meta| meta.origin.clone())
+            .or_else(|| prepared.as_ref().map(|prepared| prepared.origin.clone()))
+            .unwrap_or_default(),
     }
 }
 
@@ -1570,7 +2338,7 @@ fn kind_label(kind: EntryKind) -> &'static str {
     }
 }
 
-fn node_summary(tree: &Tree, id: NodeId) -> NodeSummary {
+fn node_summary(tree: &Tree, id: NodeId, posix: bool) -> NodeSummary {
     let node = &tree.nodes[id as usize];
     NodeSummary {
         id,
@@ -1583,7 +2351,7 @@ fn node_summary(tree: &Tree, id: NodeId) -> NodeSummary {
         path: if id == tree.root_id {
             String::new()
         } else {
-            tree.display_path(id)
+            tree.display_path_for(id, posix)
         },
         kind: kind_label(node.kind),
         size: node.size,
@@ -1600,11 +2368,11 @@ fn node_summary(tree: &Tree, id: NodeId) -> NodeSummary {
 /// Join a page's parent path and a row's name without rebuilding the row's
 /// whole ancestor chain. The virtual root has no path, so its children keep
 /// their own absolute scan root name.
-fn child_path(parent_path: &str, name: &str, id: NodeId, tree: &Tree) -> String {
+fn child_path(parent_path: &str, name: &str, id: NodeId, tree: &Tree, posix: bool) -> String {
     if parent_path.is_empty() {
-        return tree.display_path(id);
+        return tree.display_path_for(id, posix);
     }
-    let separator = if cfg!(windows) { '\\' } else { '/' };
+    let separator = if posix || !cfg!(windows) { '/' } else { '\\' };
     let mut path = String::with_capacity(parent_path.len() + name.len() + 1);
     path.push_str(parent_path);
     if !parent_path.ends_with(separator) {
@@ -1614,12 +2382,12 @@ fn child_path(parent_path: &str, name: &str, id: NodeId, tree: &Tree) -> String 
     path
 }
 
-fn node_row(tree: &Tree, parent_path: &str, id: NodeId) -> NodeRow {
+fn node_row(tree: &Tree, parent_path: &str, id: NodeId, posix: bool) -> NodeRow {
     let node = &tree.nodes[id as usize];
     let name = tree.name(id);
     NodeRow {
         id,
-        path: child_path(parent_path, &name, id, tree),
+        path: child_path(parent_path, &name, id, tree, posix),
         name,
         kind: kind_label(node.kind),
         size: node.size,
@@ -1916,9 +2684,15 @@ mod tests {
     #[test]
     fn child_paths_join_without_a_double_separator() {
         let tree = Tree::new();
-        assert_eq!(child_path("/Users/x", "docs", 0, &tree), "/Users/x/docs");
-        assert_eq!(child_path("/", "bin", 0, &tree), "/bin");
-        assert_eq!(child_path("/Users/x/", "docs", 0, &tree), "/Users/x/docs");
+        assert_eq!(
+            child_path("/Users/x", "docs", 0, &tree, false),
+            "/Users/x/docs"
+        );
+        assert_eq!(child_path("/", "bin", 0, &tree, false), "/bin");
+        assert_eq!(
+            child_path("/Users/x/", "docs", 0, &tree, false),
+            "/Users/x/docs"
+        );
     }
 
     #[test]
@@ -1985,6 +2759,7 @@ mod tests {
             Some(0),
             Some(5),
             None,
+            false,
         )
         .unwrap();
         assert_eq!(page.total, 20);
@@ -2000,6 +2775,7 @@ mod tests {
             Some(18),
             Some(5),
             None,
+            false,
         )
         .unwrap();
         assert_eq!(page.rows.len(), 2);
@@ -2015,6 +2791,7 @@ mod tests {
             None,
             None,
             Some("entry-1"),
+            false,
         )
         .unwrap();
         assert_eq!(page.total, 10);
@@ -2028,6 +2805,7 @@ mod tests {
             Some(99),
             Some(5),
             None,
+            false,
         )
         .unwrap();
         assert!(page.rows.is_empty());
@@ -2041,7 +2819,8 @@ mod tests {
                 ChildSort::AllocatedDesc,
                 None,
                 None,
-                None
+                None,
+                false,
             )
             .is_err()
         );

@@ -896,3 +896,50 @@ describe("ScanPage discovery", () => {
     );
   });
 });
+
+describe("ScanPage remote scans", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    localStorage.clear();
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = {
+      ...makeSummary("complete"),
+      origin: {
+        kind: "ssh",
+        host: "example.com",
+        port: 22,
+        user: "me",
+        root: "/srv",
+        auth: "agent",
+      },
+      roots: [
+        {
+          display_path: "ssh://me@example.com:22/srv",
+          path_b64: "",
+          volume_id: null,
+          is_volume_root: false,
+          source: "ssh",
+          read_only: true,
+        },
+      ],
+    };
+    feed.layout = makeLayout("complete");
+  });
+
+  it("hides cleanup and live controls and marks the run read-only", async () => {
+    mountScanPage();
+
+    expect(await screen.findByText("Remote · read-only")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Cleanup" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /live/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Show in Finder")).not.toBeInTheDocument();
+    expect(screen.queryByText("Show in folder")).not.toBeInTheDocument();
+  });
+});

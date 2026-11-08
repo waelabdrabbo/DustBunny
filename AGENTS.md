@@ -2,7 +2,8 @@
 
 ## Layout
 
-- `crates/dustbunny-core` — scanner, mutable tree, coverage, snapshots, live updates support, diff, search, Dust Index, cleanup safety.
+- `crates/dustbunny-core` — scanner, mutable tree, coverage, snapshots, live updates support, diff, search, Dust Index, cleanup safety, and remote sources (`source.rs`, `remote/{ssh,cloud,rclone}.rs`).
+- Remote scans are read-only: `origin` comes from `ScanOrigin`, SSH auth is memory-only, and cloud scans use the external `rclone` binary. The desktop Remote scans dialog is `src/features/connections/RemoteScanDialog.tsx`.
 - `crates/dustbunny-cli` — clap CLI over core; `dustbunny-cli` is the development/test binary.
 - `src-tauri` — Tauri commands, scan/index/cleanup/update services; binary name `dustbunny`.
 - `src` — React 19 UI, charts, i18n. Vite alias `@` → `src`.

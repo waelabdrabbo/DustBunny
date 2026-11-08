@@ -510,6 +510,21 @@ impl Tree {
         OsBytes::from(self.path_bytes(id)).display()
     }
 
+    /// A display path for a remote source keeps forward slashes on every
+    /// platform; local paths stay native.
+    pub fn display_path_for(&self, id: NodeId, posix: bool) -> String {
+        let path = self.display_path(id);
+        if posix { path.replace('\\', "/") } else { path }
+    }
+
+    pub fn set_mtime(&mut self, id: NodeId, mtime: i64) {
+        if let Some(node) = self.nodes.get_mut(id as usize)
+            && !node.dead
+        {
+            node.mtime = mtime;
+        }
+    }
+
     pub fn find_child(&self, parent: NodeId, name: &[u8]) -> Option<NodeId> {
         self.children(parent)
             .iter()

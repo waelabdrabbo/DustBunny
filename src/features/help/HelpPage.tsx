@@ -39,6 +39,12 @@ export default function HelpPage() {
         group: "start",
       },
       {
+        id: "remote",
+        title: t("help.remote"),
+        body: t("help.remoteBody"),
+        group: "start",
+      },
+      {
         id: "search",
         title: t("help.search"),
         body: t("help.searchBody"),

@@ -21,6 +21,7 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
 
 const items = [
   { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
@@ -101,6 +102,7 @@ export default function AppShell({ version }: Props) {
       <SearchOverlay />
       <ShortcutSheet />
       <ConfirmDialog />
+      <RemoteReconnectDialog />
       <DropOverlay active={dragging} />
       <ToastViewport />
     </div>

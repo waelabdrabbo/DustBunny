@@ -519,6 +519,7 @@ mod tests {
             duration_ms: 0,
             pinned: false,
             live: LiveStateMeta::default(),
+            origin: crate::source::ScanOrigin::Local,
             catalog: None,
         }
     }
@@ -569,6 +570,8 @@ mod tests {
             path_b64: String::new(),
             volume_id: None,
             is_volume_root: false,
+            source: crate::source::RootSource::Local,
+            read_only: false,
         };
         let mut base = meta("base", &tree);
         base.roots = vec![record_root()];

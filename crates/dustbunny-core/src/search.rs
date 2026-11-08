@@ -192,6 +192,16 @@ impl Filters {
 /// Search a scan tree. Returns at most `limit` hits; the fastest path is used
 /// for typical fuzzy name searches.
 pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
+    search_tree_with(tree, query, limit, false)
+}
+
+/// `posix_paths` renders a remote source with `/` on every platform.
+pub fn search_tree_with(
+    tree: &Tree,
+    query: &str,
+    limit: usize,
+    posix_paths: bool,
+) -> SearchResponse {
     let started = std::time::Instant::now();
     let filters = Filters::parse(query);
     if filters.terms.is_empty()
@@ -266,7 +276,7 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
             continue;
         }
         let path = if needs_path {
-            tree.display_path(id)
+            tree.display_path_for(id, posix_paths)
         } else {
             String::new()
         };
@@ -338,7 +348,7 @@ pub fn search_tree(tree: &Tree, query: &str, limit: usize) -> SearchResponse {
                 node_id: ranked.node_id,
                 parent_id: node.parent,
                 name: tree.name(ranked.node_id),
-                path: tree.display_path(ranked.node_id),
+                path: tree.display_path_for(ranked.node_id, posix_paths),
                 kind: kind_label(node.kind).to_owned(),
                 size: node.size,
                 allocated: node.allocated,

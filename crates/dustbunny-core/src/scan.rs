@@ -10,6 +10,7 @@ use crate::platform::{
     SizedMeta, crosses_filesystem, device_id, entry_kind, hidden_flag, is_cloud_placeholder,
     mount_usage, sized_meta,
 };
+use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
 use crate::volumes::{
     VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, mount_points,
@@ -155,6 +156,8 @@ pub struct PreparedScan {
     pub mounts: Arc<HashSet<Vec<u8>>>,
     pub scope: ScanScope,
     pub started_at: OffsetDateTime,
+    pub origin: ScanOrigin,
+    pub remote: Option<RemoteSpec>,
 }
 
 impl PreparedScan {
@@ -164,6 +167,17 @@ impl PreparedScan {
 
     pub fn is_canceled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    pub fn take_ssh_secret(&self) -> Option<SshSecret> {
+        match &self.remote {
+            Some(RemoteSpec::Ssh(ssh)) => ssh.take_secret(),
+            _ => None,
+        }
     }
 
     pub fn progress_snapshot(&self) -> ScanProgress {
@@ -349,6 +363,8 @@ fn prepare_scan_with_mounts(
             path_b64: BASE64.encode(OsBytes::from_path(&path).0),
             volume_id: volume.as_ref().map(|v| v.id.clone()),
             is_volume_root: whole_volume,
+            source: crate::source::RootSource::Local,
+            read_only: false,
         });
     }
 
@@ -377,14 +393,29 @@ fn prepare_scan_with_mounts(
         mounts,
         scope,
         started_at: OffsetDateTime::now_utc(),
+        origin: ScanOrigin::Local,
+        remote: None,
     };
     Ok(prepared)
+}
+
+/// Build a prepared scan for one remote root. The caller must have resolved
+/// the remote path and supplied a matching origin.
+pub fn prepare_remote_scan(
+    origin: ScanOrigin,
+    remote: RemoteSpec,
+    options: ScanOptions,
+) -> crate::Result<PreparedScan> {
+    crate::remote::prepare(origin, remote, options)
 }
 
 pub fn run_scan<F>(prepared: &PreparedScan, mut on_progress: F) -> crate::Result<ScanOutcome>
 where
     F: FnMut(&ScanProgress),
 {
+    if prepared.remote.is_some() {
+        return crate::remote::run(prepared, on_progress);
+    }
     let started = Instant::now();
     let mut accumulator = ScanAccumulator::new();
     let mut glob_builder = GlobSetBuilder::new();

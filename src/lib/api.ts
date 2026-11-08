@@ -11,6 +11,9 @@ import type {
   SortKey,
   SnapshotMeta,
   StartScanRequest,
+  SshDirsResponse,
+  SshProbeResponse,
+  SshTestRequest,
   VolumeInfo,
 } from "./types";
 
@@ -31,6 +34,21 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   volumes: () => invoke<VolumeInfo[]>("volumes_list"),
   pickFolder: (title?: string) => invoke<string | null>("pick_folder", { title }),
+  pickFile: (title?: string) => invoke<string | null>("pick_file", { title }),
+  openUrl: (url: string) => invoke<void>("url_open", { url }),
+  sshTest: (request: SshTestRequest) =>
+    invoke<SshProbeResponse>("remote_ssh_test", { request }),
+  sshTrust: (token: string) => invoke<void>("remote_ssh_trust", { token }),
+  sshDirs: (request: SshTestRequest, path: string) =>
+    invoke<SshDirsResponse>("remote_ssh_dirs", {
+      request: { ...request, directory: path },
+    }),
+  cloudStatus: () => invoke<import("./types").CloudStatus>("remote_cloud_status"),
+  cloudBrowse: (remote: string, path: string) =>
+    invoke<import("./types").CloudDir[]>("remote_cloud_browse", { remote, path }),
+  cloudConnect: (provider: string) =>
+    invoke<{ started: boolean; remote: string }>("remote_cloud_connect", { provider }),
+  cloudConnectCancel: () => invoke<boolean>("remote_cloud_connect_cancel"),
   startScan: (request: StartScanRequest) =>
     invoke<ScanSummary>("scan_start", { request }),
   scanGet: (scanId: string) => invoke<ScanSummary>("scan_get", { scanId }),
@@ -196,6 +214,14 @@ export function onScanLiveChanged(
   handler: (event: ScanLiveChangedEvent) => void,
 ): Promise<() => void> {
   return listen<ScanLiveChangedEvent>("scan-live-changed", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onCloudConnect(
+  handler: (event: import("./types").CloudConnectEvent) => void,
+): Promise<() => void> {
+  return listen<import("./types").CloudConnectEvent>("cloud-connect", (event) =>
     handler(event.payload),
   );
 }

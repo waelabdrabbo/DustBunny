@@ -5574,6 +5574,125 @@ export async function volumesSuite(page) {
   return checks;
 }
 
+export async function connectionsSuite(page) {
+  const checks = [];
+  const settings = await appCommand(page, "settings_get");
+  if (settings.locale !== "en") {
+    await appCommand(page, "settings_set", {
+      settings: { ...settings, locale: "en" },
+    });
+    await page.reload();
+    await sleep(1400);
+    await page.waitForSelector(".app-shell", 8000);
+  }
+  await goRoute(page, "#/", ".home-page");
+  await page.waitForSelector(".home-head .head-actions", 8000);
+
+  const opened = await page.evaluate(`(function(){
+    var button = Array.prototype.find.call(
+      document.querySelectorAll('.home-head .head-actions button'),
+      function (item) { return item.textContent.trim() === 'Remote scans'; },
+    );
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  await sleep(450);
+  await page.waitForSelector(".remote-scan-dialog", 8000).catch(() => {});
+
+  const state = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.remote-scan-dialog');
+    var tabs = Array.prototype.map.call(
+      document.querySelectorAll('.remote-scan-dialog [role="tab"]'),
+      function (tab) { return tab.textContent.trim(); },
+    );
+    var panel = document.querySelector('.remote-scan-dialog [role="tabpanel"]');
+    var rect = dialog ? dialog.getBoundingClientRect() : null;
+    var railLinks = document.querySelectorAll('.rail-link');
+    return {
+      dialog: Boolean(dialog),
+      tabs: tabs,
+      panel: panel ? panel.textContent.replace(/\s+/g, ' ').slice(0, 80) : null,
+      width: rect ? rect.width : null,
+      horizontalOverflow: dialog ? dialog.scrollWidth - dialog.clientWidth : null,
+      navCount: railLinks.length,
+      navLabels: Array.prototype.map.call(railLinks, function (link) {
+        return link.textContent.trim();
+      }),
+    };
+  })()`);
+
+  await setWindowSize(page, 980, 640);
+  const narrow = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.remote-scan-dialog');
+    return {
+      width: dialog ? dialog.getBoundingClientRect().width : null,
+      horizontalOverflow: dialog ? dialog.scrollWidth - dialog.clientWidth : null,
+      innerWidth: window.innerWidth,
+    };
+  })()`);
+  await setWindowSize(page, 1440, 900);
+
+  checks.push(
+    check("remote-scan.opens-from-home", opened && state.dialog, {
+      phase: 5,
+      expected: "Remote scans opens a dialog from the home header",
+      actual: { opened, dialog: state.dialog },
+      selector: ".remote-scan-dialog",
+      target: "src/features/home/HomePage.tsx",
+    }),
+    check(
+      "remote-scan.two-choices",
+      state.tabs.length === 2 &&
+        state.tabs.some((value) => value.includes("SSH")) &&
+        state.tabs.some((value) => value.includes("Cloud")),
+      {
+        phase: 5,
+        expected: "the dialog lets the user choose SSH or Cloud",
+        actual: state.tabs,
+        selector: ".remote-scan-dialog [role=\"tab\"]",
+        target: "src/features/connections/RemoteScanDialog.tsx",
+      },
+    ),
+    check("remote-scan.no-horizontal-overflow", state.horizontalOverflow === 0, {
+      phase: 5,
+      expected: "the remote scan dialog never scrolls sideways",
+      actual: state.horizontalOverflow,
+      selector: ".remote-scan-dialog",
+      target: "src/features/connections/connections.css",
+    }),
+    check(
+      "remote-scan.narrow",
+      narrow.horizontalOverflow === 0 && narrow.width <= narrow.innerWidth,
+      {
+        phase: 5,
+        expected: "the dialog fits at 980px",
+        actual: narrow,
+        selector: ".remote-scan-dialog",
+        target: "src/features/connections/connections.css",
+      },
+    ),
+    check(
+      "remote-scan.no-rail-entry",
+      state.navCount === 5 && !state.navLabels.includes("Connections"),
+      {
+        phase: 5,
+        expected: "remote scans live in a dialog, not a rail page",
+        actual: { navCount: state.navCount, navLabels: state.navLabels },
+        selector: ".rail-link",
+        target: "src/app/AppShell.tsx",
+      },
+    ),
+  );
+
+  await page.evaluate(`(function(){
+    var close = document.querySelector('.remote-scan-dialog .icon-button');
+    if (close) close.click();
+  })()`);
+  await sleep(250);
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -5582,4 +5701,5 @@ export const SUITES = {
   native: nativeSuite,
   rtl: rtlSuite,
   volumes: volumesSuite,
+  connections: connectionsSuite,
 };

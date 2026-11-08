@@ -16,10 +16,12 @@ export default function CoveragePanel({
   scanId,
   locale,
   scanning,
+  remote = false,
 }: {
   scanId: string;
   locale: string;
   scanning: boolean;
+  remote?: boolean;
 }) {
   const { t } = useTranslation();
   const coverage = useQuery({
@@ -116,6 +118,10 @@ export default function CoveragePanel({
           </div>
         </div>
       </div>
+
+      {remote ? (
+        <p className="coverage-copy coverage-remote-note">{t("coverage.remoteNote")}</p>
+      ) : null}
 
       {report.hidden.length > 0 ? (
         <section className="coverage-card hidden-card">
