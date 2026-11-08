@@ -25,6 +25,7 @@ interface AppUiState {
   searchOpen: boolean;
   searchSeed: string;
   searchSourceHint: SearchSource | null;
+  searchFolder: string | null;
   activeScanId: string | null;
   cleanupScanId: string | null;
   toasts: Toast[];
@@ -40,6 +41,7 @@ interface AppUiState {
   setShortcutsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setSearchSeed: (seed: string, sourceHint?: SearchSource | null) => void;
+  openSearchInFolder: (folder: string) => void;
   setActiveScanId: (scanId: string | null) => void;
   setCleanupScanId: (scanId: string | null) => void;
   hydrateFromSettings: (settings: Settings) => void;
@@ -81,6 +83,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   searchOpen: false,
   searchSeed: "",
   searchSourceHint: null,
+  searchFolder: null,
   activeScanId: null,
   cleanupScanId: null,
   toasts: [],
@@ -112,7 +115,14 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   setSearchSeed: (searchSeed, searchSourceHint = null) =>
-    set({ searchSeed, searchSourceHint }),
+    set({ searchSeed, searchSourceHint, searchFolder: null }),
+  openSearchInFolder: (searchFolder) =>
+    set({
+      searchOpen: true,
+      searchSeed: "",
+      searchSourceHint: "scan",
+      searchFolder,
+    }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
   hydrateFromSettings: (settings) => {

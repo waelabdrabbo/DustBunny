@@ -27,7 +27,6 @@ import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { confirmDestructive } from "@/lib/confirm";
-import { folderSearchSeed } from "@/lib/search";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
@@ -227,8 +226,7 @@ export default function Inspector({
                 icon: <Search size={14} />,
                 onSelect: () => {
                   const store = useAppStore.getState();
-                  store.setSearchSeed(folderSearchSeed(row.path), "scan");
-                  store.setSearchOpen(true);
+                  store.openSearchInFolder(row.path);
                 },
               },
               {

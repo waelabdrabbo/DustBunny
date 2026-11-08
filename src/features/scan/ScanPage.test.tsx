@@ -503,7 +503,12 @@ describe("ScanPage header", () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     nodeMock.scanNode.mockResolvedValue({ id: 1, path: "/fixture/projects" });
-    useAppStore.setState({ searchOpen: false, searchSeed: "", searchSourceHint: null });
+    useAppStore.setState({
+      searchOpen: false,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
     renderScanPage();
 
     fireEvent.click(
@@ -512,7 +517,8 @@ describe("ScanPage header", () => {
 
     await waitFor(() => expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 1));
     await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(true));
-    expect(useAppStore.getState().searchSeed).toBe('in:"/fixture/projects"');
+    expect(useAppStore.getState().searchSeed).toBe("");
+    expect(useAppStore.getState().searchFolder).toBe("/fixture/projects");
     expect(useAppStore.getState().searchSourceHint).toBe("scan");
   });
 

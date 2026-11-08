@@ -34,7 +34,6 @@ import {
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveState } from "@/lib/live";
-import { folderSearchSeed } from "@/lib/search";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
@@ -254,8 +253,7 @@ export default function ScanPage() {
     try {
       const node = await api.scanNode(scanId!, focus.id);
       const store = useAppStore.getState();
-      store.setSearchSeed(folderSearchSeed(node.path), "scan");
-      store.setSearchOpen(true);
+      store.openSearchInFolder(node.path);
     } catch (error) {
       toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" });
     }

@@ -1,22 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { folderSearchSeed } from "./search";
+import { folderFilter } from "./search";
 
-describe("folderSearchSeed", () => {
+describe("folderFilter", () => {
   it("quotes a folder path so a space stays inside one filter", () => {
-    expect(folderSearchSeed("/Users/me/My Files")).toBe(
-      'in:"/Users/me/My Files"',
-    );
+    expect(folderFilter("/Users/me/My Files")).toBe('in:"/Users/me/My Files"');
   });
 
   it("escapes quotes", () => {
-    expect(folderSearchSeed('/tmp/a"b')).toBe('in:"/tmp/a\\"b"');
+    expect(folderFilter('/tmp/a"b')).toBe('in:"/tmp/a\\"b"');
   });
 
   it("escapes backslashes", () => {
-    expect(folderSearchSeed("C:\\Work")).toBe('in:"C:\\\\Work"');
+    expect(folderFilter("C:\\Work")).toBe('in:"C:\\\\Work"');
   });
 
   it("escapes a backslash before a quote without doubling the escape", () => {
-    expect(folderSearchSeed('C:\\a"b')).toBe('in:"C:\\\\a\\"b"');
+    expect(folderFilter('C:\\a"b')).toBe('in:"C:\\\\a\\"b"');
   });
 });

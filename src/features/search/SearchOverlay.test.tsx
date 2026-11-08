@@ -88,6 +88,7 @@ beforeEach(async () => {
     activeScanId: "scan-1",
     searchSeed: "",
     searchSourceHint: null,
+    searchFolder: null,
   });
 });
 
@@ -170,16 +171,57 @@ describe("SearchOverlay", () => {
 
   it("applies a seeded query with its source hint", async () => {
     useAppStore.setState({
-      searchSeed: 'in:"/fixture/projects"',
+      searchSeed: "photo",
       searchSourceHint: "index",
     });
     renderOverlay();
 
-    expect(await screen.findByRole("combobox")).toHaveValue(
-      'in:"/fixture/projects"',
-    );
+    expect(await screen.findByRole("combobox")).toHaveValue("photo");
     expect(
       screen.getByRole("button", { name: "All indexed files" }),
     ).toHaveClass("is-active");
+  });
+
+  it("applies a seeded folder as a scope without putting it in the field", async () => {
+    useAppStore.setState({
+      searchSeed: "",
+      searchSourceHint: "scan",
+      searchFolder: "/fixture/projects",
+    });
+    renderOverlay();
+
+    expect(await screen.findByRole("combobox")).toHaveValue("");
+    await waitFor(() =>
+      expect(apiMock.searchScan).toHaveBeenCalledWith(
+        "scan-1",
+        'in:"/fixture/projects"',
+        80,
+      ),
+    );
+    expect(useAppStore.getState().searchFolder).toBeNull();
+  });
+
+  it("drops the folder scope when switching to the global index", async () => {
+    useAppStore.setState({
+      searchSeed: "",
+      searchSourceHint: "scan",
+      searchFolder: "/fixture/projects",
+    });
+    renderOverlay();
+
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: "photo" } });
+    await waitFor(() =>
+      expect(apiMock.searchScan).toHaveBeenCalledWith(
+        "scan-1",
+        'in:"/fixture/projects" photo',
+        80,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "All indexed files" }));
+    await waitFor(() =>
+      expect(apiMock.indexSearch).toHaveBeenCalledWith("photo", 80),
+    );
   });
 });

@@ -19,6 +19,7 @@ import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
+import { folderFilter } from "@/lib/search";
 import { useAppStore } from "@/lib/store";
 import {
   clearRecentSearches,
@@ -53,11 +54,13 @@ export default function SearchOverlay() {
   const activeScanId = useAppStore((state) => state.activeScanId);
   const searchSeed = useAppStore((state) => state.searchSeed);
   const searchSourceHint = useAppStore((state) => state.searchSourceHint);
+  const searchFolder = useAppStore((state) => state.searchFolder);
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
   const toast = useAppStore((state) => state.toast);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [source, setSource] = useState<SearchSource>("scan");
   const [recent, setRecent] = useState<RecentSearch[]>([]);
@@ -84,7 +87,10 @@ export default function SearchOverlay() {
   const indexBuilding = index.data?.state === "building";
 
   useEffect(() => {
-    if (!open) setQuery("");
+    if (!open) {
+      setQuery("");
+      setScope(null);
+    }
   }, [open]);
 
   useEffect(() => {
@@ -93,22 +99,27 @@ export default function SearchOverlay() {
     setRecent(readRecentSearches());
     window.setTimeout(() => inputRef.current?.focus(), 30);
     if (!activeScanId && indexReady && !searchSourceHint) setSource("index");
-    if (searchSeed) {
+    if (searchSeed || searchFolder) {
       setQuery(searchSeed);
+      setScope(searchFolder);
       if (searchSourceHint) setSource(searchSourceHint);
       setSearchSeed("");
     }
-  }, [open, activeScanId, indexReady, searchSeed, searchSourceHint, setSearchSeed]);
+  }, [open, activeScanId, indexReady, searchSeed, searchFolder, searchSourceHint, setSearchSeed]);
 
   const sourceAvailable = source === "scan" ? Boolean(activeScanId) : indexReady;
-  const enabled = open && debounced.length >= 2 && sourceAvailable;
+  const scopeFilter = source === "scan" && scope ? folderFilter(scope) : "";
+  const searchQuery = scopeFilter
+    ? `${scopeFilter} ${debounced}`.trim()
+    : debounced;
+  const enabled = open && searchQuery.length >= 2 && sourceAvailable;
 
   const search = useQuery({
-    queryKey: ["search", source, source === "scan" ? activeScanId : "index", debounced],
+    queryKey: ["search", source, source === "scan" ? activeScanId : "index", searchQuery],
     queryFn: () =>
       source === "scan"
-        ? api.searchScan(activeScanId!, debounced, 80)
-        : api.indexSearch(debounced, 80),
+        ? api.searchScan(activeScanId!, searchQuery, 80)
+        : api.indexSearch(searchQuery, 80),
     enabled,
     staleTime: 10_000,
   });
@@ -365,7 +376,7 @@ export default function SearchOverlay() {
             />
           ) : null}
 
-          {debounced.length === 0 && sourceAvailable ? (
+          {debounced.length === 0 && sourceAvailable && !scopeFilter ? (
             <>
               {recent.length > 0 ? (
                 <section className="search-recent" aria-labelledby="search-recent-title">
@@ -410,7 +421,7 @@ export default function SearchOverlay() {
             </>
           ) : null}
 
-          {debounced.length > 0 && debounced.length < 2 ? (
+          {debounced.length > 0 && debounced.length < 2 && !scopeFilter ? (
             <div className="search-hint">{t("search.typeAtLeast")}</div>
           ) : null}
 

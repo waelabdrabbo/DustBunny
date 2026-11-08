@@ -1,4 +1,4 @@
-/** Builds an `in:` filter that keeps a scoped folder path in one query token. */
-export function folderSearchSeed(path: string): string {
+/** Builds the `in:` filter that scopes a search to one folder. */
+export function folderFilter(path: string): string {
   return `in:"${path.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
