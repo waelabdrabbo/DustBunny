@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   FolderOpen,
   HardDrive,
-  Loader2,
   RefreshCw,
   ScanLine,
   SlidersHorizontal,
@@ -32,11 +31,7 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import {
-  runsByLocation,
-  runsForPath,
-  volumeLocationKeys,
-} from "@/lib/history";
+import { runsByLocation, runsForPath, volumeLocationKeys } from "@/lib/history";
 import {
   groupVolumes,
   usageLevel,
@@ -48,18 +43,30 @@ import {
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
-import { isRemoteSummary, originLabel, rootLabel, sourceLabel } from "@/lib/remote";
+import {
+  isRemoteSummary,
+  originLabel,
+  rootLabel,
+  sourceLabel,
+} from "@/lib/remote";
 import { useStartScan } from "@/features/scan/useStartScan";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
+import PageFooter from "@/components/PageFooter";
 import { LiveMark } from "@/components/LiveMark";
 import { PayoffPanel, StartPanel } from "./HomeHero";
 import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
+import Button from "@/components/Button";
+import TextButton from "@/components/TextButton";
+import Tag from "@/components/Tag";
+import Spinner from "@/components/Spinner";
+import PageHeader from "@/components/PageHeader";
+import LoadingState from "@/components/LoadingState";
 /**
  * The home panel is a glance: the three latest places, each with its latest
  * run. Whole-volume runs stay on their disk rows instead.
@@ -70,9 +77,21 @@ export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo, enabled: isTauri() });
-  const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
-  const history = useQuery({ queryKey: ["history"], queryFn: api.historyList, enabled: isTauri() });
+  const info = useQuery({
+    queryKey: ["appInfo"],
+    queryFn: api.appInfo,
+    enabled: isTauri(),
+  });
+  const volumes = useQuery({
+    queryKey: ["volumes"],
+    queryFn: api.volumes,
+    enabled: isTauri(),
+  });
+  const history = useQuery({
+    queryKey: ["history"],
+    queryFn: api.historyList,
+    enabled: isTauri(),
+  });
   const summary = useQuery({
     queryKey: ["cleanupSummary"],
     queryFn: api.cleanupLastSummary,
@@ -171,8 +190,8 @@ export default function HomePage() {
   const lastRunAt = summaryRecord?.computed_at ?? latest?.created_at ?? null;
   const measuredBeforeLatest = Boolean(
     summaryRecord &&
-      latest &&
-      Date.parse(summaryRecord.computed_at) < Date.parse(latest.created_at),
+    latest &&
+    Date.parse(summaryRecord.computed_at) < Date.parse(latest.created_at),
   );
 
   const sinceLast = useMemo(() => {
@@ -189,14 +208,19 @@ export default function HomePage() {
     else if (isRemoteSummary(scan)) {
       if (scan.origin) openOrigin(scan.origin);
     } else {
-      rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+      rescan({
+        roots: scan.roots.map((root) => root.display_path),
+        options: scan.options,
+      });
     }
   };
 
   useEffect(() => {
     if (info.data?.startup_scan) {
       const tab = info.data.startup_tab;
-      navigate(`/scan/${info.data.startup_scan}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`);
+      navigate(
+        `/scan/${info.data.startup_scan}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
+      );
     }
   }, [info.data?.startup_scan, info.data?.startup_tab, navigate]);
 
@@ -257,10 +281,7 @@ export default function HomePage() {
       </div>
 
       {volumes.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={16} className="spin" />
-          {t("common.loading")}
-        </div>
+        <LoadingState size={16} label={t("common.loading")} />
       ) : null}
 
       {!volumes.isLoading && allVolumes.length === 0 ? (
@@ -295,20 +316,22 @@ export default function HomePage() {
     <section className="home-recent">
       <div className="section-heading">
         <h2>{t("home.recent")}</h2>
-        <button type="button" className="text-button" onClick={() => navigate("/history")}>
-          {t("nav.history")} <ArrowRight size={14} className="rtl-flip" aria-hidden="true" />
-        </button>
+        <TextButton type="button" onClick={() => navigate("/history")}>
+          {t("nav.history")}{" "}
+          <ArrowRight size={14} className="rtl-flip" aria-hidden="true" />
+        </TextButton>
       </div>
 
       {history.isLoading || volumes.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={16} className="spin" />
-          {t("common.loading")}
-        </div>
+        <LoadingState size={16} label={t("common.loading")} />
       ) : recent.length === 0 ? (
         <p className="recent-empty">{t("home.volumeRunsAbove")}</p>
       ) : (
-        <div className="recent-list" ref={recentRef} onKeyDown={onRecentKeyDown}>
+        <div
+          className="recent-list"
+          ref={recentRef}
+          onKeyDown={onRecentKeyDown}
+        >
           {recent.map(({ scan, previous }) => {
             const path = scan.roots.map((root) => root.display_path).join(", ");
             const menuItems: ContextMenuEntry[] = [
@@ -349,7 +372,8 @@ export default function HomePage() {
     if (summaryRecord) {
       // A figure from a saved run opens that run; a figure from a smart scan
       // lives on the cleanup page, which owns session scans.
-      if (lastRunEntry?.available) navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
+      if (lastRunEntry?.available)
+        navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
       else navigate("/cleanup");
       return;
     }
@@ -364,52 +388,47 @@ export default function HomePage() {
     <Page
       className="home-page"
       header={
-        <header className="page-head home-head">
-          <div>
-            <h1 className="display-title">
-              {firstRun ? t("home.firstRunTitle") : t("home.overview")}
-            </h1>
-            <p className="page-subtitle">{subtitle}</p>
-          </div>
+        <PageHeader
+          className="home-head"
+          title={firstRun ? t("home.firstRunTitle") : t("home.overview")}
+          subtitle={subtitle}
+        >
           <div className="head-actions">
             <ScanSettingsDialog
               trigger={
-                <button type="button" className="button ghost">
+                <Button type="button" variant="ghost">
                   <SlidersHorizontal size={16} />
                   {t("home.scanSettings")}
-                </button>
+                </Button>
               }
             />
-            <button
+            <Button
               type="button"
-              className="button ghost"
               onClick={() => setRemoteOpen(true)}
+              variant="ghost"
             >
               <Cloud size={16} />
               {t("home.remoteButton")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="button ghost"
               disabled={choosing}
               onClick={() => void choose()}
+              variant="ghost"
             >
-              {choosing ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
+              {choosing ? <Spinner size={16} /> : <FolderOpen size={16} />}
               {t("common.chooseFolder")}
-            </button>
+            </Button>
           </div>
-        </header>
+        </PageHeader>
       }
     >
       {!isTauri() ? (
-        <section className="panel unavailable-panel">
+        <section className="unavailable-panel">
           <HardDrive size={22} />
           <div>
             <h2>{t("errors.notTauri")}</h2>
-            <p>
-              Run <code>pnpm tauri:dev</code> to open the desktop app. This browser preview has no
-              access to the scanner.
-            </p>
+            <p>{t("errors.notTauriBody")}</p>
           </div>
         </section>
       ) : null}
@@ -443,22 +462,16 @@ export default function HomePage() {
       {firstRun ? null : recentSection}
 
       {isTauri() ? (
-        <div className="home-foot">
-          <p className="home-hint">
-            <FolderDown size={16} aria-hidden="true" />
-            <span>{t("home.dropHint")}</span>
-          </p>
-          <p className="home-trust">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span>{t("home.localOnly")}</span>
-          </p>
-        </div>
+        <PageFooter
+          icon={FolderDown}
+          note={t("home.dropHint")}
+          trust={{ icon: ShieldCheck, label: t("home.localOnly") }}
+        />
       ) : null}
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
     </Page>
   );
 }
-
 
 function DiskCard({
   group,
@@ -588,15 +601,9 @@ function VolumeRow({
             <span className="disk-volume-mount" dir="ltr" title={volume.mount}>
               {volume.mount}
             </span>
-            {volume.is_home ? (
-              <span className="tag quiet">{t("home.home")}</span>
-            ) : null}
-            {volume.removable ? (
-              <span className="tag">{t("home.removable")}</span>
-            ) : null}
-            {volume.network ? (
-              <span className="tag">{t("home.networkVolume")}</span>
-            ) : null}
+            {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
+            {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
+            {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
           </span>
         </div>
       </div>
@@ -612,18 +619,26 @@ function VolumeRow({
           <span>
             {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
           </span>
-          <span className={level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight"}>
+          <span
+            className={
+              level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight"
+            }
+          >
             {level === "ok"
               ? t("home.free", { size: formatBytes(usage.freeBytes, locale) })
-              : t("home.diskPressure", { free: formatBytes(usage.freeBytes, locale) })}
+              : t("home.diskPressure", {
+                  free: formatBytes(usage.freeBytes, locale),
+                })}
           </span>
         </div>
       </div>
-      <button
+      <Button
         type="button"
-        className="button ghost small disk-scan"
         aria-label={actionName}
         onClick={action === "open" && run ? () => onOpen(run) : onScan}
+        variant="ghost"
+        size="sm"
+        className="disk-scan"
       >
         {action === "open" ? (
           <ArrowUpRight size={14} className="rtl-flip" aria-hidden="true" />
@@ -633,7 +648,7 @@ function VolumeRow({
           <ScanLine size={14} aria-hidden="true" />
         )}
         {actionText}
-      </button>
+      </Button>
     </li>
   );
 }
@@ -663,8 +678,12 @@ function RecentRow({
       : (volumeName(volumes, root.display_path) ?? rootLabel(root)),
   );
   const path = roots.join(", ");
-  const labels = roots.map((root, index) => names[index] ?? compactPath(root, 64));
-  const accessible = roots.map((root, index) => names[index] ?? root).join(", ");
+  const labels = roots.map(
+    (root, index) => names[index] ?? compactPath(root, 64),
+  );
+  const accessible = roots
+    .map((root, index) => names[index] ?? root)
+    .join(", ");
   const remote = isRemoteSummary(scan);
   const action = scan.available
     ? t("common.open")
@@ -672,7 +691,9 @@ function RecentRow({
       ? t("connections.reconnectTitle")
       : t("scan.rescan");
   const live = liveState(scan.live, scan.available);
-  const delta = previous ? scan.totals.allocated - previous.totals.allocated : 0;
+  const delta = previous
+    ? scan.totals.allocated - previous.totals.allocated
+    : 0;
 
   return (
     <ContextMenu items={menuItems}>
@@ -690,17 +711,25 @@ function RecentRow({
           <span className="recent-meta">
             <span>{formatDate(scan.created_at, locale)}</span>
             {remote && scan.roots[0] ? (
-              <span className="tag quiet">{sourceLabel(scan.roots[0])}</span>
+              <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
             ) : null}
             <LiveBadge state={live} />
             {previous && delta !== 0 ? (
-              <span className={delta > 0 ? "growth" : "shrink"} title={t("home.changeVsPrevious")}>
-                {signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale))}{" "}
+              <span
+                className={delta > 0 ? "growth" : "shrink"}
+                title={t("home.changeVsPrevious")}
+              >
+                {signedText(
+                  delta > 0 ? "+" : "−",
+                  formatBytes(Math.abs(delta), locale),
+                )}{" "}
                 {t("home.changeVsPrevious")}
               </span>
             ) : null}
             {scan.coverage.issue_count > 0 ? (
-              <span className="coverage-warn">{t("scan.errors", { count: scan.coverage.issue_count })}</span>
+              <span className="coverage-warn">
+                {t("scan.errors", { count: scan.coverage.issue_count })}
+              </span>
             ) : null}
             {reclaimable > 0 ? (
               <span>

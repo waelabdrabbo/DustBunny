@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { formatBytes, formatRelative, ltr } from "@/lib/format";
 import type { CleanupSummaryRecord, CommonDir, VolumeInfo } from "@/lib/types";
 
+import Button from "@/components/Button";
 /** The folders the first screen offers beside the home folder. */
 type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
 
@@ -107,19 +108,22 @@ export function StartPanel({
       />
     ) : null,
     ...commonDirs
-      .filter((dir): dir is CommonDir & { kind: OfferedDir } => dir.kind !== "documents")
+      .filter(
+        (dir): dir is CommonDir & { kind: OfferedDir } =>
+          dir.kind !== "documents",
+      )
       .map((dir) => {
-      const copy = commonDirCopy[dir.kind];
-      return (
-        <StartCard
-          key={dir.kind}
-          start={dir.kind}
-          icon={copy.icon}
-          title={t(copy.title)}
-          meta={t(copy.meta)}
-          disabled={choosing}
-          onClick={() => onScan(dir.path)}
-        />
+        const copy = commonDirCopy[dir.kind];
+        return (
+          <StartCard
+            key={dir.kind}
+            start={dir.kind}
+            icon={copy.icon}
+            title={t(copy.title)}
+            meta={t(copy.meta)}
+            disabled={choosing}
+            onClick={() => onScan(dir.path)}
+          />
         );
       }),
     onRemote ? (
@@ -236,14 +240,14 @@ export function PayoffPanel({
       </div>
       {hasFigure || !isClean ? (
         <div className="payoff-actions">
-          <button
+          <Button
             type="button"
-            className="button primary"
             disabled={busy}
             onClick={onReview}
+            variant="primary"
           >
             {t("home.reviewCleanup")}
-          </button>
+          </Button>
         </div>
       ) : null}
     </section>

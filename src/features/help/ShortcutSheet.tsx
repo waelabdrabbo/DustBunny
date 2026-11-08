@@ -5,44 +5,46 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 
+import IconButton from "@/components/IconButton";
+import DialogHeader from "@/components/DialogHeader";
 function buildGroups(mod: string) {
   return [
-  {
-    titleKey: "help.shortcutGlobal",
-    items: [
-      { keys: [mod, "K"], key: "shortcuts.search" },
-      { keys: [mod, "N"], key: "shortcuts.newScan" },
-      { keys: [mod, "O"], key: "shortcuts.openFolder" },
-      { keys: [mod, ","], key: "shortcuts.settings" },
-      { keys: ["F1"], key: "shortcuts.help" },
-      { keys: ["?"], key: "shortcuts.shortcutSheet" },
-      { keys: [mod, "/"], key: "shortcuts.shortcutSheet" },
-      { keys: ["Esc"], key: "shortcuts.close" },
-    ],
-  },
-  {
-    titleKey: "help.shortcutScan",
-    items: [
-      { keys: ["S"], key: "shortcuts.sunburst" },
-      { keys: ["T"], key: "shortcuts.treemap" },
-      { keys: ["L"], key: "shortcuts.live" },
-      { keys: ["Backspace"], key: "shortcuts.zoomOut" },
-      { keys: [mod, "Shift", "C"], key: "shortcuts.copyPath" },
-      { keys: ["Delete"], key: "shortcuts.trashRow" },
-    ],
-  },
-  {
-    titleKey: "help.shortcutSearch",
-    items: [
-      { keys: ["↑", "↓"], key: "shortcuts.navigateResults" },
-      { keys: ["Enter"], key: "shortcuts.openResult" },
-      { keys: ["Esc"], key: "shortcuts.close" },
-    ],
-  },
-  {
-    titleKey: "help.shortcutCleanup",
-    items: [{ keys: [mod, "Enter"], key: "shortcuts.reviewCleanup" }],
-  },
+    {
+      titleKey: "help.shortcutGlobal",
+      items: [
+        { keys: [mod, "K"], key: "shortcuts.search" },
+        { keys: [mod, "N"], key: "shortcuts.newScan" },
+        { keys: [mod, "O"], key: "shortcuts.openFolder" },
+        { keys: [mod, ","], key: "shortcuts.settings" },
+        { keys: ["F1"], key: "shortcuts.help" },
+        { keys: ["?"], key: "shortcuts.shortcutSheet" },
+        { keys: [mod, "/"], key: "shortcuts.shortcutSheet" },
+        { keys: ["Esc"], key: "shortcuts.close" },
+      ],
+    },
+    {
+      titleKey: "help.shortcutScan",
+      items: [
+        { keys: ["S"], key: "shortcuts.sunburst" },
+        { keys: ["T"], key: "shortcuts.treemap" },
+        { keys: ["L"], key: "shortcuts.live" },
+        { keys: ["Backspace"], key: "shortcuts.zoomOut" },
+        { keys: [mod, "Shift", "C"], key: "shortcuts.copyPath" },
+        { keys: ["Delete"], key: "shortcuts.trashRow" },
+      ],
+    },
+    {
+      titleKey: "help.shortcutSearch",
+      items: [
+        { keys: ["↑", "↓"], key: "shortcuts.navigateResults" },
+        { keys: ["Enter"], key: "shortcuts.openResult" },
+        { keys: ["Esc"], key: "shortcuts.close" },
+      ],
+    },
+    {
+      titleKey: "help.shortcutCleanup",
+      items: [{ keys: [mod, "Enter"], key: "shortcuts.reviewCleanup" }],
+    },
   ];
 }
 
@@ -56,20 +58,22 @@ export default function ShortcutSheet() {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content shortcuts-dialog" aria-describedby="shortcuts-desc">
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">{t("help.shortcutsTitle")}</Dialog.Title>
-              <Dialog.Description id="shortcuts-desc" className="dialog-desc">
-                {t("shortcuts.shortcutSheet")}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button type="button" className="icon-button" aria-label={t("common.close")}>
-                <X size={18} />
-              </button>
-            </Dialog.Close>
-          </div>
+        <Dialog.Content
+          className="dialog-content shortcuts-dialog"
+          aria-describedby="shortcuts-desc"
+        >
+          <DialogHeader
+            title={t("help.shortcutsTitle")}
+            description={t("shortcuts.shortcutSheet")}
+            descriptionId="shortcuts-desc"
+            actions={
+              <Dialog.Close asChild>
+                <IconButton label={t("common.close")}>
+                  <X size={18} />
+                </IconButton>
+              </Dialog.Close>
+            }
+          />
           <div className="shortcut-groups">
             {groups.map((group) => (
               <section key={group.titleKey} className="shortcut-group">

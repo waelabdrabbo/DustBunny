@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
-  Loader2,
   Search,
   ShieldCheck,
   Trash2,
@@ -32,6 +31,12 @@ import type {
   FileType,
 } from "@/lib/types";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
+import Tag from "@/components/Tag";
+import Spinner from "@/components/Spinner";
+import DialogHeader from "@/components/DialogHeader";
 interface Props {
   scanId: string;
   embedded?: boolean;
@@ -72,7 +77,10 @@ const typeFilterKey: Record<CleanupTypeFilter, string> = {
   other: "filterOther",
 };
 
-function matchesTypeFilter(fileType: FileType, filter: CleanupTypeFilter): boolean {
+function matchesTypeFilter(
+  fileType: FileType,
+  filter: CleanupTypeFilter,
+): boolean {
   if (filter === "all") return true;
   if (filter === "video") return fileType === "video";
   if (filter === "image") return fileType === "image";
@@ -131,7 +139,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
 
   const summaries = useMemo(() => {
     const map = new Map<CleanupCategory, CategorySummary>();
-    for (const summary of cleanup.data?.categories ?? []) map.set(summary.category, summary);
+    for (const summary of cleanup.data?.categories ?? [])
+      map.set(summary.category, summary);
     return map;
   }, [cleanup.data]);
 
@@ -212,7 +221,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   );
 
   const categoryItems = useMemo(
-    () => (category ? items.filter((item) => item.category === category) : items),
+    () =>
+      category ? items.filter((item) => item.category === category) : items,
     [items, category],
   );
   const visibleItems = useMemo(
@@ -231,13 +241,18 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       for (const group of visibleGroups) {
         const expanded = expandedGroups.has(group.key);
         const children = [group.kept, ...group.extras];
-        const selectedChildren = children.filter((item) => selected.has(item.node_id));
+        const selectedChildren = children.filter((item) =>
+          selected.has(item.node_id),
+        );
         next.push({
           kind: "group",
           key: group.key,
           name: group.kept.name,
           copies: group.copies,
-          allocated: selectedChildren.reduce((sum, item) => sum + item.allocated, 0),
+          allocated: selectedChildren.reduce(
+            (sum, item) => sum + item.allocated,
+            0,
+          ),
           selected: selectedChildren.length,
           expanded,
         });
@@ -349,7 +364,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const menuItems = useCallback(
     (item: CleanupItem, checked: boolean): ContextMenuEntry[] => [
       { label: revealLabel, onSelect: () => reveal(item.path) },
-      { label: t("shortcuts.copyPath"), onSelect: () => void copyPath(item.path) },
+      {
+        label: t("shortcuts.copyPath"),
+        onSelect: () => void copyPath(item.path),
+      },
       { separator: true },
       {
         label: checked ? t("cleanup.deselect") : t("cleanup.select"),
@@ -394,7 +412,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
 
   const execute = useMutation({
     mutationFn: () =>
-      api.cleanupExecute(plan!.token, mode, mode === "trash" || confirmText === confirmWord),
+      api.cleanupExecute(
+        plan!.token,
+        mode,
+        mode === "trash" || confirmText === confirmWord,
+      ),
     onSuccess: (next) => {
       setResult(next);
       setPlan(null);
@@ -416,7 +438,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   if (cleanup.isLoading) {
     return (
       <div className="cleanup-loading">
-        <Loader2 size={18} className="spin" />
+        <Spinner size={18} />
         {t("common.loading")}
       </div>
     );
@@ -452,14 +474,19 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   }
 
   return (
-    <div className={cn("cleanup-workspace", embedded && "is-embedded")}>
+    <div className="cleanup-workspace">
       {error ? (
         <div className="cleanup-error">
           <AlertTriangle size={15} />
           <span>{error}</span>
-          <button type="button" className="icon-button tiny" onClick={() => setError(null)} aria-label={t("common.close")}>
+          <IconButton
+            type="button"
+            size="sm"
+            onClick={() => setError(null)}
+            label={t("common.close")}
+          >
             <X size={13} />
-          </button>
+          </IconButton>
         </div>
       ) : null}
 
@@ -476,13 +503,17 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               const summary = summaries.get(value)!;
               const Icon = categoryIcon[value];
               const label = t(`cleanup.${cleanupCategoryKey[value]}`);
-              const selectedForCategory = selectedBytesByCategory.get(value) ?? 0;
+              const selectedForCategory =
+                selectedBytesByCategory.get(value) ?? 0;
               return (
                 <button
                   type="button"
                   key={value}
                   data-cleanup-category={value}
-                  className={cn("cleanup-cat", category === value && "is-active")}
+                  className={cn(
+                    "cleanup-cat",
+                    category === value && "is-active",
+                  )}
                   title={label}
                   onClick={() => setCategory(value)}
                 >
@@ -505,7 +536,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         <section className="cleanup-ledger">
           <div className="cleanup-ledger-head">
             <div>
-              <h2>{category ? t(`cleanup.${cleanupCategoryKey[category]}`) : t("cleanup.items")}</h2>
+              <h2>
+                {category
+                  ? t(`cleanup.${cleanupCategoryKey[category]}`)
+                  : t("cleanup.items")}
+              </h2>
               <p>
                 {category === "duplicates"
                   ? `${t("cleanup.duplicateSummary", {
@@ -522,9 +557,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
             <div className="cleanup-ledger-actions">
               {category === "duplicates" ? (
-                <button
+                <TextButton
                   type="button"
-                  className="text-button"
                   onClick={() =>
                     setSelected((current) => {
                       const next = new Set(current);
@@ -534,11 +568,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   }
                 >
                   {t("cleanup.selectDuplicates")}
-                </button>
+                </TextButton>
               ) : visibleSafeCount > 0 ? (
-                <button
+                <TextButton
                   type="button"
-                  className="text-button"
                   onClick={() =>
                     setSelected((current) => {
                       const next = new Set(current);
@@ -550,11 +583,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   }
                 >
                   {t("cleanup.selectSafe")}
-                </button>
+                </TextButton>
               ) : visibleItems.some((item) => item.safety !== "risky") ? (
-                <button
+                <TextButton
                   type="button"
-                  className="text-button"
                   onClick={() =>
                     setSelected((current) => {
                       const next = new Set(current);
@@ -566,13 +598,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   }
                 >
                   {t("cleanup.selectAllItems")}
-                </button>
+                </TextButton>
               ) : null}
             </div>
           </div>
 
           {category === "duplicates" && cleanup.data?.duplicates_truncated ? (
-            <p className="cleanup-scan-note">{t("cleanup.duplicatesPartial")}</p>
+            <p className="cleanup-scan-note">
+              {t("cleanup.duplicatesPartial")}
+            </p>
           ) : null}
 
           <div className="cleanup-list-tools">
@@ -587,14 +621,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 aria-label={t("cleanup.searchPlaceholder")}
               />
               {search ? (
-                <button
+                <IconButton
                   type="button"
-                  className="icon-button tiny cleanup-search-clear"
+                  size="sm"
                   onClick={() => setSearch("")}
-                  aria-label={t("common.clear")}
+                  label={t("common.clear")}
+                  className="cleanup-search-clear"
                 >
                   <X size={13} />
-                </button>
+                </IconButton>
               ) : null}
             </div>
             <div
@@ -623,7 +658,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             locale={locale}
             truncated={Boolean(cleanup.data?.truncated)}
             emptyLabel={
-              listFiltered && hasCategoryItems ? t("cleanup.noMatches") : undefined
+              listFiltered && hasCategoryItems
+                ? t("cleanup.noMatches")
+                : undefined
             }
             onToggle={toggle}
             onToggleGroup={toggleGroup}
@@ -632,18 +669,19 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
 
           <div className="cleanup-summary">
             <div>
-              <span>{t("cleanup.selectedCount", { count: selectedItems.length })}</span>
+              <span>
+                {t("cleanup.selectedCount", { count: selectedItems.length })}
+              </span>
               <strong>{formatBytes(selectedBytes, locale)}</strong>
             </div>
-            <button
-              type="button"
-              className={cn("button", embedded ? "ghost" : "primary")}
+            <Button
+              variant={embedded ? "ghost" : "primary"}
               disabled={selectedItems.length === 0 || preview.isPending}
+              icon={<Trash2 size={15} />}
               onClick={() => preview.mutate()}
             >
-              <Trash2 size={15} />
               {t("cleanup.review")}
-            </button>
+            </Button>
           </div>
         </section>
       </div>
@@ -651,28 +689,32 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content cleanup-dialog" aria-describedby="cleanup-review-desc">
-            <div className="dialog-head">
-              <div>
-                <Dialog.Title className="dialog-title">{t("cleanup.reviewTitle")}</Dialog.Title>
-                <Dialog.Description id="cleanup-review-desc" className="dialog-desc">
-                  {t("cleanup.reviewSubtitle")}
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button type="button" className="icon-button" aria-label={t("common.close")}>
-                  <X size={18} />
-                </button>
-              </Dialog.Close>
-            </div>
+          <Dialog.Content
+            className="dialog-content cleanup-dialog"
+            aria-describedby="cleanup-review-desc"
+          >
+            <DialogHeader
+              title={t("cleanup.reviewTitle")}
+              description={t("cleanup.reviewSubtitle")}
+              descriptionId="cleanup-review-desc"
+              actions={
+                <Dialog.Close asChild>
+                  <IconButton label={t("common.close")}>
+                    <X size={18} />
+                  </IconButton>
+                </Dialog.Close>
+              }
+            />
             {plan ? (
               <>
                 <div className="cleanup-review-summary">
                   <div>
-                    <span>{t("cleanup.selectedCount", { count: plan.items.length })}</span>
+                    <span>
+                      {t("cleanup.selectedCount", { count: plan.items.length })}
+                    </span>
                     <strong>{formatBytes(plan.total_allocated, locale)}</strong>
                   </div>
-                  <span className="tag">{t("cleanup.reviewNote")}</span>
+                  <Tag>{t("cleanup.reviewNote")}</Tag>
                 </div>
                 <p className="cleanup-review-ledger">
                   <ShieldCheck size={14} aria-hidden="true" />
@@ -707,14 +749,21 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                             duplicate
                               ? duplicate.kept
                                 ? t("cleanup.duplicateKeptSelf")
-                                : t("cleanup.duplicateKept", { name: duplicate.kept_name })
+                                : t("cleanup.duplicateKept", {
+                                    name: duplicate.kept_name,
+                                  })
                               : undefined
                           }
                         >
                           {item.path}
                         </span>
                         {duplicate ? (
-                          <span className={cn("cleanup-item-tag", duplicate.kept && "kept")}>
+                          <span
+                            className={cn(
+                              "cleanup-item-tag",
+                              duplicate.kept && "kept",
+                            )}
+                          >
                             {t(
                               duplicate.kept
                                 ? "cleanup.duplicateKeptBadge"
@@ -781,51 +830,74 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 ) : null}
                 <div className="dialog-actions">
                   <Dialog.Close asChild>
-                    <button type="button" className="button ghost">{t("common.cancel")}</button>
+                    <Button type="button" variant="ghost">
+                      {t("common.cancel")}
+                    </Button>
                   </Dialog.Close>
-                  <button
-                    type="button"
-                    className={cn("button", mode === "permanent" ? "danger-button" : "primary")}
+                  <Button
+                    variant={mode === "permanent" ? "danger" : "primary"}
                     disabled={
                       execute.isPending ||
                       (mode === "permanent" && confirmText !== confirmWord)
                     }
+                    loading={execute.isPending}
+                    icon={<Trash2 size={15} />}
                     onClick={() => execute.mutate()}
                   >
-                    {execute.isPending ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
                     {mode === "permanent"
-                      ? t("cleanup.executeDelete", { size: formatBytes(plan.total_allocated, locale) })
-                      : t("cleanup.executeTrash", { size: formatBytes(plan.total_allocated, locale) })}
-                  </button>
+                      ? t("cleanup.executeDelete", {
+                          size: formatBytes(plan.total_allocated, locale),
+                        })
+                      : t("cleanup.executeTrash", {
+                          size: formatBytes(plan.total_allocated, locale),
+                        })}
+                  </Button>
                 </div>
               </>
             ) : (
               <div className="cleanup-loading">
-                <Loader2 size={18} className="spin" /> {t("cleanup.preflight")}
+                <Spinner size={18} /> {t("cleanup.preflight")}
               </div>
             )}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
-      <Dialog.Root open={Boolean(result)} onOpenChange={(next) => !next && setResult(null)}>
+      <Dialog.Root
+        open={Boolean(result)}
+        onOpenChange={(next) => !next && setResult(null)}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content cleanup-result-dialog" aria-describedby="cleanup-result-desc">
+          <Dialog.Content
+            className="dialog-content cleanup-result-dialog"
+            aria-describedby="cleanup-result-desc"
+          >
             <div className="result-icon">
               <Check size={24} />
             </div>
-            <Dialog.Title className="dialog-title">{t("cleanup.resultTitle")}</Dialog.Title>
+            <Dialog.Title className="dialog-title">
+              {t("cleanup.resultTitle")}
+            </Dialog.Title>
             {result ? (
-              <p className="result-figure">{formatBytes(result.bytes, locale)}</p>
+              <p className="result-figure">
+                {formatBytes(result.bytes, locale)}
+              </p>
             ) : null}
-            <Dialog.Description id="cleanup-result-desc" className="dialog-desc">
+            <Dialog.Description
+              id="cleanup-result-desc"
+              className="dialog-desc"
+            >
               {result
                 ? t(
                     pluralize(
                       result.removed,
-                      mode === "permanent" ? "cleanup.resultDeletedOne" : "cleanup.resultMovedOne",
-                      mode === "permanent" ? "cleanup.resultDeletedMany" : "cleanup.resultMovedMany",
+                      mode === "permanent"
+                        ? "cleanup.resultDeletedOne"
+                        : "cleanup.resultMovedOne",
+                      mode === "permanent"
+                        ? "cleanup.resultDeletedMany"
+                        : "cleanup.resultMovedMany",
                     ),
                     { count: formatCount(result.removed, locale) },
                   )
@@ -836,7 +908,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             ) : null}
             {result && result.failed > 0 ? (
               <div className="cleanup-result-errors">
-                <p className="form-error">{t("cleanup.resultFailed", { count: result.failed })}</p>
+                <p className="form-error">
+                  {t("cleanup.resultFailed", { count: result.failed })}
+                </p>
                 {result.errors.slice(0, 8).map((failure) => (
                   <div key={failure.path}>
                     <span dir="ltr">{failure.path}</span>
@@ -853,9 +927,13 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               </p>
             ) : null}
             <div className="dialog-actions">
-              <button type="button" className="button primary" onClick={() => setResult(null)}>
+              <Button
+                type="button"
+                onClick={() => setResult(null)}
+                variant="primary"
+              >
                 {t("cleanup.done")}
-              </button>
+              </Button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

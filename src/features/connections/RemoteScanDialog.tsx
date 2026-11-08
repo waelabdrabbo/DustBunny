@@ -7,7 +7,6 @@ import {
   FolderOpen,
   Globe2,
   HardDrive,
-  Loader2,
   RefreshCw,
   Server,
   Terminal,
@@ -31,6 +30,12 @@ import CloudConnectDialog from "./CloudConnectDialog";
 import RemoteDirDialog from "./RemoteDirDialog";
 import "./connections.css";
 
+import Button from "@/components/Button";
+import FormField from "@/components/FormField";
+import IconButton from "@/components/IconButton";
+import Spinner from "@/components/Spinner";
+import DialogHeader from "@/components/DialogHeader";
+import LoadingState from "@/components/LoadingState";
 interface SshForm {
   host: string;
   port: string;
@@ -150,7 +155,11 @@ export default function RemoteScanDialog({
     if (summary) onOpenChange(false);
   };
 
-  const scanCloud = async (remote: string, path: string, provider?: string | null) => {
+  const scanCloud = async (
+    remote: string,
+    path: string,
+    provider?: string | null,
+  ) => {
     const summary = await start({ kind: "cloud", remote, path, provider });
     if (summary) onOpenChange(false);
   };
@@ -271,34 +280,35 @@ export default function RemoteScanDialog({
           className="dialog-content remote-scan-dialog"
           aria-describedby="remote-scan-desc"
         >
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">
-                {t("connections.title")}
-              </Dialog.Title>
-              <Dialog.Description id="remote-scan-desc" className="dialog-desc">
-                {t("connections.subtitle")}
-              </Dialog.Description>
-            </div>
-            <div className="remote-scan-head-actions">
-              {mode === "cloud" ? (
-                <button
-                  type="button"
-                  className="button ghost small"
-                  onClick={() => void cloud.refetch()}
-                >
-                  <RefreshCw size={14} />
-                  {t("connections.checkAgain")}
-                </button>
-              ) : null}
-              <Dialog.Close asChild>
-                <button type="button" className="icon-button" aria-label={t("common.close")}>
-                  <X size={18} />
-                </button>
-              </Dialog.Close>
-            </div>
-          </div>
-          <div className="scan-tabs remote-scan-tabs" role="tablist" aria-label={t("connections.title")}>
+          <DialogHeader
+            title={t("connections.title")}
+            description={t("connections.subtitle")}
+            descriptionId="remote-scan-desc"
+            actions={
+              <div className="remote-scan-head-actions">
+                {mode === "cloud" ? (
+                  <Button
+                    onClick={() => void cloud.refetch()}
+                    variant="ghost"
+                    size="sm"
+                  >
+                    <RefreshCw size={14} />
+                    {t("connections.checkAgain")}
+                  </Button>
+                ) : null}
+                <Dialog.Close asChild>
+                  <IconButton label={t("common.close")}>
+                    <X size={18} />
+                  </IconButton>
+                </Dialog.Close>
+              </div>
+            }
+          />
+          <div
+            className="scan-tabs remote-scan-tabs"
+            role="tablist"
+            aria-label={t("connections.title")}
+          >
             <button
               type="button"
               role="tab"
@@ -334,186 +344,188 @@ export default function RemoteScanDialog({
                 aria-labelledby="remote-scan-tab-ssh"
                 className="connection-section"
               >
-          <p className="remote-scan-hint">{t("connections.sshHint")}</p>
-          <div className="connection-form">
-            <div className="field-row">
-              <label className="field-group">
-                <span className="field-label">{t("connections.host")}</span>
-                <input
-                  className="field"
-                  dir="ltr"
-                  autoComplete="off"
-                  placeholder="server.example.com"
-                  value={form.host}
-                  onChange={(event) => update("host", event.target.value)}
-                />
-              </label>
-              <label className="field-group narrow-field">
-                <span className="field-label">{t("connections.port")}</span>
-                <input
-                  className="field"
-                  dir="ltr"
-                  inputMode="numeric"
-                  value={form.port}
-                  onChange={(event) => update("port", event.target.value)}
-                />
-              </label>
-            </div>
-            <label className="field-group">
-              <span className="field-label">{t("connections.user")}</span>
-              <input
-                className="field"
-                dir="ltr"
-                autoComplete="username"
-                value={form.user}
-                onChange={(event) => update("user", event.target.value)}
-              />
-            </label>
-            <label className="field-group">
-              <span className="field-label">{t("connections.auth")}</span>
-              <select
-                className="field"
-                value={form.method}
-                onChange={(event) =>
-                  update("method", event.target.value as SshAuthMethod)
-                }
-              >
-                <option value="agent">{t("connections.authAgent")}</option>
-                <option value="key">{t("connections.authKey")}</option>
-                <option value="password">
-                  {t("connections.authPassword")}
-                </option>
-              </select>
-            </label>
-            {form.method === "key" ? (
-              <label className="field-group">
-                <span className="field-label">{t("connections.keyPath")}</span>
-                <div className="field-with-action">
-                  <input
-                    className="field"
-                    dir="ltr"
-                    value={form.keyPath}
-                    placeholder="~/.ssh/id_ed25519"
-                    onChange={(event) => update("keyPath", event.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="button ghost small"
-                    onClick={async () => {
-                      const path = await api.pickFile(
-                        t("connections.chooseKey"),
-                      );
-                      if (path) update("keyPath", path);
-                    }}
-                  >
-                    <FolderOpen size={15} />
-                    {t("connections.chooseKey")}
-                  </button>
-                </div>
-              </label>
-            ) : null}
-            {form.method === "password" ? (
-              <label className="field-group">
-                <span className="field-label">{t("connections.password")}</span>
-                <input
-                  className="field"
-                  dir="ltr"
-                  type="password"
-                  autoComplete="current-password"
-                  value={form.password}
-                  onChange={(event) => update("password", event.target.value)}
-                />
-                <span className="field-hint">
-                  {t("connections.passwordHint")}
-                </span>
-              </label>
-            ) : null}
-            <label className="field-group">
-              <span className="field-label">{t("connections.folder")}</span>
-              <div className="field-with-action">
-                <input
-                  className="field"
-                  dir="ltr"
-                  placeholder={t("connections.folderPlaceholder")}
-                  value={form.root}
-                  onChange={(event) => update("root", event.target.value)}
-                />
-                <button
-                  type="button"
-                  className="button ghost small"
-                  onClick={() => void browseSsh()}
-                >
-                  <FolderOpen size={15} />
-                  {t("connections.browse")}
-                </button>
-              </div>
-            </label>
-            {challenge ? (
-              <div className="connection-challenge">
-                <Terminal size={18} aria-hidden="true" />
-                <div>
-                  <p>{t("connections.hostKeyUnknown")}</p>
-                  <code dir="ltr">{challenge.fingerprint}</code>
-                  <button
-                    type="button"
-                    className="button ghost small"
-                    onClick={async () => {
-                      try {
-                        await api.sshTrust(challenge.token);
-                        await test();
-                      } catch (err) {
-                        setError(errorMessage(err));
+                <p className="remote-scan-hint">{t("connections.sshHint")}</p>
+                <div className="connection-form">
+                  <div className="field-row">
+                    <FormField label={t("connections.host")}>
+                      <input
+                        className="field"
+                        dir="ltr"
+                        autoComplete="off"
+                        placeholder="server.example.com"
+                        value={form.host}
+                        onChange={(event) => update("host", event.target.value)}
+                      />
+                    </FormField>
+                    <FormField
+                      className="narrow-field"
+                      label={t("connections.port")}
+                    >
+                      <input
+                        className="field"
+                        dir="ltr"
+                        inputMode="numeric"
+                        value={form.port}
+                        onChange={(event) => update("port", event.target.value)}
+                      />
+                    </FormField>
+                  </div>
+                  <FormField label={t("connections.user")}>
+                    <input
+                      className="field"
+                      dir="ltr"
+                      autoComplete="username"
+                      value={form.user}
+                      onChange={(event) => update("user", event.target.value)}
+                    />
+                  </FormField>
+                  <FormField label={t("connections.auth")}>
+                    <select
+                      className="field"
+                      value={form.method}
+                      onChange={(event) =>
+                        update("method", event.target.value as SshAuthMethod)
                       }
-                    }}
-                  >
-                    {t("connections.trustHost")}
-                  </button>
+                    >
+                      <option value="agent">
+                        {t("connections.authAgent")}
+                      </option>
+                      <option value="key">{t("connections.authKey")}</option>
+                      <option value="password">
+                        {t("connections.authPassword")}
+                      </option>
+                    </select>
+                  </FormField>
+                  {form.method === "key" ? (
+                    <FormField label={t("connections.keyPath")}>
+                      <div className="field-with-action">
+                        <input
+                          className="field"
+                          dir="ltr"
+                          value={form.keyPath}
+                          placeholder="~/.ssh/id_ed25519"
+                          onChange={(event) =>
+                            update("keyPath", event.target.value)
+                          }
+                        />
+                        <Button
+                          type="button"
+                          onClick={async () => {
+                            const path = await api.pickFile(
+                              t("connections.chooseKey"),
+                            );
+                            if (path) update("keyPath", path);
+                          }}
+                          variant="ghost"
+                          size="sm"
+                        >
+                          <FolderOpen size={15} />
+                          {t("connections.chooseKey")}
+                        </Button>
+                      </div>
+                    </FormField>
+                  ) : null}
+                  {form.method === "password" ? (
+                    <FormField
+                      label={t("connections.password")}
+                      hint={t("connections.passwordHint")}
+                    >
+                      <input
+                        className="field"
+                        dir="ltr"
+                        type="password"
+                        autoComplete="current-password"
+                        value={form.password}
+                        onChange={(event) =>
+                          update("password", event.target.value)
+                        }
+                      />
+                    </FormField>
+                  ) : null}
+                  <FormField label={t("connections.folder")}>
+                    <div className="field-with-action">
+                      <input
+                        className="field"
+                        dir="ltr"
+                        placeholder={t("connections.folderPlaceholder")}
+                        value={form.root}
+                        onChange={(event) => update("root", event.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        onClick={() => void browseSsh()}
+                        variant="ghost"
+                        size="sm"
+                      >
+                        <FolderOpen size={15} />
+                        {t("connections.browse")}
+                      </Button>
+                    </div>
+                  </FormField>
+                  {challenge ? (
+                    <div className="connection-challenge">
+                      <Terminal size={18} aria-hidden="true" />
+                      <div>
+                        <p>{t("connections.hostKeyUnknown")}</p>
+                        <code dir="ltr">{challenge.fingerprint}</code>
+                        <Button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await api.sshTrust(challenge.token);
+                              await test();
+                            } catch (err) {
+                              setError(errorMessage(err));
+                            }
+                          }}
+                          variant="ghost"
+                          size="sm"
+                        >
+                          {t("connections.trustHost")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {mismatch ? (
+                    <div className="connection-challenge danger">
+                      <Terminal size={18} aria-hidden="true" />
+                      <div>
+                        <p>{t("connections.hostKeyMismatch")}</p>
+                        <code dir="ltr">{mismatch.presented_fingerprint}</code>
+                      </div>
+                    </div>
+                  ) : null}
+                  {error ? (
+                    <p className="form-error" role="alert">
+                      {error}
+                    </p>
+                  ) : null}
+                  {message ? <p className="field-hint">{message}</p> : null}
+                  <div className="connection-actions">
+                    <Button
+                      type="button"
+                      onClick={() => void test()}
+                      disabled={testing}
+                      variant="ghost"
+                    >
+                      {testing ? <Spinner size={15} /> : <Server size={15} />}
+                      {t("connections.test")}
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => void scanSsh()}
+                      disabled={
+                        testing || !form.host.trim() || !form.user.trim()
+                      }
+                      variant="primary"
+                    >
+                      <HardDrive size={15} />
+                      {t("connections.scan")}
+                    </Button>
+                  </div>
+                  <p className="field-hint">{t("connections.readOnlyHint")}</p>
                 </div>
-              </div>
-            ) : null}
-            {mismatch ? (
-              <div className="connection-challenge danger">
-                <Terminal size={18} aria-hidden="true" />
-                <div>
-                  <p>{t("connections.hostKeyMismatch")}</p>
-                  <code dir="ltr">{mismatch.presented_fingerprint}</code>
-                </div>
-              </div>
-            ) : null}
-            {error ? (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {message ? <p className="field-hint">{message}</p> : null}
-            <div className="connection-actions">
-              <button
-                type="button"
-                className="button ghost"
-                onClick={() => void test()}
-                disabled={testing}
-              >
-                {testing ? (
-                  <Loader2 size={15} className="spin" />
-                ) : (
-                  <Server size={15} />
-                )}
-                {t("connections.test")}
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void scanSsh()}
-                disabled={testing || !form.host.trim() || !form.user.trim()}
-              >
-                <HardDrive size={15} />
-                {t("connections.scan")}
-              </button>
-            </div>
-            <p className="field-hint">{t("connections.readOnlyHint")}</p>
-          </div>
-        </section>
-
+              </section>
             ) : (
               <section
                 id="remote-scan-panel-cloud"
@@ -521,160 +533,171 @@ export default function RemoteScanDialog({
                 aria-labelledby="remote-scan-tab-cloud"
                 className="connection-section"
               >
-          <p className="remote-scan-hint">{t("connections.cloudHint")}</p>
-          {cloud.isLoading ? (
-            <div className="inline-loading">
-              <Loader2 size={16} className="spin" />
-              {t("common.loading")}
-            </div>
-          ) : cloud.isError ? (
-            <p className="form-error" role="alert">
-              {errorMessage(cloud.error)}
-            </p>
-          ) : cloud.data && !cloud.data.installed ? (
-            <>
-              <div className="cloud-missing">
-                <CloudCog size={22} aria-hidden="true" />
-                <div>
-                  <p>{t("connections.rcloneMissing")}</p>
-                  <p className="field-hint">
-                    {t("connections.rcloneInstallHint")}
+                <p className="remote-scan-hint">{t("connections.cloudHint")}</p>
+                {cloud.isLoading ? (
+                  <LoadingState size={16} label={t("common.loading")} />
+                ) : cloud.isError ? (
+                  <p className="form-error" role="alert">
+                    {errorMessage(cloud.error)}
                   </p>
-                  <code dir="ltr">
-                    {navigator.platform.toLowerCase().includes("win")
-                      ? "winget install Rclone.Rclone"
-                      : navigator.platform.toLowerCase().includes("mac")
-                        ? "brew install rclone"
-                        : "sudo apt install rclone"}
-                  </code>
-                  <div className="connection-actions">
-                    <button
-                      type="button"
-                      className="button ghost small"
-                      onClick={() => void cloud.refetch()}
-                    >
-                      <RefreshCw size={14} />
-                      {t("connections.checkAgain")}
-                    </button>
-                    <button
-                      type="button"
-                      className="button ghost small"
-                      onClick={() =>
-                        void api.openUrl("https://rclone.org/install/")
-                      }
-                    >
-                      <Globe2 size={14} />
-                      {t("connections.rcloneSite")}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              {cloud.data?.local_sync.length ? (
-                <LocalSyncList
-                  folders={cloud.data.local_sync}
-                  onScan={scanLocal}
-                />
-              ) : null}
-            </>
-          ) : (
-            <>
-              <div className="cloud-connect-row">
-                {providerButtons.map((provider) => (
-                  <button
-                    key={provider.key}
-                    type="button"
-                    className="button ghost small"
-                    onClick={() => setConnectProvider(provider.key)}
-                  >
-                    <Cloud size={15} />
-                    {t("connections.connectProviderShort", {
-                      provider: provider.label,
-                    })}
-                  </button>
-                ))}
-              </div>
-              {cloud.data?.error ? (
-                <p className="form-error" role="alert">
-                  {cloud.data.error}
-                </p>
-              ) : null}
-              <div className="cloud-remotes">
-                {cloud.data?.remotes.length ? (
-                  cloud.data.remotes.map((remote) => (
-                    <div className="cloud-remote-row" key={remote.name}>
-                      <span className="cloud-remote-mark" aria-hidden="true">
-                        <Cloud size={16} />
-                      </span>
-                      <span className="cloud-remote-copy">
-                        <strong dir="ltr">{remote.name}</strong>
-                        <small>
-                          {providerLabel(remote.provider)}
-                          {remote.description ? ` · ${remote.description}` : ""}
-                        </small>
-                      </span>
-                      <button
-                        type="button"
-                        className="button ghost small"
-                        onClick={() => void loadCloudDirs(remote.name, "")}
-                      >
-                        {t("connections.browse")}
-                      </button>
-                      <button
-                        type="button"
-                        className="button primary small"
-                        onClick={() =>
-                          void scanCloud(remote.name, "", remote.provider)
-                        }
-                      >
-                        {t("connections.scan")}
-                      </button>
+                ) : cloud.data && !cloud.data.installed ? (
+                  <>
+                    <div className="cloud-missing">
+                      <CloudCog size={22} aria-hidden="true" />
+                      <div>
+                        <p>{t("connections.rcloneMissing")}</p>
+                        <p className="field-hint">
+                          {t("connections.rcloneInstallHint")}
+                        </p>
+                        <code dir="ltr">
+                          {navigator.platform.toLowerCase().includes("win")
+                            ? "winget install Rclone.Rclone"
+                            : navigator.platform.toLowerCase().includes("mac")
+                              ? "brew install rclone"
+                              : "sudo apt install rclone"}
+                        </code>
+                        <div className="connection-actions">
+                          <Button
+                            type="button"
+                            onClick={() => void cloud.refetch()}
+                            variant="ghost"
+                            size="sm"
+                          >
+                            <RefreshCw size={14} />
+                            {t("connections.checkAgain")}
+                          </Button>
+                          <Button
+                            type="button"
+                            onClick={() =>
+                              void api.openUrl("https://rclone.org/install/")
+                            }
+                            variant="ghost"
+                            size="sm"
+                          >
+                            <Globe2 size={14} />
+                            {t("connections.rcloneSite")}
+                          </Button>
+                        </div>
+                      </div>
                     </div>
-                  ))
+                    {cloud.data?.local_sync.length ? (
+                      <LocalSyncList
+                        folders={cloud.data.local_sync}
+                        onScan={scanLocal}
+                      />
+                    ) : null}
+                  </>
                 ) : (
-                  <p className="muted-copy">{t("connections.noRemotes")}</p>
+                  <>
+                    <div className="cloud-connect-row">
+                      {providerButtons.map((provider) => (
+                        <Button
+                          key={provider.key}
+                          type="button"
+                          onClick={() => setConnectProvider(provider.key)}
+                          variant="ghost"
+                          size="sm"
+                        >
+                          <Cloud size={15} />
+                          {t("connections.connectProviderShort", {
+                            provider: provider.label,
+                          })}
+                        </Button>
+                      ))}
+                    </div>
+                    {cloud.data?.error ? (
+                      <p className="form-error" role="alert">
+                        {cloud.data.error}
+                      </p>
+                    ) : null}
+                    <div className="cloud-remotes">
+                      {cloud.data?.remotes.length ? (
+                        cloud.data.remotes.map((remote) => (
+                          <div className="cloud-remote-row" key={remote.name}>
+                            <span
+                              className="cloud-remote-mark"
+                              aria-hidden="true"
+                            >
+                              <Cloud size={16} />
+                            </span>
+                            <span className="cloud-remote-copy">
+                              <strong dir="ltr">{remote.name}</strong>
+                              <small>
+                                {providerLabel(remote.provider)}
+                                {remote.description
+                                  ? ` · ${remote.description}`
+                                  : ""}
+                              </small>
+                            </span>
+                            <Button
+                              type="button"
+                              onClick={() =>
+                                void loadCloudDirs(remote.name, "")
+                              }
+                              variant="ghost"
+                              size="sm"
+                            >
+                              {t("connections.browse")}
+                            </Button>
+                            <Button
+                              type="button"
+                              onClick={() =>
+                                void scanCloud(remote.name, "", remote.provider)
+                              }
+                              variant="primary"
+                              size="sm"
+                            >
+                              {t("connections.scan")}
+                            </Button>
+                          </div>
+                        ))
+                      ) : (
+                        <p className="muted-copy">
+                          {t("connections.noRemotes")}
+                        </p>
+                      )}
+                    </div>
+                    {cloud.data?.local_sync.length ? (
+                      <LocalSyncList
+                        folders={cloud.data.local_sync}
+                        onScan={scanLocal}
+                      />
+                    ) : null}
+                  </>
                 )}
-              </div>
-              {cloud.data?.local_sync.length ? (
-                <LocalSyncList
-                  folders={cloud.data.local_sync}
-                  onScan={scanLocal}
-                />
-              ) : null}
-            </>
-          )}
               </section>
             )}
           </div>
 
-      <RemoteDirDialog
-        open={dirOpen}
-        onOpenChange={setDirOpen}
-        title={
-          dirMode === "ssh"
-            ? t("connections.browseSshTitle")
-            : t("connections.browseCloudTitle")
-        }
-        path={dirPath}
-        entries={dirs}
-        loading={dirLoading}
-        error={dirError}
-        onNavigate={(path) => {
-          if (dirMode === "ssh") void loadSshDirs(path);
-          else if (dirMode === "cloud" && cloudRemote)
-            void loadCloudDirs(cloudRemote, path);
-        }}
-        onPick={(path) => void pickDir(path)}
-      />
-      <CloudConnectDialog
-        open={Boolean(connectProvider)}
-        provider={connectProvider ?? ""}
-        onOpenChange={(open) => !open && setConnectProvider(null)}
-        onFinished={async (remote) => {
-          setConnectProvider(null);
-          await cloud.refetch();
-          await loadCloudDirs(remote, "");
-        }}
-      />
+          <RemoteDirDialog
+            open={dirOpen}
+            onOpenChange={setDirOpen}
+            title={
+              dirMode === "ssh"
+                ? t("connections.browseSshTitle")
+                : t("connections.browseCloudTitle")
+            }
+            path={dirPath}
+            entries={dirs}
+            loading={dirLoading}
+            error={dirError}
+            onNavigate={(path) => {
+              if (dirMode === "ssh") void loadSshDirs(path);
+              else if (dirMode === "cloud" && cloudRemote)
+                void loadCloudDirs(cloudRemote, path);
+            }}
+            onPick={(path) => void pickDir(path)}
+          />
+          <CloudConnectDialog
+            open={Boolean(connectProvider)}
+            provider={connectProvider ?? ""}
+            onOpenChange={(open) => !open && setConnectProvider(null)}
+            onFinished={async (remote) => {
+              setConnectProvider(null);
+              await cloud.refetch();
+              await loadCloudDirs(remote, "");
+            }}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -706,13 +729,14 @@ function LocalSyncList({
                 : providerLabel(folder.provider)}
             </small>
           </span>
-          <button
+          <Button
             type="button"
-            className="button ghost small"
             onClick={() => onScan(folder.path)}
+            variant="ghost"
+            size="sm"
           >
             {t("connections.scan")}
-          </button>
+          </Button>
         </div>
       ))}
     </div>

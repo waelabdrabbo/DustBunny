@@ -15,7 +15,6 @@ import {
   File,
   Folder,
   Link2,
-  Loader2,
   Search,
   Trash2,
 } from "lucide-react";
@@ -33,6 +32,7 @@ import { useStartScan } from "./useStartScan";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Select from "@/components/Select";
 
+import LoadingState from "@/components/LoadingState";
 interface Props {
   scanId: string;
   focus: LayoutNode;
@@ -200,10 +200,7 @@ export default function Inspector({
 
       <div className="child-list" role="list" ref={containerRef} onKeyDown={onKeyDown}>
         {children.isLoading ? (
-          <div className="inline-loading">
-            <Loader2 size={16} className="spin" />
-            {t("inspector.loading")}
-          </div>
+          <LoadingState size={16} label={t("inspector.loading")} />
         ) : null}
         {children.isError ? <p className="form-error">{String(children.error)}</p> : null}
         {(children.data?.rows ?? []).map((row, index) => {

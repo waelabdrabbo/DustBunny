@@ -3,7 +3,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   FolderOpen,
   KeyRound,
-  Loader2,
   LockKeyhole,
   ShieldAlert,
   X,
@@ -22,6 +21,11 @@ import { defaultSshPort } from "@/lib/remote";
 import { useRemoteScan } from "./useRemoteScan";
 import "./connections.css";
 
+import Button from "@/components/Button";
+import FormField from "@/components/FormField";
+import IconButton from "@/components/IconButton";
+import Spinner from "@/components/Spinner";
+import DialogHeader from "@/components/DialogHeader";
 interface FormState {
   host: string;
   port: string;
@@ -144,39 +148,33 @@ export default function RemoteReconnectDialog() {
           className="dialog-content reconnect-dialog"
           aria-describedby="reconnect-desc"
         >
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">
-                {t("connections.reconnectTitle")}
-              </Dialog.Title>
-              <Dialog.Description id="reconnect-desc" className="dialog-desc">
-                {t("connections.reconnectHint")}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={t("common.close")}
-              >
-                <X size={18} />
-              </button>
-            </Dialog.Close>
-          </div>
+          <DialogHeader
+            title={t("connections.reconnectTitle")}
+            description={t("connections.reconnectHint")}
+            descriptionId="reconnect-desc"
+            actions={
+              <Dialog.Close asChild>
+                <IconButton label={t("common.close")}>
+                  <X size={18} />
+                </IconButton>
+              </Dialog.Close>
+            }
+          />
           {form ? (
             <div className="connection-form">
               <div className="field-row">
-                <label className="field-group">
-                  <span className="field-label">{t("connections.host")}</span>
+                <FormField label={t("connections.host")}>
                   <input
                     className="field"
                     dir="ltr"
                     value={form.host}
                     onChange={(event) => update("host", event.target.value)}
                   />
-                </label>
-                <label className="field-group narrow-field">
-                  <span className="field-label">{t("connections.port")}</span>
+                </FormField>
+                <FormField
+                  className="narrow-field"
+                  label={t("connections.port")}
+                >
                   <input
                     className="field"
                     dir="ltr"
@@ -184,19 +182,17 @@ export default function RemoteReconnectDialog() {
                     value={form.port}
                     onChange={(event) => update("port", event.target.value)}
                   />
-                </label>
+                </FormField>
               </div>
-              <label className="field-group">
-                <span className="field-label">{t("connections.user")}</span>
+              <FormField label={t("connections.user")}>
                 <input
                   className="field"
                   dir="ltr"
                   value={form.user}
                   onChange={(event) => update("user", event.target.value)}
                 />
-              </label>
-              <label className="field-group">
-                <span className="field-label">{t("connections.auth")}</span>
+              </FormField>
+              <FormField label={t("connections.auth")}>
                 <select
                   className="field"
                   value={form.method}
@@ -210,21 +206,17 @@ export default function RemoteReconnectDialog() {
                     {t("connections.authPassword")}
                   </option>
                 </select>
-              </label>
-              <label className="field-group">
-                <span className="field-label">{t("connections.folder")}</span>
+              </FormField>
+              <FormField label={t("connections.folder")}>
                 <input
                   className="field"
                   dir="ltr"
                   value={form.root}
                   onChange={(event) => update("root", event.target.value)}
                 />
-              </label>
+              </FormField>
               {form.method === "password" ? (
-                <label className="field-group">
-                  <span className="field-label">
-                    {t("connections.password")}
-                  </span>
+                <FormField label={t("connections.password")}>
                   <input
                     className="field"
                     dir="ltr"
@@ -233,14 +225,11 @@ export default function RemoteReconnectDialog() {
                     value={form.password}
                     onChange={(event) => update("password", event.target.value)}
                   />
-                </label>
+                </FormField>
               ) : null}
               {form.method === "key" ? (
                 <>
-                  <label className="field-group">
-                    <span className="field-label">
-                      {t("connections.keyPath")}
-                    </span>
+                  <FormField label={t("connections.keyPath")}>
                     <div className="field-with-action">
                       <input
                         className="field"
@@ -251,25 +240,23 @@ export default function RemoteReconnectDialog() {
                           update("keyPath", event.target.value)
                         }
                       />
-                      <button
+                      <Button
                         type="button"
-                        className="button ghost small"
                         onClick={async () => {
                           const path = await api.pickFile(
                             t("connections.chooseKey"),
                           );
                           if (path) update("keyPath", path);
                         }}
+                        variant="ghost"
+                        size="sm"
                       >
                         <FolderOpen size={15} />
                         {t("connections.chooseKey")}
-                      </button>
+                      </Button>
                     </div>
-                  </label>
-                  <label className="field-group">
-                    <span className="field-label">
-                      {t("connections.passphrase")}
-                    </span>
+                  </FormField>
+                  <FormField label={t("connections.passphrase")}>
                     <input
                       className="field"
                       dir="ltr"
@@ -279,7 +266,7 @@ export default function RemoteReconnectDialog() {
                         update("passphrase", event.target.value)
                       }
                     />
-                  </label>
+                  </FormField>
                   {probe?.status === "passphrase_required" ? (
                     <p className="field-hint">
                       {t("connections.passphraseRequired")}
@@ -293,9 +280,8 @@ export default function RemoteReconnectDialog() {
                   <div>
                     <p>{t("connections.hostKeyUnknown")}</p>
                     <code dir="ltr">{challenge.fingerprint}</code>
-                    <button
+                    <Button
                       type="button"
-                      className="button ghost small"
                       onClick={async () => {
                         try {
                           await api.sshTrust(challenge.token);
@@ -304,9 +290,11 @@ export default function RemoteReconnectDialog() {
                           setError(errorMessage(err));
                         }
                       }}
+                      variant="ghost"
+                      size="sm"
                     >
                       {t("connections.trustHost")}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ) : null}
@@ -327,28 +315,24 @@ export default function RemoteReconnectDialog() {
             </div>
           ) : null}
           <div className="dialog-actions">
-            <button
+            <Button
               type="button"
-              className="button ghost"
               onClick={() => void test()}
               disabled={testing}
+              variant="ghost"
             >
-              {testing ? (
-                <Loader2 size={15} className="spin" />
-              ) : (
-                <KeyRound size={15} />
-              )}
+              {testing ? <Spinner size={15} /> : <KeyRound size={15} />}
               {t("connections.test")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="button primary"
               onClick={() => void scan()}
               disabled={!form || testing}
+              variant="primary"
             >
               <LockKeyhole size={15} />
               {t("connections.scan")}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -234,7 +234,8 @@
     "nothingToClean": "Nothing to clean",
     "moreActions": "More scan actions",
     "saved": "Saved to history",
-    "biggestSoFar": "Largest so far: {{name}} · {{size}}"
+    "biggestSoFar": "Largest so far: {{name}} · {{size}}",
+    "locations": "{{count}} locations"
   },
   "chart": {
     "sunburst": "Sunburst",
@@ -691,7 +692,8 @@
     "history": "History could not be loaded.",
     "settings": "Settings could not be loaded.",
     "pathMissing": "That path no longer exists.",
-    "emptyRoots": "Choose at least one location."
+    "emptyRoots": "Choose at least one location.",
+    "notTauriBody": "Open DustBunny as the desktop app to scan this computer. The browser preview cannot reach the scanner."
   },
   "connections": {
     "title": "Remote scans",

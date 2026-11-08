@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, onCloudConnect } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { providerLabel } from "@/lib/remote";
 import type { CloudConnectEvent } from "@/lib/types";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import LoadingState from "@/components/LoadingState";
+import DialogHeader from "@/components/DialogHeader";
 interface Props {
   open: boolean;
   provider: string;
@@ -79,29 +83,18 @@ export default function CloudConnectDialog({
           className="dialog-content cloud-connect-dialog"
           aria-describedby="cloud-connect-desc"
         >
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">
-                {t("connections.connectProvider", {
-                  provider: providerLabel(provider) || provider,
-                })}
-              </Dialog.Title>
-              <Dialog.Description
-                id="cloud-connect-desc"
-                className="dialog-desc"
-              >
-                {t("connections.browserHint")}
-              </Dialog.Description>
-            </div>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={t("common.close")}
-              onClick={cancel}
-            >
-              <X size={18} />
-            </button>
-          </div>
+          <DialogHeader
+            title={t("connections.connectProvider", {
+              provider: providerLabel(provider) || provider,
+            })}
+            description={t("connections.browserHint")}
+            descriptionId="cloud-connect-desc"
+            actions={
+              <IconButton onClick={cancel} label={t("common.close")}>
+                <X size={18} />
+              </IconButton>
+            }
+          />
           <div
             className="cloud-connect-status"
             role="status"
@@ -113,18 +106,16 @@ export default function CloudConnectDialog({
               </p>
             ) : (
               <>
-                <span className="inline-loading">
-                  <Loader2 size={16} className="spin" />
-                  {t(`connections.connectState.${state}`)}
-                </span>
+                <LoadingState label={t(`connections.connectState.${state}`)} />
                 {event?.url ? (
-                  <button
+                  <Button
                     type="button"
-                    className="button ghost small"
                     onClick={() => void api.openUrl(event.url!)}
+                    variant="ghost"
+                    size="sm"
                   >
                     {t("connections.openAuthorization")}
-                  </button>
+                  </Button>
                 ) : null}
                 {event?.message ? (
                   <p className="field-hint">{event.message}</p>
@@ -133,9 +124,9 @@ export default function CloudConnectDialog({
             )}
           </div>
           <div className="dialog-actions">
-            <button type="button" className="button ghost" onClick={cancel}>
+            <Button type="button" onClick={cancel} variant="ghost">
               {t("common.cancel")}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

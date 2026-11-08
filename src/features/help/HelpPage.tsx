@@ -6,6 +6,8 @@ import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
 import "./help.css";
 
+import Button from "@/components/Button";
+import PageHeader from "@/components/PageHeader";
 interface Topic {
   id: string;
   title: string;
@@ -101,16 +103,16 @@ export default function HelpPage() {
     <Page
       className="help-page"
       header={
-        <header className="page-head">
-          <div>
-            <h1 className="display-title">{t("help.title")}</h1>
-            <p className="page-subtitle">{t("help.subtitle")}</p>
-          </div>
-          <button type="button" className="button ghost" onClick={() => setShortcutsOpen(true)}>
+        <PageHeader title={t("help.title")} subtitle={t("help.subtitle")}>
+          <Button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            variant="ghost"
+          >
             <Command size={14} />
             {t("help.shortcutsTitle")}
-          </button>
-        </header>
+          </Button>
+        </PageHeader>
       }
     >
       <div className="help-layout">
@@ -157,12 +159,19 @@ export default function HelpPage() {
                 {items.length > 1 ? <h2>{group.label}</h2> : null}
                 <div className="help-topic-grid">
                   {items.map((topic) => (
-                    <article className="help-topic" id={topic.id} key={topic.id}>
+                    <article
+                      className="help-topic"
+                      id={topic.id}
+                      key={topic.id}
+                    >
                       <h3>{topic.title}</h3>
                       <p>{topic.body}</p>
                       {topic.id === "cli" ? (
                         <pre dir="ltr" className="code-block">
-                          <code>dustbunny scan ~/Projects{"\n"}dustbunny history{"\n"}dustbunny coverage latest</code>
+                          <code>
+                            dustbunny scan ~/Projects{"\n"}dustbunny history
+                            {"\n"}dustbunny coverage latest
+                          </code>
                         </pre>
                       ) : null}
                     </article>

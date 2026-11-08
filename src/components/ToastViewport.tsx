@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/format";
 
+import IconButton from "@/components/IconButton";
 export default function ToastViewport() {
   const { t } = useTranslation();
   const toasts = useAppStore((state) => state.toasts);
@@ -16,14 +17,14 @@ export default function ToastViewport() {
             <strong>{toast.title}</strong>
             {toast.message ? <span>{toast.message}</span> : null}
           </div>
-          <button
+          <IconButton
             type="button"
-            className="icon-button tiny"
+            size="sm"
             onClick={() => dismiss(toast.id)}
-            aria-label={t("common.dismiss")}
+            label={t("common.dismiss")}
           >
             <X size={14} />
-          </button>
+          </IconButton>
         </div>
       ))}
     </div>

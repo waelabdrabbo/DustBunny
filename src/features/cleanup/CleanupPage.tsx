@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   FolderOpen,
   HardDrive,
-  Loader2,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -11,7 +10,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "@/lib/errors";
 import {
-  cn,
   compactPath,
   formatBytes,
   formatCount,
@@ -26,6 +24,12 @@ import CleanupPanel from "./CleanupPanel";
 import { categoryIcon } from "./categoryIcons";
 import { useSmartCleanup } from "./useSmartCleanup";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
+import Spinner from "@/components/Spinner";
+import PageFooter from "@/components/PageFooter";
+import PageHeader from "@/components/PageHeader";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -84,39 +88,30 @@ export default function CleanupPage() {
       className="cleanup-page"
       mode={results ? "fill" : "scroll"}
       header={
-        <header className="page-head">
-          <div>
-            <h1 className="display-title">{t("cleanup.title")}</h1>
-            <p className="page-subtitle">{t("cleanup.subtitle")}</p>
-          </div>
+        <PageHeader title={t("cleanup.title")} subtitle={t("cleanup.subtitle")}>
           {results && scanId ? (
             <div className="head-actions">
-              <button
-                type="button"
-                className={cn("button", hasItems ? "ghost" : "primary")}
+              <Button
+                variant={hasItems ? "ghost" : "primary"}
                 disabled={busy}
+                loading={busy}
+                icon={<RefreshCw size={14} />}
                 onClick={rescan}
               >
-                {busy ? (
-                  <Loader2 size={14} className="spin" />
-                ) : (
-                  <RefreshCw size={14} />
-                )}
                 {t("scan.rescan")}
-              </button>
-              <button
+              </Button>
+              <IconButton
                 type="button"
-                className="icon-button"
-                aria-label={t("common.chooseFolder")}
                 title={t("common.chooseFolder")}
                 disabled={busy}
                 onClick={pickAndStart}
+                label={t("common.chooseFolder")}
               >
                 <FolderOpen size={15} />
-              </button>
+              </IconButton>
             </div>
           ) : null}
-        </header>
+        </PageHeader>
       }
     >
       {phase === "unavailable" ? (
@@ -136,28 +131,24 @@ export default function CleanupPage() {
             <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
             <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>
             <div className="cleanup-start-actions">
-              <button
+              <Button
                 type="button"
-                className="button primary"
                 disabled={busy || infoLoading}
+                loading={busy}
+                icon={<Sparkles size={15} />}
                 onClick={startHome}
+                variant="primary"
               >
-                {busy ? (
-                  <Loader2 size={15} className="spin" />
-                ) : (
-                  <Sparkles size={15} />
-                )}
                 {startLabel}
-              </button>
+              </Button>
               {homeDir ? (
-                <button
+                <TextButton
                   type="button"
-                  className="text-button"
                   disabled={busy}
                   onClick={pickAndStart}
                 >
                   {t("common.chooseFolder")}
-                </button>
+                </TextButton>
               ) : null}
             </div>
           </div>
@@ -242,19 +233,15 @@ export default function CleanupPage() {
               <h2>{t("cleanup.scanningTitle", { scope })}</h2>
               <p>{t("cleanup.scanningHint")}</p>
             </div>
-            <button
+            <Button
               type="button"
-              className="button danger-ghost"
               disabled={stopping}
               onClick={stop}
+              variant="danger-ghost"
             >
-              {stopping ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Square size={13} />
-              )}
+              {stopping ? <Spinner size={14} /> : <Square size={13} />}
               {t("scan.stop")}
-            </button>
+            </Button>
           </div>
           <div className="scan-progress-top">
             <span className="progress-pulse" aria-hidden="true" />
@@ -293,7 +280,7 @@ export default function CleanupPage() {
 
       {phase === "analyzing" ? (
         <section className="cleanup-state" role="status">
-          <Loader2 size={22} className="spin" />
+          <Spinner size={22} />
           <h2>{t("cleanup.analyzingTitle")}</h2>
           <p>{t("cleanup.analyzingBody")}</p>
         </section>
@@ -308,23 +295,18 @@ export default function CleanupPage() {
             <p className="form-error">{summary.error}</p>
           ) : null}
           <div className="state-actions">
-            <button
+            <Button
               type="button"
-              className="button primary"
               disabled={busy}
               onClick={rescan}
+              variant="primary"
             >
               <RefreshCw size={14} />
               {t("common.retry")}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={pickAndStart}
-            >
+            </Button>
+            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
               {t("common.chooseFolder")}
-            </button>
+            </TextButton>
           </div>
         </section>
       ) : null}
@@ -335,23 +317,18 @@ export default function CleanupPage() {
           <h2>{t("scan.canceled")}</h2>
           <p>{t("cleanup.canceledBody")}</p>
           <div className="state-actions">
-            <button
+            <Button
               type="button"
-              className="button primary"
               disabled={busy}
               onClick={rescan}
+              variant="primary"
             >
               <Sparkles size={14} />
               {t("cleanup.startAgain")}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={pickAndStart}
-            >
+            </Button>
+            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
               {t("common.chooseFolder")}
-            </button>
+            </TextButton>
           </div>
         </section>
       ) : null}
@@ -362,23 +339,18 @@ export default function CleanupPage() {
           <h2>{t("cleanup.missingTitle")}</h2>
           <p>{t("cleanup.missingBody")}</p>
           <div className="state-actions">
-            <button
+            <Button
               type="button"
-              className="button primary"
               disabled={busy}
               onClick={rescan}
+              variant="primary"
             >
               <Sparkles size={14} />
               {t("cleanup.startAgain")}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={pickAndStart}
-            >
+            </Button>
+            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
               {t("common.chooseFolder")}
-            </button>
+            </TextButton>
           </div>
         </section>
       ) : null}
@@ -392,27 +364,22 @@ export default function CleanupPage() {
             <p className="form-error">{errorMessage(cleanup.error)}</p>
           ) : null}
           <div className="state-actions">
-            <button
+            <Button
               type="button"
-              className="button primary"
               disabled={cleanup.isFetching}
               onClick={retryCleanup}
+              variant="primary"
             >
               {cleanup.isFetching ? (
-                <Loader2 size={14} className="spin" />
+                <Spinner size={14} />
               ) : (
                 <RefreshCw size={14} />
               )}
               {t("common.retry")}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={rescan}
-            >
+            </Button>
+            <TextButton type="button" disabled={busy} onClick={rescan}>
               {t("cleanup.startAgain")}
-            </button>
+            </TextButton>
           </div>
         </section>
       ) : null}
@@ -450,10 +417,7 @@ export default function CleanupPage() {
       ) : null}
 
       {phase !== "unavailable" ? (
-        <section className="cleanup-safety-note">
-          <ShieldCheck size={18} aria-hidden="true" />
-          <p>{t("cleanup.safetyShort")}</p>
-        </section>
+        <PageFooter icon={ShieldCheck} note={t("cleanup.safetyShort")} />
       ) : null}
     </Page>
   );

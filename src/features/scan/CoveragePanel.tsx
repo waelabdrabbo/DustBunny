@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   HardDrive,
-  Loader2,
   ShieldAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +11,8 @@ import { accounting } from "@/lib/accounting";
 import { formatBytes, formatDuration, formatPercent } from "@/lib/format";
 import type { Confidence } from "@/lib/types";
 
+import Button from "@/components/Button";
+import Spinner from "@/components/Spinner";
 export default function CoveragePanel({
   scanId,
   locale,
@@ -34,7 +35,7 @@ export default function CoveragePanel({
   if (scanning || coverage.isLoading) {
     return (
       <div className="tab-placeholder">
-        <Loader2 size={18} className="spin" />
+        <Spinner size={18} />
         <span>{t("coverage.unavailable")}</span>
       </div>
     );
@@ -44,13 +45,14 @@ export default function CoveragePanel({
       <div className="tab-placeholder danger">
         <ShieldAlert size={18} />
         <span>{t("errors.coverage")}</span>
-        <button
+        <Button
           type="button"
-          className="button subtle small"
           onClick={() => coverage.refetch()}
+          variant="subtle"
+          size="sm"
         >
           {t("common.retry")}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -88,7 +90,7 @@ export default function CoveragePanel({
             <span>{t("coverage.scopeCompleteness")}</span>
           </div>
         </div>
-        <div className="coverage-summary">
+        <div>
           <span className={`confidence-pill ${report.confidence}`}>
             <ConfidenceIcon confidence={report.confidence} />
             {confidenceLabel}
@@ -120,11 +122,13 @@ export default function CoveragePanel({
       </div>
 
       {remote ? (
-        <p className="coverage-copy coverage-remote-note">{t("coverage.remoteNote")}</p>
+        <p className="coverage-copy coverage-remote-note">
+          {t("coverage.remoteNote")}
+        </p>
       ) : null}
 
       {report.hidden.length > 0 ? (
-        <section className="coverage-card hidden-card">
+        <section className="coverage-card">
           <div className="section-heading compact">
             <h3>{t("coverage.hiddenTitle")}</h3>
             <span className="section-count">
@@ -151,7 +155,7 @@ export default function CoveragePanel({
         </section>
       ) : null}
 
-      <section className="coverage-card coverage-read">
+      <section className="coverage-card">
         <div className="section-heading compact">
           <h3>{t("coverage.counts")}</h3>
         </div>

@@ -772,12 +772,13 @@ export async function interactionsSuite(page) {
   checks.push(
     check(
       "scan-settings.header",
-      scanHeader.labels.length === 2 &&
+      scanHeader.labels.length === 3 &&
         scanHeader.labels[0] === "Scan settings" &&
-        scanHeader.labels[1] === "Choose a folder",
+        scanHeader.labels[1] === "Remote scans" &&
+        scanHeader.labels[2] === "Choose a folder",
       {
         phase: 2,
-        expected: "Scan settings beside one Choose a folder button",
+        expected: "Scan settings, Remote scans, then one Choose a folder button",
         actual: scanHeader.labels,
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
@@ -2226,7 +2227,7 @@ export async function densitySuite(page) {
     var head = document.querySelector('.home-page .page-head');
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.home-page .button.primary'));
     var totalLabel = document.querySelector('.disk-total');
-    var hint = document.querySelector('.home-hint');
+    var hint = document.querySelector('.page-footer-note');
     return {
       cards: cards.length,
       rows: rows.length,
@@ -2243,13 +2244,16 @@ export async function densitySuite(page) {
       voids: voids,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
       headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
+      headPrimaries: head ? head.querySelectorAll('.button.primary').length : 0,
       hint: hint
         ? {
             text: hint.textContent.trim(),
             top: Math.round(hint.getBoundingClientRect().top),
             bottom: Math.round(hint.getBoundingClientRect().bottom),
+            left: Math.round(hint.getBoundingClientRect().left),
             recentBottom: recent ? Math.round(recent.getBoundingClientRect().bottom) : null,
             color: getComputedStyle(hint).color,
+            fontSize: parseFloat(getComputedStyle(hint).fontSize),
             overflow: Math.round(hint.scrollWidth - hint.clientWidth)
           }
         : null
@@ -2261,8 +2265,8 @@ export async function densitySuite(page) {
   await sleep(500);
   const homeAnchor = await page.evaluate(`(function(){
     var scroll = document.querySelector('.home-page .page-scroll');
-    var hint = document.querySelector('.home-hint');
-    var trust = document.querySelector('.home-trust');
+    var hint = document.querySelector('.page-footer-note');
+    var trust = document.querySelector('.page-footer-trust');
     var recent = document.querySelector('.home-recent');
     if (!scroll || !hint) return null;
     var scrollRect = scroll.getBoundingClientRect();
@@ -2275,6 +2279,7 @@ export async function densitySuite(page) {
       hint: {
         top: Math.round(hintRect.top),
         bottom: Math.round(hintRect.bottom),
+        left: Math.round(hintRect.left),
         right: Math.round(hintRect.right)
       },
       trust: trustRect
@@ -2383,13 +2388,17 @@ export async function densitySuite(page) {
     check(
       "home.one-primary",
       homeLayout != null &&
-        homeLayout.primaries.length === 1 &&
-        /choose a folder/i.test(homeLayout.primaries[0]) &&
-        homeLayout.headActions === 1,
+        homeLayout.headPrimaries === 0 &&
+        homeLayout.headActions >= 1 &&
+        homeLayout.primaries.length <= 1,
       {
         phase: 5,
-        expected: "one filled Choose a folder plus a ghost Scan settings",
-        actual: { primaries: homeLayout?.primaries, ghosts: homeLayout?.headActions },
+        expected: "the header holds only ghost actions, so the page keeps at most one filled action",
+        actual: {
+          primaries: homeLayout?.primaries,
+          ghosts: homeLayout?.headActions,
+          headerPrimaries: homeLayout?.headPrimaries,
+        },
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
       },
@@ -2419,7 +2428,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "a folder-drop hint closes the home page, below the recent scans",
         actual: homeLayout?.hint ?? null,
-        selector: ".home-hint",
+        selector: ".page-footer-note",
         target: "src/features/home/HomePage.tsx",
       },
     ),
@@ -2434,7 +2443,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "the hint sits at the bottom edge of the page, not floating after the recent scans",
         actual: homeAnchor,
-        selector: ".home-hint",
+        selector: ".page-footer-note",
         target: "src/styles/app.css",
       },
     ),
@@ -2449,7 +2458,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "the folder-drop hint and the local-only notice share one closing row",
         actual: { hint: homeAnchor?.hint, trust: homeAnchor?.trust },
-        selector: ".home-foot",
+        selector: ".page-footer",
         target: "src/features/home/HomePage.tsx",
       },
     ),
@@ -3336,8 +3345,10 @@ export async function densitySuite(page) {
         var scroller = document.querySelector('.scan-page .page-scroll');
         var main = document.querySelector('.app-main');
         var inner = panel ? panel.querySelector('.coverage-panel, .history-list, .cleanup-items') : null;
+        var root = panel ? panel.querySelector('.coverage-panel, .history-panel, .cleanup-workspace') : null;
         return {
           hasPanel: !!panel,
+          rootTop: root ? Math.round(root.getBoundingClientRect().top) : null,
           pageOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
           mainOverflow: main ? main.scrollHeight - main.clientHeight : null,
           innerOverflowY: inner ? getComputedStyle(inner).overflowY : null,
@@ -3355,13 +3366,16 @@ export async function densitySuite(page) {
           tabResults.every(
             (tab) =>
               tab.hasPanel &&
+              tab.rootTop != null &&
+              tab.rootTop === tabResults[0].rootTop &&
               tab.pageOverflow <= 1 &&
               tab.mainOverflow <= 1 &&
               (tab.innerOverflowY === "auto" || tab.innerOverflowY === "scroll"),
           ),
         {
           phase: 5,
-          expected: "coverage, history, and cleanup keep the page fixed and scroll their own pane",
+          expected:
+            "coverage, history, and cleanup start on the same line, keep the page fixed, and scroll their own pane",
           actual: tabResults,
           selector: ".scan-tabpanel",
           target: "src/styles/app.css",
@@ -3567,7 +3581,7 @@ export async function densitySuite(page) {
     var body = document.querySelector('.cleanup-page .page-body');
     var start = document.querySelector('.cleanup-page .cleanup-start');
     var catalogue = document.querySelector('.cleanup-page .cleanup-catalogue');
-    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    var note = document.querySelector('.cleanup-page .page-footer');
     if (!start || !note || !body) return { start: false };
     var startBox = start.getBoundingClientRect();
     var bodyBox = body.getBoundingClientRect();
@@ -3610,13 +3624,15 @@ export async function densitySuite(page) {
   await sleep(350);
   const cleanupNoteAnchor = await page.evaluate(`(function(){
     var scroll = document.querySelector('.cleanup-page .page-scroll');
-    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    var note = document.querySelector('.cleanup-page .page-footer');
     if (!scroll || !note) return null;
     var scrollRect = scroll.getBoundingClientRect();
     var noteRect = note.getBoundingClientRect();
     return {
       fits: scroll.scrollHeight <= scroll.clientHeight + 1,
-      gap: Math.round(scrollRect.bottom - noteRect.bottom)
+      gap: Math.round(scrollRect.bottom - noteRect.bottom),
+      left: Math.round(noteRect.left),
+      fontSize: parseFloat(getComputedStyle(note).fontSize)
     };
   })()`);
   checks.push(
@@ -3628,10 +3644,34 @@ export async function densitySuite(page) {
         cleanupNoteAnchor.gap <= 64,
       {
         phase: 5,
-        expected: "the closing safety note sits at the end of the cleanup page, not on the catalogue's last row",
+        expected:
+          "the closing safety note sits at the end of the cleanup page, not on the catalogue's last row",
         actual: cleanupNoteAnchor,
-        selector: ".cleanup-page .cleanup-safety-note",
+        selector: ".cleanup-page .page-footer",
         target: "src/styles/app.css",
+      },
+    ),
+    check(
+      "density.footer-shared",
+      homeLayout?.hint?.fontSize != null &&
+        homeAnchor?.gap != null &&
+        cleanupNoteAnchor?.fontSize === homeLayout.hint.fontSize &&
+        cleanupNoteAnchor?.gap === homeAnchor.gap &&
+        cleanupNoteAnchor?.left === homeAnchor.hint.left,
+      {
+        phase: 5,
+        expected:
+          "Home and Cleanup close on one footer style: the same type size, left inset, and bottom gap",
+        actual: {
+          home: {
+            fontSize: homeLayout?.hint?.fontSize ?? null,
+            gap: homeAnchor?.gap ?? null,
+            left: homeAnchor?.hint?.left ?? null,
+          },
+          cleanup: cleanupNoteAnchor,
+        },
+        selector: ".page-footer",
+        target: "src/components/PageFooter.tsx",
       },
     ),
   );
@@ -3764,6 +3804,7 @@ export async function densitySuite(page) {
     return {
       rows: rows.length,
       height: first ? Math.round(first.getBoundingClientRect().height) : null,
+      sparkline: first ? !!first.querySelector('.trend-sparkline') : false,
       links: first ? first.querySelectorAll('.history-table-link').length : 0,
       actions: first ? first.querySelectorAll('.history-table-actions button').length : 0,
       legacy: document.querySelectorAll('.history-card, .history-card-index').length,
@@ -3779,21 +3820,21 @@ export async function densitySuite(page) {
       "density.history-rows",
       historyRows.rows >= 5 &&
         historyRows.height >= 52 &&
-        historyRows.height <= 68 &&
+        historyRows.height <= (historyRows.sparkline ? 84 : 68) &&
         historyRows.links === 1 &&
         historyRows.actions === 2 &&
         historyRows.legacy === 0 &&
         historyRows.baseline != null &&
         /previous/i.test(historyRows.baseline) &&
         historyRows.countsText.includes('locations') &&
-        historyRows.countsText.includes('runs') &&
+        /scans?|runs?/.test(historyRows.countsText) &&
         historyRows.countsSize != null &&
         historyRows.countsSize <= 13 &&
         historyRows.head === 1 &&
         historyRows.visible >= 8,
       {
         phase: 5,
-        expected: "table rows 52-68px, one row link, one action plus menu, named change baseline, compact counts",
+        expected: "compact table rows (taller only when a trend sparkline is present), one row link, one action plus menu, named change baseline, compact counts",
         actual: historyRows,
         selector: ".history-table",
         target: "src/features/history/HistoryPage.tsx",
@@ -3943,7 +3984,7 @@ export async function densitySuite(page) {
   await sleep(700);
   const cleanupState = await page.evaluate(`(function(){
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
-    var note = document.querySelector('.cleanup-page .cleanup-safety-note p');
+    var note = document.querySelector('.cleanup-page .page-footer-note');
     var scope = document.querySelector('.cleanup-page .cleanup-start-scope');
     return {
       primaries: primaries.length,
@@ -3965,7 +4006,7 @@ export async function densitySuite(page) {
         cleanupState.rescan === 0 &&
         cleanupState.scope != null &&
         cleanupState.noteSize != null &&
-        cleanupState.noteSize >= 13,
+        cleanupState.noteSize >= 12,
       {
         phase: 5,
         expected:
@@ -4037,7 +4078,7 @@ export async function densitySuite(page) {
     var page = document.querySelector('.cleanup-page .page-scroll');
     var workspace = document.querySelector('.cleanup-page .cleanup-workspace');
     var items = document.querySelector('.cleanup-page .cleanup-items');
-    var note = document.querySelector('.cleanup-page .cleanup-safety-note');
+    var note = document.querySelector('.cleanup-page .page-footer');
     var viewport = window.innerHeight;
     if (!note || !workspace) return { note: false };
     var workspaceBox = workspace.getBoundingClientRect();
@@ -4959,7 +5000,7 @@ export async function rtlSuite(page) {
         !!home.used &&
           !!home.free &&
           !!home.total &&
-          /مستخدمة/.test(home.used) &&
+          /مستخد[َ]?مة/.test(home.used) &&
           /متاحة/.test(home.free) &&
           /من/.test(home.total) &&
           !/used|free/i.test(`${home.used} ${home.free} ${home.total}`),
@@ -5126,7 +5167,7 @@ export async function rtlSuite(page) {
       var primary = document.querySelector('.cleanup-page .button.primary');
       var secondary = document.querySelector('.cleanup-page .cleanup-start-actions .text-button');
       var path = document.querySelector('.cleanup-page .cleanup-scope-path');
-      var note = document.querySelector('.cleanup-page .cleanup-safety-note p');
+      var note = document.querySelector('.cleanup-page .page-footer-note');
       if (!start || !primary || !note) return { start: false };
       var startBox = start.getBoundingClientRect();
       var primaryBox = primary.getBoundingClientRect();

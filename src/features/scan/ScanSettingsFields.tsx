@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import FormField from "@/components/FormField";
 import type { Settings } from "@/lib/types";
 
 interface Props {
@@ -39,8 +40,7 @@ export default function ScanSettingsFields({ settings, update }: Props) {
           <span>{t("settings.liveUpdates")}</span>
         </label>
       </div>
-      <label className="field-group">
-        <span className="field-label">{t("settings.excludePatterns")}</span>
+      <FormField label={t("settings.excludePatterns")}>
         <textarea
           className="field textarea"
           dir="ltr"
@@ -57,7 +57,7 @@ export default function ScanSettingsFields({ settings, update }: Props) {
             )
           }
         />
-      </label>
+      </FormField>
     </>
   );
 }

@@ -11,6 +11,7 @@ import {
 } from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
+import TextButton from "@/components/TextButton";
 /** Rows shown per list; a run records far more than a pane can show. */
 const VISIBLE_ROWS = 6;
 
@@ -26,7 +27,8 @@ export default function CompareDetail({
   const net = data.net_allocated;
   const positive = net >= 0;
   const coverageDelta =
-    data.target_coverage.scope_completeness - data.base_coverage.scope_completeness;
+    data.target_coverage.scope_completeness -
+    data.base_coverage.scope_completeness;
   const durationDelta = data.target_duration_ms - data.base_duration_ms;
 
   // Numbers that differ while the files do not are scan noise, not content.
@@ -57,7 +59,10 @@ export default function CompareDetail({
         <div className="compare-delta">
           <span>{t("history.trend")}</span>
           <strong className={net === 0 ? "" : positive ? "growth" : "shrink"}>
-            {signedText(net === 0 ? "" : positive ? "+" : "−", formatBytes(Math.abs(net), locale))}
+            {signedText(
+              net === 0 ? "" : positive ? "+" : "−",
+              formatBytes(Math.abs(net), locale),
+            )}
           </strong>
           <small>
             {formatBytes(data.base_totals.allocated, locale)} →{" "}
@@ -65,8 +70,14 @@ export default function CompareDetail({
           </small>
         </div>
         <div className="compare-metrics">
-          <Metric label={t("common.files")} value={formatCount(data.target_totals.files, locale)} />
-          <Metric label={t("common.folders")} value={formatCount(data.target_totals.dirs, locale)} />
+          <Metric
+            label={t("common.files")}
+            value={formatCount(data.target_totals.files, locale)}
+          />
+          <Metric
+            label={t("common.folders")}
+            value={formatCount(data.target_totals.dirs, locale)}
+          />
           <Metric
             label={t("chart.allocated")}
             value={formatBytes(data.target_totals.allocated, locale)}
@@ -75,11 +86,19 @@ export default function CompareDetail({
         </div>
       </section>
 
-      {data.scope_mismatch || data.options_mismatch || data.coverage_mismatch ? (
+      {data.scope_mismatch ||
+      data.options_mismatch ||
+      data.coverage_mismatch ? (
         <>
-          {data.scope_mismatch ? <Warning text={t("history.scopeMismatch")} /> : null}
-          {data.options_mismatch ? <Warning text={t("history.optionsMismatch")} /> : null}
-          {data.coverage_mismatch ? <Warning text={t("history.coverageMismatch")} /> : null}
+          {data.scope_mismatch ? (
+            <Warning text={t("history.scopeMismatch")} />
+          ) : null}
+          {data.options_mismatch ? (
+            <Warning text={t("history.optionsMismatch")} />
+          ) : null}
+          {data.coverage_mismatch ? (
+            <Warning text={t("history.coverageMismatch")} />
+          ) : null}
         </>
       ) : null}
 
@@ -119,7 +138,10 @@ export default function CompareDetail({
           <DeltaRow
             label={t("coverage.scopeCompleteness")}
             base={formatPercent(data.base_coverage.scope_completeness, locale)}
-            target={formatPercent(data.target_coverage.scope_completeness, locale)}
+            target={formatPercent(
+              data.target_coverage.scope_completeness,
+              locale,
+            )}
             delta={signedPercent(coverageDelta, locale)}
             tone={tone(coverageDelta)}
           />
@@ -133,8 +155,13 @@ export default function CompareDetail({
             label={t("coverage.issues")}
             base={formatCount(data.base_coverage.issue_count, locale)}
             target={formatCount(data.target_coverage.issue_count, locale)}
-            delta={signedCount(data.target_coverage.issue_count - data.base_coverage.issue_count, locale)}
-            tone={tone(data.target_coverage.issue_count - data.base_coverage.issue_count)}
+            delta={signedCount(
+              data.target_coverage.issue_count - data.base_coverage.issue_count,
+              locale,
+            )}
+            tone={tone(
+              data.target_coverage.issue_count - data.base_coverage.issue_count,
+            )}
           />
         </div>
       </section>
@@ -163,7 +190,15 @@ export default function CompareDetail({
   );
 }
 
-function Metric({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
+function Metric({
+  label,
+  value,
+  muted,
+}: {
+  label: string;
+  value: string;
+  muted?: boolean;
+}) {
   return (
     <div className={cn("compare-metric", muted && "muted")}>
       <span>{label}</span>
@@ -225,7 +260,9 @@ function LedgerSection({
     <section className="compare-changes" aria-label={title}>
       <div className="section-heading">
         <h2>{title}</h2>
-        {rows.length > 0 ? <span className="section-count">{rows.length}</span> : null}
+        {rows.length > 0 ? (
+          <span className="section-count">{rows.length}</span>
+        ) : null}
       </div>
       {visible.length === 0 ? (
         <div className="empty-inline">{empty}</div>
@@ -255,13 +292,13 @@ function LedgerSection({
         </ul>
       )}
       {hidden > 0 ? (
-        <button
+        <TextButton
           type="button"
-          className="text-button change-more"
           onClick={() => setExpanded(true)}
+          className="change-more"
         >
           {t("history.showMore", { count: hidden })}
-        </button>
+        </TextButton>
       ) : null}
     </section>
   );
@@ -283,7 +320,10 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
             <div className="compare-bar-row" key={row.file_type}>
               <span>{t(`types.${row.file_type}`)}</span>
               <div
-                className={cn("compare-bar-track", row.delta > 0 ? "added" : "removed")}
+                className={cn(
+                  "compare-bar-track",
+                  row.delta > 0 ? "added" : "removed",
+                )}
               >
                 <i
                   style={{
@@ -291,7 +331,9 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
                   }}
                 />
               </div>
-              <strong className={tone(row.delta)}>{signedBytes(row.delta, locale)}</strong>
+              <strong className={tone(row.delta)}>
+                {signedBytes(row.delta, locale)}
+              </strong>
             </div>
           ))}
         </div>
@@ -308,17 +350,26 @@ function tone(delta: number): "growth" | "shrink" | "" {
 
 function signedBytes(delta: number, locale: string): string {
   if (delta === 0) return "—";
-  return signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale));
+  return signedText(
+    delta > 0 ? "+" : "−",
+    formatBytes(Math.abs(delta), locale),
+  );
 }
 
 function signedCount(delta: number, locale: string): string {
   if (delta === 0) return "—";
-  return signedText(delta > 0 ? "+" : "−", formatCount(Math.abs(delta), locale));
+  return signedText(
+    delta > 0 ? "+" : "−",
+    formatCount(Math.abs(delta), locale),
+  );
 }
 
 function signedPercent(delta: number, locale: string): string {
   if (Math.abs(delta) < 0.0005) return "—";
-  return signedText(delta > 0 ? "+" : "−", formatPercent(Math.abs(delta), locale));
+  return signedText(
+    delta > 0 ? "+" : "−",
+    formatPercent(Math.abs(delta), locale),
+  );
 }
 
 function signedDuration(deltaMs: number): string {

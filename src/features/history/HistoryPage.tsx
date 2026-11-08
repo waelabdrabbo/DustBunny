@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Clock, Loader2, MoreHorizontal, Pin, Trash2 } from "lucide-react";
+import { Clock, MoreHorizontal, Pin, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -37,6 +37,11 @@ import ContextMenu, {
 import { LiveMark } from "@/components/LiveMark";
 import type { HistoryEntry } from "@/lib/types";
 
+import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
+import Tag from "@/components/Tag";
+import PageHeader from "@/components/PageHeader";
+import LoadingState from "@/components/LoadingState";
 type OpenMenu = { scanId: string; kind: "context" | "row" } | null;
 
 export default function HistoryPage() {
@@ -48,16 +53,28 @@ export default function HistoryPage() {
   const toast = useAppStore((state) => state.toast);
   const revealLabel = useRevealLabel();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
-  const volumes = useQuery({ queryKey: ["volumes"], queryFn: api.volumes, enabled: isTauri() });
+  const volumes = useQuery({
+    queryKey: ["volumes"],
+    queryFn: api.volumes,
+    enabled: isTauri(),
+  });
 
   const pin = useMutation({
-    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) => api.historyPin(id, pinned),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["history"] }),
+    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) =>
+      api.historyPin(id, pinned),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["history"] }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.historyDelete(id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error) => toast({ title: t("errors.history"), message: errorMessage(error), tone: "danger" }),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["history"] }),
+    onError: (error) =>
+      toast({
+        title: t("errors.history"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
@@ -82,7 +99,11 @@ export default function HistoryPage() {
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
     else if (isRemoteSummary(scan) && scan.origin) openOrigin(scan.origin);
-    else rescan({ roots: scan.roots.map((root) => root.display_path), options: scan.options });
+    else
+      rescan({
+        roots: scan.roots.map((root) => root.display_path),
+        options: scan.options,
+      });
   };
 
   const deleteScan = (scanId: string) => {
@@ -106,25 +127,18 @@ export default function HistoryPage() {
       className="history-page"
       mode="fill"
       header={
-        <header className="page-head">
-          <div>
-            <h1 className="display-title">{t("history.title")}</h1>
-            <p className="page-subtitle">{t("history.subtitle")}</p>
-          </div>
+        <PageHeader title={t("history.title")} subtitle={t("history.subtitle")}>
           <p className="history-counts">
             {t("history.counts", {
               locations: formatCount(locations.length, locale),
               runs: formatCount(scans.length, locale),
             })}
           </p>
-        </header>
+        </PageHeader>
       }
     >
       {history.isLoading ? (
-        <div className="inline-loading">
-          <Loader2 size={18} className="spin" />
-          {t("common.loading")}
-        </div>
+        <LoadingState size={18} label={t("common.loading")} />
       ) : null}
 
       {!history.isLoading && locations.length === 0 ? (
@@ -160,15 +174,21 @@ export default function HistoryPage() {
             const names = scan.roots.map((root) =>
               root.source && root.source !== "local"
                 ? rootLabel(root)
-                : (volumeName(volumes.data, root.display_path) ?? rootLabel(root)),
+                : (volumeName(volumes.data, root.display_path) ??
+                  rootLabel(root)),
             );
             const rootsLabel = scan.roots
               .map((root, index) => names[index] ?? root.display_path)
               .join(", ");
             const shownRoots = scan.roots
-              .map((root, index) => names[index] ?? compactPath(root.display_path, 64))
+              .map(
+                (root, index) =>
+                  names[index] ?? compactPath(root.display_path, 64),
+              )
               .join(", ");
-            const delta = previous ? scan.totals.allocated - previous.totals.allocated : null;
+            const delta = previous
+              ? scan.totals.allocated - previous.totals.allocated
+              : null;
             const action = scan.available
               ? t("common.open")
               : remote
@@ -190,7 +210,8 @@ export default function HistoryPage() {
               { separator: true },
               {
                 label: scan.pinned ? t("history.unpin") : t("history.pin"),
-                onSelect: () => pin.mutate({ id: scan.id, pinned: !scan.pinned }),
+                onSelect: () =>
+                  pin.mutate({ id: scan.id, pinned: !scan.pinned }),
               },
               {
                 label: t("history.delete"),
@@ -199,7 +220,8 @@ export default function HistoryPage() {
                 onSelect: () => deleteScan(scan.id),
               },
             ];
-            const menuKind = openMenu?.scanId === scan.id ? openMenu.kind : null;
+            const menuKind =
+              openMenu?.scanId === scan.id ? openMenu.kind : null;
 
             return (
               <ContextMenu
@@ -219,7 +241,11 @@ export default function HistoryPage() {
                     <span className="history-table-path">
                       {scan.pinned ? (
                         <>
-                          <Pin size={12} className="history-table-pin" aria-hidden="true" />
+                          <Pin
+                            size={12}
+                            className="history-table-pin"
+                            aria-hidden="true"
+                          />
                           <span className="sr-only">{t("history.pinned")}</span>
                         </>
                       ) : null}
@@ -227,16 +253,24 @@ export default function HistoryPage() {
                     </span>
                     <span className="history-table-sub">
                       {remote && scan.roots[0] ? (
-                        <span className="tag quiet">{sourceLabel(scan.roots[0])}</span>
+                        <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
                       ) : null}
                       <span>{formatDate(scan.created_at, locale)}</span>
                       <span>
                         {t("home.coverageLabel", {
-                          percent: formatPercent(scan.coverage.scope_completeness, locale),
+                          percent: formatPercent(
+                            scan.coverage.scope_completeness,
+                            locale,
+                          ),
                         })}
                       </span>
                       {scan.coverage.confidence !== "high" ? (
-                        <span className={cn("history-table-confidence", scan.coverage.confidence)}>
+                        <span
+                          className={cn(
+                            "history-table-confidence",
+                            scan.coverage.confidence,
+                          )}
+                        >
                           {t(`coverage.${scan.coverage.confidence}`)}
                         </span>
                       ) : null}
@@ -265,28 +299,34 @@ export default function HistoryPage() {
                     <strong>
                       {delta == null || delta === 0
                         ? "—"
-                        : signedText(delta > 0 ? "+" : "−", formatBytes(Math.abs(delta), locale))}
+                        : signedText(
+                            delta > 0 ? "+" : "−",
+                            formatBytes(Math.abs(delta), locale),
+                          )}
                     </strong>
-                    {delta != null && delta !== 0 ? <small>{t("home.changeVsPrevious")}</small> : null}
+                    {delta != null && delta !== 0 ? (
+                      <small>{t("home.changeVsPrevious")}</small>
+                    ) : null}
                   </span>
                   <span className="history-table-cell history-table-state">
                     <LiveMark state={scanLive} />
                     {t(liveLabelKey(scanLive))}
                   </span>
                   <span className="history-table-cell history-table-actions">
-                    <button
+                    <TextButton
                       type="button"
-                      className="text-button history-table-open"
                       onClick={() => openScan(scan)}
+                      className="history-table-open"
                     >
                       {action}
-                    </button>
+                    </TextButton>
                     <RowMenu
                       items={menuItems}
                       open={menuKind === "row"}
                       onOpenChange={(open) => changeMenu(scan.id, "row", open)}
                       triggerRef={(element) => {
-                        if (element) rowActionRefs.current.set(scan.id, element);
+                        if (element)
+                          rowActionRefs.current.set(scan.id, element);
                         else rowActionRefs.current.delete(scan.id);
                       }}
                     />
@@ -316,17 +356,21 @@ function RowMenu({
   return (
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <button
+        <IconButton
           ref={triggerRef}
           type="button"
-          className="icon-button tiny"
-          aria-label={t("history.rowActions")}
+          size="sm"
+          label={t("history.rowActions")}
         >
           <MoreHorizontal size={16} />
-        </button>
+        </IconButton>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="menu-content" align="end" sideOffset={6}>
+        <DropdownMenu.Content
+          className="menu-content"
+          align="end"
+          sideOffset={6}
+        >
           <MenuEntries
             items={items}
             item={DropdownMenu.Item}
@@ -337,4 +381,3 @@ function RowMenu({
     </DropdownMenu.Root>
   );
 }
-

@@ -1,6 +1,7 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useConfirmStore } from "@/lib/confirm";
 
+import Button from "@/components/Button";
 /** The one destructive confirmation surface: no native sheet, no `window.confirm`. */
 export default function ConfirmDialog() {
   const request = useConfirmStore((state) => state.request);
@@ -33,22 +34,22 @@ export default function ConfirmDialog() {
             </AlertDialog.Description>
             <div className="dialog-actions">
               <AlertDialog.Cancel asChild>
-                <button
+                <Button
                   type="button"
-                  className="button ghost"
                   onClick={() => settle(false)}
+                  variant="ghost"
                 >
                   {request.cancelLabel}
-                </button>
+                </Button>
               </AlertDialog.Cancel>
               <AlertDialog.Action asChild>
-                <button
+                <Button
                   type="button"
-                  className="button danger-button"
                   onClick={() => settle(true)}
+                  variant="danger"
                 >
                   {request.okLabel}
-                </button>
+                </Button>
               </AlertDialog.Action>
             </div>
           </AlertDialog.Content>

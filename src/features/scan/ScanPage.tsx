@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   CircleAlert,
   FolderOpen,
-  Loader2,
   MoreHorizontal,
   Pause,
   Play,
@@ -54,6 +53,10 @@ import { isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import "./scan.css";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import Tag from "@/components/Tag";
+import Spinner from "@/components/Spinner";
 const SCAN_TABS = ["results", "coverage", "history", "cleanup"] as const;
 type Tab = (typeof SCAN_TABS)[number];
 
@@ -331,7 +334,7 @@ export default function ScanPage() {
   if (summary.isLoading) {
     return (
       <div className="page loading-page">
-        <Loader2 size={24} className="spin" />
+        <Spinner size={24} />
         <span>{t("common.loading")}</span>
       </div>
     );
@@ -344,12 +347,12 @@ export default function ScanPage() {
         <h1>{t("scan.notFound")}</h1>
         <p>{String(summary.error ?? "")}</p>
         <div className="state-actions">
-          <button type="button" className="button primary" onClick={() => navigate("/")}>
+          <Button type="button" onClick={() => navigate("/")} variant="primary">
             {t("scan.backHome")}
-          </button>
-          <button type="button" className="button ghost" onClick={() => summary.refetch()}>
+          </Button>
+          <Button type="button" onClick={() => summary.refetch()} variant="ghost">
             {t("common.retry")}
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -361,7 +364,7 @@ export default function ScanPage() {
     : undefined;
   const rootLabel = singleRoot
     ? volumeLabel || shortName(singleRoot.display_path)
-    : `${rootPaths.length} locations`;
+    : t("scan.locations", { count: rootPaths.length });
   const rootPath = rootPaths.join(" · ");
   const primaryRoot = rootPaths[0] ?? "";
   // At a scanned volume's root, name what the chart and inspector show after
@@ -488,9 +491,9 @@ export default function ScanPage() {
         <header className="scan-head">
           <div className="scan-head-top">
             <div className="scan-head-identity">
-              <button type="button" className="icon-button" onClick={() => navigate("/")} aria-label={t("scan.backHome")}>
+              <IconButton type="button" onClick={() => navigate("/")} label={t("scan.backHome")}>
                 <ArrowLeft size={17} className="rtl-flip" />
-              </button>
+              </IconButton>
               <div className="scan-head-heading">
                 {rootPath ? (
                   <Tooltip label={t("scan.root")} value={rootPath}>
@@ -508,10 +511,10 @@ export default function ScanPage() {
                     <span className="status-dot" />
                     {headStatusLabel}
                   </span>
-                  {remote ? <span className="tag quiet">{t("connections.remoteBadge")}</span> : null}
+                  {remote ? <Tag tone="quiet">{t("connections.remoteBadge")}</Tag> : null}
                   {showSaving ? (
                     <span className="scan-saving">
-                      <Loader2 size={12} className="spin" />
+                      <Spinner size={12} />
                       {t("scan.saving")}
                     </span>
                   ) : null}
@@ -559,46 +562,37 @@ export default function ScanPage() {
             </div>
             <div className="scan-head-actions">
               {scanning ? (
-                <button
+                <Button
                   type="button"
-                  className="button danger-ghost"
                   onClick={() => cancel.mutate()}
-                  disabled={cancel.isPending}
-                >
+                  disabled={cancel.isPending} variant="danger-ghost">
                   <Square size={13} />
                   {t("scan.stop")}
-                </button>
+                </Button>
               ) : cleanState ? (
                 <span className="scan-clean-state">{t("scan.nothingToClean")}</span>
               ) : cleanupUnavailable || data.status !== "complete" ? (
-                <button
+                <Button
                   type="button"
-                  className="button primary"
                   onClick={rescanAction}
-                  disabled={rescan.isPending}
-                >
-                  {rescan.isPending ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                  disabled={rescan.isPending} variant="primary">
+                  {rescan.isPending ? <Spinner size={14} /> : <RefreshCw size={14} />}
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   type="button"
-                  className="button primary"
-                  onClick={() => setTab("cleanup")}
-                >
+                  onClick={() => setTab("cleanup")} variant="primary">
                   <Sparkles size={14} aria-hidden="true" />
                   {reviewLabel}
-                </button>
+                </Button>
               )}
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    className="icon-button scan-menu-trigger"
-                    aria-label={t("scan.moreActions")}
-                  >
+                  <IconButton
+                    type="button" label={t("scan.moreActions")} className="scan-menu-trigger">
                     <MoreHorizontal size={16} />
-                  </button>
+                  </IconButton>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content className="menu-content" align="end" sideOffset={6}>
@@ -652,7 +646,7 @@ export default function ScanPage() {
                   </button>
                   <span className="crumb-sep">/</span>
                 </span>
-                <button type="button" className={cn("crumb current")} dir="auto">
+                <button type="button" className="crumb current" dir="auto">
                   {t("coverage.hiddenTitle")}
                 </button>
               </>
@@ -672,34 +666,29 @@ export default function ScanPage() {
               </span>
             ))}
             {hiddenFocus ? null : (
-              <button type="button" className={cn("crumb current")} onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
+              <button type="button" className="crumb current" onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
                 {focusLabel}
               </button>
             )}
           </nav>
           <div className="explorer-controls">
             {focus && !hiddenFocus ? (
-              <button
+              <Button
                 type="button"
-                className="button ghost small"
                 onClick={() => void searchHere()}
                 aria-label={t("search.inFolder")}
-                title={t("search.inFolder")}
-              >
+                title={t("search.inFolder")} variant="ghost" size="sm">
                 <Search size={14} aria-hidden="true" />
                 {t("search.here")}
-              </button>
+              </Button>
             ) : null}
             {hiddenFocus || parentId !== null ? (
-              <button
+              <IconButton
                 type="button"
-                className="icon-button"
                 onClick={() => (hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!))}
-                aria-label={t("chart.backToParent")}
-                title={t("chart.backToParent")}
-              >
+                title={t("chart.backToParent")} label={t("chart.backToParent")}>
                 <ArrowUpRight size={16} className="back-up-icon" />
-              </button>
+              </IconButton>
             ) : null}
             <div className="segmented" role="group" aria-label={t("chart.chartType")}>
               <button
@@ -798,7 +787,7 @@ export default function ScanPage() {
             ) : null}
               {layout.isLoading ? (
                 <div className="chart-loading">
-                  <Loader2 size={18} className="spin" />
+                  <Spinner size={18} />
                   {t("chart.loading")}
                 </div>
               ) : null}
@@ -806,9 +795,9 @@ export default function ScanPage() {
                 <div className="chart-loading error">
                   <CircleAlert size={18} />
                   {t("errors.layout")}
-                  <button type="button" className="button subtle small" onClick={() => layout.refetch()}>
+                  <Button type="button" onClick={() => layout.refetch()} variant="subtle" size="sm">
                     {t("common.retry")}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
               {layout.data && focusDisplay ? (
@@ -993,9 +982,9 @@ function HiddenInspector({
             </div>
           ))}
         </dl>
-        <button type="button" className="button subtle small" onClick={onBack}>
+        <Button type="button" onClick={onBack} variant="subtle" size="sm">
           {t("chart.backToParent")}
-        </button>
+        </Button>
       </div>
     </aside>
   );

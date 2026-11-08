@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
+import Button from "./Button";
 
 interface Action {
   label: string;
@@ -48,15 +49,17 @@ export default function EmptyState({
       <Heading className="empty-state-title">{title}</Heading>
       {body ? <p className="empty-state-body">{body}</p> : null}
       {action ? (
-        <button
-          type="button"
-          className={cn("button", action.primary ? "primary" : "small")}
+        <Button
+          variant={action.primary ? "primary" : "default"}
+          size={action.primary ? "md" : "sm"}
           disabled={action.disabled}
+          icon={
+            ActionIcon ? <ActionIcon size={14} aria-hidden="true" /> : undefined
+          }
           onClick={action.onClick}
         >
-          {ActionIcon ? <ActionIcon size={14} aria-hidden="true" /> : null}
           {action.label}
-        </button>
+        </Button>
       ) : null}
     </div>
   );

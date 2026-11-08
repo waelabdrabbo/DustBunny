@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronUp, Folder, Loader2, X } from "lucide-react";
+import { ChevronUp, Folder, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CloudDir, SshDir } from "@/lib/types";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import DialogHeader from "@/components/DialogHeader";
+import LoadingState from "@/components/LoadingState";
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -48,34 +52,30 @@ export default function RemoteDirDialog({
           className="dialog-content remote-dir-dialog"
           aria-describedby="remote-dir-desc"
         >
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">{title}</Dialog.Title>
-              <Dialog.Description id="remote-dir-desc" className="dialog-desc">
-                {t("connections.browseHint")}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={t("common.close")}
-              >
-                <X size={18} />
-              </button>
-            </Dialog.Close>
-          </div>
+          <DialogHeader
+            title={title}
+            description={t("connections.browseHint")}
+            descriptionId="remote-dir-desc"
+            actions={
+              <Dialog.Close asChild>
+                <IconButton label={t("common.close")}>
+                  <X size={18} />
+                </IconButton>
+              </Dialog.Close>
+            }
+          />
           <div className="remote-dir-path">
             <code dir="ltr">{path || "/"}</code>
             {parent != null ? (
-              <button
+              <Button
                 type="button"
-                className="button ghost small"
                 onClick={() => onNavigate(parent)}
+                variant="ghost"
+                size="sm"
               >
                 <ChevronUp size={14} />
                 {t("connections.up")}
-              </button>
+              </Button>
             ) : null}
           </div>
           <form
@@ -92,16 +92,13 @@ export default function RemoteDirDialog({
               aria-label={t("connections.folderPath")}
               onChange={(event) => setManual(event.target.value)}
             />
-            <button type="submit" className="button ghost small">
+            <Button type="submit" variant="ghost" size="sm">
               {t("connections.go")}
-            </button>
+            </Button>
           </form>
           <div className="remote-dir-list" role="list">
             {loading ? (
-              <div className="inline-loading">
-                <Loader2 size={16} className="spin" />
-                {t("common.loading")}
-              </div>
+              <LoadingState size={16} label={t("common.loading")} />
             ) : error ? (
               <p className="form-error" role="alert">
                 {error}
@@ -125,17 +122,17 @@ export default function RemoteDirDialog({
           </div>
           <div className="dialog-actions">
             <Dialog.Close asChild>
-              <button type="button" className="button ghost">
+              <Button type="button" variant="ghost">
                 {t("common.cancel")}
-              </button>
+              </Button>
             </Dialog.Close>
-            <button
+            <Button
               type="button"
-              className="button primary"
               onClick={() => onPick(path)}
+              variant="primary"
             >
               {t("connections.useFolder")}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

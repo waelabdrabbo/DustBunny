@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Save, X } from "lucide-react";
+import { Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -9,6 +9,11 @@ import { useAppStore } from "@/lib/store";
 import type { Settings } from "@/lib/types";
 import ScanSettingsFields from "./ScanSettingsFields";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import Spinner from "@/components/Spinner";
+import DialogHeader from "@/components/DialogHeader";
+import LoadingState from "@/components/LoadingState";
 interface Props {
   /** The control that opens the dialog; it takes focus back when the dialog closes. */
   trigger: ReactElement;
@@ -67,28 +72,18 @@ export default function ScanSettingsDialog({ trigger }: Props) {
           className="dialog-content scan-settings-dialog"
           aria-describedby="scan-settings-desc"
         >
-          <div className="dialog-head">
-            <div>
-              <Dialog.Title className="dialog-title">
-                {t("home.scanSettings")}
-              </Dialog.Title>
-              <Dialog.Description
-                id="scan-settings-desc"
-                className="dialog-desc"
-              >
-                {t("home.scanSettingsHint")}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={t("common.close")}
-              >
-                <X size={18} />
-              </button>
-            </Dialog.Close>
-          </div>
+          <DialogHeader
+            title={t("home.scanSettings")}
+            description={t("home.scanSettingsHint")}
+            descriptionId="scan-settings-desc"
+            actions={
+              <Dialog.Close asChild>
+                <IconButton label={t("common.close")}>
+                  <X size={18} />
+                </IconButton>
+              </Dialog.Close>
+            }
+          />
 
           {ready && draft ? (
             <div className="scan-settings-body">
@@ -97,31 +92,24 @@ export default function ScanSettingsDialog({ trigger }: Props) {
           ) : query.isError ? (
             <p className="form-error">{String(query.error)}</p>
           ) : (
-            <div className="inline-loading">
-              <Loader2 size={16} className="spin" />
-              {t("common.loading")}
-            </div>
+            <LoadingState size={16} label={t("common.loading")} />
           )}
 
           <div className="dialog-actions">
             <Dialog.Close asChild>
-              <button type="button" className="button ghost">
+              <Button type="button" variant="ghost">
                 {t("common.cancel")}
-              </button>
+              </Button>
             </Dialog.Close>
-            <button
+            <Button
               type="button"
-              className="button primary"
               onClick={() => draft && save.mutate(draft)}
               disabled={!ready || save.isPending}
+              variant="primary"
             >
-              {save.isPending ? (
-                <Loader2 size={15} className="spin" />
-              ) : (
-                <Save size={15} />
-              )}
+              {save.isPending ? <Spinner size={15} /> : <Save size={15} />}
               {t("common.save")}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

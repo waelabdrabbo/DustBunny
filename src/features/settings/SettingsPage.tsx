@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Database,
   FolderPlus,
   HardDrive,
-  Loader2,
   Monitor,
   Moon,
   RefreshCw,
@@ -24,10 +29,16 @@ import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
+import FormField from "@/components/FormField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import type { Settings, Theme } from "@/lib/types";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import Tag from "@/components/Tag";
+import Spinner from "@/components/Spinner";
+import PageHeader from "@/components/PageHeader";
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -37,14 +48,28 @@ export default function SettingsPage() {
   const setLocale = useAppStore((state) => state.setLocale);
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settingsGet });
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
-  const indexStatus = useQuery({ queryKey: ["indexStatus"], queryFn: api.indexStatus });
+  const indexStatus = useQuery({
+    queryKey: ["indexStatus"],
+    queryFn: api.indexStatus,
+  });
   const [draft, setDraft] = useState<Settings | null>(null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
-  const [updateInfo, setUpdateInfo] = useState<import("@/lib/types").UpdateInfo | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<
+    import("@/lib/types").UpdateInfo | null
+  >(null);
   const [updateState, setUpdateState] = useState<
-    "idle" | "checking" | "upToDate" | "available" | "downloading" | "installed" | "error"
+    | "idle"
+    | "checking"
+    | "upToDate"
+    | "available"
+    | "downloading"
+    | "installed"
+    | "error"
   >("idle");
-  const [updateProgress, setUpdateProgress] = useState<{ downloaded: number; total: number | null }>({
+  const [updateProgress, setUpdateProgress] = useState<{
+    downloaded: number;
+    total: number | null;
+  }>({
     downloaded: 0,
     total: null,
   });
@@ -62,13 +87,23 @@ export default function SettingsPage() {
       queryClient.setQueryData(["indexStatus"], status);
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const clearHistory = useMutation({
     mutationFn: () => api.historyClear(),
     onSuccess: (removed) => {
-      for (const key of ["scan", "layout", "children", "coverage", "cleanupScan"]) {
+      for (const key of [
+        "scan",
+        "layout",
+        "children",
+        "coverage",
+        "cleanupScan",
+      ]) {
         queryClient.removeQueries({ queryKey: [key] });
       }
       void queryClient.invalidateQueries({ queryKey: ["history"] });
@@ -82,7 +117,11 @@ export default function SettingsPage() {
       });
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const requestClearHistory = async (event: MouseEvent<HTMLButtonElement>) => {
@@ -155,7 +194,9 @@ export default function SettingsPage() {
   const pendingRef = useRef<Settings | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
 
   const save = useMutation({
     mutationFn: (settings: Settings) => api.settingsSet(settings),
@@ -164,11 +205,18 @@ export default function SettingsPage() {
       queryClient.setQueryData(["settings"], settings);
       setSaveState("saved");
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = window.setTimeout(() => setSaveState("idle"), 2400);
+      savedTimerRef.current = window.setTimeout(
+        () => setSaveState("idle"),
+        2400,
+      );
     },
     onError: (error) => {
       setSaveState("error");
-      toast({ title: t("settings.saveError"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("settings.saveError"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     },
   });
 
@@ -203,7 +251,7 @@ export default function SettingsPage() {
   if (query.isLoading || !draft) {
     return (
       <div className="page loading-page">
-        <Loader2 size={22} className="spin" />
+        <Spinner size={22} />
         <span>{t("common.loading")}</span>
       </div>
     );
@@ -248,15 +296,18 @@ export default function SettingsPage() {
     <Page
       className="settings-page"
       header={
-        <header className="page-head">
-          <div>
-            <h1 className="display-title">{t("settings.title")}</h1>
-            <p className="page-subtitle">{t("settings.subtitle")}</p>
-          </div>
-          <span className={cn("settings-save-state", saveState)} role="status" aria-live="polite">
+        <PageHeader
+          title={t("settings.title")}
+          subtitle={t("settings.subtitle")}
+        >
+          <span
+            className={cn("settings-save-state", saveState)}
+            role="status"
+            aria-live="polite"
+          >
             {saveState === "saving" ? (
               <>
-                <Loader2 size={14} className="spin" />
+                <Spinner size={14} />
                 {t("settings.saving")}
               </>
             ) : saveState === "saved" ? (
@@ -270,7 +321,7 @@ export default function SettingsPage() {
               t("settings.autoSave")
             )}
           </span>
-        </header>
+        </PageHeader>
       }
     >
       <div className="settings-grid">
@@ -279,8 +330,11 @@ export default function SettingsPage() {
             <h2>{t("settings.appearance")}</h2>
             <p>{t("settings.languageHint")}</p>
           </div>
-          <div className="field-group">
-            <span className="field-label">{t("settings.theme")}</span>
+          <FormField
+            as="div"
+            label={t("settings.theme")}
+            hint={t("settings.themeHint")}
+          >
             <div className="theme-options">
               {(
                 [
@@ -292,19 +346,25 @@ export default function SettingsPage() {
                 <button
                   key={value}
                   type="button"
-                  className={cn("theme-option", draft.theme === value && "is-active")}
+                  className={cn(
+                    "theme-option",
+                    draft.theme === value && "is-active",
+                  )}
                   onClick={() => chooseTheme(value)}
                 >
                   <Icon size={17} />
                   {t(`settings.${value}`)}
-                  {draft.theme === value ? <Check size={14} className="theme-check" /> : null}
+                  {draft.theme === value ? (
+                    <Check size={14} className="theme-check" />
+                  ) : null}
                 </button>
               ))}
             </div>
-            <p className="field-hint">{t("settings.themeHint")}</p>
-          </div>
-          <label className="field-group">
-            <span className="field-label">{t("settings.language")}</span>
+          </FormField>
+          <FormField
+            label={t("settings.language")}
+            hint={t("settings.localeFormatHint")}
+          >
             <Select
               value={draft.locale ?? "en"}
               onValueChange={chooseLocale}
@@ -317,8 +377,7 @@ export default function SettingsPage() {
                     : `${locale.label} — ${locale.nativeLabel}`,
               }))}
             />
-            <p className="field-hint">{t("settings.localeFormatHint")}</p>
-          </label>
+          </FormField>
         </section>
 
         <section className="settings-section" id="scanning">
@@ -351,28 +410,30 @@ export default function SettingsPage() {
             </button>
           </div>
           <div className="field-row">
-            <label className="field-group">
-              <span className="field-label">{t("settings.keepScans")}</span>
+            <FormField label={t("settings.keepScans")}>
               <input
                 className="field"
                 type="number"
                 min={1}
                 max={500}
                 value={draft.max_snapshots}
-                onChange={(event) => update("max_snapshots", Number(event.target.value))}
+                onChange={(event) =>
+                  update("max_snapshots", Number(event.target.value))
+                }
               />
-            </label>
-            <label className="field-group">
-              <span className="field-label">{t("settings.keepDays")}</span>
+            </FormField>
+            <FormField label={t("settings.keepDays")}>
               <input
                 className="field"
                 type="number"
                 min={1}
                 max={3650}
                 value={draft.max_snapshot_age_days}
-                onChange={(event) => update("max_snapshot_age_days", Number(event.target.value))}
+                onChange={(event) =>
+                  update("max_snapshot_age_days", Number(event.target.value))
+                }
               />
-            </label>
+            </FormField>
           </div>
         </section>
 
@@ -393,8 +454,10 @@ export default function SettingsPage() {
             <div>
               <span>{t("settings.snapshots")}</span>
               <code dir="ltr">
-              {info.data ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}` : "—"}
-            </code>
+                {info.data
+                  ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}`
+                  : "—"}
+              </code>
             </div>
           </div>
         </section>
@@ -416,29 +479,42 @@ export default function SettingsPage() {
             {indexStatus.data?.totals ? (
               <span className="index-counts">
                 {t("settings.indexProgress", {
-                  files: formatCount(indexStatus.data.totals.files, i18n.language),
-                  size: formatBytes(indexStatus.data.totals.allocated, i18n.language),
+                  files: formatCount(
+                    indexStatus.data.totals.files,
+                    i18n.language,
+                  ),
+                  size: formatBytes(
+                    indexStatus.data.totals.allocated,
+                    i18n.language,
+                  ),
                 })}
               </span>
             ) : null}
             {indexStatus.data?.built_at ? (
               <span className="index-counts">
-                {t("settings.lastBuilt")} {formatRelative(indexStatus.data.built_at, i18n.language)}
+                {t("settings.lastBuilt")}{" "}
+                {formatRelative(indexStatus.data.built_at, i18n.language)}
               </span>
             ) : null}
           </div>
           <div className="root-picker">
             {indexRoots.map((root) => (
               <div className="root-row" key={root}>
-                <span className="root-path" dir="ltr">{root}</span>
-                <button
+                <span className="root-path" dir="ltr">
+                  {root}
+                </span>
+                <IconButton
                   type="button"
-                  className="icon-button tiny"
-                  onClick={() => setIndexRoots((current) => current.filter((item) => item !== root))}
-                  aria-label={t("settings.removeRoot")}
+                  size="sm"
+                  onClick={() =>
+                    setIndexRoots((current) =>
+                      current.filter((item) => item !== root),
+                    )
+                  }
+                  label={t("settings.removeRoot")}
                 >
                   <X size={13} />
-                </button>
+                </IconButton>
               </div>
             ))}
             {indexRoots.length === 0 ? (
@@ -448,49 +524,68 @@ export default function SettingsPage() {
             ) : null}
           </div>
           <div className="settings-action-row">
-            <button
+            <Button
               type="button"
-              className="button ghost small"
               onClick={async () => {
                 const folder = await api.pickFolder(t("settings.addRoot"));
-                if (folder && !indexRoots.includes(folder)) setIndexRoots((current) => [...current, folder]);
+                if (folder && !indexRoots.includes(folder))
+                  setIndexRoots((current) => [...current, folder]);
               }}
+              variant="ghost"
+              size="sm"
             >
               <FolderPlus size={14} /> {t("settings.addRoot")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="button subtle small"
               onClick={() => buildIndex.mutate()}
-              disabled={indexStatus.data?.state === "building" || buildIndex.isPending}
+              disabled={
+                indexStatus.data?.state === "building" || buildIndex.isPending
+              }
+              variant="subtle"
+              size="sm"
             >
-              {indexStatus.data?.state === "building" || buildIndex.isPending ? (
-                <Loader2 size={14} className="spin" />
+              {indexStatus.data?.state === "building" ||
+              buildIndex.isPending ? (
+                <Spinner size={14} />
               ) : (
                 <RefreshCw size={14} />
               )}
-              {indexStatus.data?.state === "ready" ? t("settings.rebuild") : t("settings.build")}
-            </button>
-            <button
+              {indexStatus.data?.state === "ready"
+                ? t("settings.rebuild")
+                : t("settings.build")}
+            </Button>
+            <Button
               type="button"
-              className="button subtle small danger-text"
               onClick={() => clearIndex.mutate()}
               disabled={indexStatus.data?.state !== "ready"}
+              variant="subtle"
+              size="sm"
+              className="danger-text"
             >
               <Trash2 size={14} /> {t("settings.clear")}
-            </button>
+            </Button>
           </div>
           {indexStatus.data?.progress ? (
             <div className="index-build-status">
               <div className="progress-sweep" />
               <span>
-                {formatCount(indexStatus.data.progress.total_files, i18n.language)} files ·{" "}
-                {formatBytes(indexStatus.data.progress.allocated, i18n.language)}
+                {formatCount(
+                  indexStatus.data.progress.total_files,
+                  i18n.language,
+                )}{" "}
+                files ·{" "}
+                {formatBytes(
+                  indexStatus.data.progress.allocated,
+                  i18n.language,
+                )}
               </span>
             </div>
           ) : null}
-          {indexStatus.data?.error ? <p className="form-error">{indexStatus.data.error}</p> : null}
-          <p className="field-hint">{t("settings.indexPrivacy")}</p>
+          {indexStatus.data?.error ? (
+            <p className="form-error">{indexStatus.data.error}</p>
+          ) : null}
+          <p className="card-note">{t("settings.indexPrivacy")}</p>
         </section>
 
         <section className="settings-section about-section">
@@ -504,52 +599,76 @@ export default function SettingsPage() {
             </div>
             <div>
               <span>{t("settings.platform")}</span>
-              <strong>{info.data ? `${info.data.platform} · ${info.data.arch}` : "—"}</strong>
+              <strong>
+                {info.data ? `${info.data.platform} · ${info.data.arch}` : "—"}
+              </strong>
             </div>
             <div>
               <span>{t("settings.dataDir")}</span>
-              <strong className="mono" dir="ltr">{info.data?.data_dir ?? "—"}</strong>
+              <strong className="mono" dir="ltr">
+                {info.data?.data_dir ?? "—"}
+              </strong>
             </div>
           </div>
           <label className="check-row">
             <input
               type="checkbox"
               checked={draft.auto_update_check}
-              onChange={(event) => update("auto_update_check", event.target.checked)}
+              onChange={(event) =>
+                update("auto_update_check", event.target.checked)
+              }
             />
             <span>{t("settings.autoUpdate")}</span>
           </label>
           <div className="update-card">
             <div className="update-card-head">
               <div>
-                <span className="field-label">{t("settings.updateChannel")}</span>
+                <span className="field-label">
+                  {t("settings.updateChannel")}
+                </span>
               </div>
-              <button
+              <Button
                 type="button"
-                className="button subtle small"
                 onClick={() => checkUpdate.mutate()}
-                disabled={updateState === "checking" || updateState === "downloading"}
+                disabled={
+                  updateState === "checking" || updateState === "downloading"
+                }
+                variant="subtle"
+                size="sm"
               >
-                {updateState === "checking" ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                {updateState === "checking" ? (
+                  <Spinner size={14} />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
                 {t("settings.checkUpdates")}
-              </button>
+              </Button>
             </div>
             {updateState === "upToDate" ? (
-              <p className="update-note"><Check size={14} /> {t("settings.upToDate")}</p>
+              <p className="update-note">
+                <Check size={14} /> {t("settings.upToDate")}
+              </p>
             ) : null}
             {updateState === "error" ? (
-              <p className="form-error">{updateError ?? t("settings.updateError")}</p>
+              <p className="form-error">
+                {updateError ?? t("settings.updateError")}
+              </p>
             ) : null}
             {updateState === "available" && updateInfo ? (
               <div className="update-available">
                 <div>
-                  <span className="tag">{t("settings.updateAvailable")}</span>
+                  <Tag>{t("settings.updateAvailable")}</Tag>
                   <strong>DustBunny {updateInfo.version}</strong>
                   {updateInfo.body ? <p>{updateInfo.body}</p> : null}
                 </div>
-                <button type="button" className="button primary small" onClick={() => installUpdate.mutate()}>
+                <Button
+                  type="button"
+                  onClick={() => installUpdate.mutate()}
+                  variant="primary"
+                  size="sm"
+                >
                   <Download size={14} /> {t("settings.updateNow")}
-                </button>
+                </Button>
               </div>
             ) : null}
             {updateState === "downloading" ? (
@@ -558,7 +677,9 @@ export default function SettingsPage() {
                   <span>{t("settings.downloading")}</span>
                   <span>
                     {formatBytes(updateProgress.downloaded, i18n.language)}
-                    {updateProgress.total ? ` / ${formatBytes(updateProgress.total, i18n.language)}` : ""}
+                    {updateProgress.total
+                      ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
+                      : ""}
                   </span>
                 </div>
                 <div className="update-progress-track">
@@ -574,15 +695,22 @@ export default function SettingsPage() {
             ) : null}
             {updateState === "installed" ? (
               <div className="update-installed">
-                <p><Check size={14} /> {t("settings.installRestart")}</p>
-                <button type="button" className="button primary small" onClick={() => void api.updateRestart()}>
+                <p>
+                  <Check size={14} /> {t("settings.installRestart")}
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => void api.updateRestart()}
+                  variant="primary"
+                  size="sm"
+                >
                   <RotateCcw size={14} /> {t("settings.restart")}
-                </button>
+                </Button>
               </div>
             ) : null}
             <p className="field-hint">{t("settings.updateNote")}</p>
           </div>
-          <p className="about-copy">{t("settings.privacy")}</p>
+          <p className="card-note">{t("settings.privacy")}</p>
         </section>
 
         <section className="settings-section danger-zone-section" id="danger">
@@ -591,21 +719,21 @@ export default function SettingsPage() {
             <p>{t("settings.dangerDescription")}</p>
           </div>
           <div className="settings-action-row">
-            <button
+            <Button
               type="button"
-              className="button danger-ghost"
               onClick={requestClearHistory}
               disabled={
                 clearHistory.isPending || (info.data?.snapshot_count ?? 0) === 0
               }
+              variant="danger-ghost"
             >
               {clearHistory.isPending ? (
-                <Loader2 size={14} className="spin" />
+                <Spinner size={14} />
               ) : (
                 <Trash2 size={14} />
               )}
               {t("settings.clearHistory")}
-            </button>
+            </Button>
           </div>
         </section>
       </div>

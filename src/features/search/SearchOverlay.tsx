@@ -6,7 +6,6 @@ import {
   File,
   Folder,
   Link2,
-  Loader2,
   Search,
   Sparkles,
   X,
@@ -31,6 +30,10 @@ import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
 import type { SearchHit, SearchSource } from "@/lib/types";
 
+import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
+import Spinner from "@/components/Spinner";
 function kindKey(hit: SearchHit): string {
   if (hit.is_dir || hit.kind === "dir") return "search.kindFolder";
   if (hit.kind === "symlink") return "search.kindSymlink";
@@ -105,9 +108,18 @@ export default function SearchOverlay() {
       if (searchSourceHint) setSource(searchSourceHint);
       setSearchSeed("");
     }
-  }, [open, activeScanId, indexReady, searchSeed, searchFolder, searchSourceHint, setSearchSeed]);
+  }, [
+    open,
+    activeScanId,
+    indexReady,
+    searchSeed,
+    searchFolder,
+    searchSourceHint,
+    setSearchSeed,
+  ]);
 
-  const sourceAvailable = source === "scan" ? Boolean(activeScanId) : indexReady;
+  const sourceAvailable =
+    source === "scan" ? Boolean(activeScanId) : indexReady;
   const scopeFilter = source === "scan" && scope ? folderFilter(scope) : "";
   const searchQuery = scopeFilter
     ? `${scopeFilter} ${debounced}`.trim()
@@ -115,7 +127,12 @@ export default function SearchOverlay() {
   const enabled = open && searchQuery.length >= 2 && sourceAvailable;
 
   const search = useQuery({
-    queryKey: ["search", source, source === "scan" ? activeScanId : "index", searchQuery],
+    queryKey: [
+      "search",
+      source,
+      source === "scan" ? activeScanId : "index",
+      searchQuery,
+    ],
     queryFn: () =>
       source === "scan"
         ? api.searchScan(activeScanId!, searchQuery, 80)
@@ -131,7 +148,11 @@ export default function SearchOverlay() {
       setSource("index");
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const hits = search.data?.hits ?? [];
@@ -151,13 +172,19 @@ export default function SearchOverlay() {
     remember();
     if (source === "scan" && activeScanId) {
       setOpen(false);
-      navigate(`/scan/${activeScanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`);
+      navigate(
+        `/scan/${activeScanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`,
+      );
       return;
     }
     try {
       await api.openPath(hit.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     }
   };
 
@@ -166,7 +193,11 @@ export default function SearchOverlay() {
     try {
       await api.revealPath(hit.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     }
   };
 
@@ -253,10 +284,15 @@ export default function SearchOverlay() {
               autoComplete="off"
               spellCheck={false}
             />
-            {search.isFetching ? <Loader2 size={16} className="spin muted" /> : null}
-            <button type="button" className="icon-button tiny" onClick={() => setOpen(false)} aria-label={t("common.close")}>
+            {search.isFetching ? <Spinner size={16} className="muted" /> : null}
+            <IconButton
+              type="button"
+              size="sm"
+              onClick={() => setOpen(false)}
+              label={t("common.close")}
+            >
               <X size={16} />
-            </button>
+            </IconButton>
           </div>
 
           <div className="search-sources">
@@ -282,18 +318,20 @@ export default function SearchOverlay() {
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
             {indexReady && contentSearch ? (
-              <span className="search-source is-disabled">{t("search.contents")}</span>
+              <span className="search-source is-disabled">
+                {t("search.contents")}
+              </span>
             ) : (
-              <button
+              <TextButton
                 type="button"
-                className="text-button search-settings-link"
                 onClick={() => {
                   setOpen(false);
                   navigate("/settings#index");
                 }}
+                className="search-settings-link"
               >
                 {t("search.enableContent")}
-              </button>
+              </TextButton>
             )}
           </div>
 
@@ -307,15 +345,27 @@ export default function SearchOverlay() {
                 <Database size={21} />
               </div>
               <div>
-                <h3>{t(indexBuilding ? "search.indexBuildingTitle" : "search.indexTitle")}</h3>
+                <h3>
+                  {t(
+                    indexBuilding
+                      ? "search.indexBuildingTitle"
+                      : "search.indexTitle",
+                  )}
+                </h3>
                 <p>{t("search.indexBody")}</p>
                 {indexBuilding && index.data?.progress ? (
                   <div className="index-build-progress">
                     <div className="progress-sweep" />
                     <span>
                       {t("search.indexProgress", {
-                        files: formatCount(index.data.progress.total_files, i18n.language),
-                        size: formatBytes(index.data.progress.allocated, i18n.language),
+                        files: formatCount(
+                          index.data.progress.total_files,
+                          i18n.language,
+                        ),
+                        size: formatBytes(
+                          index.data.progress.allocated,
+                          i18n.language,
+                        ),
                       })}
                     </span>
                   </div>
@@ -324,15 +374,20 @@ export default function SearchOverlay() {
                   <p className="form-error">{index.data.error}</p>
                 ) : null}
               </div>
-              <button
+              <Button
                 type="button"
-                className="button primary small"
                 onClick={() => buildIndex.mutate()}
                 disabled={indexBuilding || buildIndex.isPending}
+                variant="primary"
+                size="sm"
               >
-                {indexBuilding || buildIndex.isPending ? <Loader2 size={14} className="spin" /> : <Database size={14} />}
+                {indexBuilding || buildIndex.isPending ? (
+                  <Spinner size={14} />
+                ) : (
+                  <Database size={14} />
+                )}
                 {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -341,7 +396,10 @@ export default function SearchOverlay() {
               <Database size={12} />
               <span>
                 {t("search.indexedCount", {
-                  files: formatCount(index.data?.totals?.files ?? 0, i18n.language),
+                  files: formatCount(
+                    index.data?.totals?.files ?? 0,
+                    i18n.language,
+                  ),
                 })}
                 {index.data?.built_at
                   ? ` · ${t("search.builtAt", {
@@ -349,16 +407,15 @@ export default function SearchOverlay() {
                     })}`
                   : ""}
               </span>
-              <button
+              <TextButton
                 type="button"
-                className="text-button"
                 onClick={() => {
                   setOpen(false);
                   navigate("/settings#index");
                 }}
               >
                 {t("search.manage")}
-              </button>
+              </TextButton>
             </div>
           ) : null}
 
@@ -379,12 +436,15 @@ export default function SearchOverlay() {
           {debounced.length === 0 && sourceAvailable && !scopeFilter ? (
             <>
               {recent.length > 0 ? (
-                <section className="search-recent" aria-labelledby="search-recent-title">
+                <section
+                  className="search-recent"
+                  aria-labelledby="search-recent-title"
+                >
                   <div className="search-recent-head">
                     <h4 id="search-recent-title">{t("search.recentTitle")}</h4>
-                    <button type="button" className="text-button" onClick={clearRecent}>
+                    <TextButton type="button" onClick={clearRecent}>
                       {t("common.clear")}
-                    </button>
+                    </TextButton>
                   </div>
                   <div className="search-recent-list">
                     {recent.map((item) => (
@@ -427,29 +487,46 @@ export default function SearchOverlay() {
 
           {enabled && search.isLoading ? (
             <div className="search-loading">
-              <Loader2 size={16} className="spin" /> {t("search.searching")}
+              <Spinner size={16} /> {t("search.searching")}
             </div>
           ) : null}
 
           {enabled && search.data ? (
-            <div id="search-results" className="search-results" role="listbox" aria-label={t("common.search")}>
+            <div
+              id="search-results"
+              className="search-results"
+              role="listbox"
+              aria-label={t("common.search")}
+            >
               <div className="search-result-meta">
                 <span>
                   {search.data.total_matched === 1
                     ? t("search.matchOne")
                     : t("search.matches", {
-                        count: formatCount(search.data.total_matched, i18n.language),
+                        count: formatCount(
+                          search.data.total_matched,
+                          i18n.language,
+                        ),
                       })}{" "}
                   · {search.data.took_ms} ms
                 </span>
                 {search.data.truncated ? (
-                  <span>{t("search.showingFirst", { shown: hits.length })}</span>
+                  <span>
+                    {t("search.showingFirst", { shown: hits.length })}
+                  </span>
                 ) : null}
               </div>
               {hits.map((hit, index) => {
-                const Icon = hit.is_dir ? Folder : hit.kind === "symlink" ? Link2 : File;
+                const Icon = hit.is_dir
+                  ? Folder
+                  : hit.kind === "symlink"
+                    ? Link2
+                    : File;
                 const menuItems: ContextMenuEntry[] = [
-                  { label: t("common.open"), onSelect: () => void openHit(hit) },
+                  {
+                    label: t("common.open"),
+                    onSelect: () => void openHit(hit),
+                  },
                   { label: revealLabel, onSelect: () => void reveal(hit) },
                   {
                     label: t("shortcuts.copyPath"),
@@ -460,13 +537,21 @@ export default function SearchOverlay() {
                   <ContextMenu key={hit.node_id} items={menuItems}>
                     <div
                       id={`search-hit-${hit.node_id}`}
-                      className={cn("search-result", index === active && "is-active")}
+                      className={cn(
+                        "search-result",
+                        index === active && "is-active",
+                      )}
                       role="option"
                       aria-selected={index === active}
                       onMouseEnter={() => setActive(index)}
                       onClick={() => void openHit(hit)}
                     >
-                      <span className={cn("search-result-icon", hit.is_dir && "folder")}>
+                      <span
+                        className={cn(
+                          "search-result-icon",
+                          hit.is_dir && "folder",
+                        )}
+                      >
                         <Icon size={15} />
                       </span>
                       <span className="search-result-copy">
@@ -478,7 +563,9 @@ export default function SearchOverlay() {
                         </span>
                       </span>
                       <span className="search-result-figures">
-                        <strong>{formatBytes(hit.allocated, i18n.language)}</strong>
+                        <strong>
+                          {formatBytes(hit.allocated, i18n.language)}
+                        </strong>
                         <small>{t(kindKey(hit))}</small>
                       </span>
                     </div>
@@ -490,13 +577,12 @@ export default function SearchOverlay() {
                   <p>{t("search.noResults")}</p>
                   <span className="muted">{t("search.noResultsBody")}</span>
                   {source === "scan" && indexReady ? (
-                    <button
+                    <TextButton
                       type="button"
-                      className="text-button"
                       onClick={() => setSource("index")}
                     >
                       {t("search.allIndexedInstead")}
-                    </button>
+                    </TextButton>
                   ) : null}
                 </div>
               ) : null}
@@ -504,10 +590,20 @@ export default function SearchOverlay() {
           ) : null}
 
           <div className="search-footer">
-            <span><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}</span>
-            <span><kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}</span>
-            <span><kbd className="kbd">{mod}</kbd><kbd className="kbd">↵</kbd> {revealLabel}</span>
-            <span><kbd className="kbd">esc</kbd> {t("common.close")}</span>
+            <span>
+              <kbd className="kbd">↑</kbd>
+              <kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}
+            </span>
+            <span>
+              <kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}
+            </span>
+            <span>
+              <kbd className="kbd">{mod}</kbd>
+              <kbd className="kbd">↵</kbd> {revealLabel}
+            </span>
+            <span>
+              <kbd className="kbd">esc</kbd> {t("common.close")}
+            </span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -13,9 +13,13 @@ function themeBlocks(): { dark: Tokens; light: Tokens } {
     /:root(?:\[data-theme="light"\])?\s*\{([^}]*)\}/g,
   )) {
     const tokens: Tokens = {};
-    for (const line of (match[1] ?? "").split("\n")) {
-      const token = line.match(/^\s*(--[\w-]+)\s*:\s*(.+?);\s*$/);
-      if (token?.[1] && token[2]) tokens[token[1]] = token[2].trim();
+    // A declaration may wrap across lines once Prettier reaches the print
+    // width, so read declarations rather than lines.
+    for (const declaration of (match[1] ?? "").split(";")) {
+      const token = declaration.match(/^\s*(--[\w-]+)\s*:\s*([\s\S]+?)\s*$/);
+      if (token?.[1] && token[2]) {
+        tokens[token[1]] = token[2].replace(/\s+/g, " ").trim();
+      }
     }
     if (tokens["--bg"]) found.push(tokens);
   }
