@@ -737,6 +737,8 @@ pub struct DebloatCounts {
     pub available: usize,
     pub enabled: usize,
     pub disabled: usize,
+    pub disabled_managed: usize,
+    pub disabled_preexisting: usize,
     pub recommended: usize,
     pub high_risk: usize,
     pub requires_admin: usize,

@@ -782,6 +782,8 @@ export interface DebloatCounts {
   available: number;
   enabled: number;
   disabled: number;
+  disabled_managed: number;
+  disabled_preexisting: number;
   recommended: number;
   high_risk: number;
   requires_admin: number;

@@ -504,7 +504,14 @@ export default function DebloatPage() {
                 <div>
                   <dt>{t("debloat.disabledCount")}</dt>
                   <dd>{data.counts.disabled}</dd>
-                  <small>{t("debloat.disabledHint")}</small>
+                  <small>
+                    {data.counts.disabled === 0
+                      ? t("debloat.disabledNone")
+                      : t("debloat.disabledHint", {
+                          managed: data.counts.disabled_managed,
+                          preexisting: data.counts.disabled_preexisting,
+                        })}
+                  </small>
                 </div>
                 <div>
                   <dt>{t("debloat.managed")}</dt>

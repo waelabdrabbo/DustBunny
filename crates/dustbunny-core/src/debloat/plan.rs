@@ -956,7 +956,14 @@ pub fn overview(
         }
         match view.enabled {
             Some(true) => counts.enabled += 1,
-            Some(false) => counts.disabled += 1,
+            Some(false) => {
+                counts.disabled += 1;
+                if view.managed {
+                    counts.disabled_managed += 1;
+                } else {
+                    counts.disabled_preexisting += 1;
+                }
+            }
             None => {}
         }
         if view.available
@@ -1636,6 +1643,54 @@ mod tests {
         .unwrap();
         assert_eq!(restored.record.changed(), 1);
         assert!(store.load_baseline().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn overview_separates_off_by_dustbunny_from_off_already() {
+        let root = temp_root("overview-counts");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = FakeExecutor::new(TargetPlatform::MacOs);
+        let mut catalog = catalog_for(TargetPlatform::MacOs);
+        let already_off = catalog
+            .tweaks
+            .iter()
+            .find(|tweak| tweak.id == "mac.telemetry.diagnosticd")
+            .unwrap()
+            .clone();
+        executor.set(
+            &already_off,
+            CapturedState::MacLaunchd {
+                domains: vec![LaunchdDomainState {
+                    domain: "system".to_owned(),
+                    present: true,
+                    disabled: true,
+                }],
+            },
+        );
+        let mut progress = |_update: ProgressUpdate| {};
+        apply_selection(
+            &executor,
+            &store,
+            &[ChangeRequest {
+                id: "mac.telemetry.diagnostic-services".to_owned(),
+                enabled: false,
+            }],
+            false,
+            false,
+            "run-counts",
+            &mut progress,
+        )
+        .unwrap();
+
+        let baseline = store.load_baseline().unwrap();
+        let probe = executor.probe(&mut catalog).unwrap();
+        let overview = overview(&catalog, &probe, &baseline, Vec::new());
+
+        assert_eq!(overview.counts.disabled, 2);
+        assert_eq!(overview.counts.disabled_managed, 1);
+        assert_eq!(overview.counts.disabled_preexisting, 1);
+        assert_eq!(overview.counts.managed, 1);
         let _ = std::fs::remove_dir_all(root);
     }
 }

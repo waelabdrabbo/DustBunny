@@ -79,6 +79,9 @@ export default function DebloatTweakRow({
             {!tweak.available ? (
               <Tag tone="quiet">{t("debloat.unavailable")}</Tag>
             ) : null}
+            {tweak.enabled === false && !tweak.managed ? (
+              <Tag tone="quiet">{t("debloat.offBeforeTag")}</Tag>
+            ) : null}
           </div>
           <button
             type="button"

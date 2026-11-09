@@ -234,6 +234,8 @@ const overview: DebloatOverview = {
     available: 3,
     enabled: 3,
     disabled: 0,
+    disabled_managed: 0,
+    disabled_preexisting: 0,
     recommended: 1,
     high_risk: 1,
     requires_admin: 2,
@@ -307,6 +309,7 @@ describe("DebloatPage", () => {
     expect(screen.getByText("Siri agent")).toBeInTheDocument();
     expect(screen.getByText("Absent service")).toBeInTheDocument();
     expect(screen.getAllByRole("switch")).toHaveLength(4);
+    expect(screen.getByText("Nothing is off")).toBeInTheDocument();
   });
 
   it("filters by search and category", async () => {
@@ -402,6 +405,37 @@ describe("DebloatPage", () => {
     });
     expect(restoreAll.length).toBeGreaterThan(0);
     expect(restoreAll[0]).toBeEnabled();
+  });
+
+  it("separates features DustBunny turned off from those already off", async () => {
+    const alreadyOff = tweak({
+      id: "mac.ai.off",
+      name: "Service already off",
+      enabled: false,
+      managed: false,
+      can_enable: false,
+      state_label: "Disabled",
+    });
+    feed.overview = {
+      ...overview,
+      tweaks: [...overview.tweaks, alreadyOff],
+      counts: {
+        ...overview.counts,
+        total: 5,
+        available: 4,
+        enabled: 2,
+        disabled: 2,
+        disabled_managed: 1,
+        disabled_preexisting: 1,
+        managed: 1,
+      },
+    };
+    renderPage();
+    await screen.findByText("Service already off");
+    expect(
+      screen.getByText("1 by DustBunny · 1 already off"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Off before DustBunny")).toHaveLength(1);
   });
 
   it("explains an unsupported system without offering changes", async () => {
