@@ -761,7 +761,7 @@
   },
   "debloat": {
     "title": "OS Debloater",
-    "subtitle": "Review optional system features and turn off what you do not use. Security, updates, and networking stay on.",
+    "subtitle": "Turn off optional system features. Security, updates, and networking stay on.",
     "desktopRequiredTitle": "Desktop app required",
     "desktopRequiredBody": "Open DustBunny as the desktop app to read this computer's settings. The browser preview cannot reach the system.",
     "loading": "Reading the system…",

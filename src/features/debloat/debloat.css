@@ -4,6 +4,10 @@
   gap: var(--space-4);
 }
 
+.debloat-page .page-subtitle {
+  max-width: none;
+}
+
 .debloat-loading {
   display: flex;
   justify-content: center;
@@ -17,22 +21,10 @@
   align-items: start;
   gap: var(--space-4);
   padding: var(--space-4);
-  padding-inline-start: calc(var(--space-4) + 3px);
   border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius-lg);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--accent) 5%, transparent),
-      transparent 62%
-    ),
-    var(--surface);
+  background: var(--surface);
   box-shadow: var(--shadow-card);
-}
-
-.debloat-os.is-unsupported {
-  border-inline-start-color: var(--warning-mark);
 }
 
 .debloat-os-mark {
@@ -232,11 +224,9 @@
 }
 
 .debloat-preset.is-active {
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
-  background:
-    linear-gradient(180deg, var(--accent-wash), transparent 70%),
-    var(--surface-raised);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .debloat-preset-head {
@@ -358,8 +348,8 @@
 }
 
 .debloat-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -384,19 +374,18 @@
   border-color: var(--border-strong);
 }
 
-.debloat-tweak.is-pending {
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
-  background:
-    linear-gradient(90deg, var(--accent-wash), transparent 32%),
-    var(--surface-raised);
-}
-
 .debloat-tweak.is-unavailable {
   background: var(--surface-sunken);
 }
 
 .debloat-tweak.is-expanded {
   background: var(--surface-raised);
+}
+
+.debloat-tweak.is-pending {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .debloat-switch {
@@ -1070,6 +1059,10 @@
 @media (max-width: 920px) {
   .debloat-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .debloat-list {
+    grid-template-columns: 1fr;
   }
 
   .debloat-stats > div:nth-child(odd) {

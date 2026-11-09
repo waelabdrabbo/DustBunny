@@ -487,7 +487,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .rail-link {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -508,16 +507,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail-link.is-active {
   background: var(--accent-wash);
   color: var(--text);
-}
-
-.rail-link.is-active::before {
-  content: "";
-  position: absolute;
-  inset-block: 6px;
-  inset-inline-start: 0;
-  inline-size: 2px;
-  border-radius: 1px;
-  background: var(--accent);
 }
 
 .rail-link.is-active svg {
