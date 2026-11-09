@@ -26,6 +26,7 @@ const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
 const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
 const HelpPage = lazy(() => import("@/features/help/HelpPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
+const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { ScanSummary } from "@/lib/types";
 
 export default function App() {
@@ -91,6 +92,7 @@ export default function App() {
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
       scan: () => navigate("/"),
       cleanup: () => navigate("/cleanup"),
+      debloat: () => navigate("/debloat"),
       history: () => navigate("/history"),
     });
   }, [choose, navigate, t]);
@@ -283,6 +285,7 @@ export default function App() {
             <Route index element={<HomePage />} />
             <Route path="scan/:scanId" element={<ScanPage />} />
             <Route path="cleanup" element={<CleanupPage />} />
+            <Route path="debloat" element={<DebloatPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="help" element={<HelpPage />} />

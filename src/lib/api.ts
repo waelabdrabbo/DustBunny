@@ -133,6 +133,36 @@ export const api = {
   updateRestart: () => invoke<void>("update_restart"),
   openPath: (path: string) => invoke<void>("path_open", { path }),
   revealPath: (path: string) => invoke<void>("path_reveal", { path }),
+  debloatOverview: () =>
+    invoke<import("./types").DebloatOverview>("debloat_overview"),
+  debloatPlan: (selection: import("./types").DebloatChangeRequest[]) =>
+    invoke<import("./types").DebloatPlan>("debloat_plan", {
+      request: { selection },
+    }),
+  debloatApply: (token: string, consent: boolean, dryRun: boolean) =>
+    invoke<import("./types").DebloatHistoryRecord>("debloat_apply", {
+      request: { token, consent, dry_run: dryRun },
+    }),
+  debloatHistory: () =>
+    invoke<import("./types").DebloatHistoryRecord[]>("debloat_history"),
+  debloatRestore: (
+    historyId: string,
+    tweakIds: string[],
+    consent: boolean,
+    dryRun = false,
+  ) =>
+    invoke<import("./types").DebloatHistoryRecord>("debloat_restore", {
+      request: {
+        history_id: historyId,
+        tweak_ids: tweakIds,
+        consent,
+        dry_run: dryRun,
+      },
+    }),
+  debloatRestoreAll: (consent: boolean, dryRun = false) =>
+    invoke<import("./types").DebloatHistoryRecord>("debloat_restore_all", {
+      request: { consent, dry_run: dryRun },
+    }),
 };
 
 export type ScanProgressEvent = {
@@ -222,6 +252,14 @@ export function onCloudConnect(
   handler: (event: import("./types").CloudConnectEvent) => void,
 ): Promise<() => void> {
   return listen<import("./types").CloudConnectEvent>("cloud-connect", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onDebloatProgress(
+  handler: (event: import("./types").DebloatProgressEvent) => void,
+): Promise<() => void> {
+  return listen<import("./types").DebloatProgressEvent>("debloat-progress", (event) =>
     handler(event.payload),
   );
 }

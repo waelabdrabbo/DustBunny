@@ -50,6 +50,14 @@ A completed scan starts a `notify` recursive watcher. Events are coalesced; only
 
 A persistent tree under `search/index/`, built with the same scanner over configured roots. Search iterates names/metadata with the ASCII mask prefilter and query parser. Content search is not implemented. Index builds run in a background thread with progress events.
 
+## OS debloating
+
+The Debloat page shares one pipeline between macOS and Windows while keeping the system calls separate. `debloat::detect` classifies the host and refuses unsupported versions; the platform catalog is chosen from that result, so Windows entries never appear on macOS and the reverse never happens. Each catalog is a closed list of typed operations (launchd, defaults, Spotlight, registry, Appx, service, scheduled task, startup entry) validated against a protected-subsystem deny list before it can be planned.
+
+A plan captures the current state, rejects unavailable or unverified entries, and returns a short-lived token. Applying re-probes the system, refuses high-risk or app-removal selections without explicit consent, writes the first-seen original state to `debloat/baseline.json`, and only then runs the platform executor. Executors translate the allowlisted operations into launchctl/defaults/mdutil calls (through one administrator prompt) or generated PowerShell run from the app data directory. Every step is verified against the live state before it is reported.
+
+`debloat/history.jsonl` records every apply and restore with the captured before/after state. Restoring uses that state rather than assuming a default, and Restore All replays the saved baselines. Only one debloat run may execute at a time; progress is streamed over `debloat-progress`.
+
 ## Cleanup safety
 
 Category detection is a tree walk. Duplicate detection adds a bounded content pass on top of it: regular files of at least 64 KiB are grouped by size, compared with a CRC-32 of their contents, and each reported pair is confirmed byte for byte. The pass stops at a file and byte budget and reports when it did, so opening the panel never becomes a full-disk read. One copy per duplicate group is kept, and a file that is redundant and also a large, old, or downloaded file moves to the duplicate category. The panel shows one expandable row per duplicate group, with local type filters and name/path search; the extra copies are left unselected until the user picks them, and the kept copy stays listed alongside them. Deleting every copy takes an explicit choice, and the review dialog warns about it. Duplicate entries merge on top of the structural item cap, so a scan that already holds 2500 structural items still surfaces its redundant copies, and a partial content pass leaves an empty duplicate category with its truncation note. A scan root named `Downloads` counts as a downloads root for the old-download category. Old files need a one-year age and a 10 MiB floor.

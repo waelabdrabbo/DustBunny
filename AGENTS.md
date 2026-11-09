@@ -7,6 +7,9 @@
 - `crates/dustbunny-cli` — clap CLI over core; `dustbunny-cli` is the development/test binary.
 - `src-tauri` — Tauri commands, scan/index/cleanup/update services; binary name `dustbunny`.
 - `src` — React 19 UI, charts, i18n. Vite alias `@` → `src`.
+- `crates/dustbunny-core/src/debloat` — OS detection, per-platform catalogs, plan/token, baseline/history, and isolated macOS/Windows executors. Tauri commands are in `src-tauri/src/debloat.rs`; the page is `src/features/debloat`.
+  - Catalog operations are typed and validated against `safety.rs`; never add Windows Defender, firewall, UAC, update, BitLocker, or macOS SIP/security/update/network entries. Presets are cumulative and exclude high-risk or consent-required entries.
+  - Apply writes `debloat/baseline.json` before the first system change, then appends `debloat/history.jsonl`. Restores use the captured state, never an assumed default; keep that invariant when editing `plan.rs`.
 
 ## Commands
 

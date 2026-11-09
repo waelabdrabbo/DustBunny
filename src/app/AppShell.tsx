@@ -7,6 +7,7 @@ import {
   PanelLeftOpen,
   ScanSearch,
   Settings,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/format";
@@ -26,6 +27,7 @@ import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog"
 const items = [
   { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
   { to: "/cleanup", key: "nav.cleanup", icon: Sparkles },
+  { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontal },
   { to: "/history", key: "nav.history", icon: History },
   { to: "/help", key: "nav.help", icon: CircleHelp },
   { to: "/settings", key: "nav.settings", icon: Settings },

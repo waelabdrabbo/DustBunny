@@ -709,3 +709,188 @@ export interface CloudConnectEvent {
   url: string | null;
   message: string | null;
 }
+
+export type DebloatRisk = "low" | "medium" | "high";
+export type DebloatPresetTier = "essential" | "balanced" | "aggressive";
+export type DebloatRestart = "none" | "explorer" | "log_out" | "restart";
+export type DebloatRecordStatus = "completed" | "partial" | "failed" | "preview";
+export type DebloatItemStatus = "changed" | "already" | "failed" | "skipped" | "preview";
+export type DebloatHistoryKind = "apply" | "restore" | "restore_all";
+
+export interface DebloatCapability {
+  id: string;
+  label: string;
+  available: boolean;
+  detail: string;
+  protected: boolean;
+}
+
+export interface DebloatOsInfo {
+  platform: "macos" | "windows" | "unsupported";
+  supported: boolean;
+  name: string;
+  version: string;
+  build: string;
+  arch: string;
+  note: string | null;
+  capabilities: DebloatCapability[];
+}
+
+export interface DebloatTweak {
+  id: string;
+  category: string;
+  name: string;
+  summary: string;
+  description: string;
+  benefit: string;
+  side_effect: string;
+  risk: DebloatRisk;
+  preset: DebloatPresetTier | null;
+  consent_required: boolean;
+  requires_admin: boolean;
+  restart: DebloatRestart;
+  available: boolean;
+  unavailable_reason: string | null;
+  enabled: boolean | null;
+  partial: boolean;
+  state_label: string;
+  can_enable: boolean;
+  can_disable: boolean;
+  enable_blocked_reason: string | null;
+  managed: boolean;
+}
+
+export interface DebloatCategory {
+  id: string;
+  label: string;
+  description: string;
+  total: number;
+  available: number;
+  disabled: number;
+}
+
+export interface DebloatPreset {
+  id: DebloatPresetTier;
+  label: string;
+  description: string;
+  tweak_ids: string[];
+  available_count: number;
+}
+
+export interface DebloatCounts {
+  total: number;
+  available: number;
+  enabled: number;
+  disabled: number;
+  recommended: number;
+  high_risk: number;
+  requires_admin: number;
+  restart_required: number;
+  managed: number;
+}
+
+export interface DebloatBaselineView {
+  tweak_id: string;
+  name: string;
+  captured_at: string;
+}
+
+/** The catalog definition stored with a history item, not its live view. */
+export interface DebloatCatalogTweak {
+  id: string;
+  platform: "macos" | "windows" | "unsupported";
+  category: string;
+  name: string;
+  summary: string;
+  description: string;
+  benefit: string;
+  side_effect: string;
+  risk: DebloatRisk;
+  preset: DebloatPresetTier | null;
+  consent_required: boolean;
+  requires_admin: boolean;
+  restart: DebloatRestart;
+  min_version: number | null;
+  max_version: number | null;
+  operation: unknown;
+}
+
+export interface DebloatHistoryItem {
+  tweak_id: string;
+  name: string;
+  category: string;
+  risk: DebloatRisk;
+  before_label: string;
+  after_label: string;
+  status: DebloatItemStatus;
+  message: string;
+  tweak: DebloatCatalogTweak;
+  before_state: unknown;
+  after_state: unknown | null;
+}
+
+export interface DebloatHistoryRecord {
+  id: string;
+  kind: DebloatHistoryKind;
+  started_at: string;
+  finished_at: string;
+  platform: "macos" | "windows" | "unsupported";
+  os_name: string;
+  dry_run: boolean;
+  status: DebloatRecordStatus;
+  items: DebloatHistoryItem[];
+  warnings: string[];
+  requires_restart: DebloatRestart;
+  requested: number;
+}
+
+export interface DebloatOverview {
+  os: DebloatOsInfo;
+  categories: DebloatCategory[];
+  tweaks: DebloatTweak[];
+  presets: DebloatPreset[];
+  counts: DebloatCounts;
+  baseline: DebloatBaselineView[];
+  history: DebloatHistoryRecord[];
+  generated_at: string;
+}
+
+export interface DebloatPlanItem {
+  tweak: DebloatTweak;
+  from_enabled: boolean;
+  to_enabled: boolean;
+  before_label: string;
+  after_label: string;
+  skipped: boolean;
+  blocked_reason: string | null;
+}
+
+export interface DebloatPlan {
+  token: string;
+  platform: "macos" | "windows" | "unsupported";
+  os_name: string;
+  changes: DebloatPlanItem[];
+  skipped: DebloatPlanItem[];
+  requires_admin: boolean;
+  requires_consent: boolean;
+  restart: DebloatRestart;
+  warnings: string[];
+  dry_run: boolean;
+  generated_at: string;
+}
+
+export interface DebloatChangeRequest {
+  id: string;
+  enabled: boolean;
+}
+
+export interface DebloatProgressEvent {
+  run_id: string;
+  kind: DebloatHistoryKind;
+  index: number;
+  total: number;
+  tweak_id: string;
+  name: string;
+  status: string;
+  message: string;
+}

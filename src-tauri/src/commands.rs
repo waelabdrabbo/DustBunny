@@ -71,12 +71,12 @@ impl From<String> for ApiError {
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 /// Run tree or disk work off the webview's main thread. Tauri executes
 /// synchronous commands on that thread, so a slow walk or a lock wait there
 /// freezes the whole window instead of one pending view.
-async fn off_thread<T, F>(task: &'static str, work: F) -> ApiResult<T>
+pub(crate) async fn off_thread<T, F>(task: &'static str, work: F) -> ApiResult<T>
 where
     T: Send + 'static,
     F: FnOnce() -> ApiResult<T> + Send + 'static,

@@ -9,6 +9,7 @@ export type CommandId =
   | "shortcuts"
   | "scan"
   | "cleanup"
+  | "debloat"
   | "history";
 
 type Handlers = Partial<Record<CommandId, () => void>>;

@@ -1,0 +1,767 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Apple,
+  Check,
+  Laptop,
+  LockKeyhole,
+  Monitor,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import Page from "@/app/Page";
+import { api, isTauri, onDebloatProgress } from "@/lib/api";
+import { confirmDestructive } from "@/lib/confirm";
+import { errorMessage } from "@/lib/errors";
+import { cn } from "@/lib/format";
+import { useAppStore } from "@/lib/store";
+import {
+  capabilityLabelKey,
+  categoryLabelKey,
+  filterTweaks,
+  pendingCount,
+  presetSelection,
+  recommendedSelection,
+  sameSelection,
+  selectionRequests,
+  toggleTweak,
+  type DebloatSelection,
+} from "@/lib/debloat";
+import type {
+  DebloatHistoryRecord,
+  DebloatPlan,
+  DebloatPreset,
+  DebloatProgressEvent,
+  DebloatTweak,
+} from "@/lib/types";
+import Button from "@/components/Button";
+import EmptyState from "@/components/EmptyState";
+import IconButton from "@/components/IconButton";
+import LoadingState from "@/components/LoadingState";
+import PageFooter from "@/components/PageFooter";
+import PageHeader from "@/components/PageHeader";
+import Tag from "@/components/Tag";
+import TextButton from "@/components/TextButton";
+import DebloatHistory from "./DebloatHistory";
+import DebloatReviewDialog from "./DebloatReviewDialog";
+import DebloatTweakRow from "./DebloatTweakRow";
+import "./debloat.css";
+
+function capabilityIcon(available: boolean, protectedState: boolean) {
+  if (protectedState) return ShieldCheck;
+  return available ? Check : AlertTriangle;
+}
+
+function recordCounts(record: DebloatHistoryRecord) {
+  return {
+    changed: record.items.filter((item) => item.status === "changed").length,
+    failed: record.items.filter((item) => item.status === "failed").length,
+  };
+}
+
+export default function DebloatPage() {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const queryClient = useQueryClient();
+  const toast = useAppStore((state) => state.toast);
+  const [category, setCategory] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [selection, setSelection] = useState<DebloatSelection>({});
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [plan, setPlan] = useState<DebloatPlan | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [preview, setPreview] = useState<DebloatHistoryRecord | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<DebloatProgressEvent | null>(null);
+
+  const desktop = isTauri();
+  const overviewQuery = useQuery({
+    queryKey: ["debloat"],
+    queryFn: api.debloatOverview,
+    enabled: desktop,
+    staleTime: 20_000,
+  });
+  const data = overviewQuery.data;
+  const tweaks = useMemo(() => data?.tweaks ?? [], [data?.tweaks]);
+  const tweaksById = useMemo(
+    () => new Map(tweaks.map((tweak) => [tweak.id, tweak])),
+    [tweaks],
+  );
+  const categories = useMemo(() => data?.categories ?? [], [data?.categories]);
+  const categoryById = useMemo(
+    () => new Map(categories.map((item) => [item.id, item])),
+    [categories],
+  );
+  const visible = useMemo(
+    () => filterTweaks(tweaks, search, category),
+    [tweaks, search, category],
+  );
+  const pending = pendingCount(selection);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let unlisten = () => {};
+    void onDebloatProgress((event) => {
+      if (!disposed) setProgress(event);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    });
+    return () => {
+      disposed = true;
+      unlisten();
+    };
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!data) return;
+    setSelection((current) => {
+      const next: DebloatSelection = { ...current };
+      let changed = false;
+      for (const id of Object.keys(next)) {
+        const tweak = tweaksById.get(id);
+        if (!tweak || !tweak.available || tweak.enabled === null) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    setExpanded((current) => {
+      const next = new Set([...current].filter((id) => tweaksById.has(id)));
+      return next.size === current.size ? current : next;
+    });
+    setCategory((current) =>
+      current && !data.categories.some((item) => item.id === current)
+        ? null
+        : current,
+    );
+  }, [data, tweaksById]);
+
+  const presetActive = (preset: DebloatPreset) => {
+    const next = presetSelection(preset, tweaks);
+    return pending > 0 && sameSelection(selection, next);
+  };
+
+  const toggleExpanded = (id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggle = (tweak: DebloatTweak) => {
+    setSelection((current) => toggleTweak(current, tweak));
+  };
+
+  const openReview = async () => {
+    if (pending === 0) return;
+    setPlanBusy(true);
+    setApplyError(null);
+    try {
+      const next = await api.debloatPlan(selectionRequests(selection));
+      setPlan(next);
+      setPreview(null);
+      setConsent(false);
+      setReviewOpen(true);
+    } catch (error) {
+      toast({
+        title: t("debloat.planFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const applyPlan = async (dryRun: boolean) => {
+    if (!plan) return;
+    setBusy(true);
+    setApplyError(null);
+    if (!dryRun) setProgress(null);
+    try {
+      const record = await api.debloatApply(plan.token, consent, dryRun);
+      if (dryRun) {
+        setPreview(record);
+        return;
+      }
+      setReviewOpen(false);
+      setPlan(null);
+      setPreview(null);
+      setConsent(false);
+      setSelection({});
+      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+      const tone =
+        record.status === "failed"
+          ? "danger"
+          : record.status === "partial"
+            ? "neutral"
+            : "success";
+      const counts = recordCounts(record);
+      toast({
+        title:
+          record.status === "failed"
+            ? t("debloat.applyFailed")
+            : record.status === "partial"
+              ? t("debloat.applyPartial")
+              : t("debloat.applyComplete"),
+        message: t("debloat.applySummary", {
+          changed: counts.changed,
+          failed: counts.failed,
+        }),
+        tone,
+      });
+    } catch (error) {
+      setApplyError(errorMessage(error));
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const closeReview = () => {
+    setReviewOpen(false);
+    setPlan(null);
+    setPreview(null);
+    setApplyError(null);
+    setConsent(false);
+  };
+
+  const restoreAll = async () => {
+    const count = data?.baseline.length ?? 0;
+    if (count === 0) return;
+    const confirmed = await confirmDestructive({
+      title: t("debloat.restoreAllConfirmTitle"),
+      message: t("debloat.restoreAllConfirmBody", { count }),
+      okLabel: t("debloat.restoreAll"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const record = await api.debloatRestoreAll(true);
+      const counts = recordCounts(record);
+      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+      toast({
+        title: t("debloat.restoreComplete"),
+        message: t("debloat.restoreSummary", {
+          changed: counts.changed,
+          failed: counts.failed,
+        }),
+        tone: counts.failed > 0 ? "neutral" : "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("debloat.restoreFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const restoreRecord = async (record: DebloatHistoryRecord) => {
+    const confirmed = await confirmDestructive({
+      title: t("debloat.restoreConfirmTitle"),
+      message: t("debloat.restoreConfirmBody", { count: record.items.length }),
+      okLabel: t("debloat.restoreThisRun"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const restored = await api.debloatRestore(record.id, [], true);
+      const counts = recordCounts(restored);
+      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+      toast({
+        title: t("debloat.restoreComplete"),
+        message: t("debloat.restoreSummary", {
+          changed: counts.changed,
+          failed: counts.failed,
+        }),
+        tone: counts.failed > 0 ? "neutral" : "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("debloat.restoreFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const restoreItem = async (record: DebloatHistoryRecord, tweakId: string) => {
+    const item = record.items.find((entry) => entry.tweak_id === tweakId);
+    const confirmed = await confirmDestructive({
+      title: t("debloat.restoreItemConfirmTitle"),
+      message: t("debloat.restoreItemConfirmBody", {
+        name: item?.name ?? tweakId,
+      }),
+      okLabel: t("debloat.restore"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const restored = await api.debloatRestore(record.id, [tweakId], true);
+      const counts = recordCounts(restored);
+      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+      toast({
+        title: t("debloat.restoreComplete"),
+        message: t("debloat.restoreSummary", {
+          changed: counts.changed,
+          failed: counts.failed,
+        }),
+        tone: counts.failed > 0 ? "neutral" : "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("debloat.restoreFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const headerActions = data ? (
+    <div className="head-actions">
+      {data.baseline.length > 0 ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          icon={<RotateCcw size={13} />}
+          onClick={restoreAll}
+        >
+          {t("debloat.restoreAllCount", { count: data.baseline.length })}
+        </Button>
+      ) : null}
+      <IconButton
+        type="button"
+        label={t("debloat.refresh")}
+        title={t("debloat.refresh")}
+        disabled={busy || overviewQuery.isFetching}
+        onClick={() => void overviewQuery.refetch()}
+      >
+        <RefreshCw
+          size={15}
+          className={cn(overviewQuery.isFetching && "is-spinning")}
+        />
+      </IconButton>
+    </div>
+  ) : null;
+
+  return (
+    <Page
+      className="debloat-page"
+      header={
+        <PageHeader title={t("debloat.title")} subtitle={t("debloat.subtitle")}>
+          {headerActions}
+        </PageHeader>
+      }
+    >
+      {!desktop ? (
+        <EmptyState
+          icon={Laptop}
+          size="large"
+          title={t("debloat.desktopRequiredTitle")}
+          body={t("debloat.desktopRequiredBody")}
+        />
+      ) : null}
+
+      {desktop && overviewQuery.isPending ? (
+        <div className="debloat-loading">
+          <LoadingState label={t("debloat.loading")} size={18} />
+        </div>
+      ) : null}
+
+      {desktop && overviewQuery.isError ? (
+        <section className="cleanup-state" role="alert">
+          <AlertTriangle size={22} />
+          <h2>{t("debloat.errorTitle")}</h2>
+          <p>{t("debloat.errorBody")}</p>
+          <p className="form-error">{errorMessage(overviewQuery.error)}</p>
+          <div className="state-actions">
+            <Button
+              type="button"
+              variant="primary"
+              icon={<RefreshCw size={14} />}
+              onClick={() => void overviewQuery.refetch()}
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {desktop && data ? (
+        <>
+          <section
+            className={cn("debloat-os", !data.os.supported && "is-unsupported")}
+            aria-labelledby="debloat-os-title"
+          >
+            <div className="debloat-os-mark" aria-hidden="true">
+              {data.os.platform === "windows" ? (
+                <Monitor size={24} />
+              ) : (
+                <Apple size={24} />
+              )}
+            </div>
+            <div className="debloat-os-copy">
+              <p className="micro-label">{t("debloat.detected")}</p>
+              <h2 id="debloat-os-title">{data.os.name}</h2>
+              <p className="debloat-os-meta">
+                {t("debloat.osMeta", {
+                  version: data.os.version || "—",
+                  build: data.os.build || "—",
+                  arch: data.os.arch || "—",
+                })}
+              </p>
+              <div className="debloat-capabilities">
+                {data.os.capabilities.map((capability) => {
+                  const Icon =
+                    capability.id === "admin"
+                      ? LockKeyhole
+                      : capabilityIcon(
+                          capability.available,
+                          capability.protected,
+                        );
+                  const capabilityKey = capabilityLabelKey[capability.id];
+                  return (
+                    <span
+                      key={capability.id}
+                      className={cn(
+                        "debloat-capability",
+                        !capability.available &&
+                          capability.id !== "admin" &&
+                          "is-off",
+                        capability.protected && "is-protected",
+                      )}
+                      title={capability.detail}
+                    >
+                      <Icon size={13} aria-hidden="true" />
+                      {capabilityKey ? t(capabilityKey) : capability.label}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+            <Tag tone={data.os.supported ? "live" : "danger"}>
+              {data.os.supported
+                ? t("debloat.supported")
+                : t("debloat.unsupported")}
+            </Tag>
+          </section>
+
+          {data.os.note ? (
+            <p className={cn("debloat-os-note", !data.os.supported && "warn")}>
+              <AlertTriangle size={14} aria-hidden="true" />
+              {data.os.note}
+            </p>
+          ) : null}
+
+          {data.os.supported ? (
+            <>
+              <dl className="debloat-stats">
+                <div>
+                  <dt>{t("debloat.available")}</dt>
+                  <dd>{data.counts.available}</dd>
+                  <small>
+                    {t("debloat.ofTotal", { count: data.counts.total })}
+                  </small>
+                </div>
+                <div>
+                  <dt>{t("debloat.recommended")}</dt>
+                  <dd>{data.counts.recommended}</dd>
+                  <small>{t("debloat.recommendedHint")}</small>
+                </div>
+                <div>
+                  <dt>{t("debloat.enabledCount")}</dt>
+                  <dd>{data.counts.enabled}</dd>
+                  <small>{t("debloat.enabledHint")}</small>
+                </div>
+                <div>
+                  <dt>{t("debloat.disabledCount")}</dt>
+                  <dd>{data.counts.disabled}</dd>
+                  <small>{t("debloat.disabledHint")}</small>
+                </div>
+                <div>
+                  <dt>{t("debloat.managed")}</dt>
+                  <dd>{data.counts.managed}</dd>
+                  <small>{t("debloat.managedHint")}</small>
+                </div>
+              </dl>
+
+              <section
+                className="debloat-presets"
+                aria-labelledby="debloat-presets-title"
+              >
+                <div className="debloat-section-head">
+                  <div>
+                    <h2 id="debloat-presets-title">
+                      <Sparkles size={16} aria-hidden="true" />
+                      {t("debloat.presetsTitle")}
+                    </h2>
+                    <p>{t("debloat.presetsBody")}</p>
+                  </div>
+                </div>
+                <div className="debloat-preset-grid">
+                  {data.presets.map((preset) => {
+                    const active = presetActive(preset);
+                    const capitalization =
+                      preset.id.charAt(0).toUpperCase() + preset.id.slice(1);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={cn("debloat-preset", active && "is-active")}
+                        aria-pressed={active}
+                        onClick={() =>
+                          setSelection(presetSelection(preset, tweaks))
+                        }
+                      >
+                        <span className="debloat-preset-head">
+                          <strong>
+                            {t(`debloat.preset${capitalization}`)}
+                          </strong>
+                          <Tag tone={active ? "live" : "quiet"}>
+                            {preset.available_count === 1
+                              ? t("debloat.presetCountOne", {
+                                  count: preset.available_count,
+                                })
+                              : t("debloat.presetCount", {
+                                  count: preset.available_count,
+                                })}
+                          </Tag>
+                        </span>
+                        <span className="debloat-preset-body">
+                          {t(`debloat.preset${capitalization}Body`)}
+                        </span>
+                        {active ? (
+                          <span className="debloat-preset-active">
+                            <Check size={13} aria-hidden="true" />
+                            {t("debloat.presetSelected")}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <div className="debloat-toolbar">
+                <label className="debloat-search">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder={t("debloat.searchPlaceholder")}
+                    aria-label={t("debloat.searchPlaceholder")}
+                    type="search"
+                  />
+                </label>
+                <div className="debloat-toolbar-actions">
+                  <TextButton
+                    type="button"
+                    disabled={data.counts.recommended === 0}
+                    onClick={() => setSelection(recommendedSelection(tweaks))}
+                  >
+                    {t("debloat.selectRecommended")}
+                  </TextButton>
+                  <TextButton
+                    type="button"
+                    disabled={pending === 0}
+                    onClick={() => setSelection({})}
+                  >
+                    {t("debloat.clearSelection")}
+                  </TextButton>
+                </div>
+              </div>
+
+              <div
+                className="debloat-categories"
+                role="group"
+                aria-label={t("debloat.categoriesLabel")}
+              >
+                <button
+                  type="button"
+                  className={cn(
+                    "debloat-category",
+                    category === null && "is-active",
+                  )}
+                  aria-pressed={category === null}
+                  onClick={() => setCategory(null)}
+                >
+                  {t("common.all")}
+                  <span>{data.counts.total}</span>
+                </button>
+                {categories.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cn(
+                      "debloat-category",
+                      category === item.id && "is-active",
+                    )}
+                    aria-pressed={category === item.id}
+                    onClick={() => setCategory(item.id)}
+                    title={t(categoryLabelKey(item.id), {
+                      defaultValue: item.description,
+                    })}
+                  >
+                    {t(categoryLabelKey(item.id), { defaultValue: item.label })}
+                    <span>{item.available}</span>
+                  </button>
+                ))}
+              </div>
+
+              {visible.length === 0 ? (
+                <EmptyState
+                  icon={Search}
+                  title={t("debloat.noMatchesTitle")}
+                  body={t("debloat.noMatchesBody")}
+                />
+              ) : (
+                <ul className="debloat-list">
+                  {visible.map((tweak) => {
+                    const desired =
+                      selection[tweak.id] ?? tweak.enabled ?? false;
+                    const itemCategory = categoryById.get(tweak.category);
+                    return (
+                      <DebloatTweakRow
+                        key={tweak.id}
+                        tweak={tweak}
+                        categoryLabel={t(categoryLabelKey(tweak.category), {
+                          defaultValue: itemCategory?.label ?? tweak.category,
+                        })}
+                        desired={desired}
+                        pending={tweak.id in selection}
+                        expanded={expanded.has(tweak.id)}
+                        onToggle={() => toggle(tweak)}
+                        onExpand={() => toggleExpanded(tweak.id)}
+                      />
+                    );
+                  })}
+                </ul>
+              )}
+
+              {busy || progress ? (
+                <section
+                  className="debloat-progress"
+                  role="status"
+                  aria-live="polite"
+                  aria-busy={busy}
+                >
+                  <div className="debloat-progress-copy">
+                    <strong>
+                      {progress ? progress.name : t("debloat.applying")}
+                    </strong>
+                    <span>
+                      {progress
+                        ? t("debloat.progressCount", {
+                            done: Math.min(progress.index + 1, progress.total),
+                            total: progress.total,
+                          })
+                        : t("debloat.preparing")}
+                    </span>
+                  </div>
+                  <div className="debloat-progress-track" aria-hidden="true">
+                    <span
+                      style={{
+                        inlineSize: progress
+                          ? `${Math.round(((progress.index + 1) / Math.max(progress.total, 1)) * 100)}%`
+                          : "8%",
+                      }}
+                    />
+                  </div>
+                  {progress?.message ? (
+                    <p className="debloat-progress-message">
+                      {progress.message}
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
+
+              {pending > 0 ? (
+                <div className="debloat-actionbar">
+                  <span>
+                    {pending === 1
+                      ? t("debloat.pendingOne", { count: pending })
+                      : t("debloat.pendingSummary", { count: pending })}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    loading={planBusy}
+                    disabled={busy}
+                    icon={<ShieldCheck size={14} />}
+                    onClick={() => void openReview()}
+                  >
+                    {t("debloat.review")}
+                  </Button>
+                </div>
+              ) : null}
+
+              <DebloatHistory
+                history={data.history}
+                baselineCount={data.baseline.length}
+                busy={busy}
+                locale={locale}
+                onRestoreRecord={(record) => void restoreRecord(record)}
+                onRestoreItem={(record, tweakId) =>
+                  void restoreItem(record, tweakId)
+                }
+                onRestoreAll={() => void restoreAll()}
+              />
+            </>
+          ) : (
+            <section className="debloat-unsupported">
+              <AlertTriangle size={22} aria-hidden="true" />
+              <h2>{t("debloat.unsupportedTitle")}</h2>
+              <p>{t("debloat.unsupportedBody")}</p>
+            </section>
+          )}
+
+          <PageFooter
+            icon={ShieldCheck}
+            note={t("debloat.footer")}
+            trust={{ icon: ShieldCheck, label: t("debloat.footerTrust") }}
+          />
+        </>
+      ) : null}
+
+      <DebloatReviewDialog
+        open={reviewOpen}
+        plan={plan}
+        preview={preview}
+        consent={consent}
+        busy={busy}
+        error={applyError}
+        onConsentChange={setConsent}
+        onClose={closeReview}
+        onApply={(dryRun) => void applyPlan(dryRun)}
+      />
+    </Page>
+  );
+}

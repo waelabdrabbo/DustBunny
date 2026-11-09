@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod debloat;
 mod live;
 mod open;
 mod state;
@@ -69,6 +70,7 @@ fn main() {
                 std::io::Error::other(format!("cannot initialize DustBunny data: {err}"))
             })?;
             app.manage(state);
+            app.manage(debloat::DebloatState::default());
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
 
@@ -133,6 +135,12 @@ fn main() {
             commands::cleanup_preview,
             commands::cleanup_execute,
             commands::coverage_get,
+            debloat::debloat_overview,
+            debloat::debloat_plan,
+            debloat::debloat_apply,
+            debloat::debloat_history,
+            debloat::debloat_restore,
+            debloat::debloat_restore_all,
             commands::history_list,
             commands::history_delete,
             commands::history_clear,

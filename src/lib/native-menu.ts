@@ -154,6 +154,7 @@ export async function installApplicationMenu({
     items: [
       await commandItem("scan", t("nav.scan"), run),
       await commandItem("cleanup", t("nav.cleanup"), run),
+      await commandItem("debloat", t("nav.debloat"), run),
       await commandItem("history", t("nav.history"), run),
       await separator(),
       await commandItem("search", t("common.search"), run, "CmdOrCtrl+K"),
@@ -226,6 +227,7 @@ export async function installApplicationMenu({
           items: [
             { id: "scan", label: t("nav.scan") },
             { id: "cleanup", label: t("nav.cleanup") },
+            { id: "debloat", label: t("nav.debloat") },
             { id: "history", label: t("nav.history") },
             { id: "search", label: t("common.search"), accelerator: "CmdOrCtrl+K" },
             { id: "shortcuts", label: t("menu.keyboardShortcuts"), accelerator: "CmdOrCtrl+/" },
