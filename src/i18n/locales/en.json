@@ -769,7 +769,6 @@
     "errorBody": "Nothing was changed. Try again in a moment.",
     "detected": "Detected system",
     "osMeta": "Version {{version}} · Build {{build}} · {{arch}}",
-    "supported": "Supported",
     "unsupported": "Not supported",
     "available": "Available",
     "ofTotal": "of {{count}}",

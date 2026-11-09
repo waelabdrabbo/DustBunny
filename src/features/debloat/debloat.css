@@ -17,7 +17,7 @@
 .debloat-os {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-4);
   padding: var(--space-4);
@@ -27,17 +27,20 @@
   box-shadow: var(--shadow-card);
 }
 
+.debloat-os-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
 .debloat-os-mark {
-  display: grid;
-  place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
-  border-radius: var(--radius-md);
-  background: var(--accent-wash);
   color: var(--accent-text);
+  line-height: 0;
 }
 
 .debloat-os-copy {
+  position: relative;
   min-inline-size: 0;
 }
 
@@ -1084,12 +1087,14 @@
 
 @media (max-width: 720px) {
   .debloat-os {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .debloat-os > .tag {
-    grid-column: 1 / -1;
-    justify-self: start;
+  .debloat-os-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
   }
 
   .debloat-detail-grid {

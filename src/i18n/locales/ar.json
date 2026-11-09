@@ -769,7 +769,6 @@
     "errorBody": "لم يتغير شيء. أعد المحاولة بعد لحظة.",
     "detected": "النظام المكتشف",
     "osMeta": "الإصدار {{version}} · البنية {{build}} · {{arch}}",
-    "supported": "مدعوم",
     "unsupported": "غير مدعوم",
     "available": "متاح",
     "ofTotal": "من {{count}}",

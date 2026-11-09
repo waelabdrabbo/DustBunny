@@ -2,11 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Apple,
   Check,
   Laptop,
   LockKeyhole,
-  Monitor,
   RefreshCw,
   RotateCcw,
   Search,
@@ -50,6 +48,7 @@ import TextButton from "@/components/TextButton";
 import DebloatHistory from "./DebloatHistory";
 import DebloatReviewDialog from "./DebloatReviewDialog";
 import DebloatTweakRow from "./DebloatTweakRow";
+import PlatformMark from "./PlatformMark";
 import "./debloat.css";
 
 function capabilityIcon(available: boolean, protectedState: boolean) {
@@ -421,13 +420,6 @@ export default function DebloatPage() {
             className={cn("debloat-os", !data.os.supported && "is-unsupported")}
             aria-labelledby="debloat-os-title"
           >
-            <div className="debloat-os-mark" aria-hidden="true">
-              {data.os.platform === "windows" ? (
-                <Monitor size={24} />
-              ) : (
-                <Apple size={24} />
-              )}
-            </div>
             <div className="debloat-os-copy">
               <p className="micro-label">{t("debloat.detected")}</p>
               <h2 id="debloat-os-title">{data.os.name}</h2>
@@ -467,11 +459,14 @@ export default function DebloatPage() {
                 })}
               </div>
             </div>
-            <Tag tone={data.os.supported ? "live" : "danger"}>
-              {data.os.supported
-                ? t("debloat.supported")
-                : t("debloat.unsupported")}
-            </Tag>
+            <div className="debloat-os-side">
+              {data.os.supported ? null : (
+                <Tag tone="danger">{t("debloat.unsupported")}</Tag>
+              )}
+              <div className="debloat-os-mark" aria-hidden="true">
+                <PlatformMark platform={data.os.platform} size={92} />
+              </div>
+            </div>
           </section>
 
           {data.os.note ? (
