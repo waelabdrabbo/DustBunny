@@ -2020,12 +2020,6 @@ input[type="radio"]:active:not(:disabled) {
   word-break: break-word;
 }
 
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
 /* ---------- Scan workspace ---------- */
 
 .scan-head-top {
@@ -2537,7 +2531,6 @@ input[type="radio"]:active:not(:disabled) {
   box-shadow: var(--shadow-soft);
   backdrop-filter: blur(14px);
   pointer-events: none;
-  animation: fade-in var(--motion-base) ease;
 }
 
 .chart-scan-overlay.is-error {

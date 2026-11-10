@@ -18,13 +18,6 @@
   }
 }
 
-@keyframes motion-panel-in {
-  from {
-    opacity: 0;
-    translate: 0 4px;
-  }
-}
-
 @keyframes motion-dialog-in {
   from {
     opacity: 0;
@@ -74,13 +67,6 @@
     opacity: 0;
     translate: 0 8px;
     scale: 0.98;
-  }
-}
-
-@keyframes motion-list-in {
-  from {
-    opacity: 0;
-    translate: 0 3px;
   }
 }
 
@@ -229,30 +215,6 @@
   margin-block-start: var(--space-2-5);
 }
 
-/* ---------- List entrances ---------- */
-
-.search-result,
-.history-table-row,
-.root-row,
-.recent-row,
-.debloat-tweak,
-.help-topic {
-  animation: motion-list-in var(--motion-base) var(--ease-out);
-}
-
-/* Async surfaces mount after their first query resolves, so they fade in on
-   their own. */
-.disk-card,
-.debloat-os,
-.debloat-progress {
-  animation: motion-panel-in var(--motion-base) var(--ease-out);
-}
-
-.tab-badge,
-.search-source-dot {
-  animation: motion-pop-in var(--motion-instant) var(--ease-out);
-}
-
 /* ---------- Progress and bars ---------- */
 
 .update-progress-track span,
@@ -276,13 +238,6 @@
 
 .drop-overlay.is-leaving .drop-card {
   animation: motion-drop-card-out var(--motion-fast) var(--ease-in) both;
-}
-
-/* ---------- Loading states ---------- */
-
-.inline-loading,
-.chart-loading {
-  animation: motion-fade-in var(--motion-fast) var(--ease-out);
 }
 
 /* ---------- Dismissible hints ---------- */
