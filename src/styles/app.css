@@ -2085,6 +2085,7 @@ input[type="radio"]:active:not(:disabled) {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  gap: 6px;
   min-inline-size: 0;
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -2093,8 +2094,16 @@ input[type="radio"]:active:not(:disabled) {
 
 .scan-head-status > * + *::before {
   content: "·";
-  margin-inline: 6px;
+  margin-inline-end: 6px;
   color: var(--border-strong);
+}
+
+.scan-head-status > .tag {
+  margin-inline-start: 10px;
+}
+
+.scan-head-status > .tag::before {
+  content: none;
 }
 
 .scan-status {

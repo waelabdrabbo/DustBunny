@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, skipped } from "../lib/checks.mjs";
@@ -89,6 +89,95 @@ async function selectMenuPageItem(page, selector) {
 async function setWindowSize(page, width, height) {
   await appCommand(page, "dev_set_window_size", { width, height });
   await sleep(650);
+}
+
+/**
+ * Scan a throwaway read-only disk image through the app, so the header shows
+ * the volume badge, and report the badge's leading inset and its distance from
+ * the status word. Leaves no scan record and no mounted image behind.
+ */
+async function measureReadOnlyBadge(page) {
+  const dir = mkdtempSync(join(tmpdir(), "dustbunny-ro-"));
+  const image = join(dir, "volume.dmg");
+  const mount = join(dir, "mnt");
+  mkdirSync(mount);
+  let scanId = null;
+  try {
+    execFileSync("hdiutil", [
+      "create",
+      "-quiet",
+      "-size",
+      "4m",
+      "-fs",
+      "HFS+",
+      "-volname",
+      "DustBunny RO",
+      image,
+    ]);
+    execFileSync("hdiutil", [
+      "attach",
+      "-quiet",
+      "-readonly",
+      "-nobrowse",
+      "-noautoopen",
+      "-mountpoint",
+      mount,
+      image,
+    ]);
+    const scan = await appCommand(page, "scan_start", {
+      request: { roots: [mount] },
+    });
+    scanId = scan?.id ?? null;
+    const deadline = Date.now() + 20_000;
+    while (scanId && Date.now() < deadline) {
+      const current = await appCommand(page, "scan_get", { scanId });
+      if (current?.status && current.status !== "scanning") break;
+      await sleep(150);
+    }
+    await goRoute(page, `#/scan/${scanId}`, ".scan-head-status");
+    await page.waitForSelector(".scan-head-status .tag", 8000);
+    const metrics = await page.evaluate(`(function(){
+      var row = document.querySelector('.scan-head-status');
+      var status = row ? row.querySelector('.scan-status') : null;
+      var tag = row ? row.querySelector('.tag') : null;
+      if (!row || !status || !tag) return { tag: false };
+      var rowBox = row.getBoundingClientRect();
+      var statusBox = status.getBoundingClientRect();
+      var tagBox = tag.getBoundingClientRect();
+      var range = document.createRange();
+      range.selectNodeContents(tag);
+      var textBox = range.getBoundingClientRect();
+      var before = getComputedStyle(tag, '::before');
+      return {
+        tag: true,
+        text: tag.textContent.trim(),
+        gap: Math.round(tagBox.left - statusBox.right),
+        inset: Math.round(textBox.left - tagBox.left),
+        beforeContent: before.content,
+        beforeWidth: Math.round(parseFloat(before.width) || 0),
+        height: Math.round(tagBox.height),
+        inRow: tagBox.top >= rowBox.top - 1 && tagBox.bottom <= rowBox.bottom + 1
+      };
+    })()`);
+    await goRoute(page, "#/", ".home-page");
+    return metrics;
+  } finally {
+    if (scanId) {
+      await appCommand(page, "history_delete", { scanId }).catch(() => {});
+    }
+    try {
+      execFileSync("hdiutil", ["detach", "-force", mount], {
+        stdio: "ignore",
+      });
+    } catch {
+      // ignore
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function pageOverflowMetrics(page) {
@@ -4976,6 +5065,48 @@ export async function densitySuite(page) {
   } catch (error) {
     checks.push(
       skipped("density.rail-collapse", { phase: 5, detail: String(error) }),
+    );
+  }
+
+  // A read-only volume carries a bordered badge in the status line; the badge
+  // owns its spacing, so the dot divider must not be drawn inside it.
+  let readOnlyBadge = null;
+  let readOnlyBadgeError = null;
+  if (isMac()) {
+    try {
+      readOnlyBadge = await measureReadOnlyBadge(page);
+    } catch (error) {
+      readOnlyBadgeError = error;
+    }
+  }
+  if (!readOnlyBadge?.tag) {
+    checks.push(
+      skipped("density.scan-readonly-badge", {
+        phase: 5,
+        detail: String(readOnlyBadgeError || "no read-only volume scan"),
+      }),
+    );
+  } else {
+    checks.push(
+      check(
+        "density.scan-readonly-badge",
+        readOnlyBadge.text === "Read-only volume" &&
+          readOnlyBadge.beforeContent === "none" &&
+          readOnlyBadge.beforeWidth === 0 &&
+          readOnlyBadge.inset >= 6 &&
+          readOnlyBadge.inset <= 10 &&
+          readOnlyBadge.gap >= 10 &&
+          readOnlyBadge.height === 20 &&
+          readOnlyBadge.inRow,
+        {
+          phase: 5,
+          expected:
+            "the read-only volume badge has no divider inside its border, starts at its own padding, and stands clear of the status word",
+          actual: readOnlyBadge,
+          selector: ".scan-head-status .tag",
+          target: "src/styles/app.css",
+        },
+      ),
     );
   }
 
