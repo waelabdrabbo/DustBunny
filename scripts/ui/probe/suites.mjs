@@ -4670,12 +4670,22 @@ export async function densitySuite(page) {
       var label = document.querySelector('.rail-link span');
       var launcher = document.querySelector('.search-launcher');
       var launcherLabel = launcher ? launcher.querySelector('.search-launcher-label') : null;
+      var launcherIcon = launcher ? launcher.querySelector('svg') : null;
+      var launcherRect = launcher ? launcher.getBoundingClientRect() : null;
+      var iconRect = launcherIcon ? launcherIcon.getBoundingClientRect() : null;
       return {
         className: rail ? rail.className : null,
         width: rail ? rail.getBoundingClientRect().width : null,
         labelVisible: label ? label.getBoundingClientRect().width > 0 : false,
         launcherWidth: launcher ? launcher.getBoundingClientRect().width : 0,
-        launcherLabel: launcherLabel ? launcherLabel.getBoundingClientRect().width > 0 : false
+        launcherLabel: launcherLabel ? launcherLabel.getBoundingClientRect().width > 0 : false,
+        iconCenterOffset:
+          launcherRect && iconRect
+            ? Math.round(
+                (iconRect.left + iconRect.right) / 2 -
+                  (launcherRect.left + launcherRect.right) / 2,
+              )
+            : null
       };
     })()`);
     await page.click(".rail-toggle");
@@ -4692,6 +4702,7 @@ export async function densitySuite(page) {
           collapsed.launcherWidth > 0 &&
           collapsed.launcherWidth <= 64 &&
           !collapsed.launcherLabel &&
+          Math.abs(collapsed.iconCenterOffset) <= 1 &&
           expanded === false,
         {
           phase: 5,

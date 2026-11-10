@@ -468,6 +468,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail.is-collapsed .search-launcher {
   block-size: var(--control-lg);
   padding: 0;
+  gap: 0;
   justify-content: center;
 }
 
