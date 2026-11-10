@@ -71,7 +71,9 @@ export default function SearchOverlay() {
   const mod = useModifierLabel();
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
-  const debounced = useDebounced(query.trim(), 180);
+  const typedQuery = query.trim();
+  const settledQuery = useDebounced(typedQuery, 180);
+  const debounced = typedQuery === "" ? "" : settledQuery;
 
   const index = useQuery({
     queryKey: ["indexStatus"],
@@ -90,10 +92,9 @@ export default function SearchOverlay() {
   const indexBuilding = index.data?.state === "building";
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setScope(null);
-    }
+    if (!open) return;
+    setQuery("");
+    setScope(null);
   }, [open]);
 
   useEffect(() => {
@@ -124,7 +125,8 @@ export default function SearchOverlay() {
   const searchQuery = scopeFilter
     ? `${scopeFilter} ${debounced}`.trim()
     : debounced;
-  const enabled = open && searchQuery.length >= 2 && sourceAvailable;
+  const queryActive = searchQuery.length >= 2 && sourceAvailable;
+  const enabled = open && queryActive;
 
   const search = useQuery({
     queryKey: [
@@ -485,13 +487,13 @@ export default function SearchOverlay() {
             <div className="search-hint">{t("search.typeAtLeast")}</div>
           ) : null}
 
-          {enabled && search.isLoading ? (
+          {queryActive && search.isLoading ? (
             <div className="search-loading">
               <Spinner size={16} /> {t("search.searching")}
             </div>
           ) : null}
 
-          {enabled && search.data ? (
+          {queryActive && search.data ? (
             <div
               id="search-results"
               className="search-results"

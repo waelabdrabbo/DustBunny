@@ -37,9 +37,8 @@ export default function ScanSettingsDialog({ trigger }: Props) {
   const [draft, setDraft] = useState<Settings | null>(null);
 
   useEffect(() => {
-    if (!open) setDraft(null);
     // Seed once per opening: a background refetch must not discard edits.
-    else if (query.data) setDraft((current) => current ?? query.data);
+    if (open && query.data) setDraft((current) => current ?? query.data);
   }, [open, query.data]);
 
   const save = useMutation({
@@ -64,7 +63,13 @@ export default function ScanSettingsDialog({ trigger }: Props) {
   const ready = Boolean(draft);
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setDraft(null);
+        setOpen(next);
+      }}
+    >
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />

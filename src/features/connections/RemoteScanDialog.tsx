@@ -248,10 +248,8 @@ export default function RemoteScanDialog({
   ];
 
   useEffect(() => {
-    if (open) {
-      setMode("ssh");
-      return;
-    }
+    if (!open) return;
+    setMode("ssh");
     setDirOpen(false);
     setConnectProvider(null);
     setForm((current) => ({ ...current, password: "", passphrase: "" }));

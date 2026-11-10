@@ -108,6 +108,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [mode, setMode] = useState<"trash" | "permanent">("trash");
   const [confirmText, setConfirmText] = useState("");
   const [result, setResult] = useState<CleanupResult | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const cleanup = useQuery({
@@ -419,6 +420,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       ),
     onSuccess: (next) => {
       setResult(next);
+      setResultOpen(true);
       setPlan(null);
       setReviewOpen(false);
       setSelected(new Set());
@@ -863,10 +865,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <Dialog.Root
-        open={Boolean(result)}
-        onOpenChange={(next) => !next && setResult(null)}
-      >
+      <Dialog.Root open={resultOpen} onOpenChange={setResultOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content
@@ -929,7 +928,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <div className="dialog-actions">
               <Button
                 type="button"
-                onClick={() => setResult(null)}
+                onClick={() => setResultOpen(false)}
                 variant="primary"
               >
                 {t("cleanup.done")}
