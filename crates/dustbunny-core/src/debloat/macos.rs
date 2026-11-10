@@ -9,7 +9,7 @@ use super::types::{
     TargetPlatform, Tweak, version_supported,
 };
 use crate::Result;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -66,18 +66,26 @@ impl MacExecutor {
     }
 
     fn detect_os(&self, uid: u32) -> Result<OsInfo> {
-        let version = self.run_text(SW_VERS, &["-productVersion"])?;
-        let build = self
-            .run_text(SW_VERS, &["-buildVersion"])
-            .unwrap_or_default();
-        let arch = self
-            .run_text(UNAME, &["-m"])
-            .unwrap_or_else(|_| std::env::consts::ARCH.to_owned());
-        let sip_enabled = self
-            .runner
-            .run(CSRUTIL, &["status".to_owned()])
-            .ok()
-            .map(|output| !output.stdout.to_ascii_lowercase().contains("disabled"));
+        let (version, build, arch, sip_enabled) = std::thread::scope(|scope| {
+            let version = scope.spawn(|| self.run_text(SW_VERS, &["-productVersion"]));
+            let build = scope.spawn(|| self.run_text(SW_VERS, &["-buildVersion"]));
+            let arch = scope.spawn(|| self.run_text(UNAME, &["-m"]));
+            let sip = scope.spawn(|| {
+                self.runner
+                    .run(CSRUTIL, &["status".to_owned()])
+                    .ok()
+                    .map(|output| !output.stdout.to_ascii_lowercase().contains("disabled"))
+            });
+            (
+                version.join().unwrap(),
+                build.join().unwrap(),
+                arch.join().unwrap(),
+                sip.join().unwrap(),
+            )
+        });
+        let version = version?;
+        let build = build.unwrap_or_default();
+        let arch = arch.unwrap_or_else(|_| std::env::consts::ARCH.to_owned());
         let (supported, note) = macos_support(&version);
         Ok(OsInfo {
             platform: TargetPlatform::MacOs.as_str().to_owned(),
@@ -151,9 +159,13 @@ impl MacExecutor {
     }
 
     fn read_launchd_domains(&self, uid: u32) -> Option<(HashSet<String>, HashSet<String>)> {
-        let system = self.read_disabled("system")?;
-        let gui = self.read_disabled(&format!("gui/{uid}"))?;
-        Some((system, gui))
+        let gui_domain = format!("gui/{uid}");
+        let (system, gui) = std::thread::scope(|scope| {
+            let system = scope.spawn(|| self.read_disabled("system"));
+            let gui = scope.spawn(|| self.read_disabled(&gui_domain));
+            (system.join().unwrap(), gui.join().unwrap())
+        });
+        Some((system?, gui?))
     }
 
     fn read_spotlight(&self) -> Option<bool> {
@@ -165,6 +177,16 @@ impl MacExecutor {
             return None;
         }
         parse_spotlight(&output.stdout)
+    }
+
+    fn read_defaults_all(
+        &self,
+        requests: &[(String, String)],
+    ) -> HashMap<(String, String), Result<CapturedState>> {
+        requests
+            .iter()
+            .map(|request| (request.clone(), self.read_defaults(&request.0, &request.1)))
+            .collect()
     }
 
     fn read_defaults(&self, domain: &str, key: &str) -> Result<CapturedState> {
@@ -579,7 +601,20 @@ impl DebloatExecutor for MacExecutor {
 impl MacExecutor {
     fn probe_catalog(&self, catalog: &mut super::types::Catalog) -> Result<ProbeResult> {
         let (uid, _admin) = self.identity();
-        let os = self.detect_os(uid)?;
+        let requests = defaults_requests(catalog);
+        let (os, launchd, spotlight, defaults) = std::thread::scope(|scope| {
+            let os = scope.spawn(|| self.detect_os(uid));
+            let launchd = scope.spawn(|| self.read_launchd_domains(uid));
+            let spotlight = scope.spawn(|| self.read_spotlight());
+            let defaults = scope.spawn(|| self.read_defaults_all(&requests));
+            (
+                os.join().unwrap(),
+                launchd.join().unwrap(),
+                spotlight.join().unwrap(),
+                defaults.join().unwrap(),
+            )
+        });
+        let os = os?;
         let mut probe = ProbeResult {
             os: os.clone(),
             ..ProbeResult::default()
@@ -600,8 +635,6 @@ impl MacExecutor {
         let major = parse_version(&os.version)
             .map(|version| version.0)
             .unwrap_or(0);
-        let launchd = self.read_launchd_domains(uid);
-        let spotlight = self.read_spotlight();
         for tweak in &catalog.tweaks {
             let support = version_supported(tweak, major);
             if !support.available {
@@ -653,14 +686,14 @@ impl MacExecutor {
                         .insert(tweak.id.clone(), Availability::yes());
                 }
                 Operation::MacOs(MacOperation::Defaults(op)) => {
-                    match self.read_defaults(&op.domain, &op.key) {
-                        Ok(state) => {
-                            probe.states.insert(tweak.id.clone(), state);
+                    match defaults.get(&(op.domain.clone(), op.key.clone())) {
+                        Some(Ok(state)) => {
+                            probe.states.insert(tweak.id.clone(), state.clone());
                             probe
                                 .availability
                                 .insert(tweak.id.clone(), Availability::yes());
                         }
-                        Err(err) => {
+                        Some(Err(err)) => {
                             probe.availability.insert(
                                 tweak.id.clone(),
                                 Availability::no(format!(
@@ -668,6 +701,7 @@ impl MacExecutor {
                                 )),
                             );
                         }
+                        None => {}
                     }
                 }
                 Operation::MacOs(MacOperation::SpotlightIndex) => match spotlight {
@@ -695,6 +729,20 @@ impl MacExecutor {
         }
         Ok(probe)
     }
+}
+
+fn defaults_requests(catalog: &super::types::Catalog) -> Vec<(String, String)> {
+    let mut requests: Vec<(String, String)> = Vec::new();
+    for tweak in &catalog.tweaks {
+        let Operation::MacOs(MacOperation::Defaults(op)) = &tweak.operation else {
+            continue;
+        };
+        let request = (op.domain.clone(), op.key.clone());
+        if !requests.contains(&request) {
+            requests.push(request);
+        }
+    }
+    requests
 }
 
 fn default_launchd_dirs() -> Vec<PathBuf> {

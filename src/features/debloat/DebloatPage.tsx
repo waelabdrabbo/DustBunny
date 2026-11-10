@@ -21,6 +21,7 @@ import { useAppStore } from "@/lib/store";
 import {
   capabilityLabelKey,
   categoryLabelKey,
+  debloatOverviewQuery,
   filterTweaks,
   pendingCount,
   presetSelection,
@@ -40,7 +41,6 @@ import type {
 import Button from "@/components/Button";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
-import LoadingState from "@/components/LoadingState";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import Tag from "@/components/Tag";
@@ -83,10 +83,9 @@ export default function DebloatPage() {
 
   const desktop = isTauri();
   const overviewQuery = useQuery({
-    queryKey: ["debloat"],
+    ...debloatOverviewQuery,
     queryFn: api.debloatOverview,
     enabled: desktop,
-    staleTime: 20_000,
   });
   const data = overviewQuery.data;
   const tweaks = useMemo(() => data?.tweaks ?? [], [data?.tweaks]);
@@ -390,9 +389,9 @@ export default function DebloatPage() {
       ) : null}
 
       {desktop && overviewQuery.isPending ? (
-        <div className="debloat-loading">
-          <LoadingState label={t("debloat.loading")} size={18} />
-        </div>
+        <span className="sr-only" role="status">
+          {t("debloat.loading")}
+        </span>
       ) : null}
 
       {desktop && overviewQuery.isError ? (

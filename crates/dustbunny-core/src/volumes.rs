@@ -436,40 +436,162 @@ mod disk_identity {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    /// `diskutil info` costs 110-200 ms per disk; its answer only changes on a
-    /// mount event, which invalidates this cache.
-    static IDENTITIES: Mutex<Option<HashMap<String, Option<DiskIdentity>>>> = Mutex::new(None);
+    /// `diskutil list` costs about 30 ms and `diskutil info` about 100 ms per
+    /// physical disk; both answers only change on a mount event.
+    struct Disks {
+        /// A volume, snapshot, or partition device and the physical disk that
+        /// carries it: `disk3s1s1` and `disk3s5` both belong to `disk0`.
+        whole: HashMap<String, String>,
+        identities: HashMap<String, Option<DiskIdentity>>,
+    }
+
+    static DISKS: Mutex<Option<Disks>> = Mutex::new(None);
 
     pub(super) fn invalidate() {
-        if let Ok(mut cache) = IDENTITIES.lock() {
-            *cache = None;
+        if let Ok(mut disks) = DISKS.lock() {
+            *disks = None;
         }
     }
 
     pub(super) fn assign(volumes: &mut [VolumeInfo]) {
-        let mut guard = IDENTITIES
+        let mut guard = DISKS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cache = guard.get_or_insert_with(HashMap::new);
-        for volume in volumes.iter_mut().filter(|volume| !volume.network) {
+        let disks = guard.get_or_insert_with(|| Disks {
+            whole: list_whole_disks(),
+            identities: HashMap::new(),
+        });
+
+        let mut targets: Vec<(usize, String)> = Vec::new();
+        for (index, volume) in volumes.iter().enumerate() {
+            if volume.network {
+                continue;
+            }
             let Some(device) = mount_device(&volume.mount) else {
                 continue;
             };
             let Some(name) = device.strip_prefix("/dev/") else {
                 continue;
             };
-            let Some(candidate) = whole_disk_identifier(name) else {
+            let Some(whole) = disks
+                .whole
+                .get(name)
+                .cloned()
+                .or_else(|| whole_disk_identifier(name))
+            else {
                 continue;
             };
-            let identity = cache
-                .entry(candidate.clone())
-                .or_insert_with(|| identify(&candidate));
-            if let Some(identity) = identity {
-                volume.disk_id.clone_from(&identity.id);
-                volume.disk_name.clone_from(&identity.name);
-                volume.disk_index = identity.index;
+            targets.push((index, whole));
+        }
+
+        let mut missing: Vec<String> = Vec::new();
+        for (_, whole) in &targets {
+            if !disks.identities.contains_key(whole) && !missing.contains(whole) {
+                missing.push(whole.clone());
             }
         }
+        if !missing.is_empty() {
+            let identified: Vec<(String, Option<DiskIdentity>)> = std::thread::scope(|scope| {
+                let handles: Vec<_> = missing
+                    .iter()
+                    .map(|disk| (disk.clone(), scope.spawn(move || identify(disk))))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|(disk, handle)| (disk, handle.join().unwrap_or(None)))
+                    .collect()
+            });
+            for (disk, identity) in identified {
+                disks.identities.insert(disk, identity);
+            }
+        }
+
+        for (index, whole) in targets {
+            let Some(Some(identity)) = disks.identities.get(&whole) else {
+                continue;
+            };
+            volumes[index].disk_id.clone_from(&identity.id);
+            volumes[index].disk_name.clone_from(&identity.name);
+            volumes[index].disk_index = identity.index;
+        }
+    }
+
+    /// The platform's device tree: every volume, snapshot, and partition with
+    /// the physical disk it lives on.
+    fn list_whole_disks() -> HashMap<String, String> {
+        let output = match std::process::Command::new("/usr/sbin/diskutil")
+            .args(["list", "-plist"])
+            .output()
+        {
+            Ok(output) if output.status.success() => output,
+            _ => return HashMap::new(),
+        };
+        let Ok(root) = plist::from_bytes::<Value>(&output.stdout) else {
+            return HashMap::new();
+        };
+        parse_whole_disks(&root)
+    }
+
+    fn parse_whole_disks(root: &Value) -> HashMap<String, String> {
+        let mut whole = HashMap::new();
+        let Some(entries) = field(root, "AllDisksAndPartitions").and_then(Value::as_array) else {
+            return whole;
+        };
+        for entry in entries {
+            let Some(device) = field(entry, "DeviceIdentifier").and_then(Value::as_string) else {
+                continue;
+            };
+            if let Some(stores) = field(entry, "APFSPhysicalStores").and_then(Value::as_array) {
+                let physical = stores
+                    .iter()
+                    .filter_map(|store| field(store, "DeviceIdentifier").and_then(Value::as_string))
+                    .find_map(whole_disk_identifier);
+                let Some(physical) = physical else {
+                    continue;
+                };
+                whole.insert(device.to_owned(), physical.clone());
+                for volume in field(entry, "APFSVolumes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(volume_device) =
+                        field(volume, "DeviceIdentifier").and_then(Value::as_string)
+                    {
+                        whole.insert(volume_device.to_owned(), physical.clone());
+                    }
+                    for snapshot in field(volume, "MountedSnapshots")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(bsd) = field(snapshot, "SnapshotBSD").and_then(Value::as_string)
+                        {
+                            whole.insert(bsd.to_owned(), physical.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+            let physical = whole_disk_identifier(device).unwrap_or_else(|| device.to_owned());
+            whole.insert(device.to_owned(), physical.clone());
+            for partition in field(entry, "Partitions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(partition_device) =
+                    field(partition, "DeviceIdentifier").and_then(Value::as_string)
+                {
+                    whole.insert(partition_device.to_owned(), physical.clone());
+                }
+            }
+        }
+        whole
+    }
+
+    fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+        value.as_dictionary()?.get(key)
     }
 
     /// The device backing the filesystem at `mount`, e.g. `/dev/disk3s1s1`.
@@ -489,8 +611,8 @@ mod disk_identity {
         String::from_utf8(bytes).ok()
     }
 
-    fn identify(candidate: &str) -> Option<DiskIdentity> {
-        let info = disk_info(candidate)?;
+    fn identify(disk: &str) -> Option<DiskIdentity> {
+        let info = disk_info(disk)?;
         let physical = info
             .get("APFSPhysicalStores")
             .and_then(Value::as_array)
@@ -499,7 +621,7 @@ mod disk_identity {
             .and_then(|store| store.get("APFSPhysicalStore"))
             .and_then(Value::as_string)
             .and_then(whole_disk_identifier);
-        let id = physical.unwrap_or_else(|| candidate.to_owned());
+        let id = physical.unwrap_or_else(|| disk.to_owned());
         let name = info
             .get("MediaName")
             .and_then(Value::as_string)
@@ -543,7 +665,56 @@ mod disk_identity {
 
     #[cfg(test)]
     mod tests {
-        use super::whole_disk_identifier;
+        use super::{Value, parse_whole_disks, whole_disk_identifier};
+
+        fn tree() -> Value {
+            plist::from_bytes::<Value>(TREE.as_bytes()).unwrap()
+        }
+
+        const TREE: &str = r#"<plist version="1.0"><dict>
+            <key>AllDisksAndPartitions</key><array>
+              <dict>
+                <key>DeviceIdentifier</key><string>disk0</string>
+                <key>Partitions</key><array>
+                  <dict><key>DeviceIdentifier</key><string>disk0s2</string></dict>
+                </array>
+              </dict>
+              <dict>
+                <key>DeviceIdentifier</key><string>disk3</string>
+                <key>APFSPhysicalStores</key><array>
+                  <dict><key>DeviceIdentifier</key><string>disk0s2</string></dict>
+                </array>
+                <key>APFSVolumes</key><array>
+                  <dict>
+                    <key>DeviceIdentifier</key><string>disk3s1</string>
+                    <key>MountedSnapshots</key><array>
+                      <dict><key>SnapshotBSD</key><string>disk3s1s1</string></dict>
+                    </array>
+                  </dict>
+                  <dict><key>DeviceIdentifier</key><string>disk3s5</string></dict>
+                </array>
+              </dict>
+            </array>
+        </dict></plist>"#;
+
+        #[test]
+        fn maps_volumes_and_snapshots_to_their_physical_disk() {
+            let whole = parse_whole_disks(&tree());
+            for device in [
+                "disk0",
+                "disk0s2",
+                "disk3",
+                "disk3s1",
+                "disk3s1s1",
+                "disk3s5",
+            ] {
+                assert_eq!(
+                    whole.get(device).map(String::as_str),
+                    Some("disk0"),
+                    "{device}"
+                );
+            }
+        }
 
         #[test]
         fn groups_apfs_volumes_by_their_container() {

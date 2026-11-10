@@ -8,12 +8,6 @@
   max-width: none;
 }
 
-.debloat-loading {
-  display: flex;
-  justify-content: center;
-  padding-block: var(--space-12);
-}
-
 .debloat-os {
   position: relative;
   display: grid;

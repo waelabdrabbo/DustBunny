@@ -63,7 +63,6 @@ import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import PageHeader from "@/components/PageHeader";
-import LoadingState from "@/components/LoadingState";
 /**
  * The home panel is a glance: the three latest places, each with its latest
  * run. Whole-volume runs stay on their disk rows instead.
@@ -218,7 +217,11 @@ export default function HomePage() {
   const subtitle = t("home.subtitle");
 
   const disksSection = isTauri() ? (
-    <section className="home-disks" aria-labelledby="home-disks-heading">
+    <section
+      className="home-disks"
+      aria-labelledby="home-disks-heading"
+      aria-busy={volumes.isLoading}
+    >
       <div className="section-heading">
         <h2 id="home-disks-heading">{t("home.disks")}</h2>
         {totals.totalBytes ? (
@@ -230,10 +233,6 @@ export default function HomePage() {
           </span>
         ) : null}
       </div>
-
-      {volumes.isLoading ? (
-        <LoadingState size={16} label={t("common.loading")} />
-      ) : null}
 
       {!volumes.isLoading && allVolumes.length === 0 ? (
         <EmptyState
@@ -264,7 +263,10 @@ export default function HomePage() {
   ) : null;
 
   const recentSection = (
-    <section className="home-recent">
+    <section
+      className="home-recent"
+      aria-busy={history.isLoading || volumes.isLoading}
+    >
       <div className="section-heading">
         <h2>{t("home.recent")}</h2>
         <TextButton type="button" onClick={() => navigate("/history")}>
@@ -273,9 +275,7 @@ export default function HomePage() {
         </TextButton>
       </div>
 
-      {history.isLoading || volumes.isLoading ? (
-        <LoadingState size={16} label={t("common.loading")} />
-      ) : history.isError ? (
+      {history.isLoading || volumes.isLoading ? null : history.isError ? (
         <div className="recent-empty" role="alert">
           <p className="form-error">{errorMessage(history.error)}</p>
           <TextButton type="button" onClick={() => void history.refetch()}>
@@ -361,6 +361,12 @@ export default function HomePage() {
         </PageHeader>
       }
     >
+      {volumes.isLoading || history.isLoading ? (
+        <span className="sr-only" role="status">
+          {t("common.loading")}
+        </span>
+      ) : null}
+
       {!isTauri() ? (
         <section className="unavailable-panel">
           <HardDrive size={22} />

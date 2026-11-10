@@ -24,6 +24,7 @@ import {
   invalidateSoon,
 } from "@/lib/queryInvalidation";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
+import { debloatOverviewQuery } from "@/lib/debloat";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
 import { installApplicationMenu } from "@/lib/native-menu";
 import { appReady, setWindowTheme } from "@/lib/window";
@@ -76,6 +77,14 @@ export default function App() {
     document.documentElement.dataset.material =
       appInfo.data.window_material || "none";
   }, [appInfo.data]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void queryClient.prefetchQuery({
+      ...debloatOverviewQuery,
+      queryFn: api.debloatOverview,
+    });
+  }, [queryClient]);
 
   useEffect(() => {
     let cancelled = false;

@@ -9,6 +9,12 @@ import type {
 
 export type DebloatSelection = Record<string, boolean>;
 
+/** The overview query the page and the startup prefetch share. */
+export const debloatOverviewQuery = {
+  queryKey: ["debloat"],
+  staleTime: 20_000,
+} as const;
+
 export const riskKey: Record<DebloatRisk, string> = {
   low: "debloat.risk.low",
   medium: "debloat.risk.medium",

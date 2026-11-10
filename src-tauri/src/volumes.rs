@@ -29,6 +29,9 @@ pub fn start(app: AppHandle) {
 }
 
 fn watch(app: AppHandle) {
+    // The disk identity cache costs a `diskutil` call per disk; filling it
+    // here keeps that off the first volume list the window asks for.
+    let _ = dustbunny_core::volumes::list_volumes_with_disks();
     let mut known = list_volumes();
     loop {
         std::thread::sleep(if scan_running(&app) {
