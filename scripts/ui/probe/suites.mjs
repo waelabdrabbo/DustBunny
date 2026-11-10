@@ -170,6 +170,8 @@ async function cleanupFillMetrics(page, scope) {
     var railBox = rail.getBoundingClientRect();
     var contentBox = content ? content.getBoundingClientRect() : null;
     var categoryBox = lastCategory ? lastCategory.getBoundingClientRect() : null;
+    var railHead = rail.querySelector('.cleanup-rail-head');
+    var railList = rail.querySelector('.cleanup-rail-list');
     var scroller = ledger.closest('.page-scroll, .scan-tabpanel');
     var stacked = railBox.bottom <= ledgerBox.top + 1;
     var columnDelta = stacked ? 0 : Math.round(railBox.top - ledgerBox.top);
@@ -182,9 +184,22 @@ async function cleanupFillMetrics(page, scope) {
       scrolledDelta = Math.round(railScrolled.top - ledgerScrolled.top);
       scroller.scrollTop = previous;
     }
+    var railListScrolls = railList
+      ? railList.scrollHeight > railList.clientHeight + 1
+      : false;
+    var railHeadDelta = null;
+    if (railHead && railList && railListScrolls) {
+      var railHeadTop = railHead.getBoundingClientRect().top;
+      var railScroll = railList.scrollTop;
+      railList.scrollTop = railList.scrollHeight;
+      railHeadDelta = Math.round(railHead.getBoundingClientRect().top - railHeadTop);
+      railList.scrollTop = railScroll;
+    }
     return {
       rows: slots.length,
       categories: categories.length,
+      railListScrolls: railListScrolls,
+      railHeadDelta: railHeadDelta,
       ledgerHeight: Math.round(ledgerBox.height),
       ledgerVoid: contentBox ? Math.round(summaryBox.top - contentBox.bottom) : null,
       footerGap: Math.round(ledgerBox.bottom - summaryBox.bottom),
@@ -213,6 +228,7 @@ function cleanupFillPass(metrics) {
     (metrics.paneOverflow == null || metrics.paneOverflow <= 1) &&
     metrics.railVoid != null &&
     metrics.railVoid <= 64 &&
+    (metrics.railHeadDelta == null || metrics.railHeadDelta === 0) &&
     Math.abs(metrics.columnDelta) <= 1 &&
     (metrics.scrolledDelta == null || Math.abs(metrics.scrolledDelta) <= 1)
   );

@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   ArrowUpRight,
-  Cloud,
   FolderDown,
   ShieldCheck,
   FolderOpen,
@@ -21,11 +20,9 @@ import {
   formatBytes,
   formatCount,
   formatDate,
-  formatPercent,
   formatRelative,
   pluralize,
   signedText,
-  tildePath,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -46,7 +43,6 @@ import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import {
   isReadOnlyVolumeSummary,
   isRemoteSummary,
-  originLabel,
   rootLabel,
   sourceLabel,
 } from "@/lib/remote";
@@ -58,7 +54,7 @@ import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
 import PageFooter from "@/components/PageFooter";
 import { LiveMark } from "@/components/LiveMark";
-import { PayoffPanel, StartPanel } from "./HomeHero";
+import { StartPanel } from "./HomeHero";
 import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
@@ -127,30 +123,7 @@ export default function HomePage() {
 
   const groups = useMemo(() => groupVolumes(allVolumes), [allVolumes]);
   const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
-  const percent = totals.totalBytes
-    ? formatPercent(totals.usedFraction, locale)
-    : null;
-  const capacityRest = totals.totalBytes
-    ? t("home.capacityRest", {
-        total: formatBytes(totals.totalBytes, locale),
-        percent: percent ?? "—",
-        free: formatBytes(totals.freeBytes, locale),
-      })
-    : null;
   const latest = latestRuns[0] ?? null;
-  const countLabel = (count: number, one: string, many: string) =>
-    t(pluralize(count, one, many), { count: formatCount(count, locale) });
-  const summaryLine = latest
-    ? [
-        countLabel(allVolumes.length, "home.volumeOne", "home.volumeMany"),
-        countLabel(scans.length, "home.runOne", "home.runMany"),
-        t("home.lastScanInline", {
-          when: formatRelative(latest.created_at, locale),
-        }),
-      ].join(" · ")
-    : capacityRest
-      ? `${formatBytes(totals.usedBytes, locale)} ${capacityRest}`
-      : t("home.noScans");
   const newestCleanup = latest?.available
     ? queryClient.getQueryData<CleanupScan>(["cleanupScan", latest.id])
     : undefined;
@@ -169,42 +142,10 @@ export default function HomePage() {
         ? summaryRecord.bytes
         : 0;
 
-  const firstRun = !history.isLoading && scans.length === 0;
   const homeVolume = useMemo(
     () => allVolumes.find((volume) => volume.is_home) ?? allVolumes[0] ?? null,
     [allVolumes],
   );
-  const lastRunEntry = summaryRecord
-    ? scans.find((entry) => entry.id === summaryRecord.scan_id)
-    : undefined;
-  const lastRunScope = summaryRecord?.scope.length
-    ? summaryRecord.scope
-    : (latest?.roots.map((root) => root.display_path) ?? []);
-  const lastRunPath = lastRunScope[0] ?? null;
-  const lastRunWhere =
-    latest && isRemoteSummary(latest) && latest.origin && !summaryRecord
-      ? originLabel(latest.origin)
-      : lastRunPath
-        ? lastRunPath === (info.data?.home_dir ?? null)
-          ? t("cleanup.homeFolder")
-          : (volumeName(volumes.data, lastRunPath) ??
-            tildePath(compactPath(lastRunPath, 48), info.data?.home_dir))
-        : null;
-  const lastRunAt = summaryRecord?.computed_at ?? latest?.created_at ?? null;
-  const measuredBeforeLatest = Boolean(
-    summaryRecord &&
-    latest &&
-    Date.parse(summaryRecord.computed_at) < Date.parse(latest.created_at),
-  );
-
-  const sinceLast = useMemo(() => {
-    const newest = latestRuns[0];
-    const previous = latestRuns[1];
-    if (!newest || !previous) return null;
-    const delta = newest.totals.allocated - previous.totals.allocated;
-    const floor = Math.max(100 * 1024 * 1024, previous.totals.allocated * 0.01);
-    return delta > floor ? delta : null;
-  }, [latestRuns]);
 
   const openScan = (scan: HistoryEntry) => {
     if (scan.available) navigate(`/scan/${scan.id}`);
@@ -263,11 +204,7 @@ export default function HomePage() {
     rescan({ roots: [volume.mount] });
   };
 
-  const subtitle = firstRun
-    ? t("home.firstRunBody")
-    : sinceLast != null
-      ? `${summaryLine} · ${t("home.sinceLastInline", { size: formatBytes(sinceLast, locale) })}`
-      : summaryLine;
+  const subtitle = t("home.subtitle");
 
   const disksSection = isTauri() ? (
     <section className="home-disks" aria-labelledby="home-disks-heading">
@@ -328,7 +265,11 @@ export default function HomePage() {
       {history.isLoading || volumes.isLoading ? (
         <LoadingState size={16} label={t("common.loading")} />
       ) : recent.length === 0 ? (
-        <p className="recent-empty">{t("home.volumeRunsAbove")}</p>
+        <p className="recent-empty">
+          {scans.length === 0
+            ? t("home.noScansBody")
+            : t("home.volumeRunsAbove")}
+        </p>
       ) : (
         <div
           className="recent-list"
@@ -371,30 +312,13 @@ export default function HomePage() {
     </section>
   );
 
-  const reviewCleanup = () => {
-    if (latestReadOnly) return;
-    if (summaryRecord) {
-      // A figure from a saved run opens that run; a figure from a smart scan
-      // lives on the cleanup page, which owns session scans.
-      if (lastRunEntry?.available)
-        navigate(`/scan/${lastRunEntry.id}?tab=cleanup`);
-      else navigate("/cleanup");
-      return;
-    }
-    if (latest?.available && !isRemoteSummary(latest)) {
-      navigate(`/scan/${latest.id}?tab=cleanup`);
-      return;
-    }
-    navigate("/cleanup");
-  };
-
   return (
     <Page
       className="home-page"
       header={
         <PageHeader
           className="home-head"
-          title={firstRun ? t("home.firstRunTitle") : t("home.overview")}
+          title={t("home.scanTitle")}
           subtitle={subtitle}
         >
           <div className="head-actions">
@@ -406,14 +330,6 @@ export default function HomePage() {
                 </Button>
               }
             />
-            <Button
-              type="button"
-              onClick={() => setRemoteOpen(true)}
-              variant="ghost"
-            >
-              <Cloud size={16} />
-              {t("home.remoteButton")}
-            </Button>
             <Button
               type="button"
               disabled={choosing}
@@ -438,33 +354,19 @@ export default function HomePage() {
       ) : null}
 
       {isTauri() ? (
-        firstRun ? (
-          <StartPanel
-            homeDir={info.data?.home_dir ?? null}
-            commonDirs={info.data?.common_dirs ?? []}
-            volume={homeVolume}
-            locale={locale}
-            choosing={choosing}
-            onScan={(path) => scan([path])}
-            onRemote={() => setRemoteOpen(true)}
-          />
-        ) : (
-          <PayoffPanel
-            summary={summaryRecord}
-            readOnly={latestReadOnly}
-            latestSize={latest?.totals.allocated ?? null}
-            lastRunWhere={lastRunWhere}
-            lastRunAt={lastRunAt}
-            measuredBeforeLatest={measuredBeforeLatest}
-            locale={locale}
-            busy={choosing}
-            onReview={reviewCleanup}
-          />
-        )
+        <StartPanel
+          homeDir={info.data?.home_dir ?? null}
+          commonDirs={info.data?.common_dirs ?? []}
+          volume={homeVolume}
+          locale={locale}
+          choosing={choosing}
+          onScan={(path) => scan([path])}
+          onRemote={() => setRemoteOpen(true)}
+        />
       ) : null}
 
       {disksSection}
-      {firstRun ? null : recentSection}
+      {recentSection}
 
       {isTauri() ? (
         <PageFooter

@@ -175,40 +175,118 @@ describe("CleanupPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("filters by file type and searches names and paths", async () => {
+  it("offers only the file types the category holds", async () => {
+    const photo = item({
+      node_id: 3,
+      category: "old_files",
+      name: "photo.png",
+      path: "/fixture/photo.png",
+      file_type: "image",
+    });
+    apiMock.cleanupScan.mockResolvedValue(scan({ items: [kept, photo] }));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Old files/ }));
+
+    expect(await screen.findByText("photo.png")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Videos" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Images" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Other" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the type filters when a category holds no items", async () => {
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "old_files",
+            label: "Old files",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 0,
+          },
+          {
+            category: "ai_tools",
+            label: "AI tools",
+            count: 0,
+            bytes: 0,
+            safe_bytes: 0,
+          },
+        ],
+      }),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /AI tools/ }));
+
+    expect(
+      screen.queryByRole("group", { name: "Filter by type" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the type filters when every item shares one type", async () => {
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+
     expect(
       await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Filter by type" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters by file type and searches names and paths", async () => {
+    const photo = item({
+      node_id: 3,
+      category: "old_files",
+      name: "photo.png",
+      path: "/fixture/photo.png",
+      file_type: "image",
+    });
+    apiMock.cleanupScan.mockResolvedValue(scan({ items: [kept, photo] }));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /Old files/ }));
+
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "Select for cleanup archive-a.mov",
+      }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Images" }));
     expect(
-      screen.queryByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+      screen.queryByRole("checkbox", { name: /archive-a\.mov/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("No items match this filter.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /photo\.png/ }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Videos" }));
     expect(
-      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+      await screen.findByRole("checkbox", { name: /archive-a\.mov/ }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /photo\.png/ }),
+    ).not.toBeInTheDocument();
 
     const search = screen.getByLabelText(/Search files/);
     fireEvent.change(search, { target: { value: "nope" } });
     expect(
-      screen.queryByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+      screen.queryByRole("checkbox", { name: /archive-a\.mov/ }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("No items match this filter.")).toBeInTheDocument();
 
-    fireEvent.change(search, { target: { value: "archive-b.mov" } });
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(search, { target: { value: "photo.png" } });
     expect(
-      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+      await screen.findByRole("checkbox", { name: /photo\.png/ }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }));
     fireEvent.change(search, { target: { value: "" } });
     expect(
-      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+      await screen.findByRole("checkbox", { name: /archive-a\.mov/ }),
     ).toBeInTheDocument();
   });
 

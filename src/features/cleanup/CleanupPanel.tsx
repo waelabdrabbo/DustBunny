@@ -68,7 +68,7 @@ interface DuplicateGroup {
 
 type CleanupTypeFilter = "all" | "video" | "image" | "other";
 
-const typeFilters: CleanupTypeFilter[] = ["all", "video", "image", "other"];
+const typeFilterOrder: CleanupTypeFilter[] = ["all", "video", "image", "other"];
 
 const typeFilterKey: Record<CleanupTypeFilter, string> = {
   all: "filterAll",
@@ -226,6 +226,30 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       category ? items.filter((item) => item.category === category) : items,
     [items, category],
   );
+  const typeCounts = useMemo(() => {
+    const counts = { video: 0, image: 0, other: 0 };
+    const fileTypes =
+      category === "duplicates"
+        ? duplicateGroups.map((group) => group.kept.file_type)
+        : categoryItems.map((item) => item.file_type);
+    for (const fileType of fileTypes) {
+      if (fileType === "video") counts.video += 1;
+      else if (fileType === "image") counts.image += 1;
+      else counts.other += 1;
+    }
+    return counts;
+  }, [category, categoryItems, duplicateGroups]);
+  const presentTypes = typeFilterOrder.filter(
+    (value) => value !== "all" && typeCounts[value] > 0,
+  );
+  const typeFilterChoices: CleanupTypeFilter[] =
+    presentTypes.length > 1 ? ["all", ...presentTypes] : [];
+  const typeFilterAvailable =
+    typeFilter === "all" || typeCounts[typeFilter] > 0;
+
+  useEffect(() => {
+    if (!typeFilterAvailable) setTypeFilter("all");
+  }, [typeFilterAvailable]);
   const visibleItems = useMemo(
     () =>
       categoryItems.filter(
@@ -499,40 +523,42 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <strong>{formatBytes(totalBytes, locale)}</strong>
             <small>{items.length} items</small>
           </div>
-          {categoryOrder
-            .filter((value) => summaries.has(value))
-            .map((value) => {
-              const summary = summaries.get(value)!;
-              const Icon = categoryIcon[value];
-              const label = t(`cleanup.${cleanupCategoryKey[value]}`);
-              const selectedForCategory =
-                selectedBytesByCategory.get(value) ?? 0;
-              return (
-                <button
-                  type="button"
-                  key={value}
-                  data-cleanup-category={value}
-                  className={cn(
-                    "cleanup-cat",
-                    category === value && "is-active",
-                  )}
-                  title={label}
-                  onClick={() => setCategory(value)}
-                >
-                  <span className="cleanup-cat-icon">
-                    <Icon size={15} />
-                  </span>
-                  <span className="cleanup-cat-copy">
-                    <strong>{label}</strong>
-                    <small dir={value === "duplicates" ? undefined : "ltr"}>
-                      {value === "duplicates"
-                        ? `${t("cleanup.extraCount", { count: summary.count })} · ${formatBytes(summary.bytes, locale)}`
-                        : `${formatBytes(selectedForCategory, locale)} / ${formatBytes(summary.bytes, locale)}`}
-                    </small>
-                  </span>
-                </button>
-              );
-            })}
+          <div className="cleanup-rail-list">
+            {categoryOrder
+              .filter((value) => summaries.has(value))
+              .map((value) => {
+                const summary = summaries.get(value)!;
+                const Icon = categoryIcon[value];
+                const label = t(`cleanup.${cleanupCategoryKey[value]}`);
+                const selectedForCategory =
+                  selectedBytesByCategory.get(value) ?? 0;
+                return (
+                  <button
+                    type="button"
+                    key={value}
+                    data-cleanup-category={value}
+                    className={cn(
+                      "cleanup-cat",
+                      category === value && "is-active",
+                    )}
+                    title={label}
+                    onClick={() => setCategory(value)}
+                  >
+                    <span className="cleanup-cat-icon">
+                      <Icon size={15} />
+                    </span>
+                    <span className="cleanup-cat-copy">
+                      <strong>{label}</strong>
+                      <small dir={value === "duplicates" ? undefined : "ltr"}>
+                        {value === "duplicates"
+                          ? `${t("cleanup.extraCount", { count: summary.count })} · ${formatBytes(summary.bytes, locale)}`
+                          : `${formatBytes(selectedForCategory, locale)} / ${formatBytes(summary.bytes, locale)}`}
+                      </small>
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
         </aside>
 
         <section className="cleanup-ledger">
@@ -634,24 +660,26 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 </IconButton>
               ) : null}
             </div>
-            <div
-              className="segmented cleanup-type-filter"
-              role="group"
-              aria-label={t("cleanup.filterLabel")}
-            >
-              {typeFilters.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  data-cleanup-filter={value}
-                  className={typeFilter === value ? "is-active" : ""}
-                  aria-pressed={typeFilter === value}
-                  onClick={() => setTypeFilter(value)}
-                >
-                  {t(`cleanup.${typeFilterKey[value]}`)}
-                </button>
-              ))}
-            </div>
+            {typeFilterChoices.length > 0 ? (
+              <div
+                className="segmented cleanup-type-filter"
+                role="group"
+                aria-label={t("cleanup.filterLabel")}
+              >
+                {typeFilterChoices.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    data-cleanup-filter={value}
+                    className={typeFilter === value ? "is-active" : ""}
+                    aria-pressed={typeFilter === value}
+                    onClick={() => setTypeFilter(value)}
+                  >
+                    {t(`cleanup.${typeFilterKey[value]}`)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <CleanupItemList

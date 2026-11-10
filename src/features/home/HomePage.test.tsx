@@ -525,18 +525,21 @@ describe("HomePage recent scans", () => {
     feed.isTauri = true;
   });
 
-  it("states the volume and run counts and when the last scan ran", async () => {
+  it("titles the page Scan and describes it instead of counting runs", async () => {
     feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
     feed.history = [
       scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
     ];
     renderHome();
 
-    const subtitle = await screen.findByText(/last scan/i, { selector: ".page-subtitle" });
-    const text = plain(subtitle);
-    expect(text).toContain(i18n.t("home.volumeOne", { count: "1" }));
-    expect(text).toContain(i18n.t("home.runOne", { count: "1" }));
-    expect(text).not.toMatch(/disk, in focus/i);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Scan" }),
+    ).toBeInTheDocument();
+    const subtitle = await screen.findByText(i18n.t("home.subtitle"), {
+      selector: ".page-subtitle",
+    });
+    expect(plain(subtitle)).toContain("storage");
+    expect(plain(subtitle)).not.toMatch(/\d+ (volumes?|scans?)/);
   });
 
   it("names a volume inside a wider run by its volume instead of the mount path", async () => {
@@ -735,17 +738,7 @@ describe("HomePage recent scans", () => {
   });
 });
 
-const summaryRecord = (bytes: number, scanId = "newest"): CleanupSummaryRecord => ({
-  scan_id: scanId,
-  scope: ["/Users/me/Downloads"],
-  computed_at: new Date().toISOString(),
-  bytes,
-  items: 3,
-  categories: [{ category: "caches", bytes, items: 3 }],
-  duplicates_included: true,
-});
-
-describe("HomePage first run", () => {
+describe("HomePage start panel", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.history = [];
@@ -770,203 +763,32 @@ describe("HomePage first run", () => {
     expect(feed.pickFolder).not.toHaveBeenCalled();
   });
 
-  it("offers the folders it already knows and drops the empty recent list", async () => {
+  it("offers the folders it already knows above an empty recent list", async () => {
     renderHome();
 
     expect(
       await screen.findByRole("button", { name: /Downloads/ }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /Recent scans/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText(/Nothing scanned yet/i)).not.toBeInTheDocument();
+      await screen.findByRole("heading", { name: /Recent scans/i }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(i18n.t("home.noScansBody")),
+    ).toBeInTheDocument();
     expect(document.querySelectorAll(".button.primary")).toHaveLength(0);
   });
-});
 
-describe("HomePage payoff", () => {
-  beforeEach(async () => {
-    await i18n.changeLanguage("en");
-    feed.history = [];
-    feed.volumes = [];
-    feed.cleanup = null;
-    feed.isTauri = true;
-    feed.startScan.mockReset();
-    feed.pickFolder.mockReset();
-  });
-
-  it("leads with the measured total and the run it came from", async () => {
+  it("keeps the quick starts beside earlier runs", async () => {
     feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: false,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    renderHome();
-
-    const heading = await screen.findByRole("heading", {
-      level: 2,
-      name: /Ready to reclaim/i,
-    });
-    const panel = heading.closest("section") as HTMLElement;
-    expect(plain(panel)).toContain("32 GB");
-    expect(plain(panel)).toContain(
-      i18n.t("home.lastRun", { where: "~/Downloads", when: "" }).replace(/\s*·\s*$/, ""),
-    );
-  });
-
-  it("does not offer cleanup for a read-only volume", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Volumes/Installer"],
-        readOnlyMount: true,
-        available: false,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    renderHome();
-
-    const heading = await screen.findByRole("heading", {
-      level: 2,
-      name: /Nothing can be removed here/i,
-    });
-    const panel = heading.closest("section") as HTMLElement;
-    expect(plain(panel)).not.toContain("32 GB");
-    expect(
-      screen.queryByRole("button", { name: "Review cleanup" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps one primary action", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: false,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    renderHome();
-
-    await screen.findByRole("button", { name: "Review cleanup" });
-    expect(document.querySelectorAll(".button.primary")).toHaveLength(1);
-  });
-
-  it("opens the newest run's cleanup tab instead of the standalone page", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: true,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    renderHome();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Review cleanup" }),
-    );
-
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "/scan/newest?tab=cleanup",
-    );
-  });
-
-  it("falls back to the cleanup page when the run is no longer open", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: false,
-      }),
-    ];
-    feed.cleanup = summaryRecord(32 * GB);
-    renderHome();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Review cleanup" }),
-    );
-
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/cleanup$/);
-  });
-
-  it("opens the cleanup page when the figure came from a smart scan", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: true,
-      }),
-    ];
-    feed.cleanup = { ...summaryRecord(32 * GB), scan_id: "smart-scan" };
-    renderHome();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Review cleanup" }),
-    );
-
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/cleanup$/);
-  });
-
-  it("asks for a scan when nothing was measured yet", async () => {
-    feed.history = [
-      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
+      scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
     ];
     renderHome();
 
     expect(
-      await screen.findByText(i18n.t("home.reclaimableUnknownTitle")),
+      await screen.findByRole("button", { name: /Home folder/ }),
     ).toBeInTheDocument();
-  });
-
-  it("says how much the newest location grew since its previous run", async () => {
-    feed.history = [
-      scan("newest", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
-      scan("older", "2026-10-20T12:00:00+00:00", "/Users/me/Downloads", GB),
-    ];
-    renderHome();
-
-    await waitFor(() =>
-      expect(plain(document.body)).toMatch(/2 GB more since your last scan/),
-    );
-  });
-});
-
-describe("HomePage measured figure", () => {
-  beforeEach(async () => {
-    await i18n.changeLanguage("en");
-    feed.history = [];
-    feed.volumes = [];
-    feed.cleanup = null;
-    feed.isTauri = true;
-  });
-
-  it("marks a figure measured before the newest scan", async () => {
-    feed.history = [
-      historyEntry({
-        id: "newest",
-        created_at: "2026-11-02T12:00:00+00:00",
-        roots: ["/Users/me/Downloads"],
-        available: false,
-      }),
-    ];
-    feed.cleanup = {
-      ...summaryRecord(32 * GB),
-      computed_at: "2026-11-01T12:00:00+00:00",
-    };
-    renderHome();
-
     expect(
-      await screen.findByText(/before your last scan/i),
+      await screen.findByRole("heading", { level: 1, name: "Scan" }),
     ).toBeInTheDocument();
   });
 });

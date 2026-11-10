@@ -50,7 +50,6 @@ export default function CleanupPage() {
     scanId,
     scan,
     cleanup,
-    lastSummary,
     homeDir,
     infoLoading,
     busy,
@@ -153,25 +152,6 @@ export default function CleanupPage() {
             </div>
           </div>
           <dl className="cleanup-facts">
-            <div className="cleanup-fact">
-              <dt className="cleanup-fact-label">
-                {t("cleanup.lastCheckLabel")}
-              </dt>
-              {lastSummary ? (
-                <>
-                  <dd className="cleanup-fact-figure">
-                    {formatBytes(lastSummary.bytes, locale)}
-                  </dd>
-                  <dd className="cleanup-fact-meta">
-                    {formatRelative(lastSummary.computed_at, locale)}
-                  </dd>
-                </>
-              ) : (
-                <dd className="cleanup-fact-meta">
-                  {t("cleanup.noLastCheck")}
-                </dd>
-              )}
-            </div>
             {homeDir ? (
               <div className="cleanup-fact">
                 <dt className="cleanup-fact-label">

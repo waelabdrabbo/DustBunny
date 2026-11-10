@@ -4163,21 +4163,6 @@ input[type="radio"]:active:not(:disabled) {
   letter-spacing: 0.04em;
 }
 
-.cleanup-fact-figure {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--fs-section);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-.cleanup-fact-meta {
-  color: var(--muted);
-  font-size: var(--fs-meta);
-}
-
 .cleanup-start-scope {
   display: flex;
   min-inline-size: 0;
@@ -5140,6 +5125,8 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .cleanup-rail {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -5147,16 +5134,24 @@ input[type="radio"]:active:not(:disabled) {
   padding: 10px;
   align-self: start;
   max-block-size: 100%;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .cleanup-rail-head {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 2px;
   padding: 8px 8px 12px;
   border-block-end: 1px solid var(--border);
   margin-block-end: 6px;
+}
+
+.cleanup-rail-list {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  padding-inline-end: 2px;
 }
 
 .cleanup-rail-head .micro-label {
