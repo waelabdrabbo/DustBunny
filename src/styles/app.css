@@ -86,9 +86,15 @@
   --lh-tight: 1.15;
   --lh-body: 1.5;
   --lh-relaxed: 1.55;
-  --motion-fast: 140ms;
-  --motion-base: 150ms;
-  --motion-slow: 220ms;
+  --motion-instant: 120ms;
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-layout: 240ms;
+  --motion-slow: 280ms;
+  --motion-overlay: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --z-rail: 5;
   --z-drag-strip: 30;
   --z-rail-toggle: 40;
@@ -366,6 +372,11 @@ html[data-material="vibrancy"] .app-main {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
+  transition:
+    inset-inline-start var(--motion-layout) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .rail-toggle:hover {
@@ -396,6 +407,12 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
   background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
   backdrop-filter: blur(20px);
   z-index: var(--z-rail);
+  transition:
+    width var(--motion-layout) var(--ease-out),
+    flex-basis var(--motion-layout) var(--ease-out),
+    padding-inline var(--motion-layout) var(--ease-out),
+    background-color var(--motion-base) var(--ease-standard),
+    border-color var(--motion-base) var(--ease-standard);
 }
 
 .rail.is-collapsed {
@@ -419,18 +436,30 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail.is-collapsed .search-launcher .kbd,
 .rail.is-collapsed .rail-version,
 .rail.is-collapsed .rail-shortcuts {
-  display: none;
+  max-inline-size: 0;
+  opacity: 0;
+}
+
+.rail.is-collapsed .rail-link {
+  gap: 0;
 }
 
 .rail.is-collapsed .rail-brand {
   justify-content: center;
   padding-inline: 0;
+  gap: 0;
 }
 
 .rail.is-collapsed .rail-mark {
   width: 40px;
   height: 40px;
   padding: var(--space-1);
+}
+
+.rail.is-collapsed .search-launcher .kbd {
+  min-inline-size: 0;
+  padding-inline: 0;
+  border-width: 0;
 }
 
 .rail.is-collapsed .rail-nav {
@@ -450,6 +479,17 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail.is-collapsed .rail-footer {
   align-items: center;
   padding-inline: 0;
+  gap: 0;
+}
+
+.rail.is-collapsed .rail-shortcuts {
+  gap: 0;
+  visibility: hidden;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out),
+    gap var(--motion-base) var(--ease-out),
+    visibility 0s linear var(--motion-base);
 }
 
 .rail-brand {
@@ -458,6 +498,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   gap: 11px;
   padding-inline: 6px;
   margin-block-end: 14px;
+  transition:
+    gap var(--motion-base) var(--ease-out),
+    padding-inline var(--motion-base) var(--ease-out);
 }
 
 .rail-mark {
@@ -465,12 +508,21 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   height: 56px;
   padding: 5px;
   object-fit: contain;
+  transition:
+    width var(--motion-base) var(--ease-out),
+    height var(--motion-base) var(--ease-out),
+    padding var(--motion-base) var(--ease-out);
 }
 
 .rail-wordmark {
   display: flex;
   flex-direction: column;
   line-height: var(--lh-tight);
+  max-inline-size: 160px;
+  overflow: hidden;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .rail-name {
@@ -478,6 +530,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-card);
   font-weight: 650;
   letter-spacing: -0.03em;
+  white-space: nowrap;
 }
 
 .rail-nav {
@@ -495,8 +548,18 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--muted);
   font-size: var(--fs-body);
   transition:
-    background var(--motion-fast) ease,
-    color var(--motion-fast) ease;
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    gap var(--motion-base) var(--ease-out);
+}
+
+.rail-link span {
+  max-inline-size: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .rail-link:hover {
@@ -521,6 +584,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   justify-content: space-between;
   gap: 14px;
   padding: 12px 8px 0;
+  transition: gap var(--motion-base) var(--ease-out);
 }
 
 .rail-version {
@@ -529,6 +593,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-inline-size: 96px;
+  overflow: hidden;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .rail-shortcuts {
@@ -541,6 +610,15 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   gap: 7px;
   text-align: start;
   font-size: var(--fs-meta);
+  max-inline-size: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out),
+    gap var(--motion-base) var(--ease-out),
+    visibility 0s linear;
 }
 
 .rail-shortcuts:hover {
@@ -648,8 +726,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   *,
   *::before,
   *::after {
+    animation-delay: 0ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
@@ -664,6 +744,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
     calc((100% - var(--content-max)) / 2 + var(--page-pad))
   );
   border-block-end: 1px solid transparent;
+  transition: border-color var(--motion-base) var(--ease-standard);
 }
 
 .page[data-scrolled="true"] :is(.page-head, .scan-head) {
@@ -722,19 +803,20 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-body);
   font-weight: var(--fw-medium);
   transition:
-    background var(--motion-fast) ease,
-    border-color var(--motion-fast) ease,
-    transform var(--motion-fast) ease;
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-instant) var(--ease-out);
   white-space: nowrap;
 }
 
-.button:hover {
+.button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--surface-raised) 75%, var(--text) 8%);
   border-color: var(--muted);
 }
 
-.button:active {
-  transform: translateY(1px);
+.button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
 }
 
 .button:disabled {
@@ -828,6 +910,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
 }
 
 .text-button:hover {
@@ -856,10 +941,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--muted);
   flex: 0 0 auto;
   transition:
-    background var(--motion-fast) ease,
-    border-color var(--motion-fast) ease,
-    color var(--motion-fast) ease,
-    transform var(--motion-fast) ease;
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-instant) var(--ease-out);
 }
 
 .icon-button:hover {
@@ -868,7 +953,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .icon-button:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.94);
 }
 
 .icon-button:disabled {
@@ -895,7 +980,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   line-height: 1;
-  min-width: 19px;
+  min-inline-size: 19px;
   height: 19px;
   padding: 0 5px;
   display: inline-flex;
@@ -947,7 +1032,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .select-trigger-icon {
   flex: none;
   color: var(--muted);
-  transition: transform var(--motion-base) ease;
+  transition: transform var(--motion-base) var(--ease-out);
 }
 
 .select-trigger[data-state="open"] .select-trigger-icon {
@@ -1071,6 +1156,16 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   height: 15px;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  transition: transform var(--motion-instant) var(--ease-out);
+}
+
+input[type="checkbox"]:active:not(:disabled),
+input[type="radio"]:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
 .tag {
   display: inline-flex;
   align-items: center;
@@ -1125,6 +1220,15 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding: 5px 11px;
   border-radius: var(--radius-sm);
   white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-instant) var(--ease-out);
+}
+
+.segmented button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .segmented button:hover {
@@ -1524,6 +1628,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   min-inline-size: 2px;
   border-radius: inherit;
   background: var(--accent);
+  transition: inline-size var(--motion-layout) var(--ease-out);
 }
 
 .disk-usage-fill[data-level="low"] {
@@ -1725,7 +1830,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   z-index: var(--z-dialog-overlay);
-  animation: fade-in var(--motion-base) ease;
 }
 
 .dialog-content {
@@ -1887,14 +1991,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border: 1px solid var(--border-strong);
   background: var(--surface-raised);
   box-shadow: var(--shadow-soft);
-  animation: toast-in var(--motion-slow) ease both;
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
 }
 
 .toast-success {
@@ -2188,6 +2284,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .scan-tab {
+  position: relative;
   border: 0;
   background: none;
   color: var(--muted);
@@ -2198,6 +2295,20 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   align-items: center;
   gap: var(--space-1-5);
   white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.scan-tab::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 10px;
+  block-size: 2px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform var(--motion-base) var(--ease-out);
 }
 
 .scan-tab:hover {
@@ -2206,7 +2317,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .scan-tab.is-active {
   color: var(--text);
-  border-block-end-color: var(--text);
+  border-block-end-color: transparent;
+}
+
+.scan-tab.is-active::after {
+  transform: scaleX(1);
 }
 
 .tab-badge {
@@ -2310,6 +2425,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   grid-template-columns: minmax(0, 1fr) 7px var(--inspector-width, 340px);
   gap: var(--space-2-5);
   align-items: stretch;
+  transition: grid-template-columns var(--motion-layout) var(--ease-out);
+}
+
+.explorer-body.is-resizing {
+  transition: none;
 }
 
 .split-resizer {
@@ -2333,7 +2453,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   block-size: 100%;
   border-radius: var(--radius-pill);
   background: var(--border);
-  transition: background var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .split-resizer:hover .split-grip,
@@ -2701,7 +2821,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: inherit;
   touch-action: pan-y;
   transform: translateX(var(--swipe, 0px));
-  transition: transform 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-standard);
 }
 
 .child-row.is-swiping .child-main {
@@ -2784,10 +2906,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   inset-block-end: 0;
   inset-inline-start: 0;
   display: block;
-  height: 1.5px;
+  block-size: 1.5px;
   background: var(--accent);
   opacity: 0.45;
   border-radius: var(--radius-pill);
+  transition: inline-size var(--motion-layout) var(--ease-out);
 }
 
 .show-more {
@@ -2862,8 +2985,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   height: 140px;
   border-radius: 50%;
   background: conic-gradient(
-    var(--positive) 0 var(--value),
-    var(--border-strong) var(--value) 100%
+    var(--positive) 0 var(--coverage-fill),
+    var(--border-strong) var(--coverage-fill) 100%
   );
   display: grid;
   place-items: center;
@@ -2872,15 +2995,15 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .coverage-gauge.confidence-medium {
   background: conic-gradient(
-    var(--warning-mark) 0 var(--value),
-    var(--border-strong) var(--value) 100%
+    var(--warning-mark) 0 var(--coverage-fill),
+    var(--border-strong) var(--coverage-fill) 100%
   );
 }
 
 .coverage-gauge.confidence-low {
   background: conic-gradient(
-    var(--negative) 0 var(--value),
-    var(--border-strong) var(--value) 100%
+    var(--negative) 0 var(--coverage-fill),
+    var(--border-strong) var(--coverage-fill) 100%
   );
 }
 
@@ -3223,7 +3346,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   align-items: center;
   padding: 10px;
   border-block-end: 1px solid var(--border);
-  transition: background var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .history-table-row:hover {
@@ -3643,6 +3766,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding-block-end: 4px;
   color: var(--muted);
   font-size: var(--fs-meta);
+  transition: color var(--motion-base) var(--ease-standard);
 }
 
 .settings-save-state.saved {
@@ -3720,6 +3844,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   gap: var(--space-1-5);
   padding: 10px;
   font-size: var(--fs-meta);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
 }
 
 .theme-option:hover {
@@ -4418,6 +4547,12 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--muted);
   font-size: var(--fs-meta);
   text-align: start;
+  transition:
+    block-size var(--motion-base) var(--ease-out),
+    padding-inline var(--motion-base) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .search-launcher:hover {
@@ -4440,6 +4575,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-inline-size: 200px;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .search-launcher .kbd {
@@ -4447,6 +4586,14 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   font-size: var(--fs-micro);
   block-size: 18px;
   white-space: nowrap;
+  overflow: hidden;
+  max-inline-size: 64px;
+  transition:
+    max-inline-size var(--motion-base) var(--ease-out),
+    min-inline-size var(--motion-base) var(--ease-out),
+    padding var(--motion-base) var(--ease-out),
+    border-width var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .search-dialog {
@@ -4516,6 +4663,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-radius: var(--radius-pill);
   color: var(--muted);
   border: 1px solid transparent;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
 .search-source.is-active {
@@ -4563,6 +4714,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   gap: 11px;
   padding: 9px 18px;
   border-block-end: 1px solid var(--border);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .search-result.is-active {
@@ -4876,6 +5028,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding: 3px 8px;
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
+  transition:
+    color var(--motion-base) var(--ease-standard),
+    border-color var(--motion-base) var(--ease-standard);
 }
 
 .index-state.ready {
@@ -5033,6 +5188,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--muted);
   padding: 8px;
   border-radius: var(--radius-sm);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-cat:hover {
@@ -5054,6 +5212,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   background: var(--surface-sunken);
   color: var(--muted);
   flex: 0 0 auto;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-cat.is-active .cleanup-cat-icon {
@@ -5205,6 +5366,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   display: flex;
   align-items: center;
   border-block-end: 1px solid var(--border);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-item.is-selected {
@@ -5235,6 +5397,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   text-align: start;
   padding-block: 9px;
   padding-inline: 10px 16px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-item-main:hover {
@@ -5771,8 +5934,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .compare-bar-track > i {
   display: block;
-  height: 100%;
+  block-size: 100%;
   border-radius: inherit;
+  transition: inline-size var(--motion-layout) var(--ease-out);
 }
 
 .compare-bar-track.added > i {
@@ -6095,7 +6259,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   height: 100%;
   background: var(--accent);
   border-radius: inherit;
-  transition: width 200ms ease;
 }
 
 .update-installed {

@@ -685,7 +685,7 @@ export default function SettingsPage() {
                 <div className="update-progress-track">
                   <span
                     style={{
-                      width: updateProgress.total
+                      inlineSize: updateProgress.total
                         ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
                         : "35%",
                     }}

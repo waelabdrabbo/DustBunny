@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans-arabic/700.css";
 import "@fontsource/noto-sans-hebrew/400.css";
 import "@fontsource/noto-sans-hebrew/600.css";
 import "./styles/app.css";
+import "./styles/motion.css";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

@@ -36,6 +36,7 @@ import { liveState } from "@/lib/live";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
+import { usePresence } from "@/lib/usePresence";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
@@ -89,6 +90,7 @@ export default function ScanPage() {
     const stored = Number(localStorage.getItem("dustbunny.inspectorWidth"));
     return Number.isFinite(stored) && stored >= 280 ? Math.min(520, stored) : 340;
   });
+  const [resizingInspector, setResizingInspector] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("dustbunny.inspectorWidth", String(inspectorWidth));
@@ -253,6 +255,7 @@ export default function ScanPage() {
     Boolean(layout.data) &&
     !hintDismissed &&
     !hasSeen("dustbunny.chartHintSeen", "v1");
+  const hint = usePresence(showHint, 140);
 
   useEffect(() => {
     if (focusId !== null) markSeen("dustbunny.chartHintSeen", "v1");
@@ -733,7 +736,7 @@ export default function ScanPage() {
         </div>
 
         <div
-          className="explorer-body"
+          className={cn("explorer-body", resizingInspector && "is-resizing")}
           style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
         >
           <section className="chart-stage">
@@ -769,8 +772,8 @@ export default function ScanPage() {
               </div>
             ) : null}
             <div className="chart-stage-canvas">
-            {showHint ? (
-              <p className="chart-hint">
+            {hint.present ? (
+              <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
                 <span>{t("chart.hint")}</span>
                 <button
                   type="button"
@@ -867,6 +870,8 @@ export default function ScanPage() {
                 label={t("inspector.resize")}
                 onChange={setInspectorWidth}
                 onReset={() => setInspectorWidth(340)}
+                onResizeStart={() => setResizingInspector(true)}
+                onResizeEnd={() => setResizingInspector(false)}
               />
               {hiddenFocus && hiddenSlice ? (
                 <HiddenInspector

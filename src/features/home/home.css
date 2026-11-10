@@ -31,8 +31,9 @@
   box-shadow: var(--shadow-card);
   text-align: start;
   transition:
-    border-color var(--motion-fast) ease,
-    background-color var(--motion-fast) ease;
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-instant) var(--ease-out);
 }
 
 .start-card:hover:not(:disabled) {
@@ -42,6 +43,7 @@
 
 .start-card:active:not(:disabled) {
   background: var(--active);
+  transform: scale(0.995);
 }
 
 .start-card:disabled {

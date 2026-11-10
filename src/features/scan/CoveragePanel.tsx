@@ -80,7 +80,7 @@ export default function CoveragePanel({
           className={`coverage-gauge confidence-${report.confidence}`}
           style={
             {
-              "--value": `${Math.max(2, report.scope_completeness * 100)}%`,
+              "--coverage-fill": `${Math.max(2, report.scope_completeness * 100)}%`,
             } as React.CSSProperties
           }
           aria-label={`${t("coverage.scopeCompleteness")} ${formatPercent(report.scope_completeness, locale)}`}

@@ -1,0 +1,334 @@
+/*
+ * Shared motion primitives.
+ *
+ * Every duration and easing here comes from the `--motion-*` and `--ease-*`
+ * tokens declared in `app.css`. Reduce Motion is handled once, globally, in
+ * that file.
+ */
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes motion-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes motion-page-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@keyframes motion-panel-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+@keyframes motion-dialog-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.975;
+  }
+}
+
+@keyframes motion-dialog-out {
+  to {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.985;
+  }
+}
+
+@keyframes motion-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes motion-pop-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes motion-tooltip-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes motion-tooltip-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+@keyframes motion-toast-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.98;
+  }
+}
+
+@keyframes motion-list-in {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+}
+
+@keyframes motion-drop-card-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.96;
+  }
+}
+
+@keyframes motion-drop-card-out {
+  to {
+    opacity: 0;
+    translate: 0 4px;
+    scale: 0.98;
+  }
+}
+
+/* ---------- Route and panel entrances ---------- */
+
+.page {
+  animation: motion-page-in var(--motion-slow) var(--ease-out);
+}
+
+.results-tab,
+.scan-tabpanel {
+  animation: motion-panel-in var(--motion-base) var(--ease-out);
+}
+
+/* ---------- Dialogs ---------- */
+
+.dialog-overlay[data-state="open"] {
+  animation: motion-fade-in var(--motion-base) var(--ease-out) both;
+}
+
+.dialog-overlay[data-state="closed"] {
+  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+}
+
+.dialog-content[data-state="open"] {
+  animation: motion-dialog-in var(--motion-overlay) var(--ease-out) both;
+}
+
+.dialog-content[data-state="closed"] {
+  animation: motion-dialog-out var(--motion-fast) var(--ease-in) both;
+}
+
+/* ---------- Menus, selects, tooltips ---------- */
+
+.menu-content[data-state="open"],
+.select-content[data-state="open"] {
+  animation: motion-pop-in var(--motion-fast) var(--ease-out) both;
+  transform-origin: var(
+    --radix-dropdown-menu-content-transform-origin,
+    var(
+      --radix-context-menu-content-transform-origin,
+      var(--radix-select-content-transform-origin, center)
+    )
+  );
+}
+
+.menu-content[data-state="closed"],
+.select-content[data-state="closed"] {
+  animation: motion-pop-out var(--motion-instant) var(--ease-in) both;
+  transform-origin: var(
+    --radix-dropdown-menu-content-transform-origin,
+    var(
+      --radix-context-menu-content-transform-origin,
+      var(--radix-select-content-transform-origin, center)
+    )
+  );
+}
+
+.select-item {
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.select-item-indicator {
+  animation: motion-pop-in var(--motion-instant) var(--ease-out);
+}
+
+.menu-item {
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.tooltip[data-state="delayed-open"],
+.tooltip[data-state="instant-open"] {
+  animation: motion-tooltip-in var(--motion-fast) var(--ease-out) both;
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
+}
+
+.tooltip[data-state="closed"] {
+  animation: motion-tooltip-out var(--motion-instant) var(--ease-in) both;
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
+}
+
+/* ---------- Toasts ---------- */
+
+.toast-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-base) var(--ease-out);
+}
+
+.toast-slot > .toast {
+  min-block-size: 0;
+  animation: motion-toast-in var(--motion-base) var(--ease-out);
+}
+
+.toast-slot.is-leaving {
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+
+.toast-slot.is-leaving > .toast {
+  overflow: hidden;
+  opacity: 0;
+  translate: 0 4px;
+  transition:
+    opacity var(--motion-fast) var(--ease-in),
+    translate var(--motion-fast) var(--ease-in);
+}
+
+/* ---------- Collapsible sections ---------- */
+
+.motion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-layout) var(--ease-out);
+}
+
+.motion-collapse[data-state="open"] {
+  grid-template-rows: 1fr;
+}
+
+.motion-collapse > * {
+  min-block-size: 0;
+  overflow: hidden;
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+
+.motion-collapse[data-state="closed"] > * {
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-layout);
+}
+
+.debloat-collapse {
+  margin-block-start: 0;
+  transition:
+    grid-template-rows var(--motion-layout) var(--ease-out),
+    margin-block-start var(--motion-layout) var(--ease-out);
+}
+
+.debloat-collapse[data-state="open"] {
+  margin-block-start: var(--space-2-5);
+}
+
+/* ---------- List entrances ---------- */
+
+.child-row,
+.search-result,
+.history-table-row,
+.root-row,
+.recent-row,
+.debloat-tweak,
+.help-topic {
+  animation: motion-list-in var(--motion-base) var(--ease-out);
+}
+
+/* Async surfaces mount after their first query resolves; fade them in without
+   replaying the whole page entrance. */
+.disk-card,
+.coverage-top,
+.coverage-card,
+.cleanup-workspace,
+.cleanup-error,
+.history-panel,
+.debloat-os,
+.debloat-progress {
+  animation: motion-panel-in var(--motion-base) var(--ease-out);
+}
+
+.tab-badge,
+.search-source-dot {
+  animation: motion-pop-in var(--motion-instant) var(--ease-out);
+}
+
+/* ---------- Progress and bars ---------- */
+
+.update-progress-track span,
+.debloat-progress-track span {
+  transition: inline-size var(--motion-layout) var(--ease-out);
+}
+
+@property --coverage-fill {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+.coverage-gauge {
+  transition: --coverage-fill 600ms var(--ease-out);
+}
+
+@starting-style {
+  .coverage-gauge {
+    --coverage-fill: 0%;
+  }
+}
+
+/* ---------- Drag-and-drop overlay ---------- */
+
+.drop-overlay {
+  animation: motion-fade-in var(--motion-base) var(--ease-out) both;
+}
+
+.drop-card {
+  animation: motion-drop-card-in var(--motion-overlay) var(--ease-out) both;
+}
+
+.drop-overlay.is-leaving {
+  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+}
+
+.drop-overlay.is-leaving .drop-card {
+  animation: motion-drop-card-out var(--motion-fast) var(--ease-in) both;
+}
+
+/* ---------- Loading states ---------- */
+
+.inline-loading,
+.chart-loading,
+.tab-placeholder {
+  animation: motion-fade-in var(--motion-fast) var(--ease-out);
+}
+
+/* ---------- Dismissible hints ---------- */
+
+.chart-hint.is-leaving {
+  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+  pointer-events: none;
+}

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -40,6 +41,11 @@ export default function DebloatTweakRow({
   const enableBlocked = tweak.enabled === false && !tweak.can_enable;
   const switchDisabled = unavailable || enableBlocked;
   const detailsId = `debloat-details-${tweak.id}`;
+  const [detailsMounted, setDetailsMounted] = useState(expanded);
+
+  useEffect(() => {
+    if (expanded) setDetailsMounted(true);
+  }, [expanded]);
   return (
     <li
       className={cn(
@@ -119,43 +125,51 @@ export default function DebloatTweakRow({
             {localizedState(t, tweak.state_label)}
           </span>
         </div>
-        {expanded ? (
-          <div className="debloat-details" id={detailsId}>
-            <p>{tweak.description}</p>
-            <dl className="debloat-detail-grid">
-              <div>
-                <dt>{t("debloat.benefit")}</dt>
-                <dd>{tweak.benefit}</dd>
+        {detailsMounted ? (
+          <div
+            className="motion-collapse debloat-collapse"
+            data-state={expanded ? "open" : "closed"}
+            inert={!expanded}
+          >
+            <div className="motion-collapse-inner">
+              <div className="debloat-details" id={detailsId}>
+                <p>{tweak.description}</p>
+                <dl className="debloat-detail-grid">
+                  <div>
+                    <dt>{t("debloat.benefit")}</dt>
+                    <dd>{tweak.benefit}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("debloat.sideEffect")}</dt>
+                    <dd>{tweak.side_effect}</dd>
+                  </div>
+                </dl>
+                {tweak.partial ? (
+                  <p className="debloat-note">
+                    <ShieldAlert size={14} aria-hidden="true" />
+                    {t("debloat.partialNote")}
+                  </p>
+                ) : null}
+                {!tweak.available && tweak.unavailable_reason ? (
+                  <p className="debloat-note warn">
+                    <ShieldAlert size={14} aria-hidden="true" />
+                    {tweak.unavailable_reason}
+                  </p>
+                ) : null}
+                {enableBlocked && tweak.enable_blocked_reason ? (
+                  <p className="debloat-note warn">
+                    <ShieldAlert size={14} aria-hidden="true" />
+                    {tweak.enable_blocked_reason}
+                  </p>
+                ) : null}
+                {tweak.managed ? (
+                  <p className="debloat-note">
+                    <RotateCcw size={14} aria-hidden="true" />
+                    {t("debloat.managedNote")}
+                  </p>
+                ) : null}
               </div>
-              <div>
-                <dt>{t("debloat.sideEffect")}</dt>
-                <dd>{tweak.side_effect}</dd>
-              </div>
-            </dl>
-            {tweak.partial ? (
-              <p className="debloat-note">
-                <ShieldAlert size={14} aria-hidden="true" />
-                {t("debloat.partialNote")}
-              </p>
-            ) : null}
-            {!tweak.available && tweak.unavailable_reason ? (
-              <p className="debloat-note warn">
-                <ShieldAlert size={14} aria-hidden="true" />
-                {tweak.unavailable_reason}
-              </p>
-            ) : null}
-            {enableBlocked && tweak.enable_blocked_reason ? (
-              <p className="debloat-note warn">
-                <ShieldAlert size={14} aria-hidden="true" />
-                {tweak.enable_blocked_reason}
-              </p>
-            ) : null}
-            {tweak.managed ? (
-              <p className="debloat-note">
-                <RotateCcw size={14} aria-hidden="true" />
-                {t("debloat.managedNote")}
-              </p>
-            ) : null}
+            </div>
           </div>
         ) : null}
       </div>

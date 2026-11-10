@@ -3,7 +3,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const cssFiles = [join(root, "src/styles/app.css")];
+const cssFiles = [
+  join(root, "src/styles/app.css"),
+  join(root, "src/styles/motion.css"),
+];
 const physical = [
   /(^|[^-\w])(margin|padding|border)-(left|right)\b/,
   /(^|[^-\w])(left|right)\s*:/,

@@ -27,6 +27,7 @@ import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { confirmDestructive } from "@/lib/confirm";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
@@ -86,6 +87,7 @@ export default function Inspector({
   revealGroup,
 }: Props) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const [sort, setSort] = useState<SortOption>("size");
   const sortParam: SortKey =
     sort === "size" ? (metric === "logical" ? "size" : "allocated") : sort;
@@ -174,8 +176,17 @@ export default function Inspector({
     // unspent so filling the rows retries the reveal.
     if (!target) return;
     revealedToken.current = revealGroup.token;
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [children.data?.rows.length, containerRef, revealGroup, sort]);
+    target.scrollIntoView({
+      block: "center",
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [
+    children.data?.rows.length,
+    containerRef,
+    reducedMotion,
+    revealGroup,
+    sort,
+  ]);
 
   return (
     <aside className="inspector" aria-label={t("inspector.children")}>
@@ -436,7 +447,7 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
           <span
             className="child-bar"
             title={t("inspector.shareOfFolder", { percent: formatPercent(fraction, locale) })}
-            style={{ width: `${Math.max(1.5, fraction * 100)}%` }}
+            style={{ inlineSize: `${Math.max(1.5, fraction * 100)}%` }}
           />
         </button>
       </ContextMenu>

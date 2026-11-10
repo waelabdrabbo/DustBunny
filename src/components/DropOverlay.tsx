@@ -1,11 +1,17 @@
 import { FolderDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/format";
+import { usePresence } from "@/lib/usePresence";
 
 export default function DropOverlay({ active }: { active: boolean }) {
   const { t } = useTranslation();
-  if (!active) return null;
+  const { present, leaving } = usePresence(active, 140);
+  if (!present) return null;
   return (
-    <div className="drop-overlay" aria-hidden="true">
+    <div
+      className={cn("drop-overlay", leaving && "is-leaving")}
+      aria-hidden="true"
+    >
       <div className="drop-card">
         <FolderDown size={30} />
         <strong>{t("drop.title")}</strong>

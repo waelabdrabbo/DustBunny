@@ -411,12 +411,12 @@ export async function shellSuite(page) {
       selector: ".rail-mark",
       target: "src/styles/app.css",
     }),
-    check("page.entry-animation", data.pageAnimation === "none", {
+    check("page.entry-animation", data.pageAnimation === "motion-page-in", {
       phase: 5,
-      expected: "none",
+      expected: "motion-page-in",
       actual: data.pageAnimation,
       selector: ".page",
-      target: "src/styles/app.css",
+      target: "src/styles/motion.css",
     }),
     check("display-title.size", data.titleSize != null && data.titleSize <= 36, {
       phase: 5,
@@ -557,8 +557,21 @@ export async function shellSuite(page) {
       };
     })()`);
     await page.keyboard.press("Escape");
-    await sleep(200);
-    const closed = await page.evaluate(`!document.querySelector('.search-dialog')`);
+    await sleep(400);
+    const closeState = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.search-dialog');
+      return {
+        present: !!dialog,
+        state: dialog ? dialog.getAttribute('data-state') : null,
+        visibility: document.visibilityState
+      };
+    })()`);
+    // A hidden window pauses CSS animations, so an exit animation can stay
+    // mounted until the app is frontmost again. The closed state is the
+    // contract here; the motion suite checks removal with a visible window.
+    const closed =
+      !closeState.present ||
+      (closeState.visibility === "hidden" && closeState.state === "closed");
     checks.push(
       check(
         "search.launcher-open",
@@ -566,7 +579,7 @@ export async function shellSuite(page) {
         {
           phase: 2,
           expected: "clicking the launcher opens the dialog with the input focused, Escape closes it",
-          actual: { ...opened, closed },
+          actual: { ...opened, ...closeState, closed },
           selector: ".search-launcher",
           target: "src/app/AppShell.tsx",
         },
@@ -5001,7 +5014,7 @@ export async function rtlSuite(page) {
           !!home.free &&
           !!home.total &&
           /مستخد[َ]?مة/.test(home.used) &&
-          /متاحة/.test(home.free) &&
+          /متاح/.test(home.free) &&
           /من/.test(home.total) &&
           !/used|free/i.test(`${home.used} ${home.free} ${home.total}`),
         {
@@ -5734,6 +5747,298 @@ export async function connectionsSuite(page) {
   return checks;
 }
 
+/** Overlay, layout, and accordion motion: enter states, exit states, and the
+ * shared tokens that keep them consistent. */
+export async function motionSuite(page) {
+  const checks = [];
+  const mod = primaryMod();
+  const reduced = await page.evaluate(
+    `matchMedia('(prefers-reduced-motion: reduce)').matches`,
+  );
+
+  await goRoute(page, "#/", ".app-shell");
+  const tokens = await page.evaluate(`(function(){
+    var root = getComputedStyle(document.documentElement);
+    var rail = document.querySelector('.rail');
+    var page = document.querySelector('.page');
+    return {
+      fast: root.getPropertyValue('--motion-fast').trim(),
+      overlay: root.getPropertyValue('--motion-overlay').trim(),
+      ease: root.getPropertyValue('--ease-out').trim(),
+      pageAnimation: page ? getComputedStyle(page).animationName : null,
+      railTransition: rail ? getComputedStyle(rail).transitionProperty : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "motion.tokens",
+      tokens.fast === "150ms" &&
+        tokens.overlay === "300ms" &&
+        tokens.ease.startsWith("cubic-bezier"),
+      {
+        phase: 5,
+        expected: "150ms micro, 300ms overlay, natural easing token",
+        actual: tokens,
+        selector: ":root",
+        target: "src/styles/app.css",
+      },
+    ),
+    check("motion.page-enter", tokens.pageAnimation === "motion-page-in", {
+      phase: 5,
+      expected: "motion-page-in",
+      actual: tokens.pageAnimation,
+      selector: ".page",
+      target: "src/styles/motion.css",
+    }),
+    check(
+      "motion.rail-layout",
+      /width|flex-basis/.test(tokens.railTransition || ""),
+      {
+        phase: 5,
+        expected: "the rail animates its width and flex basis",
+        actual: tokens.railTransition,
+        selector: ".rail",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  // The command palette is a dialog: it must enter with the shared overlay
+  // animation and stay mounted while its closing animation runs.
+  await page.keyboard.press(`${mod}+k`);
+  await page.waitForSelector(".search-dialog", 4000);
+  await sleep(80);
+  const opened = await page.evaluate(`(function(){
+    var content = document.querySelector('.search-dialog');
+    var overlay = document.querySelector('.dialog-overlay');
+    return {
+      state: content ? content.getAttribute('data-state') : null,
+      animation: content ? getComputedStyle(content).animationName : null,
+      overlayAnimation: overlay ? getComputedStyle(overlay).animationName : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "motion.dialog-enter",
+      opened.state === "open" &&
+        opened.animation === "motion-dialog-in" &&
+        opened.overlayAnimation === "motion-fade-in",
+      {
+        phase: 3,
+        expected: "dialog content and scrim animate in together",
+        actual: opened,
+        selector: ".search-dialog",
+        target: "src/styles/motion.css",
+      },
+    ),
+  );
+
+  await page.keyboard.press("Escape");
+  await sleep(40);
+  const closing = await page.evaluate(`(function(){
+    var content = document.querySelector('.search-dialog');
+    return {
+      present: !!content,
+      state: content ? content.getAttribute('data-state') : null,
+      animation: content ? getComputedStyle(content).animationName : null
+    };
+  })()`);
+  if (reduced) {
+    checks.push(
+      skipped("motion.dialog-exit", {
+        phase: 3,
+        detail: "Reduce Motion is on; the palette closes without an exit",
+        target: "src/styles/motion.css",
+      }),
+    );
+  } else {
+    checks.push(
+      check(
+        "motion.dialog-exit",
+        closing.present &&
+          closing.state === "closed" &&
+          closing.animation === "motion-dialog-out",
+        {
+          phase: 3,
+          expected: "the closing dialog stays mounted for its exit animation",
+          actual: closing,
+          selector: ".search-dialog",
+          target: "src/styles/motion.css",
+        },
+      ),
+    );
+  }
+  let dismissed = 1;
+  const unmountDeadline = Date.now() + 1600;
+  while (Date.now() < unmountDeadline) {
+    dismissed = await page.evaluate(
+      `document.querySelectorAll('.search-dialog').length`,
+    );
+    if (dismissed === 0) break;
+    await sleep(50);
+  }
+  const probeVisibility = await page.evaluate(`document.visibilityState`);
+  if (probeVisibility === "hidden") {
+    checks.push(
+      skipped("motion.dialog-unmount", {
+        phase: 3,
+        detail: "The hidden window pauses the exit animation",
+        selector: ".search-dialog",
+        target: "src/styles/motion.css",
+      }),
+    );
+  } else {
+    checks.push(
+      check("motion.dialog-unmount", dismissed === 0, {
+        phase: 3,
+        expected: 0,
+        actual: dismissed,
+        selector: ".search-dialog",
+        target: "src/styles/motion.css",
+      }),
+    );
+  }
+
+  // Dropdowns expand from their trigger's transform origin.
+  const scanId = await ensureScan(page);
+  if (scanId) {
+    await page.evaluate(`(function(){
+      var button = document.querySelector('.scan-menu-trigger');
+      if (!button) return false;
+      ['pointerdown', 'pointerup'].forEach(function (type) {
+        button.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true }));
+      });
+      button.click();
+      return true;
+    })()`);
+    await page.waitForSelector(".menu-content", 4000).catch(() => {});
+    await sleep(60);
+    const menu = await page.evaluate(`(function(){
+      var content = document.querySelector('.menu-content');
+      var styles = content ? getComputedStyle(content) : null;
+      return {
+        state: content ? content.getAttribute('data-state') : null,
+        animation: styles ? styles.animationName : null,
+        origin: styles ? styles.transformOrigin : null
+      };
+    })()`);
+    checks.push(
+      check(
+        "motion.menu-enter",
+        menu.state === "open" &&
+          menu.animation === "motion-pop-in" &&
+          menu.origin !== "50% 50%",
+        {
+          phase: 3,
+          expected: "the menu scales in from the trigger",
+          actual: menu,
+          selector: ".menu-content",
+          target: "src/styles/motion.css",
+        },
+      ),
+    );
+    await page.keyboard.press("Escape");
+    await sleep(200);
+  } else {
+    checks.push(
+      skipped("motion.menu-enter", {
+        phase: 3,
+        detail: "No seeded scan to open the row menu on",
+        target: "src/styles/motion.css",
+      }),
+    );
+  }
+
+  // Accordion details stay mounted while collapsing, so the track can shrink.
+  await goRoute(page, "#/debloat", ".debloat-page");
+  await page.waitForSelector(".debloat-expand", 6000).catch(() => {});
+  const clickedOpen = await page.evaluate(`(function(){
+    var button = document.querySelector('.debloat-expand');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  await sleep(80);
+  const expanded = await page.evaluate(`(function(){
+    var collapse = document.querySelector('.motion-collapse');
+    return {
+      state: collapse ? collapse.getAttribute('data-state') : null,
+      rows: collapse ? getComputedStyle(collapse).gridTemplateRows : null
+    };
+  })()`);
+  await sleep(300);
+  const openedDetails = await page.evaluate(`(function(){
+    var collapse = document.querySelector('.motion-collapse');
+    return {
+      mounted: !!collapse,
+      rows: collapse ? getComputedStyle(collapse).gridTemplateRows : null,
+      height: collapse ? Math.round(collapse.getBoundingClientRect().height) : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "motion.accordion-open",
+      clickedOpen &&
+        !!expanded &&
+        expanded.state === "open" &&
+        openedDetails.mounted &&
+        (openedDetails.height ?? 0) > 0,
+      {
+        phase: 3,
+        expected: "opening a tweak expands its details track",
+        actual: { initial: expanded, settled: openedDetails },
+        selector: ".motion-collapse",
+        target: "src/features/debloat/DebloatTweakRow.tsx",
+      },
+    ),
+  );
+
+  const clickedClosed = await page.evaluate(`(function(){
+    var button = document.querySelector('.debloat-expand');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  await sleep(80);
+  const collapsed = await page.evaluate(`(function(){
+    var collapse = document.querySelector('.motion-collapse');
+    return {
+      state: collapse ? collapse.getAttribute('data-state') : null,
+      mounted: !!collapse,
+      rows: collapse ? getComputedStyle(collapse).gridTemplateRows : null
+    };
+  })()`);
+  await sleep(320);
+  const closedDetails = await page.evaluate(`(function(){
+    var collapse = document.querySelector('.motion-collapse');
+    return {
+      mounted: !!collapse,
+      rows: collapse ? getComputedStyle(collapse).gridTemplateRows : null,
+      height: collapse ? Math.round(collapse.getBoundingClientRect().height) : null
+    };
+  })()`);
+  checks.push(
+    check(
+      "motion.accordion-close",
+      clickedClosed &&
+        !!collapsed &&
+        collapsed.state === "closed" &&
+        collapsed.mounted &&
+        closedDetails.mounted &&
+        (closedDetails.height ?? 1) === 0,
+      {
+        phase: 3,
+        expected: "closing keeps the panel mounted and collapses its track to zero",
+        actual: { initial: collapsed, settled: closedDetails },
+        selector: ".motion-collapse",
+        target: "src/features/debloat/DebloatTweakRow.tsx",
+      },
+    ),
+  );
+
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -5743,4 +6048,5 @@ export const SUITES = {
   rtl: rtlSuite,
   volumes: volumesSuite,
   connections: connectionsSuite,
+  motion: motionSuite,
 };

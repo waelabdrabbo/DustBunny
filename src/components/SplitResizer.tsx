@@ -7,6 +7,9 @@ interface Props {
   label: string;
   onChange: (width: number) => void;
   onReset: () => void;
+  /** Pointer resizing is continuous; callers suspend layout transitions. */
+  onResizeStart?: () => void;
+  onResizeEnd?: () => void;
 }
 
 /**
@@ -20,6 +23,8 @@ export default function SplitResizer({
   label,
   onChange,
   onReset,
+  onResizeStart,
+  onResizeEnd,
 }: Props) {
   const start = useRef<{ x: number; width: number } | null>(null);
 
@@ -39,19 +44,24 @@ export default function SplitResizer({
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         start.current = { x: event.clientX, width };
+        onResizeStart?.();
       }}
       onPointerMove={(event) => {
         if (!start.current) return;
-        onChange(clamp(start.current.width - (event.clientX - start.current.x)));
+        onChange(
+          clamp(start.current.width - (event.clientX - start.current.x)),
+        );
       }}
       onPointerUp={(event) => {
         start.current = null;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        onResizeEnd?.();
       }}
       onPointerCancel={() => {
         start.current = null;
+        onResizeEnd?.();
       }}
       onDoubleClick={onReset}
       onKeyDown={(event) => {
@@ -59,7 +69,8 @@ export default function SplitResizer({
         const step = 16;
         let next: number | null = null;
         if (event.key === "ArrowLeft") next = width - (rtl ? -step : step);
-        else if (event.key === "ArrowRight") next = width + (rtl ? -step : step);
+        else if (event.key === "ArrowRight")
+          next = width + (rtl ? -step : step);
         else if (event.key === "Home") next = min;
         else if (event.key === "End") next = max;
         if (next == null) return;
