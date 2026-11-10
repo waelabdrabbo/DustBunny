@@ -259,7 +259,11 @@ export default function RemoteScanDialog({
   }, [open]);
 
   const handleOpenChange = (next: boolean) => {
-    if (!next && connectProvider) void api.cloudConnectCancel();
+    if (!next && connectProvider) {
+      void api
+        .cloudConnectCancel()
+        .catch((error) => console.warn("cloud connect cancel failed", error));
+    }
     onOpenChange(next);
   };
 
@@ -567,7 +571,9 @@ export default function RemoteScanDialog({
                           <Button
                             type="button"
                             onClick={() =>
-                              void api.openUrl("https://rclone.org/install/")
+                              void api
+                                .openUrl("https://rclone.org/install/")
+                                .catch((err) => setError(errorMessage(err)))
                             }
                             variant="ghost"
                             size="sm"

@@ -45,7 +45,9 @@ export function hiddenFill(theme: string): string {
 }
 
 export function neutralFill(theme: string, slot: "other" | "hidden"): string {
-  return theme === "light" ? chartNeutrals.light[slot] : chartNeutrals.dark[slot];
+  return theme === "light"
+    ? chartNeutrals.light[slot]
+    : chartNeutrals.dark[slot];
 }
 
 /** A remainder is dimmed so it still reads as a summary beside a shared hue. */
@@ -107,7 +109,8 @@ function gradientSample(theme: string, t: number): string {
   const hue = start.hue + (end.hue - start.hue) * fraction;
   const chroma = start.chroma + (end.chroma - start.chroma) * fraction;
   const targets = theme === "light" ? lightTargets : darkTargets;
-  const target = targets[left]! + (targets[left + 1]! - targets[left]!) * fraction;
+  const target =
+    targets[left]! + (targets[left + 1]! - targets[left]!) * fraction;
   return fitToCard(theme, hue, chroma, target);
 }
 
@@ -116,7 +119,12 @@ function gradientSample(theme: string, t: number): string {
  * chroma back into gamut first. Light takes the brightest passing value,
  * dark the dimmest, so neither theme washes out.
  */
-function fitToCard(theme: string, hue: number, chroma: number, target: number): string {
+function fitToCard(
+  theme: string,
+  hue: number,
+  chroma: number,
+  target: number,
+): string {
   let width = chroma;
   const card = chartSurface(theme);
   for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -142,7 +150,11 @@ function fitToCard(theme: string, hue: number, chroma: number, target: number): 
 
 function oklchToHex(lightness: number, chroma: number, hue: number): string {
   const radians = (hue * Math.PI) / 180;
-  return oklabToHex(lightness, chroma * Math.cos(radians), chroma * Math.sin(radians));
+  return oklabToHex(
+    lightness,
+    chroma * Math.cos(radians),
+    chroma * Math.sin(radians),
+  );
 }
 
 function oklabToHex(lightness: number, a: number, b: number): string {
@@ -156,10 +168,16 @@ function oklabToHex(lightness: number, a: number, b: number): string {
   ];
   const channels = linear.map((value) => {
     const clipped = Math.max(0, Math.min(1, value));
-    return clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055;
+    return clipped <= 0.0031308
+      ? 12.92 * clipped
+      : 1.055 * clipped ** (1 / 2.4) - 0.055;
   });
   return `#${channels
-    .map((value) => Math.round(value * 255).toString(16).padStart(2, "0"))
+    .map((value) =>
+      Math.round(value * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
     .join("")}`;
 }
 
@@ -196,9 +214,7 @@ export function brighten(hex: string, factor = 1.2): string {
   const channels = hexToRgb(hex).map((channel) =>
     Math.min(255, Math.round(channel * factor)),
   );
-  return `#${channels
-    .map((channel) => channel.toString(16).padStart(2, "0"))
-    .join("")}`;
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export function luminance(hex: string): number {
@@ -220,7 +236,9 @@ export function contrastRatio(a: string, b: string): number {
 export function blendOver(hex: string, surface: string, alpha: number): string {
   const fill = hexToRgb(hex);
   const base = hexToRgb(surface);
-  const mixed = fill.map((channel, index) => Math.round(channel * alpha + base[index]! * (1 - alpha)));
+  const mixed = fill.map((channel, index) =>
+    Math.round(channel * alpha + base[index]! * (1 - alpha)),
+  );
   return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -229,7 +247,8 @@ const CHART_INK_LIGHT = "#FFFFFF";
 
 /** The label ink with the higher contrast on a fill, not a luminance guess. */
 export function inkFor(hex: string): string {
-  return contrastRatio(hex, CHART_INK_DARK) >= contrastRatio(hex, CHART_INK_LIGHT)
+  return contrastRatio(hex, CHART_INK_DARK) >=
+    contrastRatio(hex, CHART_INK_LIGHT)
     ? CHART_INK_DARK
     : CHART_INK_LIGHT;
 }

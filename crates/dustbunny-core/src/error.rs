@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 /// Broad error categories, usable by the CLI and the Tauri layer without
 /// string matching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -119,10 +117,6 @@ impl Error {
 
     pub fn safety(message: impl Into<String>) -> Self {
         Self::Safety(message.into())
-    }
-
-    pub fn path_buf(&self) -> Option<PathBuf> {
-        None
     }
 }
 

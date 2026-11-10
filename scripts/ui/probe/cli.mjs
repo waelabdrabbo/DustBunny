@@ -53,7 +53,9 @@ function artifactDir() {
 }
 
 async function connectAnd(fn) {
-  return withPage(async ({ page, session, socket }) => fn({ page, session, socket }));
+  return withPage(async ({ page, session, socket }) =>
+    fn({ page, session, socket }),
+  );
 }
 
 async function setAppTheme(page, theme) {
@@ -95,7 +97,9 @@ async function commandConnect() {
 }
 
 async function commandStyles() {
-  const selectors = (values.selectors || "body,.app-shell,.rail,.app-main,button")
+  const selectors = (
+    values.selectors || "body,.app-shell,.rail,.app-main,button"
+  )
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
@@ -120,7 +124,9 @@ async function commandDom() {
 
 async function commandAria() {
   const payload = await connectAnd(async ({ page }) => {
-    return page.evaluate(ariaTreeScript({ selector: values.selector || "body" }));
+    return page.evaluate(
+      ariaTreeScript({ selector: values.selector || "body" }),
+    );
   });
   print(payload);
 }
@@ -154,7 +160,9 @@ async function commandShot() {
       await goRoute(page, values.route, null);
       await sleep(500);
     }
-    const name = values.name || `shot-${values.theme || "current"}-${values.width || "default"}`;
+    const name =
+      values.name ||
+      `shot-${values.theme || "current"}-${values.width || "default"}`;
     const path = join(dir, `${name}.png`);
     await page.screenshot({ path });
     return {
@@ -170,7 +178,7 @@ async function commandShot() {
 
 async function commandPress() {
   const key = positionals[1] || values.selector;
-  if (!key) throw new Error("usage: ui:probe press \"Meta+k\"");
+  if (!key) throw new Error('usage: ui:probe press "Meta+k"');
   const payload = await connectAnd(async ({ page }) => {
     await page.keyboard.press(key);
     await sleep(350);
@@ -178,7 +186,9 @@ async function commandPress() {
       key,
       hash: await page.evaluate("location.hash"),
       active: await page.evaluate(activeElementScript()),
-      dialogs: await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`),
+      dialogs: await page.evaluate(
+        `document.querySelectorAll('[role="dialog"]').length`,
+      ),
     };
   });
   print(payload);
@@ -186,7 +196,8 @@ async function commandPress() {
 
 async function commandEval() {
   const script = values.script ?? positionals[1];
-  if (!script) throw new Error("usage: ui:probe eval --script \"document.title\"");
+  if (!script)
+    throw new Error('usage: ui:probe eval --script "document.title"');
   const payload = await connectAnd(async ({ page }) => ({
     script,
     result: await page.evaluate(script),
@@ -197,7 +208,10 @@ async function commandEval() {
 async function commandFill() {
   const selector = values.selector;
   const value = values.value ?? positionals[1] ?? "";
-  if (!selector) throw new Error('usage: ui:probe fill --selector ".search-bar input" --value "photo"');
+  if (!selector)
+    throw new Error(
+      'usage: ui:probe fill --selector ".search-bar input" --value "photo"',
+    );
   const payload = await connectAnd(async ({ page }) => {
     await page.fill(selector, value);
     await sleep(500);
@@ -205,7 +219,9 @@ async function commandFill() {
       selector,
       value,
       active: await page.evaluate(activeElementScript()),
-      dialogs: await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`),
+      dialogs: await page.evaluate(
+        `document.querySelectorAll('[role="dialog"]').length`,
+      ),
     };
   });
   print(payload);
@@ -213,7 +229,8 @@ async function commandFill() {
 
 async function commandClick() {
   const selector = values.selector;
-  if (!selector) throw new Error("usage: ui:probe click --selector \".history-card\"");
+  if (!selector)
+    throw new Error('usage: ui:probe click --selector ".history-card"');
   const payload = await connectAnd(async ({ page }) => {
     if (values.button === "right") {
       const result = await page.evaluate(
@@ -252,7 +269,9 @@ async function commandClick() {
         button: "right",
         result,
         contextMenu,
-        dialogs: await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`),
+        dialogs: await page.evaluate(
+          `document.querySelectorAll('[role="dialog"]').length`,
+        ),
       };
     }
     await page.click(selector);
@@ -331,8 +350,12 @@ async function commandProbe() {
 
 function commandReport() {
   mkdirSync(latestRoot, { recursive: true });
-  const files = readdirSync(latestRoot).filter((file) => file.endsWith(".json"));
-  const runs = files.map((file) => JSON.parse(readFileSync(join(latestRoot, file), "utf8")));
+  const files = readdirSync(latestRoot).filter((file) =>
+    file.endsWith(".json"),
+  );
+  const runs = files.map((file) =>
+    JSON.parse(readFileSync(join(latestRoot, file), "utf8")),
+  );
   const checks = runs.flatMap((run) => run.checks || []);
   const summary = summarize(checks, Number(values.phase));
   const failures = checks.filter((item) => !item.skipped && !item.pass);
@@ -361,12 +384,18 @@ function commandReport() {
         lines.push(
           `- \`${item.id}\` (phase ${item.phase}) expected ${JSON.stringify(item.expected)}, actual ${JSON.stringify(item.actual)}`,
         );
-        if (item.detail) lines.push(`  - ${String(item.detail).split("\n").join("\n    ")}`);
+        if (item.detail)
+          lines.push(`  - ${String(item.detail).split("\n").join("\n    ")}`);
       }
       lines.push("");
     }
   }
-  lines.push("## All checks", "", "| check | phase | result | actual | target |", "|---|---|---|---|---|");
+  lines.push(
+    "## All checks",
+    "",
+    "| check | phase | result | actual | target |",
+    "|---|---|---|---|---|",
+  );
   for (const item of checks.sort((a, b) => a.id.localeCompare(b.id))) {
     const result = item.skipped ? "skip" : item.pass ? "pass" : "FAIL";
     lines.push(
@@ -402,7 +431,9 @@ const handlers = {
 try {
   const handler = handlers[command];
   if (!handler) {
-    throw new Error(`unknown command: ${command} (${Object.keys(handlers).join(", ")})`);
+    throw new Error(
+      `unknown command: ${command} (${Object.keys(handlers).join(", ")})`,
+    );
   }
   await handler();
 } catch (error) {

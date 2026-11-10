@@ -33,7 +33,8 @@ function domSerializer(options) {
       if (type === "radio") return "radio";
       if (type === "search") return "searchbox";
       if (type === "range") return "slider";
-      if (type === "button" || type === "submit" || type === "reset") return "button";
+      if (type === "button" || type === "submit" || type === "reset")
+        return "button";
       return "textbox";
     }
     return null;
@@ -46,7 +47,9 @@ function domSerializer(options) {
       .split(/\s+/)
       .map(function (id) {
         var target = document.getElementById(id);
-        return target ? (target.innerText || target.textContent || "").trim() : "";
+        return target
+          ? (target.innerText || target.textContent || "").trim()
+          : "";
       })
       .filter(Boolean)
       .join(" ");
@@ -63,7 +66,9 @@ function domSerializer(options) {
     if (title && title.trim()) return title.trim();
     var placeholder = el.getAttribute("placeholder");
     if (placeholder && placeholder.trim()) return placeholder.trim();
-    var text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    var text = (el.innerText || el.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim();
     return text ? text.slice(0, 80) : "";
   }
 
@@ -72,7 +77,12 @@ function domSerializer(options) {
     if (el === document.documentElement) return "html";
     var parts = [];
     var node = el;
-    while (node && node.nodeType === 1 && node !== document.body && parts.length < 5) {
+    while (
+      node &&
+      node.nodeType === 1 &&
+      node !== document.body &&
+      parts.length < 5
+    ) {
       var part = node.tagName.toLowerCase();
       if (node.id) {
         parts.unshift(part + "#" + node.id);
@@ -108,12 +118,23 @@ function domSerializer(options) {
   function walk(el, level) {
     if (count >= maxNodes) return null;
     var tag = el.tagName.toLowerCase();
-    if (["script", "style", "link", "meta", "noscript", "template"].indexOf(tag) >= 0) return null;
+    if (
+      ["script", "style", "link", "meta", "noscript", "template"].indexOf(
+        tag,
+      ) >= 0
+    )
+      return null;
     if (el.closest("#__ui_probe_highlights")) return null;
 
     var rect = el.getBoundingClientRect();
     var cs = getComputedStyle(el);
-    if (tag !== "body" && tag !== "html" && rect.width === 0 && rect.height === 0) return null;
+    if (
+      tag !== "body" &&
+      tag !== "html" &&
+      rect.width === 0 &&
+      rect.height === 0
+    )
+      return null;
 
     count += 1;
     var node = {
@@ -130,15 +151,18 @@ function domSerializer(options) {
       styles: {
         userSelect: cs.userSelect || cs.getPropertyValue("-webkit-user-select"),
         cursor: cs.cursor,
-        overscrollBehavior: cs.overscrollBehavior || cs.getPropertyValue("overscroll-behavior"),
+        overscrollBehavior:
+          cs.overscrollBehavior || cs.getPropertyValue("overscroll-behavior"),
         overscrollBehaviorY:
-          cs.overscrollBehaviorY || cs.getPropertyValue("overscroll-behavior-y"),
+          cs.overscrollBehaviorY ||
+          cs.getPropertyValue("overscroll-behavior-y"),
         webkitUserDrag: cs.getPropertyValue("-webkit-user-drag"),
         position: cs.position,
         zIndex: cs.zIndex,
         display: cs.display,
         visibility: cs.visibility,
-        backdropFilter: cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"),
+        backdropFilter:
+          cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"),
         fontSmoothing: cs.getPropertyValue("-webkit-font-smoothing"),
         animationName: cs.animationName,
         paddingBlockStart: cs.paddingBlockStart || cs.paddingTop,
@@ -230,7 +254,8 @@ function ariaSerializer(options) {
       if (type === "checkbox") return "checkbox";
       if (type === "radio") return "radio";
       if (type === "search") return "searchbox";
-      if (type === "button" || type === "submit" || type === "reset") return "button";
+      if (type === "button" || type === "submit" || type === "reset")
+        return "button";
       return "textbox";
     }
     return null;
@@ -252,7 +277,10 @@ function ariaSerializer(options) {
       el.getAttribute("alt") ||
       el.getAttribute("title") ||
       el.getAttribute("placeholder") ||
-      (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60) ||
+      (el.innerText || el.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60) ||
       ""
     );
   }
@@ -260,33 +288,51 @@ function ariaSerializer(options) {
   function walk(el, level) {
     if (count >= maxNodes) return;
     var tag = el.tagName.toLowerCase();
-    if (["script", "style", "link", "meta", "noscript", "template"].indexOf(tag) >= 0) return;
+    if (
+      ["script", "style", "link", "meta", "noscript", "template"].indexOf(
+        tag,
+      ) >= 0
+    )
+      return;
     if (el.closest("#__ui_probe_highlights")) return;
     var role = el.getAttribute("role") || implicitRole(el);
     var name = nameOf(el);
     var isFocusable =
       el.hasAttribute("tabindex") ||
-      ["button", "a", "input", "select", "textarea", "summary"].indexOf(tag) >= 0;
+      ["button", "a", "input", "select", "textarea", "summary"].indexOf(tag) >=
+        0;
     if (role || isFocusable) {
       count += 1;
       var bits = ["-".repeat(level) + (role || tag)];
       if (name) bits.push(JSON.stringify(name));
-      if (el.getAttribute("aria-selected")) bits.push("selected=" + el.getAttribute("aria-selected"));
-      if (el.getAttribute("aria-expanded")) bits.push("expanded=" + el.getAttribute("aria-expanded"));
-      if (el.getAttribute("aria-controls")) bits.push("controls=" + el.getAttribute("aria-controls"));
+      if (el.getAttribute("aria-selected"))
+        bits.push("selected=" + el.getAttribute("aria-selected"));
+      if (el.getAttribute("aria-expanded"))
+        bits.push("expanded=" + el.getAttribute("aria-expanded"));
+      if (el.getAttribute("aria-controls"))
+        bits.push("controls=" + el.getAttribute("aria-controls"));
       if (el.getAttribute("aria-activedescendant"))
-        bits.push("activedescendant=" + el.getAttribute("aria-activedescendant"));
+        bits.push(
+          "activedescendant=" + el.getAttribute("aria-activedescendant"),
+        );
       if (el.getAttribute("aria-hidden") === "true") bits.push("[aria-hidden]");
-      if (el.getAttribute("role") === "tab" && !el.getAttribute("aria-controls"))
+      if (
+        el.getAttribute("role") === "tab" &&
+        !el.getAttribute("aria-controls")
+      )
         bits.push("[tab-without-controls]");
       if (el.getAttribute("role") === "option") {
-        var nested = el.querySelectorAll("button, a, input, select, textarea, [tabindex]");
-        if (nested.length) bits.push("[nested-interactive x" + nested.length + "]");
+        var nested = el.querySelectorAll(
+          "button, a, input, select, textarea, [tabindex]",
+        );
+        if (nested.length)
+          bits.push("[nested-interactive x" + nested.length + "]");
       }
       if (isFocusable && !name) bits.push("[unnamed]");
       lines.push(bits.join(" "));
     }
-    for (var i = 0; i < el.children.length; i++) walk(el.children[i], level + (role ? 1 : 0));
+    for (var i = 0; i < el.children.length; i++)
+      walk(el.children[i], level + (role ? 1 : 0));
   }
 
   var root = document.querySelector(selector);
@@ -302,13 +348,19 @@ function scanScrollbar() {
       var rules = document.styleSheets[i].cssRules;
       for (var j = 0; j < rules.length; j++) {
         var rule = rules[j];
-        if (rule.selectorText && rule.selectorText.indexOf("::-webkit-scrollbar") >= 0) {
+        if (
+          rule.selectorText &&
+          rule.selectorText.indexOf("::-webkit-scrollbar") >= 0
+        ) {
           hits.push(rule.cssText.slice(0, 180));
         }
         if (rule.cssRules) {
           for (var k = 0; k < rule.cssRules.length; k++) {
             var nested = rule.cssRules[k];
-            if (nested.selectorText && nested.selectorText.indexOf("::-webkit-scrollbar") >= 0) {
+            if (
+              nested.selectorText &&
+              nested.selectorText.indexOf("::-webkit-scrollbar") >= 0
+            ) {
               hits.push(nested.cssText.slice(0, 180));
             }
           }
@@ -358,7 +410,13 @@ function drawHighlights(selectors) {
         "px;outline:2px solid #ff2d95;outline-offset:-2px;background:rgba(255,45,149,0.08);box-sizing:border-box";
       var tag = document.createElement("div");
       tag.textContent =
-        index + " " + selector + " " + Math.round(rect.width) + "×" + Math.round(rect.height);
+        index +
+        " " +
+        selector +
+        " " +
+        Math.round(rect.width) +
+        "×" +
+        Math.round(rect.height);
       tag.style.cssText =
         "position:absolute;left:0;top:" +
         (rect.top < 20 ? "2px" : "-18px") +
@@ -444,7 +502,8 @@ function readStyleMap(selectors) {
         cs.overscrollBehaviorY || cs.getPropertyValue("overscroll-behavior-y"),
       webkitUserDrag: cs.getPropertyValue("-webkit-user-drag"),
       webkitFontSmoothing: cs.getPropertyValue("-webkit-font-smoothing"),
-      backdropFilter: cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"),
+      backdropFilter:
+        cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"),
       animationName: cs.animationName,
       fontSize: cs.fontSize,
       borderRadius: cs.borderRadius,

@@ -43,16 +43,16 @@ dustbunny clean --path ~/Downloads/old.iso --delete --yes
 
 ## Exit codes
 
-| Code | Meaning |
-| --- | --- |
-| 0 | success |
-| 1 | I/O or internal failure (also partial cleanup failures) |
-| 2 | usage or invalid path/format |
-| 3 | not found / no index / no snapshot |
-| 4 | permission denied |
-| 5 | refused by cleanup safety |
-| 6 | canceled |
-| 7 | index/resource busy |
+| Code | Meaning                                                 |
+| ---- | ------------------------------------------------------- |
+| 0    | success                                                 |
+| 1    | I/O or internal failure (also partial cleanup failures) |
+| 2    | usage or invalid path/format                            |
+| 3    | not found / no index / no snapshot                      |
+| 4    | permission denied                                       |
+| 5    | refused by cleanup safety                               |
+| 6    | canceled                                                |
+| 7    | index/resource busy                                     |
 
 ## JSON
 

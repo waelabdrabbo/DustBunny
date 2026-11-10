@@ -2,7 +2,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 
-export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const repoRoot = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
 export const sessionPath = join(repoRoot, ".ui-session.json");
 export const resultsRoot = join(repoRoot, "test-results", "ui");
 export const latestRoot = join(resultsRoot, "latest");

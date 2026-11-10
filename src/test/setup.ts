@@ -12,7 +12,8 @@ if (!("ResizeObserver" in globalThis)) {
     unobserve() {}
     disconnect() {}
   }
-  globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
+  globalThis.ResizeObserver =
+    ResizeObserverStub as unknown as typeof ResizeObserver;
 }
 
 // Radix Select measures and captures the pointer; jsdom implements neither.
@@ -26,7 +27,12 @@ Element.prototype.scrollTo ??= () => {};
 
 if (!("requestAnimationFrame" in globalThis)) {
   globalThis.requestAnimationFrame = ((callback: FrameRequestCallback) =>
-    setTimeout(() => callback(performance.now()), 0)) as unknown as typeof requestAnimationFrame;
+    setTimeout(
+      () => callback(performance.now()),
+      0,
+    )) as unknown as typeof requestAnimationFrame;
   globalThis.cancelAnimationFrame = ((handle: number) =>
-    clearTimeout(handle as unknown as NodeJS.Timeout)) as typeof cancelAnimationFrame;
+    clearTimeout(
+      handle as unknown as NodeJS.Timeout,
+    )) as typeof cancelAnimationFrame;
 }

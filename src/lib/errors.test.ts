@@ -3,12 +3,17 @@ import { errorMessage } from "./errors";
 
 describe("errorMessage", () => {
   it("keeps a thrown error's message", () => {
-    expect(errorMessage(new Error("permission denied"))).toBe("permission denied");
+    expect(errorMessage(new Error("permission denied"))).toBe(
+      "permission denied",
+    );
   });
 
   it("reads the message out of a Tauri command rejection", () => {
     expect(
-      errorMessage({ code: "invalid_path", message: "cannot open scan root /tmp/nope" }),
+      errorMessage({
+        code: "invalid_path",
+        message: "cannot open scan root /tmp/nope",
+      }),
     ).toBe("cannot open scan root /tmp/nope");
   });
 

@@ -30,7 +30,9 @@ describe("resolveShortcut", () => {
   it("maps Cmd shortcuts on macOS", () => {
     expect(resolveShortcut(event("k", { meta: true }), mac)).toBe("search");
     expect(resolveShortcut(event("n", { meta: true }), mac)).toBe("new-scan");
-    expect(resolveShortcut(event("o", { meta: true }), mac)).toBe("open-folder");
+    expect(resolveShortcut(event("o", { meta: true }), mac)).toBe(
+      "open-folder",
+    );
     expect(resolveShortcut(event(",", { meta: true }), mac)).toBe("settings");
     expect(resolveShortcut(event("/", { meta: true }), mac)).toBe("shortcuts");
   });
@@ -38,7 +40,9 @@ describe("resolveShortcut", () => {
   it("maps Ctrl shortcuts on Windows", () => {
     expect(resolveShortcut(event("k", { ctrl: true }), win)).toBe("search");
     expect(resolveShortcut(event("n", { ctrl: true }), win)).toBe("new-scan");
-    expect(resolveShortcut(event("o", { ctrl: true }), win)).toBe("open-folder");
+    expect(resolveShortcut(event("o", { ctrl: true }), win)).toBe(
+      "open-folder",
+    );
   });
 
   it("does not treat Ctrl as the macOS app modifier", () => {
@@ -46,7 +50,9 @@ describe("resolveShortcut", () => {
   });
 
   it("respects an open modal", () => {
-    expect(resolveShortcut(event("k", { meta: true }), { ...mac, modalOpen: true })).toBeNull();
+    expect(
+      resolveShortcut(event("k", { meta: true }), { ...mac, modalOpen: true }),
+    ).toBeNull();
     expect(resolveShortcut(event("?"), { ...mac, modalOpen: true })).toBeNull();
   });
 
@@ -54,7 +60,9 @@ describe("resolveShortcut", () => {
     const select = document.createElement("select");
     expect(resolveShortcut(event("?", { target: select }), mac)).toBeNull();
     expect(resolveShortcut(event("s", { target: select }), mac)).toBeNull();
-    expect(resolveShortcut(event(",", { meta: true, target: select }), mac)).toBe("settings");
+    expect(
+      resolveShortcut(event(",", { meta: true, target: select }), mac),
+    ).toBe("settings");
   });
 
   it("supports F1 and ?", () => {
@@ -63,7 +71,9 @@ describe("resolveShortcut", () => {
   });
 
   it("ignores events already handled by a component", () => {
-    expect(resolveShortcut(event("k", { meta: true, prevented: true }), mac)).toBeNull();
+    expect(
+      resolveShortcut(event("k", { meta: true, prevented: true }), mac),
+    ).toBeNull();
   });
 });
 

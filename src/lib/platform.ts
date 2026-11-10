@@ -3,7 +3,8 @@ export type Os = "macos" | "windows" | "linux" | "other";
 export function normalizeOs(value: string | null | undefined): Os {
   const os = (value ?? "").toLowerCase();
   if (os === "macos" || os === "darwin" || os.includes("mac")) return "macos";
-  if (os === "windows" || os === "win32" || os.includes("win")) return "windows";
+  if (os === "windows" || os === "win32" || os.includes("win"))
+    return "windows";
   if (os === "linux" || os.includes("linux")) return "linux";
   return "other";
 }
@@ -26,7 +27,9 @@ export function matchesModifier(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey">,
   os: Os,
 ): boolean {
-  return os === "macos" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return os === "macos"
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {

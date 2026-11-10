@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Clock3, GitCompareArrows } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatDate, formatPercent } from "@/lib/format";
 import { locationKey, runsByLocation } from "@/lib/history";
 import CompareDetail from "@/features/history/CompareDetail";
@@ -114,7 +115,7 @@ export default function HistoryPanel({
           {history.isLoading ? (
             <LoadingState size={16} label={t("common.loading")} />
           ) : history.isError ? (
-            <p className="form-error">{String(history.error)}</p>
+            <p className="form-error">{errorMessage(history.error)}</p>
           ) : !currentRun ? (
             <PaneMessage
               icon={<GitCompareArrows size={20} />}
@@ -137,7 +138,7 @@ export default function HistoryPanel({
                 <LoadingState size={16} label={t("common.loading")} />
               ) : null}
               {comparison.isError ? (
-                <p className="form-error">{String(comparison.error)}</p>
+                <p className="form-error">{errorMessage(comparison.error)}</p>
               ) : comparison.data ? (
                 <CompareDetail data={comparison.data} locale={locale} />
               ) : null}

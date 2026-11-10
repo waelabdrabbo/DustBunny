@@ -51,12 +51,16 @@ export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
       if (event.defaultPrevented) return;
       const container = containerRef.current;
       if (!container) return;
-      const rows = Array.from(container.querySelectorAll<HTMLElement>(itemSelector));
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>(itemSelector),
+      );
       if (rows.length === 0) return;
       const target = event.target as HTMLElement;
       const rawIndex = target.dataset.index;
       const current =
-        rawIndex === undefined || rawIndex === "" ? rows.indexOf(target) : Number(rawIndex);
+        rawIndex === undefined || rawIndex === ""
+          ? rows.indexOf(target)
+          : Number(rawIndex);
       if (!Number.isInteger(current) || current < 0) return;
       const total = count ?? rows.length;
 

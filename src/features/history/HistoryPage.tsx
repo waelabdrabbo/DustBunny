@@ -64,6 +64,12 @@ export default function HistoryPage() {
       api.historyPin(id, pinned),
     onSuccess: () =>
       void queryClient.invalidateQueries({ queryKey: ["history"] }),
+    onError: (error) =>
+      toast({
+        title: t("errors.history"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.historyDelete(id),
@@ -106,6 +112,16 @@ export default function HistoryPage() {
       });
   };
 
+  const reveal = (path: string) => {
+    void api.revealPath(path).catch((error) =>
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
+  };
+
   const deleteScan = (scanId: string) => {
     void confirmDestructive({
       title: t("history.delete"),
@@ -141,7 +157,22 @@ export default function HistoryPage() {
         <LoadingState size={18} label={t("common.loading")} />
       ) : null}
 
-      {!history.isLoading && locations.length === 0 ? (
+      {!history.isLoading && history.isError ? (
+        <EmptyState
+          size="large"
+          level={2}
+          icon={Clock}
+          title={t("errors.history")}
+          body={errorMessage(history.error)}
+          action={{
+            label: t("common.retry"),
+            primary: true,
+            onClick: () => void history.refetch(),
+          }}
+        />
+      ) : null}
+
+      {!history.isLoading && !history.isError && locations.length === 0 ? (
         <EmptyState
           size="large"
           level={2}
@@ -200,7 +231,7 @@ export default function HistoryPage() {
               {
                 label: revealLabel,
                 disabled: !path || remote,
-                onSelect: () => void api.revealPath(path),
+                onSelect: () => reveal(path),
               },
               {
                 label: t("shortcuts.copyPath"),

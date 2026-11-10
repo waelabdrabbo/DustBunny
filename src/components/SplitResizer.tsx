@@ -48,9 +48,9 @@ export default function SplitResizer({
       }}
       onPointerMove={(event) => {
         if (!start.current) return;
-        onChange(
-          clamp(start.current.width - (event.clientX - start.current.x)),
-        );
+        const rtl = document.documentElement.dir === "rtl";
+        const delta = event.clientX - start.current.x;
+        onChange(clamp(start.current.width + (rtl ? delta : -delta)));
       }}
       onPointerUp={(event) => {
         start.current = null;
@@ -68,9 +68,9 @@ export default function SplitResizer({
         const rtl = document.documentElement.dir === "rtl";
         const step = 16;
         let next: number | null = null;
-        if (event.key === "ArrowLeft") next = width - (rtl ? -step : step);
+        if (event.key === "ArrowLeft") next = width + (rtl ? -step : step);
         else if (event.key === "ArrowRight")
-          next = width + (rtl ? -step : step);
+          next = width + (rtl ? step : -step);
         else if (event.key === "Home") next = min;
         else if (event.key === "End") next = max;
         if (next == null) return;

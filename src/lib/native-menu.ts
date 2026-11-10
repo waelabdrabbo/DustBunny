@@ -1,4 +1,9 @@
-import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
+import {
+  Menu,
+  MenuItem,
+  PredefinedMenuItem,
+  Submenu,
+} from "@tauri-apps/api/menu";
 import type { CommandId } from "./commands";
 import { isTauri } from "./api";
 import { e2eState, type MenuModel } from "./e2e";
@@ -51,7 +56,10 @@ async function commandItem(
  * Predefined items keep their native behavior (hide, quit, standard clipboard)
  * while taking a localized label, because macOS otherwise renders English.
  */
-function predefined(item: PredefinedKind, text: string): Promise<PredefinedMenuItem> {
+function predefined(
+  item: PredefinedKind,
+  text: string,
+): Promise<PredefinedMenuItem> {
   return PredefinedMenuItem.new({ item, text });
 }
 
@@ -130,7 +138,12 @@ export async function installApplicationMenu({
     text: t("menu.file"),
     items: [
       await commandItem("new-scan", t("menu.newScan"), run, "CmdOrCtrl+N"),
-      await commandItem("open-folder", t("menu.openFolder"), run, "CmdOrCtrl+O"),
+      await commandItem(
+        "open-folder",
+        t("menu.openFolder"),
+        run,
+        "CmdOrCtrl+O",
+      ),
       await separator(),
       closeFile,
     ],
@@ -138,15 +151,7 @@ export async function installApplicationMenu({
 
   const editMenu = await Submenu.new({
     text: t("menu.edit"),
-    items: [
-      undo,
-      redo,
-      await separator(),
-      cut,
-      copy,
-      paste,
-      selectAll,
-    ],
+    items: [undo, redo, await separator(), cut, copy, paste, selectAll],
   });
 
   const viewMenu = await Submenu.new({
@@ -158,7 +163,12 @@ export async function installApplicationMenu({
       await commandItem("history", t("nav.history"), run),
       await separator(),
       await commandItem("search", t("common.search"), run, "CmdOrCtrl+K"),
-      await commandItem("shortcuts", t("menu.keyboardShortcuts"), run, "CmdOrCtrl+/"),
+      await commandItem(
+        "shortcuts",
+        t("menu.keyboardShortcuts"),
+        run,
+        "CmdOrCtrl+/",
+      ),
     ],
   });
 
@@ -195,7 +205,11 @@ export async function installApplicationMenu({
           title: t("app.name"),
           items: [
             { id: "about", label: t("menu.about") },
-            { id: "settings", label: t("menu.settings"), accelerator: "CmdOrCtrl+," },
+            {
+              id: "settings",
+              label: t("menu.settings"),
+              accelerator: "CmdOrCtrl+,",
+            },
             { id: "services", label: t("menu.services") },
             { id: "hide", label: t("menu.hide") },
             { id: "hide-others", label: t("menu.hideOthers") },
@@ -206,8 +220,16 @@ export async function installApplicationMenu({
         {
           title: t("menu.file"),
           items: [
-            { id: "new-scan", label: t("menu.newScan"), accelerator: "CmdOrCtrl+N" },
-            { id: "open-folder", label: t("menu.openFolder"), accelerator: "CmdOrCtrl+O" },
+            {
+              id: "new-scan",
+              label: t("menu.newScan"),
+              accelerator: "CmdOrCtrl+N",
+            },
+            {
+              id: "open-folder",
+              label: t("menu.openFolder"),
+              accelerator: "CmdOrCtrl+O",
+            },
             { id: "close-window", label: t("menu.close") },
           ],
         },
@@ -229,8 +251,16 @@ export async function installApplicationMenu({
             { id: "cleanup", label: t("nav.cleanup") },
             { id: "debloat", label: t("nav.debloat") },
             { id: "history", label: t("nav.history") },
-            { id: "search", label: t("common.search"), accelerator: "CmdOrCtrl+K" },
-            { id: "shortcuts", label: t("menu.keyboardShortcuts"), accelerator: "CmdOrCtrl+/" },
+            {
+              id: "search",
+              label: t("common.search"),
+              accelerator: "CmdOrCtrl+K",
+            },
+            {
+              id: "shortcuts",
+              label: t("menu.keyboardShortcuts"),
+              accelerator: "CmdOrCtrl+/",
+            },
           ],
         },
         {

@@ -63,7 +63,9 @@ export default function AppShell({ version }: Props) {
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
           <img
-            src={theme === "light" ? "/app-mark-light.svg" : "/app-mark-dark.svg"}
+            src={
+              theme === "light" ? "/app-mark-light.svg" : "/app-mark-dark.svg"
+            }
             alt=""
             className="rail-mark"
           />
@@ -79,7 +81,9 @@ export default function AppShell({ version }: Props) {
               to={to}
               end={end}
               title={t(key)}
-              className={({ isActive }) => cn("rail-link", isActive && "is-active")}
+              className={({ isActive }) =>
+                cn("rail-link", isActive && "is-active")
+              }
             >
               <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
               <span>{t(key)}</span>

@@ -29,7 +29,11 @@ export function useRescan() {
       if (pending.current) return;
       const paths = roots.filter(Boolean);
       if (paths.length === 0) {
-        toast({ title: t("errors.scanStart"), message: t("history.noPath"), tone: "danger" });
+        toast({
+          title: t("errors.scanStart"),
+          message: t("history.noPath"),
+          tone: "danger",
+        });
         return;
       }
       pending.current = true;

@@ -36,14 +36,12 @@ vi.mock("@/charts/SunburstCanvas", () => ({
         <span data-testid="chart-caption">{centerCaption}</span>
       ) : null}
       <span data-testid="chart-children">
-        {focus.children.map((child) => `${child.name}:${child.allocated}`).join("|")}
+        {focus.children
+          .map((child) => `${child.name}:${child.allocated}`)
+          .join("|")}
       </span>
       {focus.children.map((child) => (
-        <button
-          key={child.id}
-          type="button"
-          onClick={() => onFocus(child.id)}
-        >
+        <button key={child.id} type="button" onClick={() => onFocus(child.id)}>
           drill-{child.name}
         </button>
       ))}
@@ -349,9 +347,7 @@ describe("ScanPage hidden space", () => {
     renderScanPage();
 
     await screen.findByTestId("chart-children");
-    const footer = document.querySelector(
-      ".chart-stage-totals",
-    ) as HTMLElement;
+    const footer = document.querySelector(".chart-stage-totals") as HTMLElement;
     const text = (footer.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
     expect(text).toContain("Logical size");
     expect(text).toContain("20 KB");
@@ -517,7 +513,9 @@ describe("ScanPage header", () => {
       await screen.findByRole("button", { name: "Search in this folder" }),
     );
 
-    await waitFor(() => expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 1));
+    await waitFor(() =>
+      expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 1),
+    );
     await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(true));
     expect(useAppStore.getState().searchSeed).toBe("");
     expect(useAppStore.getState().searchFolder).toBe("/fixture/projects");
@@ -590,7 +588,9 @@ describe("ScanPage header", () => {
 
     expect(stop).toHaveClass("danger-ghost");
     expect(stop.closest(".scan-head-actions")).not.toBeNull();
-    expect(document.querySelector(".scan-head-actions .button.primary")).toBeNull();
+    expect(
+      document.querySelector(".scan-head-actions .button.primary"),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: "More scan actions" }),
     ).toBeInTheDocument();
@@ -684,7 +684,9 @@ describe("ScanPage header", () => {
     renderScanPage();
 
     expect(await screen.findByText("Nothing to clean")).toBeInTheDocument();
-    expect(document.querySelector(".scan-head-actions .button.primary")).toBeNull();
+    expect(
+      document.querySelector(".scan-head-actions .button.primary"),
+    ).toBeNull();
   });
 
   it("falls back to Scan again and Summary only when cleanup cannot be read", async () => {
@@ -894,7 +896,9 @@ describe("ScanPage discovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "drill-bulk" }));
 
     await waitFor(() =>
-      expect(screen.queryByText(/Click a slice to zoom/)).not.toBeInTheDocument(),
+      expect(
+        screen.queryByText(/Click a slice to zoom/),
+      ).not.toBeInTheDocument(),
     );
   });
 });
@@ -939,8 +943,12 @@ describe("ScanPage remote scans", () => {
     mountScanPage();
 
     expect(await screen.findByText("Remote · read-only")).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Cleanup" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /live/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Cleanup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /live/i }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("Show in Finder")).not.toBeInTheDocument();
     expect(screen.queryByText("Show in folder")).not.toBeInTheDocument();
   });

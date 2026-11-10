@@ -7,19 +7,19 @@ on macOS.
 
 ## Window chrome
 
-| Concern | Implementation |
-|---|---|
-| Title bar | macOS `titleBarStyle: "Overlay"` + `hiddenTitle: true`; native traffic lights stay top-left at `(20, 18)` |
-| Drag region | `src/components/WindowDragStrip.tsx`: a 38px empty strip with `data-tauri-drag-region`; Tauri handles drag and double-click zoom. Capability: `core:window:allow-start-dragging` |
-| Content inset | `--titlebar-height: 38px` on `[data-platform="macos"]`; `.app-main` is clipped and padded by it, so the rail, the fixed page header, and the scrolled body all start below the traffic lights |
-| Material | `src-tauri/src/window_chrome.rs`: macOS `UnderWindowBackground` vibrancy; `app_info.window_material` drives `data-material="vibrancy"`; the rail is transparent, `.app-main` stays opaque |
-| Theme | `set_window_theme` follows the app theme (`system`/`dark`/`light`) so the native frame never mismatches the content; `system` re-resolves once the native appearance lands, because WKWebView can keep the previous `prefers-color-scheme` for a beat |
-| Lifecycle | `visible: false` until the frontend calls `app_ready`; a 3s Rust fail-safe shows the window if the frontend fails. macOS close hides the window and `RunEvent::Reopen` shows it again; `Cmd+Q` still quits |
-| Geometry | `window-state.json` v1 in the app data dir, saved on close/exit, restored at startup, clamped to a connected monitor |
-| Caption buttons | Never custom. Windows keeps native caption buttons/Snap Layouts; Linux keeps its GTK frame |
-| App menu | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu`; predefined items take localized labels (`About DustBunny`, `Zoom`, …) and keep their native behavior |
-| Context menu | `src/components/ContextMenu.tsx`: a Radix trigger wraps each row/card, so right-click and the keyboard context-menu key open it at the pointer; items come from the caller, styled by `.menu-content`/`.menu-item` |
-| File menu | New Scan `Cmd+N` and Open Folder… `Cmd+O` (both open the folder picker and start the scan), Close Window `Cmd+W` |
+| Concern         | Implementation                                                                                                                                                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Title bar       | macOS `titleBarStyle: "Overlay"` + `hiddenTitle: true`; native traffic lights stay top-left at `(20, 18)`                                                                                                                                             |
+| Drag region     | `src/components/WindowDragStrip.tsx`: a 38px empty strip with `data-tauri-drag-region`; Tauri handles drag and double-click zoom. Capability: `core:window:allow-start-dragging`                                                                      |
+| Content inset   | `--titlebar-height: 38px` on `[data-platform="macos"]`; `.app-main` is clipped and padded by it, so the rail, the fixed page header, and the scrolled body all start below the traffic lights                                                         |
+| Material        | `src-tauri/src/window_chrome.rs`: macOS `UnderWindowBackground` vibrancy; `app_info.window_material` drives `data-material="vibrancy"`; the rail is transparent, `.app-main` stays opaque                                                             |
+| Theme           | `set_window_theme` follows the app theme (`system`/`dark`/`light`) so the native frame never mismatches the content; `system` re-resolves once the native appearance lands, because WKWebView can keep the previous `prefers-color-scheme` for a beat |
+| Lifecycle       | `visible: false` until the frontend calls `app_ready`; a 3s Rust fail-safe shows the window if the frontend fails. macOS close hides the window and `RunEvent::Reopen` shows it again; `Cmd+Q` still quits                                            |
+| Geometry        | `window-state.json` v1 in the app data dir, saved on close/exit, restored at startup, clamped to a connected monitor                                                                                                                                  |
+| Caption buttons | Never custom. Windows keeps native caption buttons/Snap Layouts; Linux keeps its GTK frame                                                                                                                                                            |
+| App menu        | `src/lib/native-menu.ts` installs the macOS app menu (Settings… `Cmd+,`, File/Edit/View/Window/Help) through `Menu.setAsAppMenu`; predefined items take localized labels (`About DustBunny`, `Zoom`, …) and keep their native behavior                |
+| Context menu    | `src/components/ContextMenu.tsx`: a Radix trigger wraps each row/card, so right-click and the keyboard context-menu key open it at the pointer; items come from the caller, styled by `.menu-content`/`.menu-item`                                    |
+| File menu       | New Scan `Cmd+N` and Open Folder… `Cmd+O` (both open the folder picker and start the scan), Close Window `Cmd+W`                                                                                                                                      |
 
 ## Input and chrome defaults
 

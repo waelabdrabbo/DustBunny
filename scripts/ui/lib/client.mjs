@@ -5,7 +5,11 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function connect(options = {}) {
   const session = readSession();
-  const socket = options.socket || process.env.DUSTBUNNY_E2E_SOCKET || session?.socket || socketPath();
+  const socket =
+    options.socket ||
+    process.env.DUSTBUNNY_E2E_SOCKET ||
+    session?.socket ||
+    socketPath();
   const client = new PluginClient(socket);
   await client.connect();
   const page = new TauriPage(client);
@@ -44,7 +48,9 @@ export async function waitFor(page, fn, timeout = 5000, interval = 100) {
 }
 
 export async function goRoute(page, hash, selector, timeout = 6000) {
-  await page.evaluate(`(function(){ location.hash = ${JSON.stringify(hash)}; return location.hash; })()`);
+  await page.evaluate(
+    `(function(){ location.hash = ${JSON.stringify(hash)}; return location.hash; })()`,
+  );
   if (selector) await page.waitForSelector(selector, timeout);
   await sleep(150);
 }

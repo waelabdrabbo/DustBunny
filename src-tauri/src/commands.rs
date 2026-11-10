@@ -55,8 +55,14 @@ impl From<Error> for ApiError {
 
 impl From<std::io::Error> for ApiError {
     fn from(err: std::io::Error) -> Self {
+        let code = match err.kind() {
+            std::io::ErrorKind::NotFound => "not_found",
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            std::io::ErrorKind::WouldBlock => "busy",
+            _ => "io",
+        };
         Self {
-            code: "io".to_owned(),
+            code: code.to_owned(),
             message: err.to_string(),
         }
     }
@@ -557,114 +563,126 @@ pub fn index_status(state: State<'_, AppState>) -> IndexStatus {
 }
 
 #[tauri::command]
-pub fn index_build(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    request: IndexBuildRequest,
-) -> ApiResult<IndexStatus> {
-    if state.index_status().state == "building" {
-        return Err(ApiError::from("the index is already building".to_owned()));
-    }
-    let mut settings = state.settings();
-    let roots: Vec<PathBuf> = request
-        .roots
-        .unwrap_or_else(|| settings.index_roots.clone())
-        .into_iter()
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-        .collect();
-    let roots = if roots.is_empty() {
-        dustbunny_core::volumes::home_dir()
-            .map(|home| vec![home])
-            .unwrap_or_default()
-    } else {
-        roots
-    };
-    if roots.is_empty() {
-        return Err(ApiError::from(
-            "choose at least one location for the index".to_owned(),
-        ));
-    }
-    settings.index_enabled = true;
-    settings.index_roots = roots
-        .iter()
-        .map(|root| root.display().to_string())
-        .collect();
-    settings.save(&state.store.paths.settings_file)?;
-    if let Ok(mut slot) = state.settings.write() {
-        *slot = settings.clone();
-    }
-    let mut options = settings.to_scan_options();
-    options.live_updates = false;
-    options.exclude_app_data = true;
-    let prepared = Arc::new(prepare_scan(ScanRequest { roots, options })?);
-    let root_coverages = prepared.scope.roots.clone();
-    let initial = IndexStatus {
-        state: "building".to_owned(),
-        enabled: true,
-        built_at: None,
-        roots: root_coverages,
-        totals: None,
-        progress: Some(prepared.progress_snapshot()),
-        error: None,
-    };
-    state.set_index_status(initial.clone());
-    if let Ok(mut slot) = state.index_cancel.lock() {
-        *slot = Some(Arc::clone(&prepared.cancel));
-    }
-    let store = state.store.clone();
-    let app_handle = app.clone();
-    let prepared_for_thread = Arc::clone(&prepared);
-    let cancel = Arc::clone(&prepared.cancel);
-    std::thread::Builder::new()
-        .name("dustbunny-index-build".to_owned())
-        .spawn(move || {
-            let progress_app = app_handle.clone();
-            let outcome = run_scan(&prepared_for_thread, move |progress| {
-                let _ = progress_app.emit(
-                    "index-status",
-                    json!({
-                        "state": "building",
-                        "enabled": true,
-                        "built_at": null,
-                        "roots": [],
-                        "totals": null,
-                        "progress": progress,
-                        "error": null,
-                    }),
-                );
-            });
-            let state = app_handle.state::<AppState>();
-            match outcome {
-                Ok(outcome) => {
-                    let tree_arc = Arc::clone(&prepared_for_thread.tree);
-                    let tree = match tree_arc.read() {
-                        Ok(tree) => tree,
-                        Err(_) => {
-                            let mut status = state.index_status();
-                            status.state = "error".to_owned();
-                            status.error = Some("index tree lock poisoned".to_owned());
-                            status.progress = None;
-                            state.set_index_status(status.clone());
-                            let _ = app_handle.emit("index-status", status);
-                            return;
-                        }
-                    };
-                    let totals = SnapshotTotals {
-                        logical: tree.total_logical,
-                        allocated: tree.total_allocated,
-                        files: tree.total_files,
-                        dirs: tree.total_dirs,
-                    };
-                    let meta = meta_from_outcome(
-                        &outcome,
-                        prepared_for_thread.scope.roots.clone(),
-                        prepared_for_thread.options.clone(),
-                        totals.clone(),
+pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResult<IndexStatus> {
+    off_thread("index build", move || {
+        let state = app.state::<AppState>();
+        if state.index_status().state == "building" {
+            return Err(ApiError::from("the index is already building".to_owned()));
+        }
+        let _claim = state
+            .index_build_lock
+            .try_lock()
+            .map_err(|_| ApiError::from("the index is already building".to_owned()))?;
+        let mut settings = state.settings();
+        let roots: Vec<PathBuf> = request
+            .roots
+            .unwrap_or_else(|| settings.index_roots.clone())
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect();
+        let roots = if roots.is_empty() {
+            dustbunny_core::volumes::home_dir()
+                .map(|home| vec![home])
+                .unwrap_or_default()
+        } else {
+            roots
+        };
+        if roots.is_empty() {
+            return Err(ApiError::from(
+                "choose at least one location for the index".to_owned(),
+            ));
+        }
+        settings.index_enabled = true;
+        settings.index_roots = roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect();
+        let mut options = settings.to_scan_options();
+        options.live_updates = false;
+        options.exclude_app_data = true;
+        let prepared = Arc::new(prepare_scan(ScanRequest { roots, options })?);
+        settings.save(&state.store.paths.settings_file)?;
+        if let Ok(mut slot) = state.settings.write() {
+            *slot = settings.clone();
+        }
+        let root_coverages = prepared.scope.roots.clone();
+        let initial = IndexStatus {
+            state: "building".to_owned(),
+            enabled: true,
+            built_at: None,
+            roots: root_coverages,
+            totals: None,
+            progress: Some(prepared.progress_snapshot()),
+            error: None,
+        };
+        state.set_index_status(initial.clone());
+        if let Ok(mut slot) = state.index_cancel.lock() {
+            *slot = Some(Arc::clone(&prepared.cancel));
+        }
+        let store = state.store.clone();
+        let app_handle = app.clone();
+        let prepared_for_thread = Arc::clone(&prepared);
+        let cancel = Arc::clone(&prepared.cancel);
+        let spawned = std::thread::Builder::new()
+            .name("dustbunny-index-build".to_owned())
+            .spawn(move || {
+                let progress_app = app_handle.clone();
+                let outcome = run_scan(&prepared_for_thread, move |progress| {
+                    let _ = progress_app.emit(
+                        "index-status",
+                        json!({
+                            "state": "building",
+                            "enabled": true,
+                            "built_at": null,
+                            "roots": [],
+                            "totals": null,
+                            "progress": progress,
+                            "error": null,
+                        }),
                     );
-                    let index_store = match IndexStore::open(&store.paths.root) {
-                        Ok(index_store) => index_store,
-                        Err(err) => {
+                });
+                let state = app_handle.state::<AppState>();
+                match outcome {
+                    Ok(outcome) => {
+                        let tree_arc = Arc::clone(&prepared_for_thread.tree);
+                        let tree = match tree_arc.read() {
+                            Ok(tree) => tree,
+                            Err(_) => {
+                                let mut status = state.index_status();
+                                status.state = "error".to_owned();
+                                status.error = Some("index tree lock poisoned".to_owned());
+                                status.progress = None;
+                                state.set_index_status(status.clone());
+                                let _ = app_handle.emit("index-status", status);
+                                return;
+                            }
+                        };
+                        let totals = SnapshotTotals {
+                            logical: tree.total_logical,
+                            allocated: tree.total_allocated,
+                            files: tree.total_files,
+                            dirs: tree.total_dirs,
+                        };
+                        let meta = meta_from_outcome(
+                            &outcome,
+                            prepared_for_thread.scope.roots.clone(),
+                            prepared_for_thread.options.clone(),
+                            totals.clone(),
+                        );
+                        let index_store = match IndexStore::open(&store.paths.root) {
+                            Ok(index_store) => index_store,
+                            Err(err) => {
+                                let mut status = state.index_status();
+                                status.state = "error".to_owned();
+                                status.error = Some(err.to_string());
+                                status.progress = None;
+                                state.set_index_status(status.clone());
+                                let _ = app_handle.emit("index-status", status);
+                                return;
+                            }
+                        };
+                        if let Err(err) = index_store.save(&meta, &tree) {
                             let mut status = state.index_status();
                             status.state = "error".to_owned();
                             status.error = Some(err.to_string());
@@ -673,54 +691,57 @@ pub fn index_build(
                             let _ = app_handle.emit("index-status", status);
                             return;
                         }
-                    };
-                    if let Err(err) = index_store.save(&meta, &tree) {
+                        drop(tree);
+                        if let Ok(mut slot) = state.index.lock() {
+                            *slot = Some(Arc::new(IndexData { tree: tree_arc }));
+                        }
+                        let status = IndexStatus {
+                            state: if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                                "canceled".to_owned()
+                            } else {
+                                "ready".to_owned()
+                            },
+                            enabled: true,
+                            built_at: Some(meta.built_at.clone()),
+                            roots: meta.roots.clone(),
+                            totals: Some(meta.totals.clone()),
+                            progress: Some(outcome.progress.clone()),
+                            error: None,
+                        };
+                        state.set_index_status(status.clone());
+                        if let Ok(mut slot) = state.index_cancel.lock() {
+                            *slot = None;
+                        }
+                        let _ = app_handle.emit("index-status", status);
+                    }
+                    Err(err) => {
                         let mut status = state.index_status();
                         status.state = "error".to_owned();
                         status.error = Some(err.to_string());
                         status.progress = None;
                         state.set_index_status(status.clone());
+                        if let Ok(mut slot) = state.index_cancel.lock() {
+                            *slot = None;
+                        }
                         let _ = app_handle.emit("index-status", status);
-                        return;
                     }
-                    drop(tree);
-                    if let Ok(mut slot) = state.index.lock() {
-                        *slot = Some(Arc::new(IndexData { tree: tree_arc }));
-                    }
-                    let status = IndexStatus {
-                        state: if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                            "canceled".to_owned()
-                        } else {
-                            "ready".to_owned()
-                        },
-                        enabled: true,
-                        built_at: Some(meta.built_at.clone()),
-                        roots: meta.roots.clone(),
-                        totals: Some(meta.totals.clone()),
-                        progress: Some(outcome.progress.clone()),
-                        error: None,
-                    };
-                    state.set_index_status(status.clone());
-                    if let Ok(mut slot) = state.index_cancel.lock() {
-                        *slot = None;
-                    }
-                    let _ = app_handle.emit("index-status", status);
                 }
-                Err(err) => {
-                    let mut status = state.index_status();
-                    status.state = "error".to_owned();
-                    status.error = Some(err.to_string());
-                    status.progress = None;
-                    state.set_index_status(status.clone());
-                    if let Ok(mut slot) = state.index_cancel.lock() {
-                        *slot = None;
-                    }
-                    let _ = app_handle.emit("index-status", status);
-                }
+            });
+        if let Err(err) = spawned {
+            let message = format!("cannot start index build: {err}");
+            let mut status = state.index_status();
+            status.state = "error".to_owned();
+            status.error = Some(message.clone());
+            status.progress = None;
+            state.set_index_status(status);
+            if let Ok(mut slot) = state.index_cancel.lock() {
+                *slot = None;
             }
-        })
-        .map_err(|err| ApiError::from(format!("cannot start index build: {err}")))?;
-    Ok(initial)
+            return Err(ApiError::from(message));
+        }
+        Ok(initial)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -790,7 +811,10 @@ pub async fn index_search(
 pub async fn volumes_list() -> Vec<VolumeInfo> {
     tauri::async_runtime::spawn_blocking(dustbunny_core::volumes::list_volumes_with_disks)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(|err| {
+            tracing::warn!(?err, "cannot list volumes");
+            Vec::new()
+        })
 }
 
 #[tauri::command]
@@ -826,14 +850,17 @@ pub async fn pick_file(app: AppHandle, title: Option<String>) -> Option<String> 
 }
 
 #[tauri::command]
-pub fn url_open(url: String) -> ApiResult<()> {
-    if !url.starts_with("https://") {
-        return Err(ApiError {
-            code: "invalid_url".to_owned(),
-            message: "only https links can be opened".to_owned(),
-        });
-    }
-    open::open_url(&url).map_err(ApiError::from)
+pub async fn url_open(url: String) -> ApiResult<()> {
+    off_thread("open url", move || {
+        if !url.starts_with("https://") {
+            return Err(ApiError {
+                code: "invalid_url".to_owned(),
+                message: "only https links can be opened".to_owned(),
+            });
+        }
+        open::open_url(&url).map_err(ApiError::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1398,7 +1425,7 @@ fn start_scan(
     let store = state.store.clone();
     let app_handle = app.clone();
     let view_for_thread = Arc::clone(&view);
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name(format!("dustbunny-scan-{scan_id}"))
         .spawn(move || {
             let progress_view = Arc::clone(&view_for_thread);
@@ -1480,8 +1507,14 @@ fn start_scan(
                     );
                 }
             }
-        })
-        .map_err(|err| ApiError::from(format!("cannot start scanner thread: {err}")))?;
+        });
+    if let Err(err) = spawned {
+        let message = format!("cannot start scanner thread: {err}");
+        view.set_status(ScanStatus::Failed);
+        view.set_error(message.clone());
+        state.remove(&view.id);
+        return Err(ApiError::from(message));
+    }
     Ok(summary_from_view(&view, false))
 }
 
@@ -1526,9 +1559,13 @@ fn ssh_probe_error(probe: SshProbe) -> ApiError {
 }
 
 #[tauri::command]
-pub fn scan_cancel(state: State<'_, AppState>, scan_id: String) -> ApiResult<bool> {
-    let view = state.get_or_load(&scan_id)?;
-    Ok(view.cancel())
+pub async fn scan_cancel(app: AppHandle, scan_id: String) -> ApiResult<bool> {
+    off_thread("scan cancel", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        Ok(view.cancel())
+    })
+    .await
 }
 
 /// Drop a completed session-only scan from memory. Saved records and running
@@ -1840,23 +1877,27 @@ pub struct HistoryComparisonResponse {
 }
 
 #[tauri::command]
-pub fn history_compare(
-    state: State<'_, AppState>,
+pub async fn history_compare(
+    app: AppHandle,
     base_id: String,
     target_id: String,
 ) -> ApiResult<HistoryComparisonResponse> {
-    let base = state.store.load_meta(&base_id)?;
-    let target = state.store.load_meta(&target_id)?;
-    Ok(HistoryComparisonResponse {
-        comparison: dustbunny_core::diff::compare_history(&base, &target),
-        base_available: state.get_loaded(&base_id).is_some(),
-        target_available: state.get_loaded(&target_id).is_some(),
+    off_thread("history compare", move || {
+        let state = app.state::<AppState>();
+        let base = state.store.load_meta(&base_id)?;
+        let target = state.store.load_meta(&target_id)?;
+        Ok(HistoryComparisonResponse {
+            comparison: dustbunny_core::diff::compare_history(&base, &target),
+            base_available: state.get_loaded(&base_id).is_some(),
+            target_available: state.get_loaded(&target_id).is_some(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
 pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupScan> {
-    tauri::async_runtime::spawn_blocking(move || {
+    off_thread("cleanup scan", move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
         if view.is_remote() {
@@ -1931,7 +1972,6 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
         Ok(scan)
     })
     .await
-    .map_err(|err| ApiError::from(format!("cleanup scan task failed: {err}")))?
 }
 
 #[tauri::command]
@@ -2067,6 +2107,12 @@ pub async fn cleanup_execute(
     .await
 }
 
+fn restore_cleanup_plan(state: &AppState, plan: &Arc<CleanupPlan>) {
+    if let Ok(mut slot) = state.cleanup_plans.lock() {
+        slot.insert(plan.token.clone(), Arc::clone(plan));
+    }
+}
+
 fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResult<CleanupResult> {
     let plan = state
         .cleanup_plans
@@ -2075,21 +2121,28 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
         .and_then(|mut slot| slot.remove(&request.token))
         .ok_or_else(|| ApiError::from("cleanup plan expired; review again".to_owned()))?;
     if request.mode == "permanent" && !request.confirmed {
-        if let Ok(mut slot) = state.cleanup_plans.lock() {
-            slot.insert(plan.token.clone(), plan.clone());
-        }
+        restore_cleanup_plan(state, &plan);
         return Err(ApiError::from(
             "permanent deletion was not confirmed".to_owned(),
         ));
     }
-    let view = state.get_or_load(&plan.scan_id)?;
+    let view = match state.get_or_load(&plan.scan_id) {
+        Ok(view) => view,
+        Err(err) => {
+            restore_cleanup_plan(state, &plan);
+            return Err(ApiError::from(err));
+        }
+    };
     let scan_roots = cleanup_scope_roots(&view);
     for item in &plan.items {
-        validate_path_for_cleanup(
+        if let Err(err) = validate_path_for_cleanup(
             &PathBuf::from(&item.path),
             &scan_roots,
             &state.store.paths.root,
-        )?;
+        ) {
+            restore_cleanup_plan(state, &plan);
+            return Err(ApiError::from(err));
+        }
     }
     let result = if request.mode == "permanent" {
         delete_paths_permanently(&plan)
@@ -2134,7 +2187,6 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
         tracing::warn!(?err, "cannot write cleanup journal");
     }
     clear_summary(&cleanup_summary_path(state));
-    let _ = (&plan, &result);
     Ok(result)
 }
 
@@ -2279,13 +2331,19 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
 }
 
 #[tauri::command]
-pub fn path_open(path: String) -> ApiResult<()> {
-    open::open_path(&PathBuf::from(path)).map_err(ApiError::from)
+pub async fn path_open(path: String) -> ApiResult<()> {
+    off_thread("open path", move || {
+        open::open_path(&PathBuf::from(path)).map_err(ApiError::from)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn path_reveal(path: String) -> ApiResult<()> {
-    open::reveal_path(&PathBuf::from(path)).map_err(ApiError::from)
+pub async fn path_reveal(path: String) -> ApiResult<()> {
+    off_thread("reveal path", move || {
+        open::reveal_path(&PathBuf::from(path)).map_err(ApiError::from)
+    })
+    .await
 }
 
 fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
@@ -2350,7 +2408,7 @@ fn node_summary(tree: &Tree, id: NodeId, posix: bool) -> NodeSummary {
         id,
         parent_id: node.parent,
         name: if id == tree.root_id {
-            "All locations".to_owned()
+            String::new()
         } else {
             tree.name(id)
         },
@@ -2481,7 +2539,7 @@ fn build_layout_node(
     LayoutNode {
         id,
         name: if id == tree.root_id {
-            "All locations".to_owned()
+            String::new()
         } else {
             tree.name(id)
         },
@@ -2852,5 +2910,34 @@ mod tests {
         assert!(node.children.last().unwrap().is_other);
         let folded: u64 = node.children.iter().map(|child| child.allocated).sum();
         assert_eq!(folded, node.allocated);
+    }
+
+    #[test]
+    fn layout_leaves_the_virtual_root_unnamed_for_the_ui() {
+        let (tree, _) = ranked_tree(2);
+        let mut budget = 10;
+        let mut truncated = false;
+        let node = build_layout_node(
+            &tree,
+            tree.root_id,
+            1,
+            12,
+            ChildSort::AllocatedDesc,
+            &mut budget,
+            &mut truncated,
+        );
+        assert!(node.name.is_empty());
+    }
+
+    #[test]
+    fn io_errors_keep_their_kind_as_the_api_code() {
+        let missing = ApiError::from(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert_eq!(missing.code, "not_found");
+        let denied = ApiError::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(denied.code, "permission_denied");
+        let busy = ApiError::from(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        assert_eq!(busy.code, "busy");
+        let other = ApiError::from(std::io::Error::other("boom"));
+        assert_eq!(other.code, "io");
     }
 }

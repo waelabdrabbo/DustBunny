@@ -249,7 +249,12 @@ export default function TreemapCanvas({
       // Inset fills leave the parent fill showing as a 2px seam instead of
       // drawing an outline around every nested box.
       ctx.globalAlpha = tile.alpha;
-      const gradient = ctx.createLinearGradient(tile.x0, tile.y0, tile.x1, tile.y1);
+      const gradient = ctx.createLinearGradient(
+        tile.x0,
+        tile.y0,
+        tile.x1,
+        tile.y1,
+      );
       gradient.addColorStop(0, rgb(fill, alpha));
       gradient.addColorStop(1, rgb(fillEnd, alpha));
       ctx.fillStyle = gradient;

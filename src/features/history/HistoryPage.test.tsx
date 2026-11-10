@@ -18,6 +18,7 @@ import HistoryPage from "./HistoryPage";
 const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
+  historyError: null as Error | null,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -27,7 +28,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
     isTauri: () => true,
     api: {
       ...actual.api,
-      historyList: async () => feed.history,
+      historyList: async () => {
+        if (feed.historyError) throw feed.historyError;
+        return feed.history;
+      },
       volumes: async () => feed.volumes,
     },
   };
@@ -113,6 +117,7 @@ describe("HistoryPage", () => {
     useConfirmStore.setState({ request: null, resolve: null });
     feed.history = [];
     feed.volumes = [];
+    feed.historyError = null;
   });
 
   it("names a whole-volume record by its volume instead of its mount", async () => {
@@ -294,6 +299,19 @@ describe("HistoryPage", () => {
 
     await waitFor(() => expect(screen.getAllByRole("menu")).toHaveLength(1));
     expect(more).toHaveAttribute("data-state", "closed");
+  });
+
+  it("names a history load failure instead of showing an empty history", async () => {
+    feed.historyError = new Error("disk offline");
+    renderHistory();
+
+    expect(
+      await screen.findByText("History could not be loaded."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("disk offline")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
   });
 
   it("asks in the app before deleting a record and keeps focus recoverable", async () => {

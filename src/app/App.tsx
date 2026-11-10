@@ -3,7 +3,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
 import { Routes, Route, useNavigate } from "react-router-dom";
-import { api, isTauri, onIndexStatus, onOpenPath, onOpenScan, onScanFinished, onScanLiveChanged, onScanProgress, onScanSaving, onVolumesChanged } from "@/lib/api";
+import {
+  api,
+  isTauri,
+  onIndexStatus,
+  onOpenPath,
+  onOpenScan,
+  onScanFinished,
+  onScanLiveChanged,
+  onScanProgress,
+  onScanSaving,
+  onVolumesChanged,
+} from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { dirForLocale } from "@/lib/format";
 import { volumeChangeLabels } from "@/lib/volumes";
@@ -62,7 +73,8 @@ export default function App() {
   useEffect(() => {
     if (!appInfo.data) return;
     useAppStore.getState().setPlatform(normalizeOs(appInfo.data.platform));
-    document.documentElement.dataset.material = appInfo.data.window_material || "none";
+    document.documentElement.dataset.material =
+      appInfo.data.window_material || "none";
   }, [appInfo.data]);
 
   useEffect(() => {
@@ -120,7 +132,9 @@ export default function App() {
   useEffect(() => {
     const settings = settingsQuery.data;
     if (!settings?.auto_update_check || !isTauri()) return;
-    const last = Number(localStorage.getItem("dustbunny.lastUpdateCheck") ?? "0");
+    const last = Number(
+      localStorage.getItem("dustbunny.lastUpdateCheck") ?? "0",
+    );
     if (Date.now() - last < 24 * 60 * 60 * 1000) return;
     localStorage.setItem("dustbunny.lastUpdateCheck", String(Date.now()));
     void api
@@ -157,9 +171,8 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
-    let unlisten: Array<() => void> = [];
-
-    void Promise.all([
+    const unlisten: Array<() => void> = [];
+    const registrations = [
       onScanProgress(({ scan_id, progress }) => {
         if (disposed) return;
         queryClient.setQueryData<ScanSummary>(["scan", scan_id], (previous) =>
@@ -195,7 +208,11 @@ export default function App() {
           .startScan({ roots: [path], save: true })
           .then((summary) => navigate(`/scan/${summary.id}`))
           .catch((error) =>
-            toast({ title: t("errors.scanStart"), message: errorMessage(error), tone: "danger" }),
+            toast({
+              title: t("errors.scanStart"),
+              message: errorMessage(error),
+              tone: "danger",
+            }),
           );
       }),
       onIndexStatus((status) => {
@@ -205,7 +222,9 @@ export default function App() {
       onScanLiveChanged(({ scan_id, live, totals }) => {
         if (disposed) return;
         queryClient.setQueryData<ScanSummary>(["scan", scan_id], (previous) =>
-          previous ? { ...previous, live, totals: totals ?? previous.totals } : previous,
+          previous
+            ? { ...previous, live, totals: totals ?? previous.totals }
+            : previous,
         );
         invalidateSoon(queryClient, ["layout", scan_id]);
         invalidateSoon(queryClient, ["children", scan_id]);
@@ -236,7 +255,9 @@ export default function App() {
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["coverage", scan_id] });
-        void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scan_id] });
+        void queryClient.invalidateQueries({
+          queryKey: ["cleanupScan", scan_id],
+        });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
         if (summary.error) {
           toast({
@@ -252,14 +273,21 @@ export default function App() {
           });
         }
       }),
-    ]).then((cleanups) => {
-      unlisten = cleanups;
-    });
+    ];
+    for (const registration of registrations) {
+      void registration
+        .then((cleanup) => {
+          if (disposed) cleanup();
+          else unlisten.push(cleanup);
+        })
+        .catch((error) => console.warn("event listener unavailable", error));
+    }
 
     return () => {
       disposed = true;
       discardInvalidations(queryClient);
       for (const cleanup of unlisten) cleanup();
+      unlisten.length = 0;
     };
   }, [navigate, queryClient, t, toast]);
 
@@ -281,7 +309,9 @@ export default function App() {
     <DirectionProvider dir={dirForLocale(locale)}>
       <Suspense fallback={null}>
         <Routes>
-          <Route element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}>
+          <Route
+            element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
+          >
             <Route index element={<HomePage />} />
             <Route path="scan/:scanId" element={<ScanPage />} />
             <Route path="cleanup" element={<CleanupPage />} />

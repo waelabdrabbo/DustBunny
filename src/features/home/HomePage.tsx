@@ -98,6 +98,7 @@ export default function HomePage() {
   const rescan = useRescan();
   const { openOrigin } = useRemoteScan();
   const { scan, choose, choosing } = useStartScan();
+  const toast = useAppStore((state) => state.toast);
   const [remoteOpen, setRemoteOpen] = useState(false);
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
@@ -157,6 +158,16 @@ export default function HomePage() {
         options: scan.options,
       });
     }
+  };
+
+  const reveal = (path: string) => {
+    void api.revealPath(path).catch((error) =>
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
   };
 
   useEffect(() => {
@@ -264,6 +275,13 @@ export default function HomePage() {
 
       {history.isLoading || volumes.isLoading ? (
         <LoadingState size={16} label={t("common.loading")} />
+      ) : history.isError ? (
+        <div className="recent-empty" role="alert">
+          <p className="form-error">{errorMessage(history.error)}</p>
+          <TextButton type="button" onClick={() => void history.refetch()}>
+            {t("common.retry")}
+          </TextButton>
+        </div>
       ) : recent.length === 0 ? (
         <p className="recent-empty">
           {scans.length === 0
@@ -286,7 +304,7 @@ export default function HomePage() {
               {
                 label: revealLabel,
                 disabled: !path,
-                onSelect: () => void api.revealPath(path),
+                onSelect: () => reveal(path),
               },
               {
                 label: t("shortcuts.copyPath"),

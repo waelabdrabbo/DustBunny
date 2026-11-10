@@ -3,14 +3,20 @@ import { describe, expect, it, vi } from "vitest";
 import { useListNavigation } from "./useListNavigation";
 
 function List({ roving = false }: { roving?: boolean }) {
-  const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
-    itemSelector: ".item",
-    roving,
-  });
+  const { containerRef, onKeyDown, getItemProps } =
+    useListNavigation<HTMLDivElement>({
+      itemSelector: ".item",
+      roving,
+    });
   return (
     <div ref={containerRef} onKeyDown={onKeyDown}>
       {[0, 1, 2].map((index) => (
-        <button key={index} type="button" className="item" {...getItemProps(index)}>
+        <button
+          key={index}
+          type="button"
+          className="item"
+          {...getItemProps(index)}
+        >
           Item {index}
         </button>
       ))}
@@ -81,13 +87,17 @@ describe("useListNavigation", () => {
 
   it("focuses a windowed row once it renders", () => {
     const onActivate = vi.fn();
-    const { rerender } = render(<WindowedList count={100} onActivate={onActivate} />);
+    const { rerender } = render(
+      <WindowedList count={100} onActivate={onActivate} />,
+    );
     const items = screen.getAllByRole("button");
     items[0]!.focus();
     fireEvent.keyDown(items[0]!, { key: "End" });
     expect(onActivate).toHaveBeenCalledWith(99);
 
-    rerender(<WindowedList count={100} onActivate={onActivate} renderedCount={100} />);
+    rerender(
+      <WindowedList count={100} onActivate={onActivate} renderedCount={100} />,
+    );
     expect(document.activeElement).toBe(screen.getByText("Item 99"));
   });
 

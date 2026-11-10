@@ -17,7 +17,12 @@ interface Props {
  * Desktop page frame: a header that stays on screen and a body that scrolls
  * below it. Every route shares this so the header never leaves the window.
  */
-export default function Page({ className, header, mode = "scroll", children }: Props) {
+export default function Page({
+  className,
+  header,
+  mode = "scroll",
+  children,
+}: Props) {
   const location = useLocation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -38,7 +43,10 @@ export default function Page({ className, header, mode = "scroll", children }: P
   }, [location.hash, location.pathname]);
 
   return (
-    <div className={cn("page", `page-mode-${mode}`, className)} data-scrolled={scrolled}>
+    <div
+      className={cn("page", `page-mode-${mode}`, className)}
+      data-scrolled={scrolled}
+    >
       {header}
       <div
         className="page-scroll"

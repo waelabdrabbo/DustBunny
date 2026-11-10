@@ -291,6 +291,7 @@ pub struct AppState {
     pub index: Mutex<Option<Arc<IndexData>>>,
     pub index_status: Mutex<IndexStatus>,
     pub index_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
+    pub index_build_lock: Mutex<()>,
     pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
@@ -320,7 +321,9 @@ impl AppState {
             }
         }
         let settings = Settings::load_or_default(&store.paths.settings_file);
-        settings.save(&store.paths.settings_file).ok();
+        if let Err(err) = settings.save(&store.paths.settings_file) {
+            tracing::warn!(?err, "cannot persist settings on startup");
+        }
         if let Err(err) = store.apply_retention(
             settings.max_snapshots as usize,
             settings.max_snapshot_age_days as u64,
@@ -374,6 +377,7 @@ impl AppState {
             index: Mutex::new(None),
             index_status: Mutex::new(index_status),
             index_cancel: Mutex::new(None),
+            index_build_lock: Mutex::new(()),
             cleanup_plans: Mutex::new(HashMap::new()),
             cleanup_cache: Mutex::new(None),
             ssh_challenges: Mutex::new(HashMap::new()),

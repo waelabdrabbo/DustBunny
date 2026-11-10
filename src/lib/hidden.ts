@@ -22,7 +22,10 @@ export function buildHiddenNode(
   name: string,
   slices: readonly HiddenSlice[],
 ): LayoutNode | null {
-  const total = slices.reduce((sum, slice) => sum + Math.max(0, slice.bytes), 0);
+  const total = slices.reduce(
+    (sum, slice) => sum + Math.max(0, slice.bytes),
+    0,
+  );
   if (total <= 0) return null;
   const children: LayoutNode[] = slices
     .filter((slice) => slice.bytes > 0)

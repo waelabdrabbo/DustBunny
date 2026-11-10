@@ -8,6 +8,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  CircleAlert,
   Database,
   FolderPlus,
   HardDrive,
@@ -198,9 +199,12 @@ export default function SettingsPage() {
     "idle" | "saving" | "saved" | "error"
   >("idle");
 
+  const saveSeq = useRef(0);
   const save = useMutation({
     mutationFn: (settings: Settings) => api.settingsSet(settings),
-    onSuccess: (settings) => {
+    onMutate: () => ({ seq: ++saveSeq.current }),
+    onSuccess: (settings, _variables, context) => {
+      if (context?.seq !== saveSeq.current) return;
       hydrate(settings);
       queryClient.setQueryData(["settings"], settings);
       setSaveState("saved");
@@ -210,7 +214,8 @@ export default function SettingsPage() {
         2400,
       );
     },
-    onError: (error) => {
+    onError: (error, _variables, context) => {
+      if (context?.seq !== saveSeq.current) return;
       setSaveState("error");
       toast({
         title: t("settings.saveError"),
@@ -248,11 +253,38 @@ export default function SettingsPage() {
     [flushPending],
   );
 
-  if (query.isLoading || !draft) {
+  if (query.isLoading) {
     return (
       <div className="page loading-page">
         <Spinner size={22} />
         <span>{t("common.loading")}</span>
+      </div>
+    );
+  }
+
+  if (!draft) {
+    if (!query.isError) {
+      return (
+        <div className="page loading-page">
+          <Spinner size={22} />
+          <span>{t("common.loading")}</span>
+        </div>
+      );
+    }
+    return (
+      <div className="page centered-state">
+        <CircleAlert size={28} />
+        <h1>{t("errors.settings")}</h1>
+        {query.error ? <p>{errorMessage(query.error)}</p> : null}
+        <div className="state-actions">
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void query.refetch()}
+          >
+            {t("common.retry")}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -282,7 +314,9 @@ export default function SettingsPage() {
     if (!current) return;
     commit({ ...current, theme: value }, true);
     setTheme(value);
-    void setWindowTheme(value);
+    void setWindowTheme(value).catch((error) =>
+      console.warn("native window theme unavailable", error),
+    );
   };
 
   const chooseLocale = (value: string) => {
@@ -335,7 +369,11 @@ export default function SettingsPage() {
             label={t("settings.theme")}
             hint={t("settings.themeHint")}
           >
-            <div className="theme-options">
+            <div
+              className="theme-options"
+              role="group"
+              aria-label={t("settings.theme")}
+            >
               {(
                 [
                   ["system", Monitor],
@@ -350,6 +388,7 @@ export default function SettingsPage() {
                     "theme-option",
                     draft.theme === value && "is-active",
                   )}
+                  aria-pressed={draft.theme === value}
                   onClick={() => chooseTheme(value)}
                 >
                   <Icon size={17} />
@@ -393,10 +432,15 @@ export default function SettingsPage() {
             <h2>{t("settings.cleanup")}</h2>
             <p>{t("settings.permanentWarning")}</p>
           </div>
-          <div className="segmented wide">
+          <div
+            className="segmented wide"
+            role="group"
+            aria-label={t("settings.cleanup")}
+          >
             <button
               type="button"
               className={draft.delete_mode === "trash" ? "is-active" : ""}
+              aria-pressed={draft.delete_mode === "trash"}
               onClick={() => update("delete_mode", "trash")}
             >
               {t("settings.trash")}
@@ -404,6 +448,7 @@ export default function SettingsPage() {
             <button
               type="button"
               className={draft.delete_mode === "permanent" ? "is-active" : ""}
+              aria-pressed={draft.delete_mode === "permanent"}
               onClick={() => update("delete_mode", "permanent")}
             >
               {t("settings.permanent")}
@@ -700,7 +745,15 @@ export default function SettingsPage() {
                 </p>
                 <Button
                   type="button"
-                  onClick={() => void api.updateRestart()}
+                  onClick={() =>
+                    void api.updateRestart().catch((error) =>
+                      toast({
+                        title: t("errors.generic"),
+                        message: errorMessage(error),
+                        tone: "danger",
+                      }),
+                    )
+                  }
                   variant="primary"
                   size="sm"
                 >

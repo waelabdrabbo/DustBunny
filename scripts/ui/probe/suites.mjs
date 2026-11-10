@@ -12,7 +12,8 @@ import {
   scrollbarScript,
 } from "./injected.mjs";
 
-const CURRENT_PLATFORM = process.platform === "darwin" ? "macos" : process.platform;
+const CURRENT_PLATFORM =
+  process.platform === "darwin" ? "macos" : process.platform;
 
 function isMac() {
   return CURRENT_PLATFORM === "macos";
@@ -136,14 +137,18 @@ async function scanPaneMetrics(page) {
 }
 
 function scanFillPass(metrics) {
-  return !!metrics &&
+  return (
+    !!metrics &&
     metrics.documentOverflow <= 1 &&
     metrics.mainOverflow <= 1 &&
     metrics.pageOverflow <= 1 &&
     metrics.listOverflowY === "auto" &&
     (metrics.listOverflow <= 0 || metrics.listScrolls) &&
-    !!metrics.hostBox && metrics.hostBox.height > 240 &&
-    !!metrics.inspectorBox && metrics.inspectorBox.bottom <= metrics.innerHeight + 1;
+    !!metrics.hostBox &&
+    metrics.hostBox.height > 240 &&
+    !!metrics.inspectorBox &&
+    metrics.inspectorBox.bottom <= metrics.innerHeight + 1
+  );
 }
 
 /**
@@ -282,7 +287,8 @@ async function settingsRowEdges(page) {
 
 async function ensurePaneScan(page) {
   const seed = readSeed();
-  const scanId = seed?.paneScanId ?? seed?.scanIds?.[seed.scanIds.length - 1] ?? null;
+  const scanId =
+    seed?.paneScanId ?? seed?.scanIds?.[seed.scanIds.length - 1] ?? null;
   if (!scanId) return null;
   await goRoute(page, `#/scan/${scanId}?tab=results`, ".scan-tabs");
   await page.click("#scan-tab-results");
@@ -298,7 +304,9 @@ async function openSearch(page) {
 
 async function closeDialogs(page) {
   for (let i = 0; i < 3; i += 1) {
-    const count = await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`);
+    const count = await page.evaluate(
+      `document.querySelectorAll('[role="dialog"]').length`,
+    );
     if (!count) return;
     await page.keyboard.press("Escape");
     await sleep(200);
@@ -426,13 +434,17 @@ export async function shellSuite(page) {
       selector: ".rail-mark",
       target: "src/styles/app.css",
     }),
-    check("display-title.size", data.titleSize != null && data.titleSize <= 36, {
-      phase: 5,
-      expected: "<= 36px",
-      actual: data.titleSize,
-      selector: ".display-title",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "display-title.size",
+      data.titleSize != null && data.titleSize <= 36,
+      {
+        phase: 5,
+        expected: "<= 36px",
+        actual: data.titleSize,
+        selector: ".display-title",
+        target: "src/styles/app.css",
+      },
+    ),
     check("rail.version", /^v\d+\.\d+\.\d+/.test(data.railVersion || ""), {
       phase: 5,
       expected: "the app version sits in the rail footer",
@@ -440,13 +452,21 @@ export async function shellSuite(page) {
       selector: ".rail-version",
       target: "src/app/AppShell.tsx",
     }),
-    check("home.disks", !data.homeHero && data.homeDisks && data.diskCards > 0, {
-      phase: 5,
-      expected: "the home screen lists one card per disk",
-      actual: { homeHero: data.homeHero, homeDisks: data.homeDisks, diskCards: data.diskCards },
-      selector: ".home-disks",
-      target: "src/features/home/HomePage.tsx",
-    }),
+    check(
+      "home.disks",
+      !data.homeHero && data.homeDisks && data.diskCards > 0,
+      {
+        phase: 5,
+        expected: "the home screen lists one card per disk",
+        actual: {
+          homeHero: data.homeHero,
+          homeDisks: data.homeDisks,
+          diskCards: data.diskCards,
+        },
+        selector: ".home-disks",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
     check("platform.attr", data.platform === "macos", {
       phase: 3,
       expected: "macos",
@@ -468,13 +488,17 @@ export async function shellSuite(page) {
       selector: "[data-tauri-drag-region]",
       target: "src/components/WindowDragStrip.tsx",
     }),
-    check("titlebar.drag-strip-height", data.dragRect != null && Math.abs(data.dragRect.height - 38) <= 2, {
-      phase: 3,
-      expected: "38px",
-      actual: data.dragRect?.height ?? null,
-      selector: "[data-tauri-drag-region]",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "titlebar.drag-strip-height",
+      data.dragRect != null && Math.abs(data.dragRect.height - 38) <= 2,
+      {
+        phase: 3,
+        expected: "38px",
+        actual: data.dragRect?.height ?? null,
+        selector: "[data-tauri-drag-region]",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "rail.titlebar-inset",
       data.railPaddingTop != null &&
@@ -498,23 +522,32 @@ export async function shellSuite(page) {
       selector: "[data-window-control]",
       target: "native frame",
     }),
-    check("rail.width", data.railWidth != null && data.railWidth >= 196 && data.railWidth <= 220, {
-      phase: 5,
-      expected: "196–220px",
-      actual: data.railWidth,
-      selector: ".rail",
-      target: "src/styles/app.css",
-    }),
-    check("button.height", data.buttonHeight != null && data.buttonHeight <= 34, {
-      phase: 5,
-      expected: "<= 34px",
-      actual: data.buttonHeight,
-      selector: ".button",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "rail.width",
+      data.railWidth != null && data.railWidth >= 196 && data.railWidth <= 220,
+      {
+        phase: 5,
+        expected: "196–220px",
+        actual: data.railWidth,
+        selector: ".rail",
+        target: "src/styles/app.css",
+      },
+    ),
+    check(
+      "button.height",
+      data.buttonHeight != null && data.buttonHeight <= 34,
+      {
+        phase: 5,
+        expected: "<= 34px",
+        actual: data.buttonHeight,
+        selector: ".button",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "radius.large",
-      Number.parseFloat(data.radiusLg) >= 12 && Number.parseFloat(data.radiusLg) <= 16,
+      Number.parseFloat(data.radiusLg) >= 12 &&
+        Number.parseFloat(data.radiusLg) <= 16,
       {
         phase: 5,
         expected: "12–16px",
@@ -539,7 +572,8 @@ export async function shellSuite(page) {
         data.launcher.right <= data.railBox.right - 8,
       {
         phase: 5,
-        expected: "a field-width launcher between the brand and the nav inside the rail",
+        expected:
+          "a field-width launcher between the brand and the nav inside the rail",
         actual: {
           launcher: data.launcher,
           brand: data.brand,
@@ -586,7 +620,8 @@ export async function shellSuite(page) {
         opened.open && opened.role === "dialog" && opened.focused && closed,
         {
           phase: 2,
-          expected: "clicking the launcher opens the dialog with the input focused, Escape closes it",
+          expected:
+            "clicking the launcher opens the dialog with the input focused, Escape closes it",
           actual: { ...opened, ...closeState, closed },
           selector: ".search-launcher",
           target: "src/app/AppShell.tsx",
@@ -594,7 +629,9 @@ export async function shellSuite(page) {
       ),
     );
   } catch (error) {
-    checks.push(skipped("search.launcher-open", { phase: 2, detail: String(error) }));
+    checks.push(
+      skipped("search.launcher-open", { phase: 2, detail: String(error) }),
+    );
   }
 
   return checks;
@@ -620,10 +657,14 @@ export async function interactionsSuite(page) {
   await goRoute(page, "#/", ".app-shell");
 
   await openSearch(page);
-  const searchOpen = await page.evaluate(`document.querySelectorAll('[role="dialog"]').length > 0`);
+  const searchOpen = await page.evaluate(
+    `document.querySelectorAll('[role="dialog"]').length > 0`,
+  );
   await page.keyboard.press("Escape");
   await sleep(300);
-  const searchClosed = await page.evaluate(`document.querySelectorAll('[role="dialog"]').length === 0`);
+  const searchClosed = await page.evaluate(
+    `document.querySelectorAll('[role="dialog"]').length === 0`,
+  );
   checks.push(
     check("shortcut.search-open", searchOpen, {
       phase: 0,
@@ -644,7 +685,9 @@ export async function interactionsSuite(page) {
   try {
     const scopedScanId = await ensureScan(page);
     const scopedScan = scopedScanId
-      ? await appCommand(page, "scan_get", { scanId: scopedScanId }).catch(() => null)
+      ? await appCommand(page, "scan_get", { scanId: scopedScanId }).catch(
+          () => null,
+        )
       : null;
     const rootPath =
       scopedScan && scopedScan.roots && scopedScan.roots[0]
@@ -682,20 +725,18 @@ export async function interactionsSuite(page) {
         /this scan/i.test(scoped.source || "") &&
         rootPath != null &&
         scoped.paths.length > 0 &&
-        scoped.paths.every(function (path) { return path.startsWith(rootPath); });
+        scoped.paths.every(function (path) {
+          return path.startsWith(rootPath);
+        });
       checks.push(
-        check(
-          "search.scoped-folder",
-          scopedPass,
-          {
-            phase: 2,
-            expected:
-              "the folder search keeps the folder as a hidden scope, stays in the scan source, and lists only matching paths inside it",
-            actual: { button: scopedButton, rootPath, ...scoped },
-            selector: ".explorer-controls .button",
-            target: "src/features/scan/ScanPage.tsx",
-          },
-        ),
+        check("search.scoped-folder", scopedPass, {
+          phase: 2,
+          expected:
+            "the folder search keeps the folder as a hidden scope, stays in the scan source, and lists only matching paths inside it",
+          actual: { button: scopedButton, rootPath, ...scoped },
+          selector: ".explorer-controls .button",
+          target: "src/features/scan/ScanPage.tsx",
+        }),
       );
     } else {
       checks.push(
@@ -799,7 +840,8 @@ export async function interactionsSuite(page) {
         scanHeader.labels[2] === "Choose a folder",
       {
         phase: 2,
-        expected: "Scan settings, Remote scans, then one Choose a folder button",
+        expected:
+          "Scan settings, Remote scans, then one Choose a folder button",
         actual: scanHeader.labels,
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
@@ -817,7 +859,8 @@ export async function interactionsSuite(page) {
         scanSettings.save,
       {
         phase: 2,
-        expected: "dialog with the three scan toggles, exclude patterns, and save",
+        expected:
+          "dialog with the three scan toggles, exclude patterns, and save",
         actual: scanSettings,
         selector: ".scan-settings-dialog",
         target: "src/features/scan/ScanSettingsDialog.tsx",
@@ -832,10 +875,13 @@ export async function interactionsSuite(page) {
     }),
     check(
       "scan-settings.focus",
-      focusAfterClose.dialogs === 0 && focusInDialog && focusAfterClose.focusReturned,
+      focusAfterClose.dialogs === 0 &&
+        focusInDialog &&
+        focusAfterClose.focusReturned,
       {
         phase: 2,
-        expected: "opening from a focused trigger moves focus into the dialog; Escape returns it",
+        expected:
+          "opening from a focused trigger moves focus into the dialog; Escape returns it",
         actual: { focusInDialog, ...focusAfterClose },
         selector: ".scan-settings-dialog",
         target: "src/features/scan/ScanSettingsDialog.tsx",
@@ -988,13 +1034,17 @@ export async function interactionsSuite(page) {
     await sleep(300);
     const canvasWrites = await page.evaluate(`window.__canvasWrites`);
     checks.push(
-      check("chart.hover-keeps-backing-store", canvasReady === true && hovered === true && canvasWrites === 0, {
-        phase: 5,
-        expected: "zero canvas width writes during a hover sweep",
-        actual: { canvasReady, hovered, canvasWrites },
-        selector: ".chart-canvas-host canvas",
-        target: "src/charts/SunburstCanvas.tsx",
-      }),
+      check(
+        "chart.hover-keeps-backing-store",
+        canvasReady === true && hovered === true && canvasWrites === 0,
+        {
+          phase: 5,
+          expected: "zero canvas width writes during a hover sweep",
+          actual: { canvasReady, hovered, canvasWrites },
+          selector: ".chart-canvas-host canvas",
+          target: "src/charts/SunburstCanvas.tsx",
+        },
+      ),
     );
   } else {
     checks.push(
@@ -1007,7 +1057,9 @@ export async function interactionsSuite(page) {
 
   // Context menu: the page menu is suppressed and the app menu renders in place.
   await goRoute(page, "#/history", ".history-table-row");
-  const contextResult = await page.evaluate(contextMenuScript(".history-table-row"));
+  const contextResult = await page.evaluate(
+    contextMenuScript(".history-table-row"),
+  );
   await sleep(300);
   const contextMenu = await page.evaluate(`(function(){
     var menu = document.querySelector('[role="menu"]');
@@ -1059,7 +1111,9 @@ export async function interactionsSuite(page) {
     }),
     check(
       "contextmenu.rendered",
-      !!contextMenu && Array.isArray(contextMenu.items) && contextMenu.items.length >= 2,
+      !!contextMenu &&
+        Array.isArray(contextMenu.items) &&
+        contextMenu.items.length >= 2,
       {
         phase: 2,
         expected: ">= 2 items",
@@ -1216,7 +1270,12 @@ export async function interactionsSuite(page) {
       }),
     );
   } else {
-    checks.push(skipped("shortcut.cleanup-review", { phase: 2, target: "src/features/cleanup/CleanupPanel.tsx" }));
+    checks.push(
+      skipped("shortcut.cleanup-review", {
+        phase: 2,
+        target: "src/features/cleanup/CleanupPanel.tsx",
+      }),
+    );
   }
 
   if (scanId) {
@@ -1318,7 +1377,7 @@ export async function interactionsSuite(page) {
             ...duplicateChildren,
             ...duplicateSelected,
           },
-          selector: '.cleanup-group-main',
+          selector: ".cleanup-group-main",
           target: "src/features/cleanup/CleanupPanel.tsx",
         },
       ),
@@ -1403,10 +1462,12 @@ export async function interactionsSuite(page) {
     checks.push(
       check(
         "cleanup.row-spacing",
-        rowSpacing.slots >= 2 && Math.abs(rowSpacing.gap - rowSpacing.rowHeight) <= 1,
+        rowSpacing.slots >= 2 &&
+          Math.abs(rowSpacing.gap - rowSpacing.rowHeight) <= 1,
         {
           phase: 5,
-          expected: "virtualized cleanup rows are spaced by their measured height, with no overlap",
+          expected:
+            "virtualized cleanup rows are spaced by their measured height, with no overlap",
           actual: rowSpacing,
           selector: ".cleanup-item-slot",
           target: "src/features/cleanup/CleanupItemList.tsx",
@@ -1436,7 +1497,7 @@ export async function interactionsSuite(page) {
     })()`);
     const sizeParts = (value) => {
       if (!value) return null;
-      const parts = value.split('/').map((part) => part.trim());
+      const parts = value.split("/").map((part) => part.trim());
       return parts.length === 2 ? parts : null;
     };
     const beforeParts = sizeParts(categoryBefore.size);
@@ -1463,7 +1524,8 @@ export async function interactionsSuite(page) {
         categoryBefore.found && categoryBefore.definition.length > 0,
         {
           phase: 2,
-          expected: "the ledger header explains what the active category includes and keeps",
+          expected:
+            "the ledger header explains what the active category includes and keeps",
           actual: categoryBefore.definition,
           selector: ".cleanup-ledger-head .cleanup-cat-def",
           target: "src/features/cleanup/CleanupPanel.tsx",
@@ -1480,7 +1542,9 @@ export async function interactionsSuite(page) {
     return { available: true };
   })()`);
   await sleep(150);
-  const overlayVisible = await page.evaluate(`!!document.querySelector('.drop-overlay')`);
+  const overlayVisible = await page.evaluate(
+    `!!document.querySelector('.drop-overlay')`,
+  );
   await page.evaluate(`(function(){
     document.querySelectorAll('.toast button').forEach(function (button) { button.click(); });
   })()`);
@@ -1513,7 +1577,8 @@ export async function interactionsSuite(page) {
         /missing-folder/i.test(dropToast),
       {
         phase: 4,
-        expected: "a dropped folder starts a scan; an unreadable path reports a scan-start error naming it",
+        expected:
+          "a dropped folder starts a scan; an unreadable path reports a scan-start error naming it",
         actual: { available: dropState.available, toast: dropToast },
         selector: ".toast",
         target: "src/lib/useDragDrop.ts",
@@ -1595,7 +1660,8 @@ export async function interactionsSuite(page) {
         themeLive.stamp,
       {
         phase: 5,
-        expected: "Dark applies to the app and native frame without pressing Save",
+        expected:
+          "Dark applies to the app and native frame without pressing Save",
         actual: { themeLive, nativeTheme, persistedTheme },
         selector: ".theme-options",
         target: "src/features/settings/SettingsPage.tsx",
@@ -1628,7 +1694,9 @@ export async function interactionsSuite(page) {
   checks.push(
     check(
       "settings.draft-preserved",
-      draftChecked === true && draftAfter.checked === true && draftAfter.theme === "light",
+      draftChecked === true &&
+        draftAfter.checked === true &&
+        draftAfter.theme === "light",
       {
         phase: 5,
         expected: "a checkbox edit survives a live theme change",
@@ -1655,7 +1723,8 @@ export async function interactionsSuite(page) {
   checks.push(
     check(
       "settings.system-theme",
-      systemTheme.dataset === systemTheme.prefers && systemWindow.theme === systemTheme.prefers,
+      systemTheme.dataset === systemTheme.prefers &&
+        systemWindow.theme === systemTheme.prefers,
       {
         phase: 5,
         expected: "System follows prefers-color-scheme and the native frame",
@@ -1742,22 +1811,36 @@ export async function a11ySuite(page) {
       };
     });
   })()`);
-  const tabsWithControls = tabs.filter((tab) => tab.controls && tab.panelExists).length;
+  const tabsWithControls = tabs.filter(
+    (tab) => tab.controls && tab.panelExists,
+  ).length;
   checks.push(
-    check("tabs.aria-controls", tabs.length >= 4 && tabsWithControls === tabs.length, {
-      phase: 2,
-      expected: `${tabs.length} tabs with resolvable aria-controls`,
-      actual: tabs,
-      selector: '[role="tab"]',
-      target: "src/features/scan/ScanPage.tsx",
-    }),
-    check("tabs.tabpanel", await page.evaluate(`document.querySelectorAll('[role="tabpanel"]').length > 0`), {
-      phase: 2,
-      expected: true,
-      actual: await page.evaluate(`document.querySelectorAll('[role="tabpanel"]').length`),
-      selector: '[role="tabpanel"]',
-      target: "src/features/scan/ScanPage.tsx",
-    }),
+    check(
+      "tabs.aria-controls",
+      tabs.length >= 4 && tabsWithControls === tabs.length,
+      {
+        phase: 2,
+        expected: `${tabs.length} tabs with resolvable aria-controls`,
+        actual: tabs,
+        selector: '[role="tab"]',
+        target: "src/features/scan/ScanPage.tsx",
+      },
+    ),
+    check(
+      "tabs.tabpanel",
+      await page.evaluate(
+        `document.querySelectorAll('[role="tabpanel"]').length > 0`,
+      ),
+      {
+        phase: 2,
+        expected: true,
+        actual: await page.evaluate(
+          `document.querySelectorAll('[role="tabpanel"]').length`,
+        ),
+        selector: '[role="tabpanel"]',
+        target: "src/features/scan/ScanPage.tsx",
+      },
+    ),
   );
 
   await page.focus('[role="tab"]');
@@ -1767,7 +1850,9 @@ export async function a11ySuite(page) {
   checks.push(
     check(
       "tabs.arrow-navigation",
-      focusedTab != null && focusedTab.role === "tab" && focusedTab.selected === "true",
+      focusedTab != null &&
+        focusedTab.role === "tab" &&
+        focusedTab.selected === "true",
       {
         phase: 2,
         expected: "second tab focused and selected",
@@ -1809,13 +1894,17 @@ export async function a11ySuite(page) {
   await closeDialogs(page);
 
   checks.push(
-    check("search.combobox-role", search.hasInput && search.inputRole === "combobox", {
-      phase: 2,
-      expected: "combobox",
-      actual: search,
-      selector: ".search-bar input",
-      target: "src/features/search/SearchOverlay.tsx",
-    }),
+    check(
+      "search.combobox-role",
+      search.hasInput && search.inputRole === "combobox",
+      {
+        phase: 2,
+        expected: "combobox",
+        actual: search,
+        selector: ".search-bar input",
+        target: "src/features/search/SearchOverlay.tsx",
+      },
+    ),
     check("search.activedescendant", !!search.activeId, {
       phase: 2,
       expected: "aria-activedescendant set",
@@ -1823,13 +1912,17 @@ export async function a11ySuite(page) {
       selector: ".search-bar input",
       target: "src/features/search/SearchOverlay.tsx",
     }),
-    check("search.option-ids", search.optionCount > 0 && search.optionIds.every(Boolean), {
-      phase: 2,
-      expected: "every option has an id",
-      actual: search,
-      selector: '[role="option"]',
-      target: "src/features/search/SearchOverlay.tsx",
-    }),
+    check(
+      "search.option-ids",
+      search.optionCount > 0 && search.optionIds.every(Boolean),
+      {
+        phase: 2,
+        expected: "every option has an id",
+        actual: search,
+        selector: '[role="option"]',
+        target: "src/features/search/SearchOverlay.tsx",
+      },
+    ),
     check("search.active-in-view", search.activeInViewport, {
       phase: 2,
       expected: true,
@@ -1846,10 +1939,14 @@ export async function a11ySuite(page) {
     }),
   );
 
-  const aria = await page.evaluate(ariaTreeScript({ selector: ".app-shell", maxNodes: 250 }));
+  const aria = await page.evaluate(
+    ariaTreeScript({ selector: ".app-shell", maxNodes: 250 }),
+  );
   const flags = (aria.tree || "")
     .split("\n")
-    .filter((line) => /\[unnamed\]|\[tab-without-controls\]|\[nested-interactive/.test(line));
+    .filter((line) =>
+      /\[unnamed\]|\[tab-without-controls\]|\[nested-interactive/.test(line),
+    );
   checks.push(
     check("aria.no-obvious-flags", flags.length === 0, {
       phase: 2,
@@ -2000,13 +2097,17 @@ export async function densitySuite(page) {
   };
 
   checks.push(
-    check("density.title-size", home.titleSize != null && home.titleSize <= 36, {
-      phase: 5,
-      expected: "<= 36px",
-      actual: home.titleSize,
-      selector: ".display-title",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.title-size",
+      home.titleSize != null && home.titleSize <= 36,
+      {
+        phase: 5,
+        expected: "<= 36px",
+        actual: home.titleSize,
+        selector: ".display-title",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "density.page-padding",
       home.headPaddingTop != null &&
@@ -2014,7 +2115,8 @@ export async function densitySuite(page) {
         Math.abs(home.mainPaddingTop - home.titlebarHeight) <= 1,
       {
         phase: 5,
-        expected: "header inset <= 36px, content frame below the overlay title bar",
+        expected:
+          "header inset <= 36px, content frame below the overlay title bar",
         actual: {
           headPaddingTop: home.headPaddingTop,
           mainPaddingTop: home.mainPaddingTop,
@@ -2024,16 +2126,23 @@ export async function densitySuite(page) {
         target: "src/styles/app.css",
       },
     ),
-    check("density.button-height", home.buttonHeight != null && home.buttonHeight <= 34, {
-      phase: 5,
-      expected: "<= 34px",
-      actual: home.buttonHeight,
-      selector: ".button",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.button-height",
+      home.buttonHeight != null && home.buttonHeight <= 34,
+      {
+        phase: 5,
+        expected: "<= 34px",
+        actual: home.buttonHeight,
+        selector: ".button",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "density.radii",
-      radii.sm > 0 && radii.sm < radii.md && radii.md < radii.lg && radii.lg <= 16,
+      radii.sm > 0 &&
+        radii.sm < radii.md &&
+        radii.md < radii.lg &&
+        radii.lg <= 16,
       {
         phase: 5,
         expected: "sm < md < lg, largest at most 16px",
@@ -2042,13 +2151,17 @@ export async function densitySuite(page) {
         target: "src/styles/app.css",
       },
     ),
-    check("density.rail-width", home.railWidth != null && home.railWidth <= 220, {
-      phase: 5,
-      expected: "<= 220px",
-      actual: home.railWidth,
-      selector: ".rail",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.rail-width",
+      home.railWidth != null && home.railWidth <= 220,
+      {
+        phase: 5,
+        expected: "<= 220px",
+        actual: home.railWidth,
+        selector: ".rail",
+        target: "src/styles/app.css",
+      },
+    ),
     check("density.home-disks", !home.hero && home.disks, {
       phase: 5,
       expected: "one disk card per disk",
@@ -2062,8 +2175,12 @@ export async function densitySuite(page) {
   const scanIdForTypes = firstScanId();
   const typeRoutes = [
     ["home", "#/"],
-    ...(scanIdForTypes ? [["scan", `#/scan/${scanIdForTypes}?tab=results`]] : []),
-    ...(scanIdForTypes ? [["coverage", `#/scan/${scanIdForTypes}?tab=coverage`]] : []),
+    ...(scanIdForTypes
+      ? [["scan", `#/scan/${scanIdForTypes}?tab=results`]]
+      : []),
+    ...(scanIdForTypes
+      ? [["coverage", `#/scan/${scanIdForTypes}?tab=coverage`]]
+      : []),
     ["history", "#/history"],
     ["help", "#/help"],
     ["settings", "#/settings"],
@@ -2093,24 +2210,32 @@ export async function densitySuite(page) {
     check("density.type-count", maxSizes <= 8, {
       phase: 5,
       expected: "<= 8 distinct sizes per route",
-      actual: typeAudits.map((a) => `${a.name}:${a.count} [${a.sizes.join(",")}]`),
+      actual: typeAudits.map(
+        (a) => `${a.name}:${a.count} [${a.sizes.join(",")}]`,
+      ),
       selector: ".app-main",
       target: "src/styles/app.css",
     }),
     check("density.type-faces", facesLoaded, {
       phase: 5,
       expected: "at least one loaded Geist face on every route",
-      actual: typeAudits.map((a) => `${a.name}:${a.uiFaceLoaded}:${a.bodyFont}`),
+      actual: typeAudits.map(
+        (a) => `${a.name}:${a.uiFaceLoaded}:${a.bodyFont}`,
+      ),
       selector: "body",
       target: "src/styles/app.css",
     }),
-    check("density.type-h1", typeAudits.every((a) => a.h1 != null && a.h1 <= 28), {
-      phase: 5,
-      expected: "h1 <= 28px",
-      actual: typeAudits.map((a) => `${a.name}:${a.h1}`),
-      selector: "h1",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.type-h1",
+      typeAudits.every((a) => a.h1 != null && a.h1 <= 28),
+      {
+        phase: 5,
+        expected: "h1 <= 28px",
+        actual: typeAudits.map((a) => `${a.name}:${a.h1}`),
+        selector: "h1",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "density.help-measure",
       Boolean(helpAudit?.helpMeasure) &&
@@ -2124,19 +2249,27 @@ export async function densitySuite(page) {
         target: "src/styles/app.css",
       },
     ),
-    check("density.contrast-text", typeAudits.every((a) => a.lowCount === 0), {
-      phase: 5,
-      expected: "every visible text element >= 4.5:1",
-      actual: typeAudits
-        .filter((a) => a.lowCount > 0)
-        .map((a) => `${a.name}: ${JSON.stringify(a.low)}`),
-      selector: ".app-main",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "density.contrast-text",
+      typeAudits.every((a) => a.lowCount === 0),
+      {
+        phase: 5,
+        expected: "every visible text element >= 4.5:1",
+        actual: typeAudits
+          .filter((a) => a.lowCount > 0)
+          .map((a) => `${a.name}: ${JSON.stringify(a.low)}`),
+        selector: ".app-main",
+        target: "src/styles/app.css",
+      },
+    ),
   );
 
   // ---------- Flat surfaces ----------
-  await goRoute(page, scanIdForTypes ? `#/scan/${scanIdForTypes}?tab=results` : "#/", ".app-shell");
+  await goRoute(
+    page,
+    scanIdForTypes ? `#/scan/${scanIdForTypes}?tab=results` : "#/",
+    ".app-shell",
+  );
   await sleep(450);
   const surfaces = await page.evaluate(`(function(){
     var stage = document.querySelector('.chart-stage');
@@ -2148,7 +2281,8 @@ export async function densitySuite(page) {
   checks.push(
     check(
       "density.surface-flat",
-      !/gradient/.test(surfaces.body) && (!surfaces.stage || !/gradient/.test(surfaces.stage)),
+      !/gradient/.test(surfaces.body) &&
+        (!surfaces.stage || !/gradient/.test(surfaces.stage)),
       {
         phase: 5,
         expected: "no gradient on the page ground or the chart card",
@@ -2314,13 +2448,17 @@ export async function densitySuite(page) {
   })()`);
 
   checks.push(
-    check("layout.home-fill", homeLayout != null && homeLayout.widthRatio >= 95, {
-      phase: 5,
-      expected: "the disk cards span the content column",
-      actual: homeLayout?.widthRatio ?? null,
-      selector: ".home-disks",
-      target: "src/features/home/HomePage.tsx",
-    }),
+    check(
+      "layout.home-fill",
+      homeLayout != null && homeLayout.widthRatio >= 95,
+      {
+        phase: 5,
+        expected: "the disk cards span the content column",
+        actual: homeLayout?.widthRatio ?? null,
+        selector: ".home-disks",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
     check(
       "home.disk-usage",
       homeLayout != null &&
@@ -2336,7 +2474,8 @@ export async function densitySuite(page) {
         ),
       {
         phase: 5,
-        expected: "one usage row and scan action per mounted volume, bars matching each volume's used share",
+        expected:
+          "one usage row and scan action per mounted volume, bars matching each volume's used share",
         actual: homeLayout?.bars ?? null,
         selector: ".disk-volume",
         target: "src/features/home/HomePage.tsx",
@@ -2360,13 +2499,17 @@ export async function densitySuite(page) {
         target: "src/styles/app.css",
       },
     ),
-    check("home.disk-overflow", homeLayout != null && homeLayout.bars.every((bar) => bar.overflow <= 1), {
-      phase: 5,
-      expected: "no disk row overflows at 980px",
-      actual: homeLayout?.bars ?? null,
-      selector: ".disk-volume",
-      target: "src/styles/app.css",
-    }),
+    check(
+      "home.disk-overflow",
+      homeLayout != null && homeLayout.bars.every((bar) => bar.overflow <= 1),
+      {
+        phase: 5,
+        expected: "no disk row overflows at 980px",
+        actual: homeLayout?.bars ?? null,
+        selector: ".disk-volume",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "home.disk-groups",
       homeLayout != null && homeLayout.grouped === homeLayout.groupedExpected,
@@ -2393,19 +2536,24 @@ export async function densitySuite(page) {
         homeLayout.hasVolumeName,
       {
         phase: 5,
-        expected: "the disk cards come before the recent scans and name the volume",
+        expected:
+          "the disk cards come before the recent scans and name the volume",
         actual: homeLayout,
         selector: ".home-disks, .home-recent",
         target: "src/features/home/HomePage.tsx",
       },
     ),
-    check("home.total-figure", homeLayout != null && /used/.test(homeLayout.totalLabel || ""), {
-      phase: 5,
-      expected: "the disks heading reports the combined used figure",
-      actual: homeLayout?.totalLabel ?? null,
-      selector: ".disk-total",
-      target: "src/features/home/HomePage.tsx",
-    }),
+    check(
+      "home.total-figure",
+      homeLayout != null && /used/.test(homeLayout.totalLabel || ""),
+      {
+        phase: 5,
+        expected: "the disks heading reports the combined used figure",
+        actual: homeLayout?.totalLabel ?? null,
+        selector: ".disk-total",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
     check(
       "home.one-primary",
       homeLayout != null &&
@@ -2414,7 +2562,8 @@ export async function densitySuite(page) {
         homeLayout.primaries.length <= 1,
       {
         phase: 5,
-        expected: "the header holds only ghost actions, so the page keeps at most one filled action",
+        expected:
+          "the header holds only ghost actions, so the page keeps at most one filled action",
         actual: {
           primaries: homeLayout?.primaries,
           ghosts: homeLayout?.headActions,
@@ -2428,7 +2577,9 @@ export async function densitySuite(page) {
       "home.recent-delta",
       homeLayout != null &&
         homeLayout.deltas.length > 0 &&
-        homeLayout.deltas.every((delta) => /previous/i.test(delta.text) && delta.title),
+        homeLayout.deltas.every(
+          (delta) => /previous/i.test(delta.text) && delta.title,
+        ),
       {
         phase: 5,
         expected: "every change names its baseline",
@@ -2447,7 +2598,8 @@ export async function densitySuite(page) {
         homeLayout.hint.overflow <= 1,
       {
         phase: 5,
-        expected: "a folder-drop hint closes the home page, below the recent scans",
+        expected:
+          "a folder-drop hint closes the home page, below the recent scans",
         actual: homeLayout?.hint ?? null,
         selector: ".page-footer-note",
         target: "src/features/home/HomePage.tsx",
@@ -2462,7 +2614,8 @@ export async function densitySuite(page) {
         homeAnchor.gap <= 64,
       {
         phase: 5,
-        expected: "the hint sits at the bottom edge of the page, not floating after the recent scans",
+        expected:
+          "the hint sits at the bottom edge of the page, not floating after the recent scans",
         actual: homeAnchor,
         selector: ".page-footer-note",
         target: "src/styles/app.css",
@@ -2477,19 +2630,24 @@ export async function densitySuite(page) {
         homeAnchor.trust.left >= homeAnchor.hint.right - 1,
       {
         phase: 5,
-        expected: "the folder-drop hint and the local-only notice share one closing row",
+        expected:
+          "the folder-drop hint and the local-only notice share one closing row",
         actual: { hint: homeAnchor?.hint, trust: homeAnchor?.trust },
         selector: ".page-footer",
         target: "src/features/home/HomePage.tsx",
       },
     ),
-    check("layout.region-void", homeLayout != null && homeLayout.voids.length === 0, {
-      phase: 5,
-      expected: "no home region with > 64px of empty space",
-      actual: homeLayout?.voids ?? null,
-      selector: ".page-body",
-      target: "src/features/home/HomePage.tsx",
-    }),
+    check(
+      "layout.region-void",
+      homeLayout != null && homeLayout.voids.length === 0,
+      {
+        phase: 5,
+        expected: "no home region with > 64px of empty space",
+        actual: homeLayout?.voids ?? null,
+        selector: ".page-body",
+        target: "src/features/home/HomePage.tsx",
+      },
+    ),
   );
 
   // ---------- Scan settings modal ----------
@@ -2535,7 +2693,8 @@ export async function densitySuite(page) {
         settingsModal.overflowX <= 1,
       {
         phase: 5,
-        expected: "modal <= 560px, inside the 980×640 window, fields and actions visible",
+        expected:
+          "modal <= 560px, inside the 980×640 window, fields and actions visible",
         actual: settingsModal,
         selector: ".scan-settings-dialog",
         target: "src/styles/app.css",
@@ -2572,7 +2731,8 @@ export async function densitySuite(page) {
     check(
       "density.page-scroll",
       frame.mainOverflowY === "hidden" &&
-        (frame.scrollerOverflowY === "auto" || frame.scrollerOverflowY === "scroll") &&
+        (frame.scrollerOverflowY === "auto" ||
+          frame.scrollerOverflowY === "scroll") &&
         frame.scrollerOverflow > 0,
       {
         phase: 5,
@@ -2593,7 +2753,12 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected: "header and body start below the 38px title bar strip",
-        actual: { titlebar: frame.titlebar, head: frame.head, body: frame.body, card: frame.card },
+        actual: {
+          titlebar: frame.titlebar,
+          head: frame.head,
+          body: frame.body,
+          card: frame.card,
+        },
         selector: ".app-main",
         target: "src/styles/app.css",
       },
@@ -2645,7 +2810,10 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected: "transparent hairline before scrolling, visible border after",
-        actual: { before: frame.borderBefore, after: scrolledFrame.borderAfter },
+        actual: {
+          before: frame.borderBefore,
+          after: scrolledFrame.borderAfter,
+        },
         selector: ".page-head",
         target: "src/styles/app.css",
       },
@@ -2717,7 +2885,8 @@ export async function densitySuite(page) {
         hashLink.cardBottom <= hashLink.innerHeight + 1,
       {
         phase: 5,
-        expected: "Settings#index lands on the Dust Index card, fully visible below the header",
+        expected:
+          "Settings#index lands on the Dust Index card, fully visible below the header",
         actual: hashLink,
         selector: ".index-settings",
         target: "src/app/Page.tsx",
@@ -2734,7 +2903,9 @@ export async function densitySuite(page) {
       // the chart may still be loading; the measurements below report it
     }
 
-    const separator = await page.evaluate(`document.querySelectorAll('[role="separator"]').length`);
+    const separator = await page.evaluate(
+      `document.querySelectorAll('[role="separator"]').length`,
+    );
     const grip = await page.evaluate(`(function(){
       var grip = document.querySelector('.split-grip');
       if (!grip) return null;
@@ -2751,7 +2922,10 @@ export async function densitySuite(page) {
       }),
       check(
         "density.splitter-grip",
-        !!grip && grip.width > 0 && grip.height > 0 && grip.background !== "rgba(0, 0, 0, 0)",
+        !!grip &&
+          grip.width > 0 &&
+          grip.height > 0 &&
+          grip.background !== "rgba(0, 0, 0, 0)",
         {
           phase: 5,
           expected: "visible 1px grip in the 7px split handle",
@@ -2767,7 +2941,18 @@ export async function densitySuite(page) {
           `parseInt(document.querySelector('[role="separator"]').getAttribute('aria-valuenow'), 10)`,
         );
         await page.focus('[role="separator"]');
-        await page.keyboard.press(before <= 280 ? "ArrowRight" : "ArrowLeft");
+        const rtl = await page.evaluate(
+          `document.documentElement.dir === 'rtl'`,
+        );
+        const key =
+          before >= 520
+            ? rtl
+              ? "ArrowLeft"
+              : "ArrowRight"
+            : rtl
+              ? "ArrowRight"
+              : "ArrowLeft";
+        await page.keyboard.press(key);
         await sleep(200);
         const after = await page.evaluate(
           `parseInt(document.querySelector('[role="separator"]').getAttribute('aria-valuenow'), 10)`,
@@ -2778,10 +2963,12 @@ export async function densitySuite(page) {
         checks.push(
           check(
             "density.splitter-keyboard",
-            after !== before && Number.isFinite(stored) && Math.round(stored) === after,
+            after !== before &&
+              Number.isFinite(stored) &&
+              Math.round(stored) === after,
             {
               phase: 5,
-              expected: "arrow key narrows the inspector and persists the width",
+              expected: "arrow key moves the divider and persists the width",
               actual: { before, after, stored },
               selector: '[role="separator"]',
               target: "src/components/SplitResizer.tsx",
@@ -2790,7 +2977,10 @@ export async function densitySuite(page) {
         );
       } catch (error) {
         checks.push(
-          skipped("density.splitter-keyboard", { phase: 5, detail: String(error) }),
+          skipped("density.splitter-keyboard", {
+            phase: 5,
+            detail: String(error),
+          }),
         );
       }
     }
@@ -2881,7 +3071,8 @@ export async function densitySuite(page) {
           scanHeaderState.statusBesideTitle,
         {
           phase: 5,
-          expected: "one 12px status line beside the title with a named live control and its paused state",
+          expected:
+            "one 12px status line beside the title with a named live control and its paused state",
           actual: scanHeaderState,
           selector: ".scan-head-status",
           target: "src/features/scan/ScanPage.tsx",
@@ -2894,7 +3085,8 @@ export async function densitySuite(page) {
           scanHeaderState.upButton === false,
         {
           phase: 5,
-          expected: "no duplicate title, no repeated row dates, no dead up button",
+          expected:
+            "no duplicate title, no repeated row dates, no dead up button",
           actual: scanHeaderState,
           selector: ".inspector",
           target: "src/features/scan/Inspector.tsx",
@@ -2966,29 +3158,27 @@ export async function densitySuite(page) {
           scanInspector.text === "Size",
         {
           phase: 5,
-          expected: "sort dropdown sits beside the folder list label with no Sort label",
+          expected:
+            "sort dropdown sits beside the folder list label with no Sort label",
           actual: scanInspector,
           selector: ".inspector-toolbar",
           target: "src/features/scan/Inspector.tsx",
         },
       ),
-      check(
-        "density.scan-inspector-bar",
-        scanInspector.barStartsRow,
-        {
-          phase: 5,
-          expected: "a row's share bar starts at the row's leading edge",
-          actual: scanInspector,
-          selector: ".child-bar",
-          target: "src/styles/app.css",
-        },
-      ),
+      check("density.scan-inspector-bar", scanInspector.barStartsRow, {
+        phase: 5,
+        expected: "a row's share bar starts at the row's leading edge",
+        actual: scanInspector,
+        selector: ".child-bar",
+        target: "src/styles/app.css",
+      }),
       check(
         "density.scan-inspector-stats",
         scanInspector.stats === 0 && scanInspector.listEndsPanel,
         {
           phase: 5,
-          expected: "the list ends the panel, with no folder totals repeated under it",
+          expected:
+            "the list ends the panel, with no folder totals repeated under it",
           actual: scanInspector,
           selector: ".inspector-stats",
           target: "src/features/scan/Inspector.tsx",
@@ -2998,7 +3188,9 @@ export async function densitySuite(page) {
 
     let reclaimableTotal = null;
     try {
-      const cleanupScan = await appCommand(page, "cleanup_scan", { scanId: paneScanId });
+      const cleanupScan = await appCommand(page, "cleanup_scan", {
+        scanId: paneScanId,
+      });
       reclaimableTotal = (cleanupScan?.categories ?? []).reduce(
         (sum, category) => sum + (category.bytes ?? 0),
         0,
@@ -3047,7 +3239,7 @@ export async function densitySuite(page) {
             ? scanHeaderPrimary.primaries === 1 &&
               scanHeaderPrimary.sizeMatches === true
             : scanHeaderPrimary.primaries === 0 &&
-              /nothing|clean/i.test(scanHeaderPrimary.cleanState || '')) &&
+              /nothing|clean/i.test(scanHeaderPrimary.cleanState || "")) &&
           scanHeaderPrimary.rail === 0 &&
           scanHeaderPrimary.actionsWidth != null &&
           scanHeaderPrimary.actionsWidth <= 320 &&
@@ -3086,7 +3278,8 @@ export async function densitySuite(page) {
           /\d/.test(preloadedReclaim.text),
         {
           phase: 5,
-          expected: "reclaimable total appears once the scan finishes, before Cleanup is opened",
+          expected:
+            "reclaimable total appears once the scan finishes, before Cleanup is opened",
           actual: preloadedReclaim,
           selector: ".scan-head-actions .button.primary",
           target: "src/features/scan/ScanPage.tsx",
@@ -3124,7 +3317,8 @@ export async function densitySuite(page) {
           coverageLayout.duplicateCount === 0,
         {
           phase: 5,
-          expected: "compact lead, one read card, one empty statement, small missing value",
+          expected:
+            "compact lead, one read card, one empty statement, small missing value",
           actual: coverageLayout,
           selector: ".coverage-panel",
           target: "src/features/scan/CoveragePanel.tsx",
@@ -3210,13 +3404,18 @@ export async function densitySuite(page) {
       ),
     );
     checks.push(
-      check("density.scan-fill", scanFillPass(scanWide) && scanFillPass(scanNarrow), {
-        phase: 5,
-        expected: "page fixed; inspector list owns its scrollbar; chart fills its pane at 1440 and 980",
-        actual: { wide: scanWide, narrow: scanNarrow },
-        selector: ".explorer-body",
-        target: "src/styles/app.css",
-      }),
+      check(
+        "density.scan-fill",
+        scanFillPass(scanWide) && scanFillPass(scanNarrow),
+        {
+          phase: 5,
+          expected:
+            "page fixed; inspector list owns its scrollbar; chart fills its pane at 1440 and 980",
+          actual: { wide: scanWide, narrow: scanNarrow },
+          selector: ".explorer-body",
+          target: "src/styles/app.css",
+        },
+      ),
     );
 
     await setWindowSize(page, 1440, 900);
@@ -3240,7 +3439,10 @@ export async function densitySuite(page) {
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       await sleep(900);
-      chartStages.push({ label: "depth-6", metrics: await scanPaneMetrics(page) });
+      chartStages.push({
+        label: "depth-6",
+        metrics: await scanPaneMetrics(page),
+      });
     } catch (error) {
       chartStages.push({ label: "depth-6", error: String(error) });
     }
@@ -3250,8 +3452,11 @@ export async function densitySuite(page) {
         stage.metrics &&
         stage.metrics.canvasCss &&
         stage.metrics.hostBox &&
-        Math.abs(stage.metrics.canvasCss.width - stage.metrics.hostBox.width) <= 2 &&
-        Math.abs(stage.metrics.canvasCss.height - stage.metrics.hostBox.height) <= 2 &&
+        Math.abs(stage.metrics.canvasCss.width - stage.metrics.hostBox.width) <=
+          2 &&
+        Math.abs(
+          stage.metrics.canvasCss.height - stage.metrics.hostBox.height,
+        ) <= 2 &&
         stage.metrics.canvasBacking &&
         stage.metrics.canvasBacking.width > 0 &&
         stage.metrics.canvasBacking.height > 0,
@@ -3259,7 +3464,8 @@ export async function densitySuite(page) {
     checks.push(
       check("density.scan-chart-resizes", chartPass, {
         phase: 5,
-        expected: "canvas matches its host and keeps a non-zero backing store for both charts and depth",
+        expected:
+          "canvas matches its host and keeps a non-zero backing store for both charts and depth",
         actual: chartStages,
         selector: ".chart-canvas",
         target: "src/charts/SunburstCanvas.tsx",
@@ -3335,17 +3541,13 @@ export async function densitySuite(page) {
           target: "src/features/scan/ScanPage.tsx",
         },
       ),
-      check(
-        "density.scan-inspector-no-title",
-        !inspectorHead,
-        {
-          phase: 5,
-          expected: "inspector starts with the folder list; no folder title",
-          actual: { head: inspectorHead },
-          selector: ".inspector",
-          target: "src/features/scan/Inspector.tsx",
-        },
-      ),
+      check("density.scan-inspector-no-title", !inspectorHead, {
+        phase: 5,
+        expected: "inspector starts with the folder list; no folder title",
+        actual: { head: inspectorHead },
+        selector: ".inspector",
+        target: "src/features/scan/Inspector.tsx",
+      }),
     );
 
     const tabResults = [];
@@ -3391,7 +3593,8 @@ export async function densitySuite(page) {
               tab.rootTop === tabResults[0].rootTop &&
               tab.pageOverflow <= 1 &&
               tab.mainOverflow <= 1 &&
-              (tab.innerOverflowY === "auto" || tab.innerOverflowY === "scroll"),
+              (tab.innerOverflowY === "auto" ||
+                tab.innerOverflowY === "scroll"),
           ),
         {
           phase: 5,
@@ -3491,14 +3694,15 @@ export async function densitySuite(page) {
         "selection.history-run",
         runSelection.token.length > 0 &&
           runSelection.selectedBg != null &&
-          runSelection.selectedBg !== 'rgba(0, 0, 0, 0)' &&
+          runSelection.selectedBg !== "rgba(0, 0, 0, 0)" &&
           runSelection.selectedBg !== runSelection.plainBg &&
           runSelection.selectedBar != null &&
           parseFloat(runSelection.selectedBar.width) >= 2 &&
           !/rgba\(0, 0, 0, 0\)/.test(String(runSelection.selectedBar.color)),
         {
           phase: 5,
-          expected: "the picked comparison run has a visible fill and an inline-start bar",
+          expected:
+            "the picked comparison run has a visible fill and an inline-start bar",
           actual: runSelection,
           selector: '.history-row-select[aria-pressed="true"]',
           target: "src/styles/app.css",
@@ -3514,10 +3718,22 @@ export async function densitySuite(page) {
 
   const routes = [
     { hash: "#/", selector: ".home-page", head: ".home-page .page-head" },
-    { hash: "#/cleanup", selector: ".cleanup-page", head: ".cleanup-page .page-head" },
-    { hash: "#/history", selector: ".history-page", head: ".history-page .page-head" },
+    {
+      hash: "#/cleanup",
+      selector: ".cleanup-page",
+      head: ".cleanup-page .page-head",
+    },
+    {
+      hash: "#/history",
+      selector: ".history-page",
+      head: ".history-page .page-head",
+    },
     { hash: "#/help", selector: ".help-page", head: ".help-page .page-head" },
-    { hash: "#/settings", selector: ".settings-page", head: ".settings-page .page-head" },
+    {
+      hash: "#/settings",
+      selector: ".settings-page",
+      head: ".settings-page .page-head",
+    },
   ];
   if (scanId) {
     routes.push({
@@ -3583,8 +3799,10 @@ export async function densitySuite(page) {
   checks.push(
     check(
       "density.document-pages-scroll",
-      documentPages.every((pageInfo) => pageInfo.overflowY === "auto" || pageInfo.overflowY === "scroll") &&
-        documentPages.slice(0, 2).every((pageInfo) => pageInfo.overflow > 0),
+      documentPages.every(
+        (pageInfo) =>
+          pageInfo.overflowY === "auto" || pageInfo.overflowY === "scroll",
+      ) && documentPages.slice(0, 2).every((pageInfo) => pageInfo.overflow > 0),
       {
         phase: 5,
         expected: "Settings, Help, and Home keep the body scroller",
@@ -3726,7 +3944,8 @@ export async function densitySuite(page) {
         !helpIndex.captionVisible,
       {
         phase: 5,
-        expected: "wrapped contents chips plus the Shortcuts button in the header at 980px",
+        expected:
+          "wrapped contents chips plus the Shortcuts button in the header at 980px",
         actual: helpIndex,
         selector: ".help-side nav",
         target: "src/styles/app.css",
@@ -3760,7 +3979,8 @@ export async function densitySuite(page) {
     check(
       "density.history-fill",
       historyBefore.pageOverflowY === "hidden" &&
-        (historyBefore.listOverflowY === "auto" || historyBefore.listOverflowY === "scroll") &&
+        (historyBefore.listOverflowY === "auto" ||
+          historyBefore.listOverflowY === "scroll") &&
         historyBefore.listOverflow > 0 &&
         historyAfter.scrollTop > 0 &&
         Math.abs(historyAfter.headTop - historyBefore.headTop) <= 1,
@@ -3791,13 +4011,17 @@ export async function densitySuite(page) {
       };
     })()`);
     checks.push(
-      check("density.narrow-rail", narrow.labelVisible && narrow.wordmarkVisible, {
-        phase: 5,
-        expected: "rail labels visible at 980px",
-        actual: narrow,
-        selector: ".rail",
-        target: "src/styles/app.css",
-      }),
+      check(
+        "density.narrow-rail",
+        narrow.labelVisible && narrow.wordmarkVisible,
+        {
+          phase: 5,
+          expected: "rail labels visible at 980px",
+          actual: narrow,
+          selector: ".rail",
+          target: "src/styles/app.css",
+        },
+      ),
       check(
         "density.narrow-split",
         narrow.inspectorVisible &&
@@ -3847,7 +4071,7 @@ export async function densitySuite(page) {
         historyRows.legacy === 0 &&
         historyRows.baseline != null &&
         /previous/i.test(historyRows.baseline) &&
-        historyRows.countsText.includes('locations') &&
+        historyRows.countsText.includes("locations") &&
         /scans?|runs?/.test(historyRows.countsText) &&
         historyRows.countsSize != null &&
         historyRows.countsSize <= 13 &&
@@ -3855,7 +4079,8 @@ export async function densitySuite(page) {
         historyRows.visible >= 8,
       {
         phase: 5,
-        expected: "compact table rows (taller only when a trend sparkline is present), one row link, one action plus menu, named change baseline, compact counts",
+        expected:
+          "compact table rows (taller only when a trend sparkline is present), one row link, one action plus menu, named change baseline, compact counts",
         actual: historyRows,
         selector: ".history-table",
         target: "src/features/history/HistoryPage.tsx",
@@ -3916,8 +4141,13 @@ export async function densitySuite(page) {
         settingsAfter.include_hidden === !settingsBefore.include_hidden,
       {
         phase: 5,
-        expected: "no Save button; a save stamp; a changed control persists on its own",
-        actual: { layout: settingsLayout, toggled, persisted: settingsAfter.include_hidden },
+        expected:
+          "no Save button; a save stamp; a changed control persists on its own",
+        actual: {
+          layout: settingsLayout,
+          toggled,
+          persisted: settingsAfter.include_hidden,
+        },
         selector: ".settings-save-state",
         target: "src/features/settings/SettingsPage.tsx",
       },
@@ -3977,10 +4207,13 @@ export async function densitySuite(page) {
     check(
       "layout.settings-row-edges",
       rowEdges.length > 0 &&
-        rowEdges.every((row) => row.bottomDelta <= 8 && (row.contentVoid ?? 0) <= 35),
+        rowEdges.every(
+          (row) => row.bottomDelta <= 8 && (row.contentVoid ?? 0) <= 35,
+        ),
       {
         phase: 4,
-        expected: "sibling panels end within 8px of each other and keep their internal void under 35px",
+        expected:
+          "sibling panels end within 8px of each other and keep their internal void under 35px",
         actual: rowEdges,
         selector: ".settings-section",
         target: "src/styles/app.css",
@@ -3993,7 +4226,8 @@ export async function densitySuite(page) {
         destructive.controlColor === destructive.negativeColor,
       {
         phase: 4,
-        expected: "Clear history is the last settings section and uses the negative colour",
+        expected:
+          "Clear history is the last settings section and uses the negative colour",
         actual: destructive,
         selector: ".settings-grid",
         target: "src/features/settings/SettingsPage.tsx",
@@ -4050,7 +4284,11 @@ export async function densitySuite(page) {
   });
   let smartScan = started;
   const scanDeadline = Date.now() + 20000;
-  while (smartScan && smartScan.status === "scanning" && Date.now() < scanDeadline) {
+  while (
+    smartScan &&
+    smartScan.status === "scanning" &&
+    Date.now() < scanDeadline
+  ) {
     await sleep(150);
     smartScan = await appCommand(page, "scan_get", { scanId: started.id });
   }
@@ -4159,8 +4397,12 @@ export async function densitySuite(page) {
         expected: "the smart scan completes without adding a History record",
         actual: {
           status: smartScan ? smartScan.status : null,
-          before: Array.isArray(cleanupHistoryBefore) ? cleanupHistoryBefore.length : null,
-          after: Array.isArray(cleanupHistoryAfter) ? cleanupHistoryAfter.length : null,
+          before: Array.isArray(cleanupHistoryBefore)
+            ? cleanupHistoryBefore.length
+            : null,
+          after: Array.isArray(cleanupHistoryAfter)
+            ? cleanupHistoryAfter.length
+            : null,
         },
         selector: ".cleanup-page",
         target: "src/features/cleanup/useSmartCleanup.ts",
@@ -4180,17 +4422,13 @@ export async function densitySuite(page) {
     scanId: started.id,
   }).catch((error) => String(error));
   checks.push(
-    check(
-      "cleanup.smart-scan-release",
-      released === true,
-      {
-        phase: 5,
-        expected: "a session-only smart scan is released from memory after use",
-        actual: { attached: attached, released: released },
-        selector: ".cleanup-page",
-        target: "src-tauri/src/commands.rs",
-      },
-    ),
+    check("cleanup.smart-scan-release", released === true, {
+      phase: 5,
+      expected: "a session-only smart scan is released from memory after use",
+      actual: { attached: attached, released: released },
+      selector: ".cleanup-page",
+      target: "src-tauri/src/commands.rs",
+    }),
   );
 
   await goRoute(page, "#/help", ".help-page");
@@ -4224,7 +4462,8 @@ export async function densitySuite(page) {
         helpState.bodySize >= 14,
       {
         phase: 5,
-        expected: "text-only topics, no version/duplicate labels, shortcuts in the header, readable body",
+        expected:
+          "text-only topics, no version/duplicate labels, shortcuts in the header, readable body",
         actual: helpState,
         selector: ".help-page",
         target: "src/features/help/HelpPage.tsx",
@@ -4262,7 +4501,8 @@ export async function densitySuite(page) {
         searchState.syntaxHintRow === 0,
       {
         phase: 5,
-        expected: "640px panel, three examples, no syntax keycap row, footer always visible",
+        expected:
+          "640px panel, three examples, no syntax keycap row, footer always visible",
         actual: searchState,
         selector: ".search-dialog",
         target: "src/features/search/SearchOverlay.tsx",
@@ -4291,9 +4531,14 @@ export async function densitySuite(page) {
     try {
       await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
       await sleep(600);
-      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: false });
+      await appCommand(page, "scan_set_live", {
+        scanId: liveScanId,
+        enabled: false,
+      });
       await sleep(500);
-      liveState.summary = await appCommand(page, "scan_get", { scanId: liveScanId });
+      liveState.summary = await appCommand(page, "scan_get", {
+        scanId: liveScanId,
+      });
       liveState.scan = await page.evaluate(`(function(){
         var paused = document.querySelector('.live-control-state');
         var control = document.querySelector('.scan-live-button');
@@ -4334,9 +4579,14 @@ export async function densitySuite(page) {
       // Resume: the watcher starts again, and both record surfaces follow it.
       await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
       await sleep(600);
-      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: true });
+      await appCommand(page, "scan_set_live", {
+        scanId: liveScanId,
+        enabled: true,
+      });
       await sleep(800);
-      liveState.resumed = await appCommand(page, "scan_get", { scanId: liveScanId });
+      liveState.resumed = await appCommand(page, "scan_get", {
+        scanId: liveScanId,
+      });
       liveState.scanWatching = await page.evaluate(`(function(){
         var control = document.querySelector('.scan-live-button');
         var paused = document.querySelector('.live-control-state');
@@ -4374,7 +4624,10 @@ export async function densitySuite(page) {
       })()`);
 
       // Leave the seeded scan as the suite found it: loaded, enabled, paused.
-      await appCommand(page, "scan_set_live", { scanId: liveScanId, enabled: false });
+      await appCommand(page, "scan_set_live", {
+        scanId: liveScanId,
+        enabled: false,
+      });
     } catch (error) {
       liveState.error = String(error);
     }
@@ -4408,7 +4661,8 @@ export async function densitySuite(page) {
           "a paused watcher reads paused on the scan, Home and History with no green dot, and resume restores Live on all three",
         actual: liveState,
         selector: ".live-control-state, .recent-row, .history-table-state",
-        target: "src/features/home/HomePage.tsx, src/features/history/HistoryPage.tsx",
+        target:
+          "src/features/home/HomePage.tsx, src/features/history/HistoryPage.tsx",
       },
     ),
   );
@@ -4462,7 +4716,10 @@ export async function densitySuite(page) {
         phase: 4,
         expected: "32px checkbox rows at 1440 and 980, with a 15px control",
         actual: {
-          wide: { row: destructive.checkRowHeight, input: destructive.checkInput },
+          wide: {
+            row: destructive.checkRowHeight,
+            input: destructive.checkInput,
+          },
           narrow: { row: narrowSettings.checkRowHeight },
         },
         selector: ".check-row",
@@ -4529,7 +4786,8 @@ export async function densitySuite(page) {
         narrowHelp.bodySize >= 14,
       {
         phase: 5,
-        expected: "contents above the document, header action visible, no overflow",
+        expected:
+          "contents above the document, header action visible, no overflow",
         actual: narrowHelp,
         selector: ".help-layout",
         target: "src/features/help/HelpPage.tsx",
@@ -4651,7 +4909,8 @@ export async function densitySuite(page) {
         narrowLauncher.scrollWidth <= narrowLauncher.viewport,
       {
         phase: 5,
-        expected: "the launcher fits the rail at 980px between the brand and the nav",
+        expected:
+          "the launcher fits the rail at 980px between the brand and the nav",
         actual: narrowLauncher,
         selector: ".rail .search-launcher",
         target: "src/styles/app.css",
@@ -4706,7 +4965,8 @@ export async function densitySuite(page) {
           expanded === false,
         {
           phase: 5,
-          expected: "collapses to 64px, keeps the launcher as an icon, and expands again",
+          expected:
+            "collapses to 64px, keeps the launcher as an icon, and expands again",
           actual: { collapsed, expanded },
           selector: ".rail-toggle",
           target: "src/app/AppShell.tsx",
@@ -4714,7 +4974,9 @@ export async function densitySuite(page) {
       ),
     );
   } catch (error) {
-    checks.push(skipped("density.rail-collapse", { phase: 5, detail: String(error) }));
+    checks.push(
+      skipped("density.rail-collapse", { phase: 5, detail: String(error) }),
+    );
   }
 
   return checks;
@@ -4759,30 +5021,40 @@ export async function nativeSuite(page) {
       selector: "html[data-material]",
       target: "src-tauri/src/window.rs",
     }),
-    check("native.drag-strip", attrs.strip != null && Math.abs(attrs.strip.height - 38) <= 2, {
-      phase: 3,
-      expected: "38px drag strip",
-      actual: attrs.strip,
-      selector: "[data-tauri-drag-region]",
-      target: "src/components/WindowDragStrip.tsx",
-    }),
-    check("native.menu-model", attrs.menu != null && Array.isArray(attrs.menu.sections), {
-      phase: 3,
-      expected: "menu model recorded",
-      actual: attrs.menu,
-      selector: "native",
-      target: "src/lib/native-menu.ts",
-    }),
+    check(
+      "native.drag-strip",
+      attrs.strip != null && Math.abs(attrs.strip.height - 38) <= 2,
+      {
+        phase: 3,
+        expected: "38px drag strip",
+        actual: attrs.strip,
+        selector: "[data-tauri-drag-region]",
+        target: "src/components/WindowDragStrip.tsx",
+      },
+    ),
+    check(
+      "native.menu-model",
+      attrs.menu != null && Array.isArray(attrs.menu.sections),
+      {
+        phase: 3,
+        expected: "menu model recorded",
+        actual: attrs.menu,
+        selector: "native",
+        target: "src/lib/native-menu.ts",
+      },
+    ),
   );
 
   const menu = attrs.menu;
-  const menuSections = menu && Array.isArray(menu.sections) ? menu.sections : [];
-  const byId = (items) => Object.fromEntries((items || []).map((item) => [item.id, item]));
-  const appSection = menuSections.find(
-    (section) => (section.items || []).some((item) => item.id === "about"),
+  const menuSections =
+    menu && Array.isArray(menu.sections) ? menu.sections : [];
+  const byId = (items) =>
+    Object.fromEntries((items || []).map((item) => [item.id, item]));
+  const appSection = menuSections.find((section) =>
+    (section.items || []).some((item) => item.id === "about"),
   );
-  const fileSection = menuSections.find(
-    (section) => (section.items || []).some((item) => item.id === "open-folder"),
+  const fileSection = menuSections.find((section) =>
+    (section.items || []).some((item) => item.id === "open-folder"),
   );
   const appItems = byId(appSection?.items);
   const fileItems = byId(fileSection?.items);
@@ -4838,14 +5110,19 @@ export async function nativeSuite(page) {
       }),
     );
   } catch (error) {
-    checks.push(skipped("native.theme-sync", { phase: 3, detail: String(error) }));
+    checks.push(
+      skipped("native.theme-sync", { phase: 3, detail: String(error) }),
+    );
   }
 
   // Close-to-hide and geometry restore, only once vibrancy means the macOS
   // close handler is in place (otherwise closing would quit the app).
   if (attrs.material === "vibrancy") {
     try {
-      await appCommand(page, "dev_set_window_size", { width: 1200, height: 780 });
+      await appCommand(page, "dev_set_window_size", {
+        width: 1200,
+        height: 780,
+      });
       await sleep(500);
       await appCommand(page, "dev_request_close");
       await sleep(700);
@@ -4870,8 +5147,12 @@ export async function nativeSuite(page) {
         }),
       );
     } catch (error) {
-      checks.push(skipped("native.close-hide", { phase: 3, detail: String(error) }));
-      checks.push(skipped("native.reopen", { phase: 3, detail: String(error) }));
+      checks.push(
+        skipped("native.close-hide", { phase: 3, detail: String(error) }),
+      );
+      checks.push(
+        skipped("native.reopen", { phase: 3, detail: String(error) }),
+      );
     }
   } else {
     checks.push(skipped("native.close-hide", { phase: 3 }));
@@ -4894,14 +5175,20 @@ export async function nativeSuite(page) {
       arabicMenu = await page.evaluate(
         `(function(){ return window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.menu : null; })()`,
       );
-      const candidate = arabicMenu && Array.isArray(arabicMenu.sections) ? arabicMenu.sections : [];
+      const candidate =
+        arabicMenu && Array.isArray(arabicMenu.sections)
+          ? arabicMenu.sections
+          : [];
       const openFolder = candidate
         .flatMap((section) => section.items || [])
         .find((item) => item.id === "open-folder");
       if (openFolder && /[\u0600-\u06FF]/.test(openFolder.label || "")) break;
       await sleep(250);
     }
-    const arabicSections = arabicMenu && Array.isArray(arabicMenu.sections) ? arabicMenu.sections : [];
+    const arabicSections =
+      arabicMenu && Array.isArray(arabicMenu.sections)
+        ? arabicMenu.sections
+        : [];
     const englishTitles = ["File", "Edit", "View", "Window", "Help"];
     const englishItems = [
       "Services",
@@ -4930,8 +5217,8 @@ export async function nativeSuite(page) {
         if (/dustbunny/.test(item.label)) offenders.push(item.label);
       }
     }
-    const arabicFile = arabicSections.find(
-      (section) => (section.items || []).some((item) => item.id === "open-folder"),
+    const arabicFile = arabicSections.find((section) =>
+      (section.items || []).some((item) => item.id === "open-folder"),
     );
     const arabicFileItems = byId(arabicFile?.items);
     checks.push(
@@ -4943,7 +5230,8 @@ export async function nativeSuite(page) {
           arabicFileItems["open-folder"]?.accelerator === "CmdOrCtrl+O",
         {
           phase: 3,
-          expected: "Arabic labels across app/File/Edit/View/Window/Help, accelerators intact",
+          expected:
+            "Arabic labels across app/File/Edit/View/Window/Help, accelerators intact",
           actual: { offenders, sections: arabicSections },
           selector: "native",
           target: "src/lib/native-menu.ts",
@@ -4952,7 +5240,11 @@ export async function nativeSuite(page) {
     );
   } catch (error) {
     checks.push(
-      skipped("native.menu-language", { phase: 3, detail: String(error), target: "src/lib/native-menu.ts" }),
+      skipped("native.menu-language", {
+        phase: 3,
+        detail: String(error),
+        target: "src/lib/native-menu.ts",
+      }),
     );
   } finally {
     try {
@@ -5049,7 +5341,8 @@ export async function rtlSuite(page) {
         home.usedIsolated && home.mountDir === "ltr",
         {
           phase: 5,
-          expected: "the used figure keeps its isolates and the mount path stays ltr",
+          expected:
+            "the used figure keeps its isolates and the mount path stays ltr",
           actual: {
             used: home.used,
             isolated: home.usedIsolated,
@@ -5069,7 +5362,8 @@ export async function rtlSuite(page) {
           home.rowRight - home.copyRight <= 40,
         {
           phase: 5,
-          expected: "in RTL the copy starts at the row's right and the figures sit left",
+          expected:
+            "in RTL the copy starts at the row's right and the figures sit left",
           actual: home,
           selector: ".recent-row",
           target: "src/features/home/HomePage.tsx",
@@ -5137,12 +5431,15 @@ export async function rtlSuite(page) {
           !englishKinds.includes(search.kind) &&
           /[\u0600-\u06FF]/.test(search.kind) &&
           search.manage === "إدارة" &&
-          !search.sources.some((source) => /this scan|all indexed/i.test(source)) &&
+          !search.sources.some((source) =>
+            /this scan|all indexed/i.test(source),
+          ) &&
           !!search.placeholder &&
           !asciiOnly.test(search.placeholder),
         {
           phase: 5,
-          expected: "search meta, kind, Manage, sources, and placeholder are Arabic",
+          expected:
+            "search meta, kind, Manage, sources, and placeholder are Arabic",
           actual: search,
           selector: ".search-results",
           target: "src/features/search/SearchOverlay.tsx",
@@ -5181,7 +5478,8 @@ export async function rtlSuite(page) {
             metrics.inspectorBox.bottom <= metrics.innerHeight + 1,
           {
             phase: 5,
-            expected: "Arabic keeps the fixed page and the inspector list owns its scrollbar",
+            expected:
+              "Arabic keeps the fixed page and the inspector list owns its scrollbar",
             actual: metrics,
             selector: ".explorer-body",
             target: "src/styles/app.css",
@@ -5189,7 +5487,9 @@ export async function rtlSuite(page) {
         ),
       );
     } else {
-      checks.push(skipped("rtl.scan-panes", { phase: 5, target: "src/styles/app.css" }));
+      checks.push(
+        skipped("rtl.scan-panes", { phase: 5, target: "src/styles/app.css" }),
+      );
     }
 
     await goRoute(page, "#/cleanup", ".cleanup-page");
@@ -5447,7 +5747,11 @@ export async function volumesSuite(page) {
     if (scannedId) {
       const deadline = Date.now() + 20000;
       let summary = started;
-      while (summary && summary.status === "scanning" && Date.now() < deadline) {
+      while (
+        summary &&
+        summary.status === "scanning" &&
+        Date.now() < deadline
+      ) {
         await sleep(150);
         summary = await appCommand(page, "scan_get", { scanId: scannedId });
       }
@@ -5599,18 +5903,14 @@ export async function volumesSuite(page) {
           target: "src/app/App.tsx",
         },
       ),
-      check(
-        "volumes.run-returns-when-ejected",
-        detachedRow,
-        {
-          phase: 5,
-          expected:
-            "an ejected volume's run moves back to recent scans, where it can still be opened",
-          actual: await listedRecentRows(page),
-          selector: ".recent-row",
-          target: "src/features/home/HomePage.tsx",
-        },
-      ),
+      check("volumes.run-returns-when-ejected", detachedRow, {
+        phase: 5,
+        expected:
+          "an ejected volume's run moves back to recent scans, where it can still be opened",
+        actual: await listedRecentRows(page),
+        selector: ".recent-row",
+        target: "src/features/home/HomePage.tsx",
+      }),
     );
   } finally {
     try {
@@ -5723,17 +6023,21 @@ export async function connectionsSuite(page) {
         phase: 5,
         expected: "the dialog lets the user choose SSH or Cloud",
         actual: state.tabs,
-        selector: ".remote-scan-dialog [role=\"tab\"]",
+        selector: '.remote-scan-dialog [role="tab"]',
         target: "src/features/connections/RemoteScanDialog.tsx",
       },
     ),
-    check("remote-scan.no-horizontal-overflow", state.horizontalOverflow === 0, {
-      phase: 5,
-      expected: "the remote scan dialog never scrolls sideways",
-      actual: state.horizontalOverflow,
-      selector: ".remote-scan-dialog",
-      target: "src/features/connections/connections.css",
-    }),
+    check(
+      "remote-scan.no-horizontal-overflow",
+      state.horizontalOverflow === 0,
+      {
+        phase: 5,
+        expected: "the remote scan dialog never scrolls sideways",
+        actual: state.horizontalOverflow,
+        selector: ".remote-scan-dialog",
+        target: "src/features/connections/connections.css",
+      },
+    ),
     check(
       "remote-scan.narrow",
       narrow.horizontalOverflow === 0 && narrow.width <= narrow.innerWidth,
@@ -6038,7 +6342,8 @@ export async function motionSuite(page) {
         (closedDetails.height ?? 1) === 0,
       {
         phase: 3,
-        expected: "closing keeps the panel mounted and collapses its track to zero",
+        expected:
+          "closing keeps the panel mounted and collapses its track to zero",
         actual: { initial: collapsed, settled: closedDetails },
         selector: ".motion-collapse",
         target: "src/features/debloat/DebloatTweakRow.tsx",

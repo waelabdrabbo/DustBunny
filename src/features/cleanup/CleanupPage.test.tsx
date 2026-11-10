@@ -205,7 +205,9 @@ describe("CleanupPage", () => {
     renderPage();
 
     expect(
-      await screen.findByRole("heading", { name: i18n.t("cleanup.startTitle") }),
+      await screen.findByRole("heading", {
+        name: i18n.t("cleanup.startTitle"),
+      }),
     ).toBeInTheDocument();
     const definitions = screen.getByRole("list");
     expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);
@@ -282,7 +284,9 @@ describe("CleanupPage", () => {
     renderPage();
 
     expect(
-      await screen.findByRole("heading", { name: "This location is read-only" }),
+      await screen.findByRole("heading", {
+        name: "This location is read-only",
+      }),
     ).toBeInTheDocument();
     expect(feed.cleanupScan).not.toHaveBeenCalled();
   });

@@ -81,9 +81,11 @@ describe("format caches", () => {
       constructions += 1;
       return new Original(locales, options);
     } as unknown as typeof Intl.NumberFormat);
-    const { formatBytes, formatCount, formatPercent } = await import("./format");
+    const { formatBytes, formatCount, formatPercent } =
+      await import("./format");
 
-    for (let index = 0; index < 100; index += 1) formatBytes(1024 + index, "en");
+    for (let index = 0; index < 100; index += 1)
+      formatBytes(1024 + index, "en");
     expect(constructions).toBe(1);
 
     formatCount(12, "en");
@@ -109,7 +111,11 @@ describe("format caches", () => {
     } as unknown as typeof Intl.DateTimeFormat);
     const { formatDate } = await import("./format");
     const iso = "2025-09-16T12:00:00.000Z";
-    const day: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
+    const day: Intl.DateTimeFormatOptions = {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    };
 
     for (let index = 0; index < 100; index += 1) formatDate(iso, "en", day);
     expect(constructions).toBe(1);
@@ -125,9 +131,9 @@ describe("compactPath", () => {
   });
 
   it("keeps the root and the last two segments of a long absolute path", () => {
-    expect(compactPath("/private/tmp/dustbunny-ui/fixture/projects/rust/target", 40)).toBe(
-      "/private/…/rust/target",
-    );
+    expect(
+      compactPath("/private/tmp/dustbunny-ui/fixture/projects/rust/target", 40),
+    ).toBe("/private/…/rust/target");
   });
 
   it("preserves a missing leading slash for relative paths", () => {

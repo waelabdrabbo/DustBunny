@@ -29,10 +29,18 @@ describe("modifier mapping", () => {
   });
 
   it("does not accept Ctrl+Cmd shortcuts as the app modifier", () => {
-    expect(matchesModifier({ metaKey: true, ctrlKey: true }, "macos")).toBe(false);
-    expect(matchesModifier({ metaKey: true, ctrlKey: false }, "macos")).toBe(true);
-    expect(matchesModifier({ metaKey: true, ctrlKey: false }, "windows")).toBe(false);
-    expect(matchesModifier({ metaKey: false, ctrlKey: true }, "windows")).toBe(true);
+    expect(matchesModifier({ metaKey: true, ctrlKey: true }, "macos")).toBe(
+      false,
+    );
+    expect(matchesModifier({ metaKey: true, ctrlKey: false }, "macos")).toBe(
+      true,
+    );
+    expect(matchesModifier({ metaKey: true, ctrlKey: false }, "windows")).toBe(
+      false,
+    );
+    expect(matchesModifier({ metaKey: false, ctrlKey: true }, "windows")).toBe(
+      true,
+    );
   });
 });
 

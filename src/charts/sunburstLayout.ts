@@ -122,7 +122,10 @@ export function layoutSunburst(
 
   const branches = new WeakMap<LayoutNode, number>();
 
-  const build = (node: HierarchyNode<LayoutNode>, branch: number): LayoutNode => {
+  const build = (
+    node: HierarchyNode<LayoutNode>,
+    branch: number,
+  ): LayoutNode => {
     const data: LayoutNode = { ...node.data, children: [] };
     branches.set(data, branch);
     if (node.depth >= depth) return data;
@@ -153,9 +156,9 @@ export function layoutSunburst(
     node.y0 = innerRadius + thickness * (node.depth - 1);
     node.y1 = innerRadius + thickness * node.depth;
   });
-  const nodes = root.descendants().filter(
-    (node) => node.depth > 0 && (node.value ?? 0) > 0,
-  ) as LaidNode[];
+  const nodes = root
+    .descendants()
+    .filter((node) => node.depth > 0 && (node.value ?? 0) > 0) as LaidNode[];
 
   return {
     root,

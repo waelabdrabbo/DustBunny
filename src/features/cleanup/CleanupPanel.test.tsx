@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -29,7 +35,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-function item(overrides: Partial<CleanupItem> & Pick<CleanupItem, "node_id">): CleanupItem {
+function item(
+  overrides: Partial<CleanupItem> & Pick<CleanupItem, "node_id">,
+): CleanupItem {
   return {
     scan_id: "scan-1",
     category: "old_files",
@@ -73,8 +81,20 @@ function scan(overrides: Partial<CleanupScan> = {}): CleanupScan {
   return {
     scan_id: "scan-1",
     categories: [
-      { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 0 },
-      { category: "duplicates", label: "Duplicate files", count: 1, bytes: 12, safe_bytes: 0 },
+      {
+        category: "old_files",
+        label: "Old files",
+        count: 1,
+        bytes: 12,
+        safe_bytes: 0,
+      },
+      {
+        category: "duplicates",
+        label: "Duplicate files",
+        count: 1,
+        bytes: 12,
+        safe_bytes: 0,
+      },
     ],
     items: [kept, copy],
     truncated: false,
@@ -100,7 +120,9 @@ const plan: CleanupPlan = {
 };
 
 function renderPanel() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <CleanupPanel scanId="scan-1" />
@@ -116,6 +138,12 @@ describe("CleanupPanel", () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     await i18n.changeLanguage("en");
     apiMock.cleanupScan.mockResolvedValue(scan());
+    apiMock.cleanupActivity.mockResolvedValue({
+      total_bytes: 0,
+      total_removed: 0,
+      session_count: 0,
+      last_at: null,
+    });
     apiMock.cleanupPreview.mockResolvedValue(plan);
     apiMock.revealPath.mockResolvedValue(undefined);
   });
@@ -126,9 +154,13 @@ describe("CleanupPanel", () => {
 
   it("groups the copies, leaves them unselected, and expands on click", async () => {
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
 
-    const group = await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ });
+    const group = await screen.findByRole("button", {
+      name: /archive-a\.mov.*2 copies/,
+    });
     expect(group).toHaveAttribute("aria-expanded", "false");
     expect(group).toHaveTextContent("0 selected");
     expect(
@@ -147,7 +179,9 @@ describe("CleanupPanel", () => {
     expect(keptCheckbox).not.toBeChecked();
     expect(extraCheckbox).not.toBeChecked();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select extra copies" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select extra copies" }),
+    );
     await waitFor(() => expect(extraCheckbox).toBeChecked());
     expect(keptCheckbox).not.toBeChecked();
 
@@ -197,6 +231,12 @@ describe("CleanupPanel", () => {
   });
 
   it("hides the type filters when a category holds no items", async () => {
+    apiMock.cleanupActivity.mockResolvedValue({
+      total_bytes: 0,
+      total_removed: 0,
+      session_count: 0,
+      last_at: null,
+    });
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
@@ -227,7 +267,9 @@ describe("CleanupPanel", () => {
 
   it("hides the type filters when every item shares one type", async () => {
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
 
     expect(
       await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
@@ -293,7 +335,9 @@ describe("CleanupPanel", () => {
   it("notes when the duplicate pass stopped at its budget", async () => {
     apiMock.cleanupScan.mockResolvedValue(scan({ duplicates_truncated: true }));
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
     expect(
       await screen.findByText(/Duplicate scanning stopped at its size budget/),
     ).toBeInTheDocument();
@@ -301,8 +345,12 @@ describe("CleanupPanel", () => {
 
   it("does not warn when only the kept copy is selected", async () => {
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    );
 
     const extraCheckbox = await screen.findByLabelText(
       "Select for cleanup archive-b.mov (Extra copy)",
@@ -325,19 +373,35 @@ describe("CleanupPanel", () => {
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
-          { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 0 },
-          { category: "duplicates", label: "Duplicate files", count: 0, bytes: 0, safe_bytes: 0 },
+          {
+            category: "old_files",
+            label: "Old files",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 0,
+          },
+          {
+            category: "duplicates",
+            label: "Duplicate files",
+            count: 0,
+            bytes: 0,
+            safe_bytes: 0,
+          },
         ],
         items: [kept],
         duplicates_truncated: true,
       }),
     );
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: /Duplicate files/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
     expect(
       await screen.findByText(/Duplicate scanning stopped at its size budget/),
     ).toBeInTheDocument();
-    expect(screen.getByText("No reclaimable items in this category.")).toBeInTheDocument();
+    expect(
+      screen.getByText("No reclaimable items in this category."),
+    ).toBeInTheDocument();
   });
   it("shows the new categories with selected totals and a definition", async () => {
     const ai = item({
@@ -365,7 +429,13 @@ describe("CleanupPanel", () => {
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
-          { category: "ai_tools", label: "AI tools", count: 1, bytes: 4096, safe_bytes: 0 },
+          {
+            category: "ai_tools",
+            label: "AI tools",
+            count: 1,
+            bytes: 4096,
+            safe_bytes: 0,
+          },
           {
             category: "app_leftovers",
             label: "Uninstalled app leftovers",
@@ -388,7 +458,9 @@ describe("CleanupPanel", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Select all items" }));
-    await waitFor(() => expect(railText(aiButton)).toContain("4.1 KB / 4.1 KB"));
+    await waitFor(() =>
+      expect(railText(aiButton)).toContain("4.1 KB / 4.1 KB"),
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: /Uninstalled app leftovers/ }),
@@ -396,7 +468,9 @@ describe("CleanupPanel", () => {
     expect(
       screen.getByText(/Data left by apps that are no longer installed/),
     ).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Select all items" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Select all items" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
     expect(
       await screen.findByText(
@@ -404,7 +478,6 @@ describe("CleanupPanel", () => {
       ),
     ).toBeInTheDocument();
   });
-
 });
 
 describe("CleanupPanel result", () => {
@@ -415,7 +488,13 @@ describe("CleanupPanel result", () => {
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
-          { category: "old_files", label: "Old files", count: 1, bytes: 12, safe_bytes: 12 },
+          {
+            category: "old_files",
+            label: "Old files",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 12,
+          },
         ],
         items: [{ ...kept, safety: "safe" }],
       }),
@@ -479,7 +558,9 @@ describe("CleanupPanel result", () => {
 
     expect(await screen.findByText("Cleanup finished")).toBeInTheDocument();
     expect(screen.getByText("1 item moved to Trash")).toBeInTheDocument();
-    expect(screen.getByText(i18n.t("cleanup.trashReassurance"))).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t("cleanup.trashReassurance")),
+    ).toBeInTheDocument();
     const total = screen.getByText(/You have reclaimed/);
     expect((total.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
       "34 GB",

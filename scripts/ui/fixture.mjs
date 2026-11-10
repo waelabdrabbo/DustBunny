@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-import { chmodSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fixtureDir } from "./lib/paths.mjs";
 
@@ -41,7 +48,10 @@ const unreadable = write("coverage/unreadable.bin", 64 * 1024, 97);
 chmodSync(unreadable, 0o000);
 
 try {
-  symlinkSync(join(fixtureDir, "media/photo-01.jpg"), join(fixtureDir, "media/linked-photo.jpg"));
+  symlinkSync(
+    join(fixtureDir, "media/photo-01.jpg"),
+    join(fixtureDir, "media/linked-photo.jpg"),
+  );
 } catch {
   // symlinks are optional
 }

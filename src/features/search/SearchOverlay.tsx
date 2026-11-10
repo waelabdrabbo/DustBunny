@@ -301,6 +301,7 @@ export default function SearchOverlay() {
             <button
               type="button"
               className={cn("search-source", source === "scan" && "is-active")}
+              aria-pressed={source === "scan"}
               onClick={() => {
                 setSource("scan");
                 inputRef.current?.focus();
@@ -311,6 +312,7 @@ export default function SearchOverlay() {
             <button
               type="button"
               className={cn("search-source", source === "index" && "is-active")}
+              aria-pressed={source === "index"}
               onClick={() => {
                 setSource("index");
                 inputRef.current?.focus();
@@ -490,6 +492,15 @@ export default function SearchOverlay() {
           {queryActive && search.isLoading ? (
             <div className="search-loading">
               <Spinner size={16} /> {t("search.searching")}
+            </div>
+          ) : null}
+
+          {queryActive && search.isError ? (
+            <div className="search-empty compact" role="alert">
+              <p className="form-error">{errorMessage(search.error)}</p>
+              <TextButton type="button" onClick={() => void search.refetch()}>
+                {t("common.retry")}
+              </TextButton>
             </div>
           ) : null}
 

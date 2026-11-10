@@ -26,7 +26,9 @@ export function normalizeLocale(input: string | null | undefined): string {
   const lower = input.toLowerCase().replace("_", "-");
   const exact = locales.find((locale) => locale.code.toLowerCase() === lower);
   if (exact) return exact.code;
-  const prefix = locales.find((locale) => lower.startsWith(locale.code.toLowerCase()));
+  const prefix = locales.find((locale) =>
+    lower.startsWith(locale.code.toLowerCase()),
+  );
   return prefix?.code ?? "en";
 }
 

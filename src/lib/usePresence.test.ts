@@ -13,7 +13,9 @@ describe("usePresence", () => {
     vi.useFakeTimers();
     const { result, rerender } = renderHook(
       ({ open }) => usePresence(open, 200),
-      { initialProps: { open: true } },
+      {
+        initialProps: { open: true },
+      },
     );
 
     expect(result.current).toEqual({ present: true, leaving: false });
@@ -32,7 +34,9 @@ describe("usePresence", () => {
     vi.useFakeTimers();
     const { result, rerender } = renderHook(
       ({ open }) => usePresence(open, 200),
-      { initialProps: { open: true } },
+      {
+        initialProps: { open: true },
+      },
     );
 
     rerender({ open: false });
@@ -58,7 +62,9 @@ describe("usePresence", () => {
     );
     const { result, rerender } = renderHook(
       ({ open }) => usePresence(open, 200),
-      { initialProps: { open: true } },
+      {
+        initialProps: { open: true },
+      },
     );
 
     rerender({ open: false });

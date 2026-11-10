@@ -103,10 +103,11 @@ export default function Inspector({
   const total = (metric === "logical" ? focus.size : focus.allocated) || 1;
   const revealLabel = useRevealLabel();
   const revealedToken = useRef(0);
-  const { containerRef, onKeyDown, getItemProps } = useListNavigation<HTMLDivElement>({
-    itemSelector: ".child-main",
-    roving: true,
-  });
+  const { containerRef, onKeyDown, getItemProps } =
+    useListNavigation<HTMLDivElement>({
+      itemSelector: ".child-main",
+      roving: true,
+    });
 
   const trash = useMutation({
     mutationFn: async (row: NodeRow) => {
@@ -128,7 +129,11 @@ export default function Inspector({
           tone: "danger",
         });
       } else {
-        toast({ title: t("inspector.trashed"), message: row.name, tone: "success" });
+        toast({
+          title: t("inspector.trashed"),
+          message: row.name,
+          tone: "success",
+        });
       }
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
@@ -138,7 +143,11 @@ export default function Inspector({
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (error) => {
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     },
   });
 
@@ -146,13 +155,18 @@ export default function Inspector({
     async (row: NodeRow) => {
       if (trash.isPending) return;
       const returnFocus =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
       const confirmed = await confirmDestructive({
         title: t("inspector.trashTitle"),
-        message: t(row.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody", {
-          name: row.name,
-          size: formatBytes(rowBytes(row, metric), locale),
-        }),
+        message: t(
+          row.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody",
+          {
+            name: row.name,
+            size: formatBytes(rowBytes(row, metric), locale),
+          },
+        ),
         okLabel: t("inspector.trash"),
         cancelLabel: t("common.cancel"),
         returnFocus,
@@ -170,7 +184,8 @@ export default function Inspector({
       setSort("size");
       return;
     }
-    const rows = containerRef.current?.querySelectorAll<HTMLElement>(".child-row");
+    const rows =
+      containerRef.current?.querySelectorAll<HTMLElement>(".child-row");
     const target = rows?.[revealGroup.from];
     // The list may still be fetching when the group is opened; leave the token
     // unspent so filling the rows retries the reveal.
@@ -193,7 +208,11 @@ export default function Inspector({
       <div className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-sort">
-          <ArrowUpDown size={13} className="inspector-sort-icon" aria-hidden="true" />
+          <ArrowUpDown
+            size={13}
+            className="inspector-sort-icon"
+            aria-hidden="true"
+          />
           <Select
             id="child-sort"
             className="compact"
@@ -209,11 +228,18 @@ export default function Inspector({
         </div>
       </div>
 
-      <div className="child-list" role="list" ref={containerRef} onKeyDown={onKeyDown}>
+      <div
+        className="child-list"
+        role="list"
+        ref={containerRef}
+        onKeyDown={onKeyDown}
+      >
         {children.isLoading ? (
           <LoadingState size={16} label={t("inspector.loading")} />
         ) : null}
-        {children.isError ? <p className="form-error">{String(children.error)}</p> : null}
+        {children.isError ? (
+          <p className="form-error">{errorMessage(children.error)}</p>
+        ) : null}
         {(children.data?.rows ?? []).map((row, index) => {
           const fraction = percentOf(rowBytes(row, metric), total);
           const openRow = () => {
@@ -278,11 +304,17 @@ export default function Inspector({
             />
           );
         })}
-        {children.data && children.data.rows.length === 0 && !children.isLoading ? (
+        {children.data &&
+        children.data.rows.length === 0 &&
+        !children.isLoading ? (
           <div className="empty-inline">{t("inspector.noChildren")}</div>
         ) : null}
         {children.data?.has_more ? (
-          <button type="button" className="show-more" onClick={() => setLimit((value) => value + 200)}>
+          <button
+            type="button"
+            className="show-more"
+            onClick={() => setLimit((value) => value + 200)}
+          >
             {t("inspector.showMore")}
           </button>
         ) : null}
@@ -312,7 +344,16 @@ export default function Inspector({
   );
 }
 
-function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, onTrash }: ChildRowProps) {
+function ChildRow({
+  row,
+  bytes,
+  itemProps,
+  fraction,
+  locale,
+  menuItems,
+  onOpen,
+  onTrash,
+}: ChildRowProps) {
   const { t } = useTranslation();
   const Icon = row.is_dir ? Folder : row.kind === "symlink" ? Link2 : File;
   const [offset, setOffset] = useState(0);
@@ -370,7 +411,10 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
     if (next > 0) event.preventDefault();
   };
 
-  const finishGesture = (event: ReactPointerEvent<HTMLButtonElement>, cancelled: boolean) => {
+  const finishGesture = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    cancelled: boolean,
+  ) => {
     const current = gesture.current;
     if (!current.active) return;
     current.active = false;
@@ -446,7 +490,9 @@ function ChildRow({ row, bytes, itemProps, fraction, locale, menuItems, onOpen, 
           )}
           <span
             className="child-bar"
-            title={t("inspector.shareOfFolder", { percent: formatPercent(fraction, locale) })}
+            title={t("inspector.shareOfFolder", {
+              percent: formatPercent(fraction, locale),
+            })}
             style={{ inlineSize: `${Math.max(1.5, fraction * 100)}%` }}
           />
         </button>

@@ -100,22 +100,22 @@ DUSTBUNNY_E2E_SOCKET=/tmp/dustbunny-pw-$(id -u).sock pnpm ui:probe probe --suite
 
 ## Commands
 
-| Command | Purpose |
-|---|---|
-| `ui:fixture` | Recreate `/tmp/dustbunny-ui/fixture` with known files, a 40-row `bulk/` folder for list scrolling, and cleanup artifacts |
-| `ui:seed` | Clear `/tmp/dustbunny-ui/data`, run fifteen CLI scans of the fixture and nine of its subfolders (ten locations, under the app's 25-record retention), build the index, write `seed.json` |
-| `ui:boot` | Spawn `pnpm tauri dev --features e2e-testing --config src-tauri/tauri.e2e.conf.json`, wait for the socket and a visible window |
-| `ui:stop` | Kill the app's process group and remove `.ui-session.json` + socket |
-| `ui:doctor` | Socket/app/fixture/seed, Screen Recording, Accessibility, macOS version |
-| `ui:probe connect` | Print app info, window size/theme, URL |
-| `ui:probe styles` | Computed styles for selectors (selection, cursor, overscroll, animation, radii, …) |
-| `ui:probe dom` | Serialized DOM with roles, names, boxes, styles, attrs |
-| `ui:probe aria` | Compact role/name tree with `[unnamed]`, `[tab-without-controls]`, `[nested-interactive]` flags |
-| `ui:probe probe --suite …` | Run checks and write `test-results/ui/latest/probe-<suite>.json` |
-| `ui:probe highlight` | Inject numbered bounding boxes, screenshot, remove them |
-| `ui:probe shot` | Native window screenshot; optional route/theme/width |
-| `ui:probe press` / `fill` / `click` | Drive the real app (use `Meta+,` not `Meta+Comma` for the settings shortcut) |
-| `ui:probe report` | Aggregate `latest/*.json` into `test-results/ui/report.md` and `.json` |
+| Command                             | Purpose                                                                                                                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui:fixture`                        | Recreate `/tmp/dustbunny-ui/fixture` with known files, a 40-row `bulk/` folder for list scrolling, and cleanup artifacts                                                                 |
+| `ui:seed`                           | Clear `/tmp/dustbunny-ui/data`, run fifteen CLI scans of the fixture and nine of its subfolders (ten locations, under the app's 25-record retention), build the index, write `seed.json` |
+| `ui:boot`                           | Spawn `pnpm tauri dev --features e2e-testing --config src-tauri/tauri.e2e.conf.json`, wait for the socket and a visible window                                                           |
+| `ui:stop`                           | Kill the app's process group and remove `.ui-session.json` + socket                                                                                                                      |
+| `ui:doctor`                         | Socket/app/fixture/seed, Screen Recording, Accessibility, macOS version                                                                                                                  |
+| `ui:probe connect`                  | Print app info, window size/theme, URL                                                                                                                                                   |
+| `ui:probe styles`                   | Computed styles for selectors (selection, cursor, overscroll, animation, radii, …)                                                                                                       |
+| `ui:probe dom`                      | Serialized DOM with roles, names, boxes, styles, attrs                                                                                                                                   |
+| `ui:probe aria`                     | Compact role/name tree with `[unnamed]`, `[tab-without-controls]`, `[nested-interactive]` flags                                                                                          |
+| `ui:probe probe --suite …`          | Run checks and write `test-results/ui/latest/probe-<suite>.json`                                                                                                                         |
+| `ui:probe highlight`                | Inject numbered bounding boxes, screenshot, remove them                                                                                                                                  |
+| `ui:probe shot`                     | Native window screenshot; optional route/theme/width                                                                                                                                     |
+| `ui:probe press` / `fill` / `click` | Drive the real app (use `Meta+,` not `Meta+Comma` for the settings shortcut)                                                                                                             |
+| `ui:probe report`                   | Aggregate `latest/*.json` into `test-results/ui/report.md` and `.json`                                                                                                                   |
 
 `probe --phase N` enforces only checks at or below phase N. Phases: 0 basics, 1 interaction
 defaults, 2 keyboard/dialogs/context menus/a11y, 3 native chrome, 4 drag and drop,

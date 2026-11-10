@@ -48,9 +48,14 @@ export default function CloudConnectDialog({
         finishedRef.current(next.remote);
         closeRef.current(false);
       }
-    }).then((cleanup) => {
-      dispose = cleanup;
-    });
+    })
+      .then((cleanup) => {
+        if (active) dispose = cleanup;
+        else cleanup();
+      })
+      .catch((error) =>
+        console.warn("cloud connect listener unavailable", error),
+      );
     void api
       .cloudConnect(provider)
       .then((result) => {
@@ -70,7 +75,9 @@ export default function CloudConnectDialog({
   }, [open, provider]);
 
   const cancel = () => {
-    void api.cloudConnectCancel();
+    void api
+      .cloudConnectCancel()
+      .catch((error) => console.warn("cloud connect cancel failed", error));
     onOpenChange(false);
   };
 
@@ -110,7 +117,11 @@ export default function CloudConnectDialog({
                 {event?.url ? (
                   <Button
                     type="button"
-                    onClick={() => void api.openUrl(event.url!)}
+                    onClick={() =>
+                      void api
+                        .openUrl(event.url!)
+                        .catch((err) => setError(errorMessage(err)))
+                    }
                     variant="ghost"
                     size="sm"
                   >

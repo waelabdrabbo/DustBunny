@@ -85,7 +85,12 @@ export default function CleanupItemList({
   const virtualRows = virtualizer.getVirtualItems();
 
   return (
-    <div className="cleanup-items" role="list" ref={containerRef} onKeyDown={onKeyDown}>
+    <div
+      className="cleanup-items"
+      role="list"
+      ref={containerRef}
+      onKeyDown={onKeyDown}
+    >
       <div
         className="cleanup-items-inner"
         style={{ height: `${virtualizer.getTotalSize()}px` }}
@@ -127,7 +132,9 @@ export default function CleanupItemList({
       {rows.length === 0 ? (
         <div className="empty-inline">{emptyLabel ?? t("cleanup.noItems")}</div>
       ) : null}
-      {truncated ? <div className="empty-inline">{t("cleanup.truncated")}</div> : null}
+      {truncated ? (
+        <div className="empty-inline">{t("cleanup.truncated")}</div>
+      ) : null}
     </div>
   );
 }
@@ -190,7 +197,8 @@ const CleanupRow = memo(function CleanupRow({
 }: RowProps) {
   const { t } = useTranslation();
   const Icon = item.is_dir ? Folder : FileWarning;
-  const date = item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
+  const date =
+    item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
   return (
     <ContextMenu items={menuItems(item, checked)}>
       <div
@@ -232,11 +240,16 @@ const CleanupRow = memo(function CleanupRow({
               </span>
               {item.duplicate ? (
                 <span
-                  className={cn("cleanup-item-tag", item.duplicate.kept && "kept")}
+                  className={cn(
+                    "cleanup-item-tag",
+                    item.duplicate.kept && "kept",
+                  )}
                   title={
                     item.duplicate.kept
                       ? t("cleanup.duplicateKeptSelf")
-                      : t("cleanup.duplicateKept", { name: item.duplicate.kept_name })
+                      : t("cleanup.duplicateKept", {
+                          name: item.duplicate.kept_name,
+                        })
                   }
                 >
                   {t(
@@ -251,11 +264,19 @@ const CleanupRow = memo(function CleanupRow({
               {item.path}
             </span>
           </span>
-          <span className={cn("safety-pill", item.safety)}>{t(`cleanup.${safetyKey(item.safety)}`)}</span>
+          <span className={cn("safety-pill", item.safety)}>
+            {t(`cleanup.${safetyKey(item.safety)}`)}
+          </span>
           <span className="cleanup-item-figures">
             <strong>{formatBytes(item.allocated, locale)}</strong>
             <small>
-              {date ? formatDate(date, locale, { year: "numeric", month: "short", day: "numeric" }) : "—"}
+              {date
+                ? formatDate(date, locale, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })
+                : "—"}
             </small>
           </span>
         </button>
@@ -265,5 +286,9 @@ const CleanupRow = memo(function CleanupRow({
 });
 
 function safetyKey(safety: SafetyLevel): string {
-  return safety === "safe" ? "safe" : safety === "risky" ? "risky" : "reviewTier";
+  return safety === "safe"
+    ? "safe"
+    : safety === "risky"
+      ? "risky"
+      : "reviewTier";
 }

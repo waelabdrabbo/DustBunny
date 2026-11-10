@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { setLanguage } from "@/i18n";
 import { detectOs, type Os } from "./platform";
-import type { ChartKind, ChartMetric, ScanOrigin, SearchSource, Settings, Theme } from "./types";
+import type {
+  ChartKind,
+  ChartMetric,
+  ScanOrigin,
+  SearchSource,
+  Settings,
+  Theme,
+} from "./types";
 
 export type ToastTone = "neutral" | "success" | "danger";
 export interface Toast {
@@ -52,15 +59,20 @@ interface AppUiState {
   dismissToast: (id: number) => void;
 }
 
-const storedTheme = (localStorage.getItem("dustbunny.theme") as Theme | null) ?? "system";
+const storedTheme =
+  (localStorage.getItem("dustbunny.theme") as Theme | null) ?? "system";
 const storedLocale = localStorage.getItem("dustbunny.locale") ?? "";
-const storedRailCollapsed = localStorage.getItem("dustbunny.railCollapsed") === "true";
-const storedChart = (localStorage.getItem("dustbunny.chart") as ChartKind | null) ?? "sunburst";
+const storedRailCollapsed =
+  localStorage.getItem("dustbunny.railCollapsed") === "true";
+const storedChart =
+  (localStorage.getItem("dustbunny.chart") as ChartKind | null) ?? "sunburst";
 
 export function resolveTheme(theme: Theme): "dark" | "light" {
   if (theme === "dark") return "dark";
   if (theme === "light") return "light";
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
 }
 
 export function applyTheme(theme: Theme): void {
@@ -71,6 +83,7 @@ export function applyTheme(theme: Theme): void {
 }
 
 let toastId = 0;
+const toastTimers = new Map<number, number>();
 
 export const useAppStore = create<AppUiState>((set, get) => ({
   theme: storedTheme,
@@ -147,20 +160,43 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   },
   toast: (toast) => {
     const id = ++toastId;
-    set((state) => ({ toasts: [...state.toasts, { ...toast, id }].slice(-4) }));
-    window.setTimeout(() => {
-      set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
-    }, 5000);
+    const toasts = [...get().toasts, { ...toast, id }].slice(-4);
+    const kept = new Set(toasts.map((item) => item.id));
+    for (const [entryId, timer] of toastTimers) {
+      if (kept.has(entryId)) continue;
+      window.clearTimeout(timer);
+      toastTimers.delete(entryId);
+    }
+    set({ toasts });
+    toastTimers.set(
+      id,
+      window.setTimeout(() => {
+        toastTimers.delete(id);
+        set((state) => ({
+          toasts: state.toasts.filter((item) => item.id !== id),
+        }));
+      }, 5000),
+    );
   },
-  dismissToast: (id) =>
-    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
+  dismissToast: (id) => {
+    const timer = toastTimers.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimers.delete(id);
+    }
+    set((state) => ({
+      toasts: state.toasts.filter((toast) => toast.id !== id),
+    }));
+  },
 }));
 
 applyTheme(storedTheme);
 if (typeof window !== "undefined") {
-  window.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("change", () => {
-    if (useAppStore.getState().theme === "system") {
-      applyTheme("system");
-    }
-  });
+  window
+    .matchMedia?.("(prefers-color-scheme: light)")
+    .addEventListener?.("change", () => {
+      if (useAppStore.getState().theme === "system") {
+        applyTheme("system");
+      }
+    });
 }

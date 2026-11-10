@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -32,7 +38,7 @@ import {
   percentOf,
 } from "@/lib/format";
 import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
-import { liveState } from "@/lib/live";
+import { liveLabelKey, liveState } from "@/lib/live";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
 import { useAppStore } from "@/lib/store";
@@ -88,7 +94,9 @@ export default function ScanPage() {
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     const stored = Number(localStorage.getItem("dustbunny.inspectorWidth"));
-    return Number.isFinite(stored) && stored >= 280 ? Math.min(520, stored) : 340;
+    return Number.isFinite(stored) && stored >= 280
+      ? Math.min(520, stored)
+      : 340;
   });
   const [resizingInspector, setResizingInspector] = useState(false);
 
@@ -221,7 +229,12 @@ export default function ScanPage() {
   const rescan = useMutation({
     mutationFn: () => api.startScan({ roots: rootPaths, save: true }),
     onSuccess: (next) => navigate(`/scan/${next.id}`),
-    onError: (error) => toast({ title: t("errors.scanStart"), message: errorMessage(error), tone: "danger" }),
+    onError: (error) =>
+      toast({
+        title: t("errors.scanStart"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const cancel = useMutation({
@@ -234,16 +247,22 @@ export default function ScanPage() {
       summary.refetch();
       toast({
         title: next.live.enabled ? t("scan.liveOn") : t("scan.liveOff"),
-        message: next.live.state,
+        message: t(liveLabelKey(liveState(next.live, true))),
         tone: "neutral",
       });
     },
     onError: (error) =>
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" }),
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   useEffect(() => {
-    document.querySelector(".scan-page .page-scroll")?.scrollTo({ top: 0, left: 0 });
+    document
+      .querySelector(".scan-page .page-scroll")
+      ?.scrollTo({ top: 0, left: 0 });
   }, [tab]);
 
   const scanning = data?.status === "scanning";
@@ -251,7 +270,8 @@ export default function ScanPage() {
   const focus = layout.data?.focus;
   const biggest = layout.data?.focus.children?.[0] ?? null;
   const ancestors = layout.data?.ancestors ?? [];
-  const parentId = ancestors.length > 0 ? ancestors[ancestors.length - 1]!.id : null;
+  const parentId =
+    ancestors.length > 0 ? ancestors[ancestors.length - 1]!.id : null;
 
   const showHint =
     !scanning &&
@@ -273,7 +293,11 @@ export default function ScanPage() {
       const store = useAppStore.getState();
       store.openSearchInFolder(node.path);
     } catch (error) {
-      toast({ title: t("errors.generic"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     }
   };
 
@@ -292,23 +316,35 @@ export default function ScanPage() {
         void api
           .scanNode(scanId!, focus.id)
           .then((node) => navigator.clipboard.writeText(node.path))
-          .then(() => toast({ title: t("common.pathCopied"), message: focus.name, tone: "success" }))
-          .catch((err) => toast({ title: t("errors.generic"), message: errorMessage(err), tone: "danger" }));
+          .then(() =>
+            toast({
+              title: t("common.pathCopied"),
+              message: shortName(focus.name) || t("inspector.allLocations"),
+              tone: "success",
+            }),
+          )
+          .catch((err) =>
+            toast({
+              title: t("errors.generic"),
+              message: errorMessage(err),
+              tone: "danger",
+            }),
+          );
         return;
       }
-      if (
-        typing ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey
-      ) {
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
       if (event.key.toLowerCase() === "s") {
         setChart("sunburst");
       } else if (event.key.toLowerCase() === "t") {
         setChart("treemap");
-      } else if (event.key.toLowerCase() === "l" && hasScan && !scanning && liveEnabled) {
+      } else if (
+        event.key.toLowerCase() === "l" &&
+        hasScan &&
+        !scanning &&
+        liveEnabled
+      ) {
         event.preventDefault();
         toggleLive.mutate(livePaused);
       } else if (event.key === "Backspace") {
@@ -318,13 +354,30 @@ export default function ScanPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focus, parentId, platform, scanId, scanning, setChart, hasScan, liveEnabled, livePaused, t, toast, toggleLive]);
+  }, [
+    focus,
+    parentId,
+    platform,
+    scanId,
+    scanning,
+    setChart,
+    hasScan,
+    liveEnabled,
+    livePaused,
+    t,
+    toast,
+    toggleLive,
+  ]);
 
   const reveal = async (path: string) => {
     try {
       await api.revealPath(path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     }
   };
 
@@ -335,7 +388,11 @@ export default function ScanPage() {
       const node = await api.scanNode(scanId, id);
       await reveal(node.path);
     } catch (error) {
-      toast({ title: t("errors.pathMissing"), message: errorMessage(error), tone: "danger" });
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
     }
   };
 
@@ -353,12 +410,16 @@ export default function ScanPage() {
       <div className="page centered-state">
         <CircleAlert size={28} />
         <h1>{t("scan.notFound")}</h1>
-        <p>{String(summary.error ?? "")}</p>
+        <p>{errorMessage(summary.error)}</p>
         <div className="state-actions">
           <Button type="button" onClick={() => navigate("/")} variant="primary">
             {t("scan.backHome")}
           </Button>
-          <Button type="button" onClick={() => summary.refetch()} variant="ghost">
+          <Button
+            type="button"
+            onClick={() => summary.refetch()}
+            variant="ghost"
+          >
             {t("common.retry")}
           </Button>
         </div>
@@ -378,7 +439,9 @@ export default function ScanPage() {
   // At a scanned volume's root, name what the chart and inspector show after
   // the volume too, not the bare mount path.
   const focusDisplay =
-    focus && volumeLabel && ancestors.length === 0 ? { ...focus, name: volumeLabel } : focus;
+    focus && volumeLabel && ancestors.length === 0
+      ? { ...focus, name: volumeLabel }
+      : focus;
   const focusLabel = shortName(focusDisplay?.name ?? "") || rootLabel;
   // At a volume's root the chart also paints the space no file accounts for, so
   // it stands for the whole volume rather than for the scan.
@@ -440,13 +503,28 @@ export default function ScanPage() {
             label: t("coverage.ofScanned"),
           };
   const coverageIssues = coverage?.issue_count ?? 0;
-  const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
+  const showSaving =
+    !scanning &&
+    data.saved === false &&
+    !data.error &&
+    data.status === "complete";
   const reclaimable =
-    cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
-  const cleanupUnavailable = remote || readOnlyVolume || (data.status === "complete" && cleanup.isError);
+    cleanup.data?.categories.reduce(
+      (sum, category) => sum + category.bytes,
+      0,
+    ) ?? 0;
+  const cleanupUnavailable =
+    remote || readOnlyVolume || (data.status === "complete" && cleanup.isError);
   const cleanState =
-    !remote && !readOnlyVolume && data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
-  const tabs = remote || readOnlyVolume ? SCAN_TABS.filter((value) => value !== "cleanup") : [...SCAN_TABS];
+    !remote &&
+    !readOnlyVolume &&
+    data.status === "complete" &&
+    cleanup.isSuccess &&
+    reclaimable === 0;
+  const tabs =
+    remote || readOnlyVolume
+      ? SCAN_TABS.filter((value) => value !== "cleanup")
+      : [...SCAN_TABS];
   const rescanAction = () => {
     if (remote && data.origin) remoteScan.openOrigin(data.origin);
     else rescan.mutate();
@@ -492,7 +570,9 @@ export default function ScanPage() {
     }
     event.preventDefault();
     setTab(tabs[next]!);
-    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+    const tabButtons =
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
+    tabButtons[next]?.focus();
   };
 
   return (
@@ -503,7 +583,11 @@ export default function ScanPage() {
         <header className="scan-head">
           <div className="scan-head-top">
             <div className="scan-head-identity">
-              <IconButton type="button" onClick={() => navigate("/")} label={t("scan.backHome")}>
+              <IconButton
+                type="button"
+                onClick={() => navigate("/")}
+                label={t("scan.backHome")}
+              >
                 <ArrowLeft size={17} className="rtl-flip" />
               </IconButton>
               <div className="scan-head-heading">
@@ -523,8 +607,12 @@ export default function ScanPage() {
                     <span className="status-dot" />
                     {headStatusLabel}
                   </span>
-                  {remote ? <Tag tone="quiet">{t("connections.remoteBadge")}</Tag> : null}
-                  {readOnlyVolume ? <Tag tone="quiet">{t("scan.readOnlyVolume")}</Tag> : null}
+                  {remote ? (
+                    <Tag tone="quiet">{t("connections.remoteBadge")}</Tag>
+                  ) : null}
+                  {readOnlyVolume ? (
+                    <Tag tone="quiet">{t("scan.readOnlyVolume")}</Tag>
+                  ) : null}
                   {showSaving ? (
                     <span className="scan-saving">
                       <Spinner size={12} />
@@ -533,12 +621,16 @@ export default function ScanPage() {
                   ) : null}
                   {data.live.updated_at && !scanning ? (
                     <span className="scan-updated">
-                      {t("scan.lastUpdated", { time: formatRelative(data.live.updated_at, locale) })}
+                      {t("scan.lastUpdated", {
+                        time: formatRelative(data.live.updated_at, locale),
+                      })}
                     </span>
                   ) : null}
                   {scanning && progress ? (
                     <span className="scan-updated">
-                      {t("scan.filesScanned", { count: formatCount(progress.total_files, locale) })}
+                      {t("scan.filesScanned", {
+                        count: formatCount(progress.total_files, locale),
+                      })}
                     </span>
                   ) : null}
                   {liveEnabled ? (
@@ -566,7 +658,9 @@ export default function ScanPage() {
                         {livePaused ? <Play size={11} /> : <Pause size={11} />}
                       </button>
                       {livePaused ? (
-                        <span className="live-control-state">{t("common.paused")}</span>
+                        <span className="live-control-state">
+                          {t("common.paused")}
+                        </span>
                       ) : null}
                     </span>
                   ) : null}
@@ -578,24 +672,36 @@ export default function ScanPage() {
                 <Button
                   type="button"
                   onClick={() => cancel.mutate()}
-                  disabled={cancel.isPending} variant="danger-ghost">
+                  disabled={cancel.isPending}
+                  variant="danger-ghost"
+                >
                   <Square size={13} />
                   {t("scan.stop")}
                 </Button>
               ) : cleanState ? (
-                <span className="scan-clean-state">{t("scan.nothingToClean")}</span>
+                <span className="scan-clean-state">
+                  {t("scan.nothingToClean")}
+                </span>
               ) : cleanupUnavailable || data.status !== "complete" ? (
                 <Button
                   type="button"
                   onClick={rescanAction}
-                  disabled={rescan.isPending} variant="primary">
-                  {rescan.isPending ? <Spinner size={14} /> : <RefreshCw size={14} />}
+                  disabled={rescan.isPending}
+                  variant="primary"
+                >
+                  {rescan.isPending ? (
+                    <Spinner size={14} />
+                  ) : (
+                    <RefreshCw size={14} />
+                  )}
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </Button>
               ) : (
                 <Button
                   type="button"
-                  onClick={() => setTab("cleanup")} variant="primary">
+                  onClick={() => setTab("cleanup")}
+                  variant="primary"
+                >
                   <Sparkles size={14} aria-hidden="true" />
                   {reviewLabel}
                 </Button>
@@ -603,12 +709,19 @@ export default function ScanPage() {
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <IconButton
-                    type="button" label={t("scan.moreActions")} className="scan-menu-trigger">
+                    type="button"
+                    label={t("scan.moreActions")}
+                    className="scan-menu-trigger"
+                  >
                     <MoreHorizontal size={16} />
                   </IconButton>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
-                  <DropdownMenu.Content className="menu-content" align="end" sideOffset={6}>
+                  <DropdownMenu.Content
+                    className="menu-content"
+                    align="end"
+                    sideOffset={6}
+                  >
                     <MenuEntries
                       items={scanMenuItems}
                       item={DropdownMenu.Item}
@@ -622,7 +735,12 @@ export default function ScanPage() {
         </header>
       }
     >
-      <div className="scan-tabs" role="tablist" aria-label={t("scan.results")} onKeyDown={onTabKeyDown}>
+      <div
+        className="scan-tabs"
+        role="tablist"
+        aria-label={t("scan.results")}
+        onKeyDown={onTabKeyDown}
+      >
         {tabs.map((value) => (
           <button
             key={value}
@@ -642,7 +760,11 @@ export default function ScanPage() {
         ))}
       </div>
 
-      <TabPanel value="results" active={tab === "results"} className="results-tab">
+      <TabPanel
+        value="results"
+        active={tab === "results"}
+        className="results-tab"
+      >
         <div className="explorer-toolbar">
           <nav className="breadcrumb" aria-label={t("scan.scope")}>
             {hiddenFocus ? (
@@ -664,22 +786,30 @@ export default function ScanPage() {
                 </button>
               </>
             ) : null}
-            {hiddenFocus ? null : ancestors.map((ancestor) => (
-              <span className="crumb-wrap" key={ancestor.id}>
-                <button
-                  type="button"
-                  className="crumb"
-                  onClick={() => setFocusId(ancestor.id)}
-                  title={ancestor.path}
-                  dir="auto"
-                >
-                  {volumeName(volumes.data, ancestor.path) ?? shortName(ancestor.name)}
-                </button>
-                <span className="crumb-sep">/</span>
-              </span>
-            ))}
+            {hiddenFocus
+              ? null
+              : ancestors.map((ancestor) => (
+                  <span className="crumb-wrap" key={ancestor.id}>
+                    <button
+                      type="button"
+                      className="crumb"
+                      onClick={() => setFocusId(ancestor.id)}
+                      title={ancestor.path}
+                      dir="auto"
+                    >
+                      {volumeName(volumes.data, ancestor.path) ??
+                        shortName(ancestor.name)}
+                    </button>
+                    <span className="crumb-sep">/</span>
+                  </span>
+                ))}
             {hiddenFocus ? null : (
-              <button type="button" className="crumb current" onClick={() => setFocusId(focus?.id ?? null)} dir="auto">
+              <button
+                type="button"
+                className="crumb current"
+                onClick={() => setFocusId(focus?.id ?? null)}
+                dir="auto"
+              >
                 {focusLabel}
               </button>
             )}
@@ -690,7 +820,10 @@ export default function ScanPage() {
                 type="button"
                 onClick={() => void searchHere()}
                 aria-label={t("search.inFolder")}
-                title={t("search.inFolder")} variant="ghost" size="sm">
+                title={t("search.inFolder")}
+                variant="ghost"
+                size="sm"
+              >
                 <Search size={14} aria-hidden="true" />
                 {t("search.here")}
               </Button>
@@ -698,15 +831,24 @@ export default function ScanPage() {
             {hiddenFocus || parentId !== null ? (
               <IconButton
                 type="button"
-                onClick={() => (hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!))}
-                title={t("chart.backToParent")} label={t("chart.backToParent")}>
+                onClick={() =>
+                  hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!)
+                }
+                title={t("chart.backToParent")}
+                label={t("chart.backToParent")}
+              >
                 <ArrowUpRight size={16} className="back-up-icon" />
               </IconButton>
             ) : null}
-            <div className="segmented" role="group" aria-label={t("chart.chartType")}>
+            <div
+              className="segmented"
+              role="group"
+              aria-label={t("chart.chartType")}
+            >
               <button
                 type="button"
                 className={chart === "sunburst" ? "is-active" : ""}
+                aria-pressed={chart === "sunburst"}
                 onClick={() => setChart("sunburst")}
               >
                 {t("chart.sunburst")}
@@ -714,6 +856,7 @@ export default function ScanPage() {
               <button
                 type="button"
                 className={chart === "treemap" ? "is-active" : ""}
+                aria-pressed={chart === "treemap"}
                 onClick={() => setChart("treemap")}
               >
                 {t("chart.treemap")}
@@ -747,7 +890,9 @@ export default function ScanPage() {
 
         <div
           className={cn("explorer-body", resizingInspector && "is-resizing")}
-          style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+          style={
+            { "--inspector-width": `${inspectorWidth}px` } as CSSProperties
+          }
         >
           <section className="chart-stage">
             {data.error ? (
@@ -759,17 +904,34 @@ export default function ScanPage() {
               <div className="chart-scan-overlay">
                 <div className="scan-progress-top">
                   <span className="progress-pulse" />
-                  <span>{t("scan.currentPath", { path: progress.current_path || "…" })}</span>
+                  <span>
+                    {t("scan.currentPath", {
+                      path: progress.current_path || "…",
+                    })}
+                  </span>
                   <span className="progress-meta">
-                    {formatDuration(progress.elapsed_ms)} · {formatSpeed(progress.files_per_sec, locale)}
+                    {formatDuration(progress.elapsed_ms)} ·{" "}
+                    {formatSpeed(progress.files_per_sec, locale)}
                   </span>
                 </div>
                 <div className="progress-sweep" />
                 <div className="scan-progress-figures">
-                  <span>{t("scan.filesScanned", { count: formatCount(progress.total_files, locale) })}</span>
+                  <span>
+                    {t("scan.filesScanned", {
+                      count: formatCount(progress.total_files, locale),
+                    })}
+                  </span>
                   <span>{formatBytes(progress.allocated, locale)}</span>
-                  <span>{t("scan.dirsScanned", { count: formatCount(progress.dirs_visited, locale) })}</span>
-                  {progress.errors > 0 ? <span className="warn">{t("scan.errors", { count: progress.errors })}</span> : null}
+                  <span>
+                    {t("scan.dirsScanned", {
+                      count: formatCount(progress.dirs_visited, locale),
+                    })}
+                  </span>
+                  {progress.errors > 0 ? (
+                    <span className="warn">
+                      {t("scan.errors", { count: progress.errors })}
+                    </span>
+                  ) : null}
                 </div>
                 {biggest ? (
                   <p className="scan-progress-find">
@@ -782,22 +944,22 @@ export default function ScanPage() {
               </div>
             ) : null}
             <div className="chart-stage-canvas">
-            {hint.present ? (
-              <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
-                <span>{t("chart.hint")}</span>
-                <button
-                  type="button"
-                  className="chart-hint-close"
-                  aria-label={t("chart.hintDismiss")}
-                  onClick={() => {
-                    setHintDismissed(true);
-                    markSeen("dustbunny.chartHintSeen", "v1");
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              </p>
-            ) : null}
+              {hint.present ? (
+                <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
+                  <span>{t("chart.hint")}</span>
+                  <button
+                    type="button"
+                    className="chart-hint-close"
+                    aria-label={t("chart.hintDismiss")}
+                    onClick={() => {
+                      setHintDismissed(true);
+                      markSeen("dustbunny.chartHintSeen", "v1");
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                </p>
+              ) : null}
               {layout.isLoading ? (
                 <div className="chart-loading">
                   <Spinner size={18} />
@@ -808,7 +970,12 @@ export default function ScanPage() {
                 <div className="chart-loading error">
                   <CircleAlert size={18} />
                   {t("errors.layout")}
-                  <Button type="button" onClick={() => layout.refetch()} variant="subtle" size="sm">
+                  <Button
+                    type="button"
+                    onClick={() => layout.refetch()}
+                    variant="subtle"
+                    size="sm"
+                  >
                     {t("common.retry")}
                   </Button>
                 </div>
@@ -863,8 +1030,14 @@ export default function ScanPage() {
                 }
                 value={formatBytes(metricBytes, locale)}
               />
-              <Total label={t("inspector.files")} value={formatCount(data.totals.files, locale)} />
-              <Total label={t("inspector.folders")} value={formatCount(data.totals.dirs, locale)} />
+              <Total
+                label={t("inspector.files")}
+                value={formatCount(data.totals.files, locale)}
+              />
+              <Total
+                label={t("inspector.folders")}
+                value={formatCount(data.totals.dirs, locale)}
+              />
               {footerFigure ? (
                 <div className="chart-stage-figures">
                   <span>{footerFigure.value}</span>
@@ -913,7 +1086,11 @@ export default function ScanPage() {
         </div>
       </TabPanel>
 
-      <TabPanel value="coverage" active={tab === "coverage"} className="scan-tabpanel">
+      <TabPanel
+        value="coverage"
+        active={tab === "coverage"}
+        className="scan-tabpanel"
+      >
         <CoveragePanel
           scanId={scanId}
           locale={locale}
@@ -922,18 +1099,38 @@ export default function ScanPage() {
         />
       </TabPanel>
 
-      <TabPanel value="history" active={tab === "history"} className="scan-tabpanel">
-        <HistoryPanel currentId={scanId} roots={data?.roots ?? []} locale={locale} />
+      <TabPanel
+        value="history"
+        active={tab === "history"}
+        className="scan-tabpanel"
+      >
+        <HistoryPanel
+          currentId={scanId}
+          roots={data?.roots ?? []}
+          locale={locale}
+        />
       </TabPanel>
 
-      <TabPanel value="cleanup" active={tab === "cleanup"} className="scan-tabpanel">
+      <TabPanel
+        value="cleanup"
+        active={tab === "cleanup"}
+        className="scan-tabpanel"
+      >
         <CleanupPanel scanId={scanId} embedded />
       </TabPanel>
     </Page>
   );
 }
 
-function Total({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {
+function Total({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: "ok" | "warn";
+}) {
   return (
     <div className={cn("chart-total", tone && `tone-${tone}`)}>
       <span>{label}</span>
@@ -979,10 +1176,15 @@ function HiddenInspector({
 }) {
   const { t } = useTranslation();
   return (
-    <aside className="inspector hidden-inspector" aria-label={t("coverage.hiddenTitle")}>
+    <aside
+      className="inspector hidden-inspector"
+      aria-label={t("coverage.hiddenTitle")}
+    >
       <div className="inspector-toolbar">
         <h3>{t("coverage.hiddenTitle")}</h3>
-        <span className="section-count">{formatBytes(focus.allocated, locale)}</span>
+        <span className="section-count">
+          {formatBytes(focus.allocated, locale)}
+        </span>
       </div>
       <div className="hidden-inspector-body">
         <p className="coverage-copy">{t("coverage.hiddenHint")}</p>

@@ -29,6 +29,8 @@ describe("hidden space chart node", () => {
 
   it("has no slice when the scan accounts for everything", () => {
     expect(buildHiddenNode("Hidden space", [])).toBeNull();
-    expect(buildHiddenNode("Hidden space", [{ name: "x", bytes: 0 }])).toBeNull();
+    expect(
+      buildHiddenNode("Hidden space", [{ name: "x", bytes: 0 }]),
+    ).toBeNull();
   });
 });

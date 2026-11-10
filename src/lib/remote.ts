@@ -74,10 +74,12 @@ export function providerLabel(provider: string | null | undefined): string {
 export function originLabel(origin: ScanOrigin | null | undefined): string {
   if (!origin || origin.kind === "local") return "This computer";
   if (origin.kind === "ssh") {
-    const host = origin.host.includes(":") && !origin.host.startsWith("[")
-      ? `[${origin.host}]`
-      : origin.host;
-    const where = origin.port && origin.port !== 22 ? `${host}:${origin.port}` : host;
+    const host =
+      origin.host.includes(":") && !origin.host.startsWith("[")
+        ? `[${origin.host}]`
+        : origin.host;
+    const where =
+      origin.port && origin.port !== 22 ? `${host}:${origin.port}` : host;
     return `${origin.user}@${where}`;
   }
   return providerLabel(origin.provider) || origin.remote;

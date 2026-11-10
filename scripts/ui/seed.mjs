@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dataDir, fixtureDir, repoRoot, resultsRoot } from "./lib/paths.mjs";
@@ -16,7 +23,11 @@ const binary = join(repoRoot, "target/debug/dustbunny-cli");
 
 function run(args) {
   process.stderr.write(`$ dustbunny-cli ${args.join(" ")}\n`);
-  execFileSync(binary, args, { cwd: repoRoot, env, stdio: ["ignore", "inherit", "inherit"] });
+  execFileSync(binary, args, {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
 }
 
 if (!existsSync(binary)) {
@@ -29,7 +40,9 @@ if (!existsSync(binary)) {
 }
 
 if (!existsSync(fixtureDir)) {
-  throw new Error(`fixture missing at ${fixtureDir}; run pnpm ui:fixture first`);
+  throw new Error(
+    `fixture missing at ${fixtureDir}; run pnpm ui:fixture first`,
+  );
 }
 
 rmSync(dataDir, { recursive: true, force: true });
@@ -80,7 +93,10 @@ const scans = existsSync(scansDir)
         if (!existsSync(metaPath)) return null;
         try {
           const meta = JSON.parse(readFileSync(metaPath, "utf8"));
-          return { id: meta.id || entry.name, created_at: meta.created_at || "" };
+          return {
+            id: meta.id || entry.name,
+            created_at: meta.created_at || "",
+          };
         } catch {
           return null;
         }
@@ -114,4 +130,6 @@ writeFileSync(
   )}\n`,
 );
 
-process.stdout.write(`seeded ${scans.length} scans: ${scans.join(", ")}\n${seedPath}\n`);
+process.stdout.write(
+  `seeded ${scans.length} scans: ${scans.join(", ")}\n${seedPath}\n`,
+);

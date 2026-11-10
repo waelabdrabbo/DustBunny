@@ -55,13 +55,13 @@ Pick the cheapest layer that can observe the behaviour. Anything rendered — CS
 overflow, scroll — goes through the native probe: it is the shipping WKWebView with the real
 stylesheet and seeded data.
 
-| What | Use | Assert on |
-| --- | --- | --- |
-| Geometry, accounting, hit maths | `pnpm test` (vitest) | invariants: minimum sizes, byte/count conservation, ordering, pointer → item mapping; not exact radii or pixels |
-| Lists, dialogs, panels, forms | Testing Library + jsdom | role, accessible name, text, focus, keyboard order, `aria-*` state; mock at `@/lib/api` |
-| CSS, layout, scroll, resize, native chrome | `pnpm ui:probe` (fixture + boot) | computed styles, boxes, overlap, scroll owner, menu model |
-| Canvas / custom drawing | `pnpm ui:probe` for the shipped behaviour; throwaway Vite preview only for paint/hit experiments it cannot reach | tooltip or aria label at known points |
-| Appearance | `pnpm ui:probe shot` | eyes only, after the structural checks |
+| What                                       | Use                                                                                                              | Assert on                                                                                                       |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Geometry, accounting, hit maths            | `pnpm test` (vitest)                                                                                             | invariants: minimum sizes, byte/count conservation, ordering, pointer → item mapping; not exact radii or pixels |
+| Lists, dialogs, panels, forms              | Testing Library + jsdom                                                                                          | role, accessible name, text, focus, keyboard order, `aria-*` state; mock at `@/lib/api`                         |
+| CSS, layout, scroll, resize, native chrome | `pnpm ui:probe` (fixture + boot)                                                                                 | computed styles, boxes, overlap, scroll owner, menu model                                                       |
+| Canvas / custom drawing                    | `pnpm ui:probe` for the shipped behaviour; throwaway Vite preview only for paint/hit experiments it cannot reach | tooltip or aria label at known points                                                                           |
+| Appearance                                 | `pnpm ui:probe shot`                                                                                             | eyes only, after the structural checks                                                                          |
 
 - Put every rendered check in `scripts/ui/probe/suites.mjs` (phase 5 for layout) and keep it. Run
   `pnpm ui:probe probe --suite <name>`. A one-off script or a browser replica exercises a
@@ -87,19 +87,21 @@ stylesheet and seeded data.
 ### Canvas preview loop
 
 Only for canvas paint/hit experiments the native probe cannot observe; prefer a probe check.
+
 1. `preview.html` + `src/chart-preview.tsx` mounting the real component over a synthetic model; import `@/i18n` + `@/styles/app.css`, or text renders as raw keys with an unstyled tooltip.
 2. Playwright (`channel: "chrome"`) → `http://127.0.0.1:1420/preview.html`; screenshot `.chart-canvas-host` at `deviceScaleFactor: 2`.
 3. Probe known points and read `.chart-tooltip` via `page.evaluate`; delete the temp page, component, and probe script afterwards.
 
 ### App lifecycle
+
 - The debug binary loads the Vite dev server, not `dist/`: `curl 127.0.0.1:1420` first; `strictPort` refuses a second server.
 - A background app job can report "completed" while the process runs; take the PID from the window list and kill it. HMR can leave a blank webview; relaunch.
 - Real data: `DUSTBUNNY_DATA_DIR=/tmp/... ./target/debug/dustbunny --path "$HOME/Downloads"` rescans on launch (trees are not persisted).
 - `/tmp/app_dustbunny_*.sock` is stale unless this session booted the e2e app (`pnpm ui:boot` or the playbook's sidecar launch).
 
-## Formatting trap
+## Formatting
 
-`ScanPage.tsx` and `Inspector.tsx` are not Prettier-clean at HEAD. `prettier --write` on one for a small edit rewrites hundreds of unrelated lines. Format new files; check an old one only after `git show HEAD:<file> | prettier --check` already passes. Prettier can also move a property access onto a line beginning with `[next]`, which ESLint's `no-unexpected-multiline` rejects — bind the array to a local first.
+Prettier is configured in `.prettierrc` (print width 80) and `.prettierignore`; `pnpm format:check` passes and CI enforces it. Run `pnpm format` after broad edits. Prettier can move a property access onto a line beginning with `[next]`, which ESLint's `no-unexpected-multiline` rejects — bind the array to a local first.
 
 ## Conventions
 

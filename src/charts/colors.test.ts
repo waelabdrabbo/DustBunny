@@ -17,13 +17,21 @@ import {
 } from "./colors";
 
 function hue(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map((channel) => channel / 255) as [number, number, number];
+  const [r, g, b] = hexToRgb(hex).map((channel) => channel / 255) as [
+    number,
+    number,
+    number,
+  ];
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const delta = max - min;
   if (delta === 0) return 0;
   const base =
-    max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+    max === r
+      ? ((g - b) / delta) % 6
+      : max === g
+        ? (b - r) / delta + 2
+        : (r - g) / delta + 4;
   return (base * 60 + 360) % 360;
 }
 
@@ -81,7 +89,9 @@ describe("chart gradient", () => {
     "keeps every %s sample at 3:1 on the card and 4.5:1 for its label",
     (theme) => {
       for (const fill of paletteFor(theme, 12)) {
-        expect(contrastRatio(fill, chartSurface(theme))).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(fill, chartSurface(theme))).toBeGreaterThanOrEqual(
+          3,
+        );
         expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
       }
     },
@@ -131,15 +141,22 @@ describe("chart labels and hover", () => {
     "keeps the %s sunburst center legible on its disc",
     (theme) => {
       const center = centerInks(theme);
-      expect(contrastRatio(center.title, center.disc)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(center.meta, center.disc)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(center.title, center.disc)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(center.meta, center.disc)).toBeGreaterThanOrEqual(
+        4.5,
+      );
     },
   );
 
   it.each(["light", "dark"] as const)(
     "keeps every %s brightened hover fill at 4.5:1",
     (theme) => {
-      for (const fill of [...paletteFor(theme, 12), neutralFill(theme, "other")]) {
+      for (const fill of [
+        ...paletteFor(theme, 12),
+        neutralFill(theme, "other"),
+      ]) {
         const hover = brighten(fill);
         expect(contrastRatio(hover, inkFor(hover))).toBeGreaterThanOrEqual(4.5);
       }
@@ -148,16 +165,19 @@ describe("chart labels and hover", () => {
 });
 
 describe("color families", () => {
-  it.each(["light", "dark"] as const)("lightens %s children toward white", (theme) => {
-    for (const base of paletteFor(theme, 6)) {
-      for (const level of [1, 2, 3]) {
-        const fill = familyFill(base, level, theme);
-        expect(fill).not.toBe(base);
-        expect(luminance(fill)).toBeGreaterThan(luminance(base));
-        expect(hueDistance(hue(fill), hue(base))).toBeLessThan(12);
+  it.each(["light", "dark"] as const)(
+    "lightens %s children toward white",
+    (theme) => {
+      for (const base of paletteFor(theme, 6)) {
+        for (const level of [1, 2, 3]) {
+          const fill = familyFill(base, level, theme);
+          expect(fill).not.toBe(base);
+          expect(luminance(fill)).toBeGreaterThan(luminance(base));
+          expect(hueDistance(hue(fill), hue(base))).toBeLessThan(12);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("steps one shade per level and stops before white", () => {
     const base = paletteFor("light", 1)[0]!;
@@ -165,7 +185,9 @@ describe("color families", () => {
     const second = familyFill(base, 2, "light");
     expect(luminance(first)).toBeGreaterThan(luminance(base));
     expect(luminance(second)).toBeGreaterThan(luminance(first));
-    expect(contrastRatio(familyFill(base, 9, "light"), "#FFFFFF")).toBeGreaterThan(1.4);
+    expect(
+      contrastRatio(familyFill(base, 9, "light"), "#FFFFFF"),
+    ).toBeGreaterThan(1.4);
   });
 });
 
@@ -174,41 +196,58 @@ describe("chart fill source", () => {
     "paints %s hidden space and remainders with the neutrals",
     (theme) => {
       const palette = paletteFor(theme, 5);
-      expect(chartBase({ id: -1, is_other: false }, 3, palette, theme)).toBe(hiddenFill(theme));
+      expect(chartBase({ id: -1, is_other: false }, 3, palette, theme)).toBe(
+        hiddenFill(theme),
+      );
       expect(chartBase({ id: -1, is_other: true }, -1, palette, theme)).toBe(
         neutralFill(theme, "other"),
       );
-      expect(chartBase({ id: 4294967294, is_other: true }, 4, palette, theme)).toBe(
-        neutralFill(theme, "other"),
-      );
+      expect(
+        chartBase({ id: 4294967294, is_other: true }, 4, palette, theme),
+      ).toBe(neutralFill(theme, "other"));
     },
   );
 
   it("takes the sample that matches the branch position", () => {
     const palette = paletteFor("dark", 5);
-    expect(chartBase({ id: 7, is_other: false }, 0, palette, "dark")).toBe(palette[0]);
-    expect(chartBase({ id: 7, is_other: false }, 4, palette, "dark")).toBe(palette[4]);
-    expect(chartBase({ id: 7, is_other: false }, 99, palette, "dark")).toBe(palette[4]);
+    expect(chartBase({ id: 7, is_other: false }, 0, palette, "dark")).toBe(
+      palette[0],
+    );
+    expect(chartBase({ id: 7, is_other: false }, 4, palette, "dark")).toBe(
+      palette[4],
+    );
+    expect(chartBase({ id: 7, is_other: false }, 99, palette, "dark")).toBe(
+      palette[4],
+    );
   });
 });
 
 describe("chart neutrals", () => {
-  it.each(["light", "dark"] as const)("keep the %s neutrals cool and readable", (theme) => {
-    for (const slot of ["other", "hidden"] as const) {
-      const fill = neutralFill(theme, slot);
-      expect(chroma(fill)).toBeLessThan(40);
-      expect(hue(fill)).toBeGreaterThan(180);
-      expect(hue(fill)).toBeLessThan(260);
-      expect(contrastRatio(fill, chartSurface(theme))).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
-      expect(paletteFor(theme, 12)).not.toContain(fill);
-    }
-    expect(chartNeutrals[theme].other).not.toBe(chartNeutrals[theme].hidden);
-  });
+  it.each(["light", "dark"] as const)(
+    "keep the %s neutrals cool and readable",
+    (theme) => {
+      for (const slot of ["other", "hidden"] as const) {
+        const fill = neutralFill(theme, slot);
+        expect(chroma(fill)).toBeLessThan(40);
+        expect(hue(fill)).toBeGreaterThan(180);
+        expect(hue(fill)).toBeLessThan(260);
+        expect(contrastRatio(fill, chartSurface(theme))).toBeGreaterThanOrEqual(
+          3,
+        );
+        expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
+        expect(paletteFor(theme, 12)).not.toContain(fill);
+      }
+      expect(chartNeutrals[theme].other).not.toBe(chartNeutrals[theme].hidden);
+    },
+  );
 
   it("keeps the dimmed remainder label readable", () => {
     for (const theme of ["light", "dark"] as const) {
-      const fill = blendOver(neutralFill(theme, "other"), chartSurface(theme), 0.9);
+      const fill = blendOver(
+        neutralFill(theme, "other"),
+        chartSurface(theme),
+        0.9,
+      );
       expect(contrastRatio(fill, inkFor(fill))).toBeGreaterThanOrEqual(4.5);
     }
   });

@@ -57,7 +57,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-const scan = (id: string, created_at: string, path: string, allocated: number) =>
+const scan = (
+  id: string,
+  created_at: string,
+  path: string,
+  allocated: number,
+) =>
   historyEntry({ id, created_at, roots: [path], allocated, available: false });
 
 const volume = (
@@ -66,7 +71,11 @@ const volume = (
   mount: string,
   total: number,
   used: number,
-  disk: { id: string; name: string; index: number } = { id: "", name: "", index: 0 },
+  disk: { id: string; name: string; index: number } = {
+    id: "",
+    name: "",
+    index: 0,
+  },
 ): VolumeInfo => ({
   id,
   name,
@@ -90,7 +99,9 @@ const plain = (element: HTMLElement) =>
 
 function LocationProbe() {
   const location = useLocation();
-  return <span data-testid="location">{location.pathname + location.search}</span>;
+  return (
+    <span data-testid="location">{location.pathname + location.search}</span>
+  );
 }
 
 function renderHome(cleanup?: CleanupScan) {
@@ -172,7 +183,10 @@ describe("HomePage scan actions", () => {
 
   it("starts a volume scan immediately", async () => {
     feed.volumes = [
-      { ...volume("disk", "Macintosh HD", "/", 460 * GB, 380 * GB), is_home: true },
+      {
+        ...volume("disk", "Macintosh HD", "/", 460 * GB, 380 * GB),
+        is_home: true,
+      },
     ];
     feed.startScan.mockResolvedValue({ id: "volume-scan" });
     renderHome();
@@ -201,7 +215,9 @@ describe("HomePage drop hint", () => {
     renderHome();
 
     const hint = await screen.findByText(/Drag a folder onto this window/i);
-    const start = await screen.findByRole("region", { name: "Start with a scan" });
+    const start = await screen.findByRole("region", {
+      name: "Start with a scan",
+    });
     expect(
       start.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -238,11 +254,18 @@ describe("HomePage disks", () => {
         is_home: true,
       },
       {
-        ...volume("image", "Screen Studio", "/Volumes/Screen Studio", 1.26 * GB, 1.04 * GB, {
-          id: "disk4",
-          name: "Disk Image",
-          index: 4,
-        }),
+        ...volume(
+          "image",
+          "Screen Studio",
+          "/Volumes/Screen Studio",
+          1.26 * GB,
+          1.04 * GB,
+          {
+            id: "disk4",
+            name: "Disk Image",
+            index: 4,
+          },
+        ),
         removable: true,
       },
     ];
@@ -291,14 +314,18 @@ describe("HomePage disks", () => {
     renderHome();
 
     const disks = await screen.findByRole("region", { name: "Disks" });
-    expect(await within(disks).findByText("APPLE SSD AP0512R")).toBeInTheDocument();
+    expect(
+      await within(disks).findByText("APPLE SSD AP0512R"),
+    ).toBeInTheDocument();
     expect(disks.querySelectorAll(".disk-card")).toHaveLength(1);
     expect(disks.querySelectorAll(".disk-volume")).toHaveLength(2);
     expect(within(disks).getByText("APPLE SSD AP0512R")).toBeInTheDocument();
     const meta = disks.querySelector(".disk-head-meta");
     expect(plain(meta as HTMLElement)).toContain("2 volumes");
 
-    await userEvent.click(within(disks).getByRole("button", { name: "Scan Data" }));
+    await userEvent.click(
+      within(disks).getByRole("button", { name: "Scan Data" }),
+    );
     await waitFor(() =>
       expect(feed.startScan).toHaveBeenCalledWith(
         expect.objectContaining({ roots: ["/Volumes/Data"], save: true }),
@@ -350,7 +377,10 @@ describe("HomePage disk runs", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [
-      { ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB), is_home: true },
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB),
+        is_home: true,
+      },
     ];
     feed.cleanup = null;
     feed.isTauri = true;
@@ -358,11 +388,17 @@ describe("HomePage disk runs", () => {
     feed.pickFolder.mockReset();
   });
 
-  const volumeRun = (id: string, created_at: string, allocated: number, available = true) =>
-    historyEntry({ id, created_at, roots: ["/"], allocated, available });
+  const volumeRun = (
+    id: string,
+    created_at: string,
+    allocated: number,
+    available = true,
+  ) => historyEntry({ id, created_at, roots: ["/"], allocated, available });
 
   it("opens the volume scan already loaded instead of scanning it again", async () => {
-    feed.history = [volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB)];
+    feed.history = [
+      volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB),
+    ];
     renderHome();
 
     await userEvent.click(
@@ -370,7 +406,9 @@ describe("HomePage disk runs", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/scan/volume-run"),
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/scan/volume-run",
+      ),
     );
     expect(feed.startScan).not.toHaveBeenCalled();
   });
@@ -395,7 +433,10 @@ describe("HomePage disk runs", () => {
 
   it("names a paused volume run but not a watcher that is off", async () => {
     feed.volumes = [
-      { ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB), is_home: true },
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB),
+        is_home: true,
+      },
       volume("backup", "Backup", "/Volumes/Backup", 100 * GB, 40 * GB, {
         id: "disk9",
         name: "Backup Drive",
@@ -421,12 +462,12 @@ describe("HomePage disk runs", () => {
       );
     await waitFor(() => expect(rowFor("Backup")).toBeDefined());
 
-    expect(rowFor("Macintosh HD")?.querySelector(".disk-volume-run")).toHaveTextContent(
-      "Paused",
-    );
-    expect(rowFor("Backup")?.querySelector(".disk-volume-run")).not.toHaveTextContent(
-      /\boff\b/i,
-    );
+    expect(
+      rowFor("Macintosh HD")?.querySelector(".disk-volume-run"),
+    ).toHaveTextContent("Paused");
+    expect(
+      rowFor("Backup")?.querySelector(".disk-volume-run"),
+    ).not.toHaveTextContent(/\boff\b/i);
   });
 
   it("keeps a volume's run off the recent list and on its disk row", async () => {
@@ -445,9 +486,15 @@ describe("HomePage disk runs", () => {
     expect(plain(run)).toMatch(/^Scanned\b/);
     // The run sits on the title line, so a scanned disk keeps an unscanned
     // disk's row height.
-    expect(document.querySelector(".disk-volume-title .disk-volume-run")).not.toBeNull();
-    expect(document.querySelector(".disk-volume-meta .disk-volume-run")).toBeNull();
-    expect(document.querySelector(".disk-volume-main > .disk-volume-run")).toBeNull();
+    expect(
+      document.querySelector(".disk-volume-title .disk-volume-run"),
+    ).not.toBeNull();
+    expect(
+      document.querySelector(".disk-volume-meta .disk-volume-run"),
+    ).toBeNull();
+    expect(
+      document.querySelector(".disk-volume-main > .disk-volume-run"),
+    ).toBeNull();
 
     await waitFor(() =>
       expect(document.querySelectorAll(".recent-row")).toHaveLength(1),
@@ -480,7 +527,9 @@ describe("HomePage disk runs", () => {
   });
 
   it("says where volume scans went when no folder runs exist", async () => {
-    feed.history = [volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB)];
+    feed.history = [
+      volumeRun("volume-run", "2026-11-05T10:34:00+00:00", 427 * GB),
+    ];
     renderHome();
 
     expect(
@@ -493,7 +542,12 @@ describe("HomePage disk runs", () => {
   it("keeps the reclaimable figure on the newest run's own row", async () => {
     feed.history = [
       volumeRun("volume-new", "2026-11-05T10:34:00+00:00", 427 * GB),
-      scan("downloads", "2026-11-04T12:00:00+00:00", "/Users/me/Downloads", 3 * GB),
+      scan(
+        "downloads",
+        "2026-11-04T12:00:00+00:00",
+        "/Users/me/Downloads",
+        3 * GB,
+      ),
     ];
     const cleanup: CleanupScan = {
       scan_id: "volume-new",
@@ -753,7 +807,9 @@ describe("HomePage start panel", () => {
     feed.startScan.mockResolvedValue({ id: "home-scan" });
     renderHome();
 
-    await userEvent.click(await screen.findByRole("button", { name: /Home folder/ }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Home folder/ }),
+    );
 
     await waitFor(() =>
       expect(feed.startScan).toHaveBeenCalledWith(

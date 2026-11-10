@@ -28,6 +28,7 @@ jobs:
       - run: pnpm test
       - run: pnpm i18n:check
       - run: pnpm rtl:check
+      - run: pnpm format:check
       - run: pnpm build
 
   rust:

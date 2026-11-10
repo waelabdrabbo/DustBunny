@@ -78,15 +78,19 @@ describe("runsForPath", () => {
   });
 
   it("matches a mount that carries a trailing separator", () => {
-    expect(runsForPath(runs, "/Volumes/Backup/")?.map((run) => run.id)).toEqual([
-      "volume-new",
-      "volume-old",
-    ]);
+    expect(runsForPath(runs, "/Volumes/Backup/")?.map((run) => run.id)).toEqual(
+      ["volume-new", "volume-old"],
+    );
   });
 
   it("finds nothing at a path that was only scanned with another root", () => {
     const mixed = runsByLocation([
-      scan("mixed", "2026-10-22T09:00:00+00:00", "/Volumes/Backup", "/Volumes/Other"),
+      scan(
+        "mixed",
+        "2026-10-22T09:00:00+00:00",
+        "/Volumes/Backup",
+        "/Volumes/Other",
+      ),
     ]);
     expect(runsForPath(mixed, "/Volumes/Backup")).toBeUndefined();
   });
@@ -95,9 +99,15 @@ describe("runsForPath", () => {
 describe("volumeLocationKeys", () => {
   it("keys each mount the way a run rooted there is keyed", () => {
     const keys = volumeLocationKeys(["/", "/Volumes/Backup/"]);
-    expect(keys.has(locationKey(scan("root", "2026-10-01T09:00:00+00:00", "/")))).toBe(true);
     expect(
-      keys.has(locationKey(scan("backup", "2026-10-01T09:00:00+00:00", "/Volumes/Backup"))),
+      keys.has(locationKey(scan("root", "2026-10-01T09:00:00+00:00", "/"))),
+    ).toBe(true);
+    expect(
+      keys.has(
+        locationKey(
+          scan("backup", "2026-10-01T09:00:00+00:00", "/Volumes/Backup"),
+        ),
+      ),
     ).toBe(true);
     expect(keys.size).toBe(2);
   });
@@ -105,7 +115,12 @@ describe("volumeLocationKeys", () => {
   it("does not claim a run that also covered another root", () => {
     const keys = volumeLocationKeys(["/Volumes/Backup"]);
     const key = locationKey(
-      scan("mixed", "2026-10-01T09:00:00+00:00", "/Volumes/Backup", "/Users/me/Downloads"),
+      scan(
+        "mixed",
+        "2026-10-01T09:00:00+00:00",
+        "/Volumes/Backup",
+        "/Users/me/Downloads",
+      ),
     );
     expect(keys.has(key)).toBe(false);
   });

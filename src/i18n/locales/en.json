@@ -677,7 +677,10 @@
     "settings": "Settings could not be loaded.",
     "pathMissing": "That path no longer exists.",
     "emptyRoots": "Choose at least one location.",
-    "notTauriBody": "Open DustBunny as the desktop app to scan this computer. The browser preview cannot reach the scanner."
+    "notTauriBody": "Open DustBunny as the desktop app to scan this computer. The browser preview cannot reach the scanner.",
+    "crashTitle": "DustBunny hit an unexpected error",
+    "crashBody": "Your scans and history are safe. Try again, or restart the window.",
+    "reload": "Restart window"
   },
   "connections": {
     "title": "Remote scans",

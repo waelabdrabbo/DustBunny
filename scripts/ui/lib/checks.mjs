@@ -27,13 +27,16 @@ export function skipped(id, options = {}) {
 }
 
 export function summarize(checks, phase = 99) {
-  const enforced = checks.filter((item) => !item.skipped && item.phase <= phase);
+  const enforced = checks.filter(
+    (item) => !item.skipped && item.phase <= phase,
+  );
   return {
     total: checks.length,
     passed: enforced.filter((item) => item.pass).length,
     failed: enforced.filter((item) => !item.pass).length,
     skipped: checks.filter((item) => item.skipped).length,
-    notYetEnforced: checks.filter((item) => !item.skipped && item.phase > phase).length,
+    notYetEnforced: checks.filter((item) => !item.skipped && item.phase > phase)
+      .length,
   };
 }
 
@@ -44,6 +47,9 @@ export function writeResult(name, payload) {
     generatedAt: new Date().toISOString(),
     ...payload,
   };
-  writeFileSync(join(latestRoot, `${name}.json`), `${JSON.stringify(body, null, 2)}\n`);
+  writeFileSync(
+    join(latestRoot, `${name}.json`),
+    `${JSON.stringify(body, null, 2)}\n`,
+  );
   return join(latestRoot, `${name}.json`);
 }

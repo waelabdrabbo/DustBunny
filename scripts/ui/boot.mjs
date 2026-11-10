@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { PluginClient, TauriPage } from "@srsholmes/tauri-playwright";
 import {
@@ -81,7 +87,14 @@ process.umask(0o077);
 const logFd = openSync(logPath, "a");
 const child = spawn(
   "pnpm",
-  ["tauri", "dev", "--features", "e2e-testing", "--config", "src-tauri/tauri.e2e.conf.json"],
+  [
+    "tauri",
+    "dev",
+    "--features",
+    "e2e-testing",
+    "--config",
+    "src-tauri/tauri.e2e.conf.json",
+  ],
   {
     cwd: repoRoot,
     env: {
@@ -135,7 +148,9 @@ while (Date.now() < deadline) {
 }
 
 lastError = tailLog();
-process.stderr.write(`app did not become reachable within 240s\n\n${lastError}\n`);
+process.stderr.write(
+  `app did not become reachable within 240s\n\n${lastError}\n`,
+);
 try {
   process.kill(-child.pid, "SIGTERM");
 } catch {

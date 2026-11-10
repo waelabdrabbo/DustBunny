@@ -25,10 +25,10 @@ DustBunny shows where disk space actually goes with a sunburst or treemap, keeps
 
 ## Screens
 
-| | |
-|---|---|
-| ![Home](docs/screenshots/home.png) | ![Search](docs/screenshots/search.png) |
-| ![Cleanup](docs/screenshots/cleanup.png) | ![Compare](docs/screenshots/compare.png) |
+|                                            |                                                         |
+| ------------------------------------------ | ------------------------------------------------------- |
+| ![Home](docs/screenshots/home.png)         | ![Search](docs/screenshots/search.png)                  |
+| ![Cleanup](docs/screenshots/cleanup.png)   | ![Compare](docs/screenshots/compare.png)                |
 | ![Coverage](docs/screenshots/coverage.png) | ![Arabic RTL treemap](docs/screenshots/rtl-treemap.png) |
 
 ## Build and run
@@ -57,7 +57,7 @@ Useful checks:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm typecheck && pnpm lint && pnpm test && pnpm i18n:check && pnpm rtl:check && pnpm build
+pnpm typecheck && pnpm lint && pnpm test && pnpm i18n:check && pnpm rtl:check && pnpm format:check && pnpm build
 ```
 
 > In this environment Cargo's home is redirected to the workspace-local `.cargo-home` so the sandboxed build can write its registry cache. That directory is ignored by Git. On a normal developer machine use the default Cargo home.

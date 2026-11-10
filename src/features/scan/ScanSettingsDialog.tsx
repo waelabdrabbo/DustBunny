@@ -95,7 +95,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
               <ScanSettingsFields settings={draft} update={update} />
             </div>
           ) : query.isError ? (
-            <p className="form-error">{String(query.error)}</p>
+            <p className="form-error">{errorMessage(query.error)}</p>
           ) : (
             <LoadingState size={16} label={t("common.loading")} />
           )}

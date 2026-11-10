@@ -642,7 +642,12 @@ export interface SshTestRequest {
 }
 
 export type SshProbeResponse =
-  | { status: "ok"; home_dir: string; resolved_root: string; banner: string | null }
+  | {
+      status: "ok";
+      home_dir: string;
+      resolved_root: string;
+      banner: string | null;
+    }
   | {
       status: "host_key_unknown";
       token: string;
@@ -714,8 +719,10 @@ export interface CloudConnectEvent {
 export type DebloatRisk = "low" | "medium" | "high";
 export type DebloatPresetTier = "essential" | "balanced" | "aggressive";
 export type DebloatRestart = "none" | "explorer" | "log_out" | "restart";
-export type DebloatRecordStatus = "completed" | "partial" | "failed" | "preview";
-export type DebloatItemStatus = "changed" | "already" | "failed" | "skipped" | "preview";
+export type DebloatRecordStatus =
+  "completed" | "partial" | "failed" | "preview";
+export type DebloatItemStatus =
+  "changed" | "already" | "failed" | "skipped" | "preview";
 export type DebloatHistoryKind = "apply" | "restore" | "restore_all";
 
 export interface DebloatCapability {

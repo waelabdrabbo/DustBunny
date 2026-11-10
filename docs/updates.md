@@ -27,7 +27,7 @@ DustBunny uses `tauri-plugin-updater`. Every update artifact is signed with a mi
 
 ## Local testing
 
-A static local feed can be used with a development build and a development signing key by setting an HTTP endpoint and `dangerousInsecureTransportProtocol` in a local-only config merge. Do not ship that configuration. Build a lower version, serve `latest.json` plus a signed artifact over loopback, then use *Check for updates* → *Download and install*.
+A static local feed can be used with a development build and a development signing key by setting an HTTP endpoint and `dangerousInsecureTransportProtocol` in a local-only config merge. Do not ship that configuration. Build a lower version, serve `latest.json` plus a signed artifact over loopback, then use _Check for updates_ → _Download and install_.
 
 ## Trust
 

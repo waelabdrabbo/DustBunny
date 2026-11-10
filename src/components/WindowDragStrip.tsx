@@ -8,5 +8,11 @@ import { useAppStore } from "@/lib/store";
 export default function WindowDragStrip() {
   const platform = useAppStore((state) => state.platform);
   if (platform !== "macos") return null;
-  return <div className="window-drag-strip" data-tauri-drag-region="true" aria-hidden="true" />;
+  return (
+    <div
+      className="window-drag-strip"
+      data-tauri-drag-region="true"
+      aria-hidden="true"
+    />
+  );
 }

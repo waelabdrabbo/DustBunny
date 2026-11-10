@@ -477,7 +477,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         icon={AlertTriangle}
         level={2}
         title={t("errors.generic")}
-        body={String(cleanup.error)}
+        body={errorMessage(cleanup.error)}
         action={{
           label: t("common.retry"),
           primary: true,
@@ -541,6 +541,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       "cleanup-cat",
                       category === value && "is-active",
                     )}
+                    aria-pressed={category === value}
                     title={label}
                     onClick={() => setCategory(value)}
                   >
@@ -824,10 +825,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 ) : null}
                 <div className="cleanup-mode">
                   <span className="field-label">{t("cleanup.mode")}</span>
-                  <div className="segmented wide">
+                  <div
+                    className="segmented wide"
+                    role="group"
+                    aria-label={t("cleanup.mode")}
+                  >
                     <button
                       type="button"
                       className={mode === "trash" ? "is-active" : ""}
+                      aria-pressed={mode === "trash"}
                       onClick={() => setMode("trash")}
                     >
                       <Trash2 size={13} /> {t("cleanup.moveToTrash")}
@@ -835,6 +841,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     <button
                       type="button"
                       className={mode === "permanent" ? "is-active danger" : ""}
+                      aria-pressed={mode === "permanent"}
                       onClick={() => setMode("permanent")}
                     >
                       {t("cleanup.deletePermanently")}

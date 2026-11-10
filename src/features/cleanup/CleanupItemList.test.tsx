@@ -108,7 +108,10 @@ describe("CleanupItemList", () => {
     renderList(items);
     const badge = screen.getByText("Extra copy");
     expect(badge).toBeInTheDocument();
-    expect(badge).toHaveAttribute("title", "Identical copy kept at archive-a.mov");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Identical copy kept at archive-a.mov",
+    );
     expect(
       screen.getByLabelText("Select for cleanup archive-b.mov (Extra copy)"),
     ).toBeInTheDocument();
@@ -130,7 +133,10 @@ describe("CleanupItemList", () => {
     renderList(items);
     const badge = screen.getByText("Kept");
     expect(badge).toBeInTheDocument();
-    expect(badge).toHaveAttribute("title", "This copy stays unless you select it.");
+    expect(badge).toHaveAttribute(
+      "title",
+      "This copy stays unless you select it.",
+    );
     expect(
       screen.getByLabelText("Select for cleanup archive-a.mov (Kept)"),
     ).toBeInTheDocument();
@@ -178,6 +184,8 @@ describe("CleanupItemList", () => {
   it("shows the empty message when there are no items", () => {
     renderList([]);
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
-    expect(screen.getByText("No reclaimable items in this category.")).toBeInTheDocument();
+    expect(
+      screen.getByText("No reclaimable items in this category."),
+    ).toBeInTheDocument();
   });
 });

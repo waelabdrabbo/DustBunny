@@ -208,10 +208,13 @@ export default function SunburstCanvas({
     // next branch's colour.
     const ringGradients = new Map<number, CanvasGradient | null>();
     const topLevel = layout.nodes
-      .filter((node) => node.depth === 1 && node.data.id >= 0 && !node.data.is_other)
+      .filter(
+        (node) => node.depth === 1 && node.data.id >= 0 && !node.data.is_other,
+      )
       .sort((left, right) => left.x0 - right.x0);
     const ringGradient = (level: number): CanvasGradient | null => {
-      if (topLevel.length < 2 || typeof ctx.createConicGradient !== "function") return null;
+      if (topLevel.length < 2 || typeof ctx.createConicGradient !== "function")
+        return null;
       const cached = ringGradients.get(level);
       if (cached !== undefined) return cached;
       const stops: { offset: number; color: string }[] = [];
@@ -220,7 +223,11 @@ export default function SunburstCanvas({
         const branch = layout.branchOf(node);
         if (branch < 0) return;
         const color = familyFill(palette[branch] ?? palette[0]!, level, theme);
-        const sheen = familyFill(palette[branch] ?? palette[0]!, level + 0.5, theme);
+        const sheen = familyFill(
+          palette[branch] ?? palette[0]!,
+          level + 0.5,
+          theme,
+        );
         const start = node.x0 / (Math.PI * 2);
         const end = node.x1 / (Math.PI * 2);
         if (stops.length === 0) stops.push({ offset: 0, color });
@@ -234,8 +241,13 @@ export default function SunburstCanvas({
       }
       stops.push({ offset: 1, color: last });
       const gradient = ctx.createConicGradient(-Math.PI / 2, cx, cy);
-      for (const stop of stops.sort((left, right) => left.offset - right.offset)) {
-        gradient.addColorStop(Math.max(0, Math.min(1, stop.offset)), stop.color);
+      for (const stop of stops.sort(
+        (left, right) => left.offset - right.offset,
+      )) {
+        gradient.addColorStop(
+          Math.max(0, Math.min(1, stop.offset)),
+          stop.color,
+        );
       }
       ringGradients.set(level, gradient);
       return gradient;

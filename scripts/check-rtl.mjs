@@ -21,7 +21,9 @@ for (const file of cssFiles) {
     // Canvas pointer coordinates and tooltip placement are physical by design.
     for (const pattern of physical) {
       if (pattern.test(line)) {
-        console.error(`${relative(root, file)}:${index + 1}: physical direction property ${line.trim()}`);
+        console.error(
+          `${relative(root, file)}:${index + 1}: physical direction property ${line.trim()}`,
+        );
         failed = true;
       }
     }

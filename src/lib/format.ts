@@ -22,7 +22,10 @@ function optionsKey(options: object): string {
   return key;
 }
 
-function numberFormat(locale: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+function numberFormat(
+  locale: string,
+  options: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
   const key = `${locale}\u0000${optionsKey(options)}`;
   const cached = numberFormats.get(key);
   if (cached) return cached;
@@ -31,7 +34,10 @@ function numberFormat(locale: string, options: Intl.NumberFormatOptions): Intl.N
   return format;
 }
 
-function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+function dateFormat(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
   const key = `${locale}\u0000${optionsKey(options)}`;
   const cached = dateFormats.get(key);
   if (cached) return cached;
@@ -65,8 +71,7 @@ export function formatBytes(
     unit += 1;
   }
   const digits =
-    options.digits ??
-    (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
+    options.digits ?? (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
   const nf = numberFormat(locale, {
     maximumFractionDigits: digits,
     minimumFractionDigits: 0,
@@ -74,7 +79,11 @@ export function formatBytes(
   return ltr(`${nf.format(value)} ${UNITS[unit]}`);
 }
 
-export function formatPercent(fraction: number, locale = "en", digits = 1): string {
+export function formatPercent(
+  fraction: number,
+  locale = "en",
+  digits = 1,
+): string {
   if (!Number.isFinite(fraction)) return "0%";
   return ltr(
     numberFormat(locale, {
@@ -106,7 +115,10 @@ export function formatDate(
   return dateFormat(locale, options).format(date);
 }
 
-export function formatRelative(iso: string | null | undefined, locale = "en"): string {
+export function formatRelative(
+  iso: string | null | undefined,
+  locale = "en",
+): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -116,8 +128,10 @@ export function formatRelative(iso: string | null | undefined, locale = "en"): s
   if (abs < 60) return rtf.format(diffSeconds, "second");
   if (abs < 3600) return rtf.format(Math.round(diffSeconds / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(diffSeconds / 3600), "hour");
-  if (abs < 86400 * 30) return rtf.format(Math.round(diffSeconds / 86400), "day");
-  if (abs < 86400 * 365) return rtf.format(Math.round(diffSeconds / (86400 * 30)), "month");
+  if (abs < 86400 * 30)
+    return rtf.format(Math.round(diffSeconds / 86400), "day");
+  if (abs < 86400 * 365)
+    return rtf.format(Math.round(diffSeconds / (86400 * 30)), "month");
   return rtf.format(Math.round(diffSeconds / (86400 * 365)), "year");
 }
 
@@ -132,7 +146,9 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatSpeed(filesPerSecond: number, locale = "en"): string {
-  return ltr(`${numberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`);
+  return ltr(
+    `${numberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(filesPerSecond))}/s`,
+  );
 }
 
 export function shortName(name: string): string {
@@ -152,7 +168,10 @@ export function compactPath(path: string, max = 56): string {
 }
 
 /** A path with the home directory folded to `~`, so a location stays short. */
-export function tildePath(path: string, home: string | null | undefined): string {
+export function tildePath(
+  path: string,
+  home: string | null | undefined,
+): string {
   if (!home || !path) return path;
   if (path === home) return "~";
   const prefix = home.endsWith("/") ? home : `${home}/`;
@@ -169,15 +188,13 @@ export function clamp(value: number, min: number, max: number): number {
 }
 
 export function dirForLocale(locale: string): "rtl" | "ltr" {
-  return ["ar", "he", "fa", "ur"].some((prefix) => locale.toLowerCase().startsWith(prefix))
+  return ["ar", "he", "fa", "ur"].some((prefix) =>
+    locale.toLowerCase().startsWith(prefix),
+  )
     ? "rtl"
     : "ltr";
 }
 
-export function pluralize(
-  count: number,
-  one: string,
-  other: string,
-): string {
+export function pluralize(count: number, one: string, other: string): string {
   return count === 1 ? one : other;
 }

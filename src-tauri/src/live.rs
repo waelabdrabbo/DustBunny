@@ -111,7 +111,8 @@ pub fn start(
         }),
     );
 
-    std::thread::Builder::new()
+    let error_view = Arc::clone(&view);
+    let spawned = std::thread::Builder::new()
         .name(format!("dustbunny-live-{}", view.id))
         .spawn(move || {
             if let Err(err) = run(app.clone(), Arc::clone(&view), store, config, stop) {
@@ -129,8 +130,16 @@ pub fn start(
                     }),
                 );
             }
-        })
-        .map_err(|err| Error::internal(format!("cannot start live watcher: {err}")))?;
+        });
+    if let Err(err) = spawned {
+        if let Ok(mut slot) = error_view.live_stop.lock() {
+            *slot = None;
+        }
+        let mut live = error_view.live();
+        live.state = "out_of_sync".to_owned();
+        error_view.set_live(live);
+        return Err(Error::internal(format!("cannot start live watcher: {err}")));
+    }
     Ok(())
 }
 
