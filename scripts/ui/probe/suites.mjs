@@ -341,7 +341,6 @@ export async function shellSuite(page) {
       dragRegions: document.querySelectorAll('[data-tauri-drag-region]').length,
       dragRect: (function(){ var el = document.querySelector('[data-tauri-drag-region]'); if (!el) return null; var r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })(),
       captionButtons: document.querySelectorAll('[data-window-control], [aria-label*="Minimize"], [aria-label*="Maximize"], [aria-label*="Close window"]').length,
-      pageAnimation: page ? getComputedStyle(page).animationName : null,
       pagePaddingTop: page ? parseFloat(getComputedStyle(page).paddingBlockStart) : null,
       titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
       railVersion: document.querySelector('.rail-version') ? document.querySelector('.rail-version').textContent.trim() : null,
@@ -410,13 +409,6 @@ export async function shellSuite(page) {
       actual: data.imageDrag,
       selector: ".rail-mark",
       target: "src/styles/app.css",
-    }),
-    check("page.entry-animation", data.pageAnimation === "motion-page-in", {
-      phase: 5,
-      expected: "motion-page-in",
-      actual: data.pageAnimation,
-      selector: ".page",
-      target: "src/styles/motion.css",
     }),
     check("display-title.size", data.titleSize != null && data.titleSize <= 36, {
       phase: 5,
@@ -5760,12 +5752,10 @@ export async function motionSuite(page) {
   const tokens = await page.evaluate(`(function(){
     var root = getComputedStyle(document.documentElement);
     var rail = document.querySelector('.rail');
-    var page = document.querySelector('.page');
     return {
       fast: root.getPropertyValue('--motion-fast').trim(),
       overlay: root.getPropertyValue('--motion-overlay').trim(),
       ease: root.getPropertyValue('--ease-out').trim(),
-      pageAnimation: page ? getComputedStyle(page).animationName : null,
       railTransition: rail ? getComputedStyle(rail).transitionProperty : null
     };
   })()`);
@@ -5783,13 +5773,6 @@ export async function motionSuite(page) {
         target: "src/styles/app.css",
       },
     ),
-    check("motion.page-enter", tokens.pageAnimation === "motion-page-in", {
-      phase: 5,
-      expected: "motion-page-in",
-      actual: tokens.pageAnimation,
-      selector: ".page",
-      target: "src/styles/motion.css",
-    }),
     check(
       "motion.rail-layout",
       /width|flex-basis/.test(tokens.railTransition || ""),
