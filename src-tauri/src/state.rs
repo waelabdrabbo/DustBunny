@@ -192,6 +192,27 @@ impl ScanView {
     pub fn is_remote(&self) -> bool {
         self.origin().is_remote()
     }
+
+    pub fn scope_roots(&self) -> Vec<RootCoverage> {
+        self.meta
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|meta| meta.scope.roots.clone()))
+            .or_else(|| {
+                self.prepared
+                    .lock()
+                    .ok()
+                    .and_then(|slot| slot.as_ref().map(|prepared| prepared.scope.roots.clone()))
+            })
+            .unwrap_or_default()
+    }
+
+    /// Every root sits on a filesystem mounted read-only, so a cleanup has
+    /// nothing it could remove.
+    pub fn is_read_only_volume(&self) -> bool {
+        let roots = self.scope_roots();
+        !roots.is_empty() && roots.iter().all(|root| root.read_only_mount)
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -441,7 +462,9 @@ impl AppState {
         if let Some(view) = self.get_loaded(&resolved) {
             return Ok(view);
         }
-        let snapshot = self.store.load(&resolved)?;
+        let mut snapshot = self.store.load(&resolved)?;
+        dustbunny_core::volumes::stamp_read_only_mounts(&mut snapshot.meta.roots);
+        dustbunny_core::volumes::stamp_read_only_mounts(&mut snapshot.meta.scope.roots);
         let view = Arc::new(ScanView::loaded(snapshot));
         self.remember(Arc::clone(&view));
         Ok(view)

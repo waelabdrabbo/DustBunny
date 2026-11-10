@@ -44,6 +44,7 @@ import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import {
+  isReadOnlyVolumeSummary,
   isRemoteSummary,
   originLabel,
   rootLabel,
@@ -159,8 +160,10 @@ export default function HomePage() {
       0,
     ) ?? 0;
   const summaryRecord = summary.data ?? null;
-  const newestReclaimable =
-    newestCached > 0
+  const latestReadOnly = isReadOnlyVolumeSummary(latest);
+  const newestReclaimable = latestReadOnly
+    ? 0
+    : newestCached > 0
       ? newestCached
       : summaryRecord && latest && summaryRecord.scan_id === latest.id
         ? summaryRecord.bytes
@@ -369,6 +372,7 @@ export default function HomePage() {
   );
 
   const reviewCleanup = () => {
+    if (latestReadOnly) return;
     if (summaryRecord) {
       // A figure from a saved run opens that run; a figure from a smart scan
       // lives on the cleanup page, which owns session scans.
@@ -447,6 +451,7 @@ export default function HomePage() {
         ) : (
           <PayoffPanel
             summary={summaryRecord}
+            readOnly={latestReadOnly}
             latestSize={latest?.totals.allocated ?? null}
             lastRunWhere={lastRunWhere}
             lastRunAt={lastRunAt}

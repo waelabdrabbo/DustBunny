@@ -166,6 +166,8 @@ export function StartPanel({
 
 interface PayoffPanelProps {
   summary: CleanupSummaryRecord | null;
+  /** The newest run covered only read-only media, so nothing can be removed. */
+  readOnly: boolean;
   latestSize: number | null;
   /** The folder or volume the described run covered. */
   lastRunWhere: string | null;
@@ -179,6 +181,7 @@ interface PayoffPanelProps {
 /** Returning: what can be reclaimed, or the one action that finds out. */
 export function PayoffPanel({
   summary,
+  readOnly,
   latestSize,
   lastRunWhere,
   lastRunAt,
@@ -194,7 +197,10 @@ export function PayoffPanel({
 
   let heading: string;
   let body: string | null = null;
-  if (hasFigure) {
+  if (readOnly) {
+    heading = t("home.readOnlyTitle");
+    body = t("home.readOnlyBody");
+  } else if (hasFigure) {
     heading = t("home.reclaimableTitle");
   } else if (summary) {
     heading = t("home.nothingToCleanTitle");
@@ -227,7 +233,7 @@ export function PayoffPanel({
         <h2 id="home-payoff-title" className="payoff-eyebrow">
           {heading}
         </h2>
-        {hasFigure ? (
+        {hasFigure && !readOnly ? (
           <p className="payoff-figure">{formatBytes(reclaimable, locale)}</p>
         ) : null}
         {runLine ? (
@@ -238,7 +244,7 @@ export function PayoffPanel({
         ) : null}
         {body ? <p className="payoff-body">{body}</p> : null}
       </div>
-      {hasFigure || !isClean ? (
+      {!readOnly && (hasFigure || !isClean) ? (
         <div className="payoff-actions">
           <Button
             type="button"

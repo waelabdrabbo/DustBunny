@@ -217,6 +217,7 @@ pub(crate) fn prepare(
         is_volume_root: false,
         source: origin.source(),
         read_only: true,
+        read_only_mount: false,
     };
     let scope = ScanScope {
         roots: vec![root],

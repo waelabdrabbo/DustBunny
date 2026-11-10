@@ -11,8 +11,17 @@ import type {
 
 export const GB = 1000 ** 3;
 
-export function root(display_path: string): RootCoverage {
-  return { display_path, path_b64: "", volume_id: null, is_volume_root: false };
+export function root(
+  display_path: string,
+  readOnlyMount = false,
+): RootCoverage {
+  return {
+    display_path,
+    path_b64: "",
+    volume_id: null,
+    is_volume_root: false,
+    read_only_mount: readOnlyMount,
+  };
 }
 
 /** A saved history record carrying the fields the history surfaces read. */
@@ -24,6 +33,7 @@ export function historyEntry({
   available = true,
   catalog = null,
   volumeUsed = 0,
+  readOnlyMount = false,
 }: {
   id: string;
   created_at: string;
@@ -34,8 +44,10 @@ export function historyEntry({
   catalog?: ScanCatalog | null;
   /** Used bytes of the volume a whole-volume run covered. */
   volumeUsed?: number;
+  /** Every root sits on a filesystem mounted read-only. */
+  readOnlyMount?: boolean;
 }): HistoryEntry {
-  const coverage = roots.map(root);
+  const coverage = roots.map((path) => root(path, readOnlyMount));
   return {
     format: 1,
     tree_format: 1,

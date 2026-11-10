@@ -337,6 +337,74 @@ pub fn is_within(parent_key: &[u8], child_key: &[u8]) -> bool {
     }
 }
 
+/// Whether the filesystem holding `path` is mounted read-only.
+pub fn is_read_only_mount(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        if cfg!(target_os = "macos") && path == Path::new("/") {
+            return false;
+        }
+        let Ok(raw) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+        if unsafe { libc::statvfs(raw.as_ptr(), stats.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        unsafe { stats.assume_init() }.f_flag & libc::ST_RDONLY != 0
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+        use windows_sys::Win32::System::SystemServices::FILE_READ_ONLY_VOLUME;
+
+        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut volume = [0u16; 261];
+        let mut name = [0u16; 64];
+        let mut file_system = [0u16; 64];
+        let mut flags = 0u32;
+        unsafe {
+            if GetVolumePathNameW(path.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0 {
+                return false;
+            }
+            if GetVolumeInformationW(
+                volume.as_ptr(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut flags,
+                file_system.as_mut_ptr(),
+                file_system.len() as u32,
+            ) == 0
+            {
+                return false;
+            }
+        }
+        flags & FILE_READ_ONLY_VOLUME != 0
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Recompute the read-only mount flag on roots that still exist, leaving
+/// unmounted media as recorded.
+pub fn stamp_read_only_mounts(roots: &mut [crate::coverage::RootCoverage]) {
+    for root in roots {
+        let path = Path::new(&root.display_path);
+        if path.exists() {
+            root.read_only_mount = is_read_only_mount(path);
+        }
+    }
+}
+
 pub fn is_network_filesystem(fs: &str) -> bool {
     let fs = fs.to_ascii_lowercase();
     [
@@ -786,6 +854,56 @@ mod tests {
         assert!(is_network_filesystem("nfs4"));
         assert!(is_network_filesystem("SMB3"));
         assert!(!is_network_filesystem("apfs"));
+    }
+
+    fn recorded_root(path: &str) -> crate::coverage::RootCoverage {
+        crate::coverage::RootCoverage {
+            display_path: path.to_owned(),
+            path_b64: String::new(),
+            volume_id: None,
+            is_volume_root: false,
+            source: crate::source::RootSource::Local,
+            read_only: false,
+            read_only_mount: false,
+        }
+    }
+
+    #[test]
+    fn writable_folders_are_not_read_only_mounts() {
+        assert!(!is_read_only_mount(&std::env::temp_dir()));
+        assert!(!is_read_only_mount(Path::new(
+            "/dustbunny/no-such-volume-check"
+        )));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_sealed_system_root_counts_as_writable() {
+        assert!(!is_read_only_mount(Path::new("/")));
+        assert!(is_read_only_mount(Path::new("/System")));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn stamped_roots_follow_the_current_mount_state() {
+        let mut roots = vec![recorded_root("/System"), recorded_root("/tmp")];
+        // A record stamped by an earlier reading is corrected, not trusted.
+        roots[1].read_only_mount = true;
+
+        stamp_read_only_mounts(&mut roots);
+
+        assert!(roots[0].read_only_mount);
+        assert!(!roots[1].read_only_mount);
+    }
+
+    #[test]
+    fn unmounted_roots_keep_the_recorded_flag() {
+        let mut roots = vec![recorded_root("/dustbunny/no-such-volume-check")];
+        roots[0].read_only_mount = true;
+
+        stamp_read_only_mounts(&mut roots);
+
+        assert!(roots[0].read_only_mount);
     }
 
     #[test]

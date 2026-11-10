@@ -50,7 +50,7 @@ import Tooltip from "@/components/Tooltip";
 import { MenuEntries, type ContextMenuEntry } from "@/components/ContextMenu";
 import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
-import { isRemoteSummary } from "@/lib/remote";
+import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import "./scan.css";
 
@@ -153,7 +153,11 @@ export default function ScanPage() {
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId!),
-    enabled: Boolean(scanId) && summary.data?.status === "complete" && !isRemoteSummary(summary.data),
+    enabled:
+      Boolean(scanId) &&
+      summary.data?.status === "complete" &&
+      !isRemoteSummary(summary.data) &&
+      !isReadOnlyVolumeSummary(summary.data),
     staleTime: 60_000,
   });
 
@@ -203,9 +207,10 @@ export default function ScanPage() {
 
   const data = summary.data;
   const remote = isRemoteSummary(data);
+  const readOnlyVolume = isReadOnlyVolumeSummary(data);
   useEffect(() => {
-    if (remote && tab === "cleanup") setTab("results");
-  }, [remote, tab]);
+    if ((remote || readOnlyVolume) && tab === "cleanup") setTab("results");
+  }, [remote, readOnlyVolume, tab]);
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
   const live = data?.live;
   const livePaused = live != null && liveState(live, true) === "paused";
@@ -438,16 +443,20 @@ export default function ScanPage() {
   const showSaving = !scanning && data.saved === false && !data.error && data.status === "complete";
   const reclaimable =
     cleanup.data?.categories.reduce((sum, category) => sum + category.bytes, 0) ?? 0;
-  const cleanupUnavailable = remote || (data.status === "complete" && cleanup.isError);
+  const cleanupUnavailable = remote || readOnlyVolume || (data.status === "complete" && cleanup.isError);
   const cleanState =
-    !remote && data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
-  const tabs = remote ? SCAN_TABS.filter((value) => value !== "cleanup") : [...SCAN_TABS];
+    !remote && !readOnlyVolume && data.status === "complete" && cleanup.isSuccess && reclaimable === 0;
+  const tabs = remote || readOnlyVolume ? SCAN_TABS.filter((value) => value !== "cleanup") : [...SCAN_TABS];
   const rescanAction = () => {
     if (remote && data.origin) remoteScan.openOrigin(data.origin);
     else rescan.mutate();
   };
   const headStatusLabel =
-    remote || data.status !== "complete" ? statusLabel : cleanupUnavailable ? t("history.recordOnly") : statusLabel;
+    remote || readOnlyVolume || data.status !== "complete"
+      ? statusLabel
+      : cleanupUnavailable
+        ? t("history.recordOnly")
+        : statusLabel;
   const reviewLabel =
     reclaimable > 0
       ? t("scan.reviewSize", { size: formatBytes(reclaimable, locale) })
@@ -515,6 +524,7 @@ export default function ScanPage() {
                     {headStatusLabel}
                   </span>
                   {remote ? <Tag tone="quiet">{t("connections.remoteBadge")}</Tag> : null}
+                  {readOnlyVolume ? <Tag tone="quiet">{t("scan.readOnlyVolume")}</Tag> : null}
                   {showSaving ? (
                     <span className="scan-saving">
                       <Spinner size={12} />

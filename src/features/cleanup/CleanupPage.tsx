@@ -355,6 +355,25 @@ export default function CleanupPage() {
         </section>
       ) : null}
 
+      {phase === "read-only" ? (
+        <section className="cleanup-state">
+          <HardDrive size={22} />
+          <h2>{t("cleanup.readOnlyTitle")}</h2>
+          <p>{t("cleanup.readOnlyBody")}</p>
+          <div className="state-actions">
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={pickAndStart}
+              variant="primary"
+            >
+              <FolderOpen size={14} />
+              {t("common.chooseFolder")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
       {phase === "error" ? (
         <section className="cleanup-state">
           <AlertTriangle size={22} />

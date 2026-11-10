@@ -5,6 +5,7 @@ import { api, isTauri } from "@/lib/api";
 import { e2eState } from "@/lib/e2e";
 import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
+import { isReadOnlyVolumeSummary } from "@/lib/remote";
 import type { ScanSummary } from "@/lib/types";
 
 export type CleanupPhase =
@@ -14,6 +15,7 @@ export type CleanupPhase =
   | "failed"
   | "canceled"
   | "missing"
+  | "read-only"
   | "analyzing"
   | "error"
   | "results";
@@ -49,10 +51,16 @@ export function useSmartCleanup() {
     enabled: isTauri(),
   });
 
+  const readOnlyVolume = isReadOnlyVolumeSummary(scan.data);
+
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
     queryFn: () => api.cleanupScan(scanId!),
-    enabled: isTauri() && Boolean(scanId) && scan.data?.status === "complete",
+    enabled:
+      isTauri() &&
+      Boolean(scanId) &&
+      scan.data?.status === "complete" &&
+      !readOnlyVolume,
     staleTime: 60_000,
   });
 
@@ -173,11 +181,13 @@ export function useSmartCleanup() {
             ? "failed"
             : scan.data.status === "canceled"
               ? "canceled"
-              : cleanup.data
-                ? "results"
-                : cleanup.isError
-                  ? "error"
-                  : "analyzing";
+              : readOnlyVolume
+                ? "read-only"
+                : cleanup.data
+                  ? "results"
+                  : cleanup.isError
+                    ? "error"
+                    : "analyzing";
 
   return {
     phase,

@@ -123,6 +123,7 @@ export interface RootCoverage {
   is_volume_root: boolean;
   source?: RootSource;
   read_only?: boolean;
+  read_only_mount?: boolean;
 }
 
 export interface ScanOptions {

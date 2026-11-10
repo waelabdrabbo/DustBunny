@@ -295,6 +295,19 @@ describe("CleanupPage", () => {
     expect(feed.cleanupScan).toHaveBeenCalledWith("smart-1");
   });
 
+  it("refuses to clean a folder on a read-only volume", async () => {
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(
+      summary("complete", { roots: [root("/Volumes/Installer", true)] }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "This location is read-only" }),
+    ).toBeInTheDocument();
+    expect(feed.cleanupScan).not.toHaveBeenCalled();
+  });
+
   it("offers a filled rescan when the smart scan finds nothing", async () => {
     useAppStore.getState().setCleanupScanId("smart-1");
     feed.scanGet.mockResolvedValue(summary("complete"));

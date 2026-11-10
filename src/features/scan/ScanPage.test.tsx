@@ -73,6 +73,7 @@ const feed = vi.hoisted(() => ({
   layout: null as unknown as LayoutResponse,
   cleanup: null as unknown as CleanupScan,
   cleanupError: false,
+  cleanupCalls: 0,
   volumes: [] as VolumeInfo[],
   coverage: null as unknown as CoverageReport,
 }));
@@ -91,6 +92,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         layoutGate.pending.get(focusId) ?? feed.layout,
       coverage: async () => feed.coverage,
       cleanupScan: async () => {
+        feed.cleanupCalls += 1;
         if (feed.cleanupError) throw new Error("cleanup is not available");
         return feed.cleanup;
       },
@@ -941,5 +943,44 @@ describe("ScanPage remote scans", () => {
     expect(screen.queryByRole("button", { name: /live/i })).not.toBeInTheDocument();
     expect(screen.queryByText("Show in Finder")).not.toBeInTheDocument();
     expect(screen.queryByText("Show in folder")).not.toBeInTheDocument();
+  });
+});
+
+describe("ScanPage read-only volumes", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    localStorage.clear();
+    feed.volumes = [];
+    feed.cleanupCalls = 0;
+    feed.cleanupError = false;
+    feed.summary = {
+      ...makeSummary("complete"),
+      roots: [
+        {
+          display_path: "/Volumes/Installer",
+          path_b64: "",
+          volume_id: null,
+          is_volume_root: true,
+          read_only_mount: true,
+        },
+      ],
+    };
+    feed.layout = makeLayout("complete");
+  });
+
+  it("offers no cleanup for a volume mounted read-only", async () => {
+    mountScanPage();
+
+    expect(await screen.findByText("Read-only volume")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Cleanup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Review/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Scan again" }),
+    ).toBeInTheDocument();
+    expect(feed.cleanupCalls).toBe(0);
   });
 });

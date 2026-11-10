@@ -28,6 +28,19 @@ export function isRemoteRoot(root: RootCoverage): boolean {
   return Boolean(root.read_only || (root.source && root.source !== "local"));
 }
 
+/** A root on a filesystem mounted read-only, such as a mounted image. */
+export function isReadOnlyVolumeRoot(root: RootCoverage): boolean {
+  return Boolean(root.read_only_mount);
+}
+
+/** A run whose every root sits on a filesystem mounted read-only. */
+export function isReadOnlyVolumeSummary(
+  summary: RemoteLike | null | undefined,
+): boolean {
+  const roots = summary?.roots ?? [];
+  return roots.length > 0 && roots.every(isReadOnlyVolumeRoot);
+}
+
 export function sourceOf(root: RootCoverage): RootSource {
   return root.source ?? (root.read_only ? "cloud" : "local");
 }

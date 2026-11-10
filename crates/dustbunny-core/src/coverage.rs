@@ -24,6 +24,10 @@ pub struct RootCoverage {
     pub source: RootSource,
     #[serde(default)]
     pub read_only: bool,
+    /// The filesystem holding this root is mounted read-only, so nothing in
+    /// the scope can be removed.
+    #[serde(default)]
+    pub read_only_mount: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

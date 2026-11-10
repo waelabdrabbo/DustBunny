@@ -818,6 +818,30 @@ describe("HomePage payoff", () => {
     );
   });
 
+  it("does not offer cleanup for a read-only volume", async () => {
+    feed.history = [
+      historyEntry({
+        id: "newest",
+        created_at: "2026-10-29T12:00:00+00:00",
+        roots: ["/Volumes/Installer"],
+        readOnlyMount: true,
+        available: false,
+      }),
+    ];
+    feed.cleanup = summaryRecord(32 * GB);
+    renderHome();
+
+    const heading = await screen.findByRole("heading", {
+      level: 2,
+      name: /Nothing can be removed here/i,
+    });
+    const panel = heading.closest("section") as HTMLElement;
+    expect(plain(panel)).not.toContain("32 GB");
+    expect(
+      screen.queryByRole("button", { name: "Review cleanup" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps one primary action", async () => {
     feed.history = [
       historyEntry({

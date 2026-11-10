@@ -365,6 +365,7 @@ fn prepare_scan_with_mounts(
             is_volume_root: whole_volume,
             source: crate::source::RootSource::Local,
             read_only: false,
+            read_only_mount: crate::volumes::is_read_only_mount(&path),
         });
     }
 

@@ -1865,6 +1865,12 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
                 message: "cleanup is not available for remote scans".to_owned(),
             });
         }
+        if view.is_read_only_volume() {
+            return Err(ApiError {
+                code: "read_only_volume".to_owned(),
+                message: "cleanup is not available for read-only volumes".to_owned(),
+            });
+        }
         let revision = view.revision();
         let (allocated, files) = {
             let tree = view
@@ -1981,6 +1987,12 @@ fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<C
         return Err(ApiError {
             code: "remote_read_only".to_owned(),
             message: "cleanup is not available for remote scans".to_owned(),
+        });
+    }
+    if view.is_read_only_volume() {
+        return Err(ApiError {
+            code: "read_only_volume".to_owned(),
+            message: "cleanup is not available for read-only volumes".to_owned(),
         });
     }
     let scope_roots = cleanup_scope_roots(&view);
@@ -2172,6 +2184,8 @@ pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
             .list()?
             .into_iter()
             .map(|mut meta| {
+                dustbunny_core::volumes::stamp_read_only_mounts(&mut meta.roots);
+                dustbunny_core::volumes::stamp_read_only_mounts(&mut meta.scope.roots);
                 let view = state.get_loaded(&meta.id);
                 // A loaded run's watcher knows its state; the record on disk
                 // only has what the scan left there when it finished.
@@ -2278,15 +2292,7 @@ fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
     let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
     let progress = view.progress.lock().ok().and_then(|slot| slot.clone());
     let meta = view.meta.lock().ok().and_then(|slot| slot.clone());
-    let roots = meta
-        .as_ref()
-        .map(|meta| meta.scope.roots.clone())
-        .or_else(|| {
-            prepared
-                .as_ref()
-                .map(|prepared| prepared.scope.roots.clone())
-        })
-        .unwrap_or_default();
+    let roots = view.scope_roots();
     let totals = view
         .tree
         .read()

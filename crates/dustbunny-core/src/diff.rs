@@ -572,6 +572,7 @@ mod tests {
             is_volume_root: false,
             source: crate::source::RootSource::Local,
             read_only: false,
+            read_only_mount: false,
         };
         let mut base = meta("base", &tree);
         base.roots = vec![record_root()];
