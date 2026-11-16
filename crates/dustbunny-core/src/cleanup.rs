@@ -1471,7 +1471,24 @@ pub fn plan_from_nodes(
 /// Move selected paths to the OS trash. Returns per-path results. This is the
 /// default cleanup mode and is intentionally the only mode used by the GUI
 /// without an extra permanent-delete confirmation.
+///
+/// The whole plan travels as one trash command where the platform allows it:
+/// macOS hands the batch to Finder in a single AppleScript `delete`, so a
+/// multi-item cleanup is one Finder operation — one trash sound and one undo
+/// step — rather than one per item.
 pub fn trash_paths(plan: &CleanupPlan) -> CleanupResult {
+    let mut failures: Vec<Option<String>> = vec![None; plan.items.len()];
+    let mut pending: Vec<usize> = Vec::new();
+    for (index, item) in plan.items.iter().enumerate() {
+        if std::fs::symlink_metadata(&item.path).is_err() {
+            failures[index] = Some("the item no longer exists".to_owned());
+        } else {
+            pending.push(index);
+        }
+    }
+    for batch in trash_batches(&plan.items, &pending) {
+        trash_batch(&plan.items, &pending[batch], &mut failures);
+    }
     let mut result = CleanupResult {
         token: plan.token.clone(),
         removed: 0,
@@ -1480,23 +1497,68 @@ pub fn trash_paths(plan: &CleanupPlan) -> CleanupResult {
         errors: Vec::new(),
         finished_at: crate::now_rfc3339(),
     };
-    for item in &plan.items {
-        match trash::delete(Path::new(&item.path)) {
-            Ok(()) => {
-                result.removed += 1;
-                result.bytes = result.bytes.saturating_add(item.allocated);
-            }
-            Err(err) => {
+    for (index, item) in plan.items.iter().enumerate() {
+        match &failures[index] {
+            Some(message) => {
                 result.failed += 1;
                 result.errors.push(CleanupFailure {
                     path: item.path.clone(),
-                    message: err.to_string(),
+                    message: message.clone(),
                 });
+            }
+            None => {
+                result.removed += 1;
+                result.bytes = result.bytes.saturating_add(item.allocated);
             }
         }
     }
     result.finished_at = crate::now_rfc3339();
     result
+}
+
+/// Path text one trash command may carry. Finder receives every path of a
+/// batch as a single AppleScript argument, so this stays well below the
+/// argument limit while keeping realistic plans in one command.
+const TRASH_BATCH_BYTES: usize = 256 * 1024;
+
+fn trash_batches(items: &[CleanupPlanItem], pending: &[usize]) -> Vec<std::ops::Range<usize>> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    let mut budget = 0;
+    for (position, index) in pending.iter().enumerate() {
+        let cost = items[*index].path.len() + 16;
+        if position > start && budget + cost > TRASH_BATCH_BYTES {
+            batches.push(start..position);
+            start = position;
+            budget = 0;
+        }
+        budget += cost;
+    }
+    if start < pending.len() {
+        batches.push(start..pending.len());
+    }
+    batches
+}
+
+fn trash_batch(items: &[CleanupPlanItem], batch: &[usize], failures: &mut [Option<String>]) {
+    let outcome = trash::delete_all(batch.iter().map(|index| items[*index].path.as_str()));
+    let Err(err) = outcome else {
+        return;
+    };
+    let message = err.to_string();
+    for index in batch {
+        let item = &items[*index];
+        if std::fs::symlink_metadata(&item.path).is_err() {
+            continue;
+        }
+        let failure = match trash::delete(item.path.as_str()) {
+            Err(retry) => retry.to_string(),
+            Ok(()) => message.clone(),
+        };
+        if std::fs::symlink_metadata(&item.path).is_ok() {
+            failures[*index] = Some(failure);
+        }
+    }
 }
 
 /// Permanent deletion is available only after the caller receives an explicit
@@ -2625,5 +2687,95 @@ mod tests {
 
         let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &environment);
         assert_eq!(category(&scan, "Claude"), Some(CleanupCategory::AiTools));
+    }
+
+    fn trash_plan(paths: &[String]) -> CleanupPlan {
+        CleanupPlan {
+            token: "token".to_owned(),
+            scan_id: "scan".to_owned(),
+            total_allocated: paths.len() as u64 * 10,
+            warnings: Vec::new(),
+            items: paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| CleanupPlanItem {
+                    node_id: index as NodeId,
+                    path: path.clone(),
+                    path_b64: String::new(),
+                    category: CleanupCategory::Caches,
+                    safety: SafetyLevel::Review,
+                    allocated: 10,
+                    is_dir: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn trash_reports_items_that_vanished_instead_of_dropping_the_plan() {
+        let dir = std::env::temp_dir().join(format!("dustbunny-trash-{}", std::process::id()));
+        let plan = trash_plan(&[
+            dir.join("gone-a").display().to_string(),
+            dir.join("gone-b").display().to_string(),
+        ]);
+
+        let result = trash_paths(&plan);
+
+        assert_eq!(result.removed, 0);
+        assert_eq!(result.failed, 2);
+        assert_eq!(result.bytes, 0);
+        assert!(
+            result
+                .errors
+                .iter()
+                .all(|error| error.message.contains("no longer exists"))
+        );
+    }
+
+    #[test]
+    fn trash_sends_a_typical_plan_as_one_command() {
+        let paths: Vec<String> = (0..60)
+            .map(|index| format!("/Users/me/Library/Caches/com.acme.App{index:02}/file.bin"))
+            .collect();
+        let plan = trash_plan(&paths);
+        let pending: Vec<usize> = (0..plan.items.len()).collect();
+
+        let batches = trash_batches(&plan.items, &pending);
+
+        assert_eq!(batches, vec![0..60]);
+    }
+
+    #[test]
+    fn trash_splits_a_command_that_would_outgrow_the_argument_limit() {
+        let long = format!("/tmp/{}", "a".repeat(TRASH_BATCH_BYTES));
+        let plan = trash_plan(&[long.clone(), long.clone(), long]);
+        let pending: Vec<usize> = (0..plan.items.len()).collect();
+
+        let batches = trash_batches(&plan.items, &pending);
+
+        assert_eq!(batches.len(), 3);
+        assert!(batches.iter().all(|batch| batch.len() == 1));
+    }
+
+    #[test]
+    fn trash_batches_never_exceed_the_command_budget_when_they_split() {
+        let long = format!("/tmp/{}", "b".repeat(TRASH_BATCH_BYTES / 2));
+        let plan = trash_plan(&vec![long; 5]);
+        let pending: Vec<usize> = (0..plan.items.len()).collect();
+
+        let batches = trash_batches(&plan.items, &pending);
+
+        assert!(batches.len() > 1);
+        assert_eq!(
+            batches.iter().map(std::ops::Range::len).sum::<usize>(),
+            plan.items.len()
+        );
+        for batch in &batches {
+            let bytes: usize = batch
+                .clone()
+                .map(|index| plan.items[index].path.len() + 16)
+                .sum();
+            assert!(batch.len() == 1 || bytes <= TRASH_BATCH_BYTES);
+        }
     }
 }
