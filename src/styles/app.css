@@ -267,6 +267,10 @@ textarea:focus-visible,
   outline-offset: 2px;
 }
 
+html[data-input="pointer"] :focus-visible {
+  outline: none;
+}
+
 ::selection {
   background: var(--accent);
   color: var(--accent-ink);

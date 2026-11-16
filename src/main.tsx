@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
 import App from "./app/App";
 import AppErrorBoundary from "./app/AppErrorBoundary";
+import installInputModality from "./lib/inputModality";
 import "./i18n";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -39,6 +40,8 @@ document.addEventListener("contextmenu", (event) => {
 // guards stop text, links, and images from being inserted or navigating.
 document.addEventListener("dragover", (event) => event.preventDefault());
 document.addEventListener("drop", (event) => event.preventDefault());
+
+installInputModality();
 
 const queryClient = new QueryClient({
   defaultOptions: {
