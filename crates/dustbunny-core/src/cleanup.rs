@@ -182,11 +182,19 @@ pub fn clear_summary(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// What every executed cleanup on this machine adds up to.
+/// What every executed cleanup on this machine adds up to, split by what
+/// happened to the bytes: moved to the Trash, deleted permanently, or written
+/// before the journal recorded a mode.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CleanupActivity {
     pub total_bytes: u64,
     pub total_removed: usize,
+    pub trashed_bytes: u64,
+    pub trashed_removed: usize,
+    pub deleted_bytes: u64,
+    pub deleted_removed: usize,
+    pub unknown_bytes: u64,
+    pub unknown_removed: usize,
     pub session_count: usize,
     pub last_at: Option<String>,
 }
@@ -198,15 +206,32 @@ struct JournalEntry {
     bytes: u64,
     #[serde(default)]
     removed: usize,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 /// Fold the journal into totals, skipping any line that is not an entry.
+/// A line without a mode is never assumed to be either kind.
 pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
     let mut activity = CleanupActivity::default();
     for line in reader.lines().map_while(std::result::Result::ok) {
         let Ok(entry) = serde_json::from_str::<JournalEntry>(&line) else {
             continue;
         };
+        match entry.mode.as_deref() {
+            Some("trash") => {
+                activity.trashed_bytes = activity.trashed_bytes.saturating_add(entry.bytes);
+                activity.trashed_removed = activity.trashed_removed.saturating_add(entry.removed);
+            }
+            Some("permanent") => {
+                activity.deleted_bytes = activity.deleted_bytes.saturating_add(entry.bytes);
+                activity.deleted_removed = activity.deleted_removed.saturating_add(entry.removed);
+            }
+            _ => {
+                activity.unknown_bytes = activity.unknown_bytes.saturating_add(entry.bytes);
+                activity.unknown_removed = activity.unknown_removed.saturating_add(entry.removed);
+            }
+        }
         activity.total_bytes = activity.total_bytes.saturating_add(entry.bytes);
         activity.total_removed = activity.total_removed.saturating_add(entry.removed);
         activity.session_count += 1;
@@ -1588,8 +1613,42 @@ mod tests {
         let activity = summarize_journal(journal.as_bytes());
         assert_eq!(activity.total_bytes, 150);
         assert_eq!(activity.total_removed, 3);
+        assert_eq!(activity.unknown_bytes, 150);
+        assert_eq!(activity.unknown_removed, 3);
+        assert_eq!(activity.trashed_bytes, 0);
+        assert_eq!(activity.deleted_bytes, 0);
         assert_eq!(activity.session_count, 2);
         assert_eq!(activity.last_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+    }
+
+    #[test]
+    fn journal_splits_bytes_by_delete_mode() {
+        let journal = concat!(
+            "{\"at\":\"2026-01-01T00:00:00Z\",\"bytes\":100,\"removed\":2,\"mode\":\"trash\"}\n",
+            "{\"at\":\"2026-01-02T00:00:00Z\",\"bytes\":50,\"removed\":1,\"mode\":\"permanent\"}\n",
+            "{\"at\":\"2026-01-03T00:00:00Z\",\"bytes\":25,\"removed\":1}\n",
+        );
+        let activity = summarize_journal(journal.as_bytes());
+        assert_eq!(activity.trashed_bytes, 100);
+        assert_eq!(activity.trashed_removed, 2);
+        assert_eq!(activity.deleted_bytes, 50);
+        assert_eq!(activity.deleted_removed, 1);
+        assert_eq!(activity.unknown_bytes, 25);
+        assert_eq!(activity.unknown_removed, 1);
+        assert_eq!(activity.total_bytes, 175);
+        assert_eq!(activity.total_removed, 4);
+        assert_eq!(activity.session_count, 3);
+    }
+
+    #[test]
+    fn a_line_with_an_unfamiliar_mode_stays_unknown() {
+        let journal =
+            "{\"at\":\"2026-01-01T00:00:00Z\",\"bytes\":7,\"removed\":1,\"mode\":\"shred\"}\n";
+        let activity = summarize_journal(journal.as_bytes());
+        assert_eq!(activity.unknown_bytes, 7);
+        assert_eq!(activity.trashed_bytes, 0);
+        assert_eq!(activity.deleted_bytes, 0);
+        assert_eq!(activity.total_bytes, 7);
     }
 
     #[test]

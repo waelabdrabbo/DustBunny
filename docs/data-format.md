@@ -51,7 +51,7 @@ Snapshot format 2 adds `origin` and the root source fields. Version 1 records lo
 
 ## Cleanup journal
 
-`data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, removed/failed counts, reclaimed bytes, and failures. No file contents are stored.
+`data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, delete mode (`trash` or `permanent`), removed/failed counts, affected bytes, and failures. No file contents are stored. Bytes are summed per mode so a Trash-mode run never reads as reclaimed space; lines written before the field existed stay in a separate unknown bucket.
 
 ## Live updates
 

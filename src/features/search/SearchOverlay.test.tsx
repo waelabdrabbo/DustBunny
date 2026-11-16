@@ -16,7 +16,6 @@ import SearchOverlay from "./SearchOverlay";
 
 const apiMock = vi.hoisted(() => ({
   indexStatus: vi.fn(),
-  settingsGet: vi.fn(),
   searchScan: vi.fn(),
   indexSearch: vi.fn(),
   indexBuild: vi.fn(),
@@ -74,10 +73,10 @@ beforeEach(async () => {
     state: "ready",
     totals: { files: 3 },
     built_at: null,
+    roots: [],
     progress: null,
     error: null,
   });
-  apiMock.settingsGet.mockResolvedValue({ index_content: false });
   apiMock.searchScan.mockResolvedValue(emptyResult);
   apiMock.indexSearch.mockResolvedValue(emptyResult);
   apiMock.indexBuild.mockResolvedValue({ state: "building" });
@@ -127,6 +126,18 @@ describe("SearchOverlay", () => {
     expect(readRecentSearches()).toEqual([]);
   });
 
+  it("does not offer content search anywhere in the panel", async () => {
+    renderOverlay();
+
+    await screen.findByRole("combobox");
+    expect(screen.queryByText("Contents")).not.toBeInTheDocument();
+    expect(screen.queryByText(/content search/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /settings/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /All indexed files/ }));
+  });
+
   it("offers the indexed source when a scan search has no hits", async () => {
     renderOverlay();
 
@@ -145,6 +156,98 @@ describe("SearchOverlay", () => {
     expect(
       screen.getByRole("button", { name: "All indexed files" }),
     ).toHaveClass("is-active");
+  });
+
+  it("warns that an aged index may miss new files and refreshes it", async () => {
+    const built = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: built,
+      roots: [{ display_path: "/Users/me/Documents" }],
+      progress: null,
+      error: null,
+    });
+    apiMock.indexBuild.mockResolvedValue({ state: "building" });
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    expect(
+      await screen.findByText(
+        "The index was built 8 days ago. New files may be missing.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh index" }));
+    await waitFor(() =>
+      expect(apiMock.indexBuild).toHaveBeenCalledWith(["/Users/me/Documents"]),
+    );
+  });
+
+  it("keeps a fresh index quiet", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      roots: [{ display_path: "/Users/me/Documents" }],
+      progress: null,
+      error: null,
+    });
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    await screen.findByText(/All indexed files/);
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/New files may be missing/),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("disables the refresh while the build runs", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(),
+      roots: [],
+      progress: null,
+      error: null,
+    });
+    let finish: (value: unknown) => void = () => {};
+    apiMock.indexBuild.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Refresh index" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Refresh index" }),
+      ).toBeDisabled(),
+    );
+    finish({ state: "building" });
   });
 
   it("remembers a query when a result is opened", async () => {

@@ -223,7 +223,7 @@ input[type="reset"]:not(:disabled),
 .check-row,
 .cleanup-check,
 .search-result,
-.search-source:not(.is-disabled) {
+.search-source {
   cursor: pointer;
 }
 
@@ -3245,6 +3245,10 @@ input[type="radio"]:active:not(:disabled) {
   border-color: color-mix(in srgb, var(--positive) 30%, transparent);
 }
 
+.coverage-advice-action {
+  margin-block-start: 10px;
+}
+
 .issue-list {
   display: flex;
   flex-direction: column;
@@ -4662,16 +4666,6 @@ input[type="radio"]:active:not(:disabled) {
   background: var(--surface-raised);
 }
 
-.search-source.is-disabled {
-  color: var(--muted);
-  opacity: 0.65;
-  cursor: default;
-}
-
-.search-settings-link {
-  margin-inline-start: auto;
-}
-
 .search-syntax {
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -4998,11 +4992,43 @@ input[type="radio"]:active:not(:disabled) {
   font-size: var(--fs-micro);
 }
 
+.search-index-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 18px;
+  border-block-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--warning-mark) 6%, transparent);
+  color: var(--warning);
+  font-size: var(--fs-micro);
+}
+
+.search-index-stale > svg {
+  flex: 0 0 auto;
+}
+
+.search-index-stale > span {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .index-status-line {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
+}
+
+.index-stale {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--warning);
+  font-size: var(--fs-micro);
+}
+
+.index-stale svg {
+  flex: 0 0 auto;
 }
 
 .index-state {
@@ -5578,6 +5604,18 @@ input[type="radio"]:active:not(:disabled) {
   margin-inline-start: auto;
 }
 
+.cleanup-select-hint {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  margin-inline-start: var(--space-3);
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cleanup-dialog {
   width: min(760px, calc(100vw - 32px));
 }
@@ -5757,6 +5795,11 @@ input[type="radio"]:active:not(:disabled) {
 .result-note {
   margin-block-start: 6px;
   color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.result-note-action {
+  margin-block-start: 6px;
   font-size: var(--fs-meta);
 }
 

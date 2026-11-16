@@ -66,6 +66,7 @@ stylesheet and seeded data.
 - Put every rendered check in `scripts/ui/probe/suites.mjs` (phase 5 for layout) and keep it. Run
   `pnpm ui:probe probe --suite <name>`. A one-off script or a browser replica exercises a
   stylesheet, not the app — jsdom has no layout engine, so `getComputedStyle` there says nothing.
+- The Full Disk Access surfaces are audited with `DUSTBUNNY_E2E_ACCESS=denied|granted` on both `ui:boot` and the probe; the access checks in `suites.mjs` skip without it.
 - The harness owns port 1420 and the app's single-instance socket. Stop `pnpm tauri:dev` before
   `pnpm ui:boot`, or boot the e2e app beside it against the running Vite (separate identifier +
   empty `beforeDevCommand`): see "Running beside a dev server" in `docs/agent-ui-playbook.md`.

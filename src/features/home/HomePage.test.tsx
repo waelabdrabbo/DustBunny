@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
   CleanupScan,
@@ -11,6 +11,7 @@ import type {
   VolumeInfo,
 } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
+import { useAppStore } from "@/lib/store";
 import HomePage from "./HomePage";
 
 const feed = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const feed = vi.hoisted(() => ({
   cleanup: null as CleanupSummaryRecord | null,
   startScan: vi.fn(),
   pickFolder: vi.fn(),
+  accessStatus: vi.fn(),
   isTauri: true,
 }));
 
@@ -53,6 +55,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       cleanupLastSummary: async () => feed.cleanup,
       startScan: feed.startScan,
       pickFolder: feed.pickFolder,
+      accessStatus: feed.accessStatus,
     },
   };
 });
@@ -200,6 +203,72 @@ describe("HomePage scan actions", () => {
         expect.objectContaining({ roots: ["/"], save: true }),
       ),
     );
+  });
+});
+
+describe("HomePage access notice", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    localStorage.clear();
+    feed.history = [];
+    feed.volumes = [];
+    feed.cleanup = null;
+    feed.isTauri = true;
+    feed.accessStatus.mockResolvedValue({
+      platform: "macos",
+      full_disk_access: false,
+      checked_at: "2026-11-11T10:00:00Z",
+      probes: [],
+    });
+    useAppStore.setState({ platform: "macos" });
+  });
+
+  afterEach(() => {
+    useAppStore.setState({ platform: "other" });
+  });
+
+  it("warns above the start panel when macOS hides protected folders", async () => {
+    renderHome();
+
+    const banner = await screen.findByRole("region", {
+      name: "DustBunny can see only part of this computer",
+    });
+    const start = screen.getByRole("region", { name: "Start with a scan" });
+    expect(
+      banner.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(banner).getByRole("button", { name: "Open System Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stays quiet when Full Disk Access is already granted", async () => {
+    feed.accessStatus.mockResolvedValue({
+      platform: "macos",
+      full_disk_access: true,
+      checked_at: "2026-11-11T10:00:00Z",
+      probes: [],
+    });
+    renderHome();
+
+    await screen.findByRole("region", { name: "Start with a scan" });
+    expect(
+      screen.queryByRole("region", {
+        name: "DustBunny can see only part of this computer",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the notice off other platforms", async () => {
+    useAppStore.setState({ platform: "linux" });
+    renderHome();
+
+    await screen.findByRole("region", { name: "Start with a scan" });
+    expect(
+      screen.queryByRole("region", {
+        name: "DustBunny can see only part of this computer",
+      }),
+    ).not.toBeInTheDocument();
   });
 });
 

@@ -529,12 +529,12 @@ export default function ScanPage() {
     if (remote && data.origin) remoteScan.openOrigin(data.origin);
     else rescan.mutate();
   };
-  const headStatusLabel =
-    remote || readOnlyVolume || data.status !== "complete"
-      ? statusLabel
-      : cleanupUnavailable
-        ? t("history.recordOnly")
-        : statusLabel;
+  const recordOnly =
+    !remote &&
+    !readOnlyVolume &&
+    data.status === "complete" &&
+    cleanupUnavailable;
+  const headStatusLabel = recordOnly ? t("history.recordOnly") : statusLabel;
   const reviewLabel =
     reclaimable > 0
       ? t("scan.reviewSize", { size: formatBytes(reclaimable, locale) })
@@ -603,7 +603,11 @@ export default function ScanPage() {
                   </h1>
                 )}
                 <div className="scan-head-status">
-                  <span className="scan-status" data-tone={data.status}>
+                  <span
+                    className="scan-status"
+                    data-tone={data.status}
+                    title={recordOnly ? t("history.recordOnlyHint") : undefined}
+                  >
                     <span className="status-dot" />
                     {headStatusLabel}
                   </span>

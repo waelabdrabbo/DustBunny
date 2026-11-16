@@ -41,6 +41,7 @@ const feed = vi.hoisted(() => ({
   releaseScan: vi.fn(),
   cleanupScan: vi.fn(),
   cleanupActivity: vi.fn(),
+  accessStatus: vi.fn(),
   pickFolder: vi.fn(),
   historyList: vi.fn(),
 }));
@@ -59,6 +60,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       releaseScan: feed.releaseScan,
       cleanupScan: feed.cleanupScan,
       cleanupActivity: feed.cleanupActivity,
+      accessStatus: feed.accessStatus,
       pickFolder: feed.pickFolder,
       historyList: feed.historyList,
     },
@@ -191,6 +193,12 @@ describe("CleanupPage", () => {
     feed.scanGet.mockResolvedValue(summary("scanning"));
     feed.cleanupScan.mockResolvedValue(cleanupScan());
     feed.cleanupActivity.mockResolvedValue(null);
+    feed.accessStatus.mockResolvedValue({
+      platform: "macos",
+      full_disk_access: false,
+      checked_at: "2026-11-11T10:00:00Z",
+      probes: [],
+    });
     feed.scanCancel.mockResolvedValue(true);
     feed.releaseScan.mockResolvedValue(true);
     feed.pickFolder.mockResolvedValue(null);
@@ -198,6 +206,7 @@ describe("CleanupPage", () => {
   });
 
   afterEach(() => {
+    useAppStore.setState({ platform: "other" });
     vi.restoreAllMocks();
   });
 
@@ -274,6 +283,46 @@ describe("CleanupPage", () => {
       screen.getByRole("button", { name: "Scan again" }),
     ).toBeInTheDocument();
     expect(feed.cleanupScan).toHaveBeenCalledWith("smart-1");
+  });
+
+  it("says which caches macOS hides before the first cleanup scan", async () => {
+    useAppStore.setState({ platform: "macos" });
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "Some app caches are protected by macOS. Grant Full Disk Access to include them.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("repeats the access note above the cleanup results", async () => {
+    useAppStore.setState({ platform: "macos" });
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    renderPage();
+
+    const note = await screen.findByText(
+      "Some app caches are protected by macOS. Grant Full Disk Access to include them.",
+    );
+    const ledger = await screen.findByRole("button", {
+      name: /Developer artifacts/,
+    });
+    expect(
+      note.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keeps the access note off other platforms", async () => {
+    useAppStore.setState({ platform: "linux" });
+    renderPage();
+
+    await startButton();
+    expect(
+      screen.queryByText(
+        "Some app caches are protected by macOS. Grant Full Disk Access to include them.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("refuses to clean a folder on a read-only volume", async () => {

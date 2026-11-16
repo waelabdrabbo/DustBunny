@@ -23,6 +23,7 @@ import Page from "@/app/Page";
 import CleanupPanel from "./CleanupPanel";
 import { categoryIcon } from "./categoryIcons";
 import { useSmartCleanup } from "./useSmartCleanup";
+import AccessNotice from "@/features/access/AccessNotice";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
@@ -180,6 +181,8 @@ export default function CleanupPage() {
           </dl>
         </section>
       ) : null}
+
+      {phase === "idle" ? <AccessNotice variant="inline" /> : null}
 
       {phase === "idle" ? (
         <section
@@ -385,6 +388,7 @@ export default function CleanupPage() {
 
       {results && scanId && summary ? (
         <>
+          <AccessNotice variant="inline" />
           <p className="cleanup-result-meta">
             <HardDrive size={14} aria-hidden="true" />
             <span

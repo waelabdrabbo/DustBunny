@@ -56,7 +56,6 @@ pub struct Settings {
     pub protect_user_paths: Vec<String>,
     pub index_enabled: bool,
     pub index_roots: Vec<String>,
-    pub index_content: bool,
     pub index_exclude_patterns: Vec<String>,
     pub last_scan_root: Option<String>,
     pub max_snapshots: u32,
@@ -82,7 +81,6 @@ impl Default for Settings {
             protect_user_paths: Vec::new(),
             index_enabled: false,
             index_roots: Vec::new(),
-            index_content: false,
             index_exclude_patterns: Vec::new(),
             last_scan_root: None,
             max_snapshots: 25,
@@ -163,6 +161,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retires_the_content_search_setting_without_a_load_failure() {
+        let path = std::env::temp_dir().join(format!(
+            "dustbunny-settings-retired-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&path, br#"{"format":1,"index_content":true}"#).unwrap();
+        let settings = Settings::load(&path).expect("an older settings file loads");
+        settings.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("index_content"));
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn round_trips_and_sanitizes() {
         let mut settings = Settings {

@@ -121,6 +121,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryKey: ["cleanupActivity"],
     queryFn: api.cleanupActivity,
   });
+  const info = useQuery({
+    queryKey: ["appInfo"],
+    queryFn: api.appInfo,
+    staleTime: 60_000,
+  });
   const items = cleanup.data?.items ?? NO_ITEMS;
   const initializedScan = useRef<string | null>(null);
 
@@ -386,6 +391,20 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [fail],
   );
 
+  // Trashed bytes are still on disk: the result points at the Trash instead of
+  // claiming the space back. A missing Trash folder falls back to the home
+  // folder, which is one step away on every platform.
+  const showTrash = useCallback(async () => {
+    const home = info.data?.home_dir;
+    if (!home) return;
+    const trash = `${home.replace(/[\\/]+$/, "")}/.Trash`;
+    try {
+      await api.revealPath(trash);
+    } catch {
+      await api.openPath(home).catch(fail);
+    }
+  }, [fail, info.data?.home_dir]);
+
   const menuItems = useCallback(
     (item: CleanupItem, checked: boolean): ContextMenuEntry[] => [
       { label: revealLabel, onSelect: () => reveal(item.path) },
@@ -620,6 +639,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     setSelected((current) => {
                       const next = new Set(current);
                       for (const item of visibleItems) {
+                        if (item.duplicate?.kept) continue;
                         if (item.safety !== "risky") next.add(item.node_id);
                       }
                       return next;
@@ -705,6 +725,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               </span>
               <strong>{formatBytes(selectedBytes, locale)}</strong>
             </div>
+            {selectedItems.length === 0 ? (
+              <p className="cleanup-select-hint">{t("cleanup.selectHint")}</p>
+            ) : null}
             <Button
               variant={embedded ? "ghost" : "primary"}
               disabled={selectedItems.length === 0 || preview.isPending}
@@ -777,12 +800,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                           className="cleanup-review-path"
                           dir="ltr"
                           title={
-                            duplicate
-                              ? duplicate.kept
-                                ? t("cleanup.duplicateKeptSelf")
-                                : t("cleanup.duplicateKept", {
-                                    name: duplicate.kept_name,
-                                  })
+                            duplicate && !duplicate.kept
+                              ? t("cleanup.duplicateKept", {
+                                  name: duplicate.kept_name,
+                                })
                               : undefined
                           }
                         >
@@ -794,10 +815,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                               "cleanup-item-tag",
                               duplicate.kept && "kept",
                             )}
+                            title={
+                              duplicate.kept
+                                ? t("cleanup.duplicateOriginalNote")
+                                : undefined
+                            }
                           >
                             {t(
                               duplicate.kept
-                                ? "cleanup.duplicateKeptBadge"
+                                ? "cleanup.duplicateOriginalBadge"
                                 : "cleanup.duplicateExtraBadge",
                             )}
                           </span>
@@ -938,7 +964,28 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 : ""}
             </Dialog.Description>
             {result && mode === "trash" && result.removed > 0 ? (
-              <p className="result-note">{t("cleanup.trashReassurance")}</p>
+              <>
+                <p className="result-note">{t("cleanup.trashReassurance")}</p>
+                <p className="result-note">
+                  {t("cleanup.resultTrashWaiting", {
+                    size: formatBytes(result.bytes, locale),
+                  })}
+                </p>
+                <TextButton
+                  type="button"
+                  className="result-note-action"
+                  onClick={() => void showTrash()}
+                >
+                  {t("cleanup.showTrash")}
+                </TextButton>
+              </>
+            ) : null}
+            {result && mode === "permanent" && result.removed > 0 ? (
+              <p className="result-note">
+                {t("cleanup.resultDeletedNote", {
+                  size: formatBytes(result.bytes, locale),
+                })}
+              </p>
             ) : null}
             {result && result.failed > 0 ? (
               <div className="cleanup-result-errors">
@@ -955,9 +1002,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             ) : null}
             {activity.data && activity.data.session_count > 0 ? (
               <p className="result-total">
-                {t("cleanup.resultTotal", {
-                  total: formatBytes(activity.data.total_bytes, locale),
-                })}
+                {activity.data.unknown_bytes > 0
+                  ? t("cleanup.activityAllTimeUnknown", {
+                      deleted: formatBytes(activity.data.deleted_bytes, locale),
+                      trashed: formatBytes(activity.data.trashed_bytes, locale),
+                      unknown: formatBytes(activity.data.unknown_bytes, locale),
+                    })
+                  : t("cleanup.activityAllTime", {
+                      deleted: formatBytes(activity.data.deleted_bytes, locale),
+                      trashed: formatBytes(activity.data.trashed_bytes, locale),
+                    })}
               </p>
             ) : null}
             <div className="dialog-actions">

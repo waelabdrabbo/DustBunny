@@ -43,7 +43,6 @@ const settings = (): Settings => ({
   protect_user_paths: [],
   index_enabled: false,
   index_roots: [],
-  index_content: false,
   index_exclude_patterns: [],
   last_scan_root: null,
   max_snapshots: 25,

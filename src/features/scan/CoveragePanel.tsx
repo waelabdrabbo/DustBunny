@@ -8,10 +8,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { accounting } from "@/lib/accounting";
+import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatDuration, formatPercent } from "@/lib/format";
+import { useAppStore } from "@/lib/store";
 import type { Confidence } from "@/lib/types";
 
 import Button from "@/components/Button";
+import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
 export default function CoveragePanel({
   scanId,
@@ -25,6 +28,8 @@ export default function CoveragePanel({
   remote?: boolean;
 }) {
   const { t } = useTranslation();
+  const platform = useAppStore((state) => state.platform);
+  const toast = useAppStore((state) => state.toast);
   const coverage = useQuery({
     queryKey: ["coverage", scanId],
     queryFn: () => api.coverage(scanId),
@@ -66,12 +71,32 @@ export default function CoveragePanel({
   const hasIssues = issues.length > 0;
   const volume = accounting(report.bytes.allocated, report.volume_used_bytes);
   const showVolume = volume.share !== null;
+  const volumeAtRoot = report.scope.roots.some((root) => root.is_volume_root);
+  const volumeMissingLabel =
+    remote || volumeAtRoot
+      ? t("coverage.notRecorded")
+      : t("coverage.volumeCoverageUnavailable");
+  const macos = platform === "macos";
+  const denied = report.counts.dirs_denied > 0;
   const advice = [
-    report.counts.dirs_denied > 0 ? t("coverage.adviceFda") : null,
+    denied
+      ? macos
+        ? t("coverage.adviceFda")
+        : t("coverage.advicePermissions")
+      : null,
     report.counts.errors > 0 ? t("coverage.advicePermissions") : null,
     report.counts.skipped_mounts > 0 ? t("coverage.adviceMounts") : null,
     report.canceled ? t("coverage.adviceCanceled") : null,
   ].filter((item): item is string => Boolean(item));
+  const adviceItems = [...new Set(advice)];
+  const openPrivacy = () =>
+    void api.openPrivacySettings().catch((error) =>
+      toast({
+        title: t("access.openError"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
 
   return (
     <div className="coverage-panel">
@@ -106,7 +131,7 @@ export default function CoveragePanel({
               <strong className={showVolume ? undefined : "fact-missing"}>
                 {showVolume
                   ? formatBytes(volume.used, locale)
-                  : t("coverage.notRecorded")}
+                  : volumeMissingLabel}
               </strong>
             </div>
             <div>
@@ -240,12 +265,19 @@ export default function CoveragePanel({
               })}
             </span>
           </div>
-          {advice.length ? (
+          {adviceItems.length ? (
             <ul className="advice-list">
-              {advice.map((item) => (
+              {adviceItems.map((item) => (
                 <li key={item}>{item}</li>
               ))}
             </ul>
+          ) : null}
+          {denied && macos ? (
+            <div className="coverage-advice-action">
+              <TextButton type="button" onClick={openPrivacy}>
+                {t("access.openSettings")}
+              </TextButton>
+            </div>
           ) : null}
           <div className="issue-list">
             {issues.slice(0, 100).map((issue) => (
@@ -274,16 +306,23 @@ export default function CoveragePanel({
             ))}
           </div>
         </section>
-      ) : advice.length ? (
+      ) : adviceItems.length ? (
         <section className="coverage-card issues-card">
           <div className="section-heading compact">
             <h3>{t("coverage.advice")}</h3>
           </div>
           <ul className="advice-list">
-            {advice.map((item) => (
+            {adviceItems.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
+          {denied && macos ? (
+            <div className="coverage-advice-action">
+              <TextButton type="button" onClick={openPrivacy}>
+                {t("access.openSettings")}
+              </TextButton>
+            </div>
+          ) : null}
         </section>
       ) : null}
     </div>

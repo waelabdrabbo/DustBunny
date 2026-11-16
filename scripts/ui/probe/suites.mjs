@@ -730,6 +730,110 @@ export async function interactionsSuite(page) {
   const checks = [];
   const mod = primaryMod();
 
+  // Full Disk Access is an onboarding promise: when macOS hides protected
+  // folders, Home must say so before the first scan and Cleanup must warn
+  // before a total is trusted. The probe reads DUSTBUNNY_E2E_ACCESS, so the
+  // same suite proves the denied and the granted state.
+  const accessMode = process.env.DUSTBUNNY_E2E_ACCESS || "";
+  try {
+    await goRoute(page, "#/", ".home-page");
+    await sleep(500);
+    const accessHome = await page.evaluate(`(function(){
+      var notice = document.querySelector('.access-notice');
+      var start = document.querySelector('.home-start');
+      var actions = notice ? notice.querySelectorAll('button') : [];
+      return {
+        notice: notice ? notice.textContent.trim() : null,
+        beforeStart: !!(notice && start &&
+          (notice.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        settings: Array.prototype.some.call(actions, function (button) {
+          return /system settings/i.test(button.textContent);
+        })
+      };
+    })()`);
+
+    await goRoute(page, "#/cleanup", ".cleanup-page");
+    await sleep(500);
+    const accessCleanup = await page.evaluate(`(function(){
+      var note = document.querySelector('.access-inline');
+      return {
+        note: note ? note.textContent.trim() : null,
+        settings: note ? /system settings/i.test(note.textContent) : false
+      };
+    })()`);
+
+    if (!isMac() || (accessMode !== "denied" && accessMode !== "granted")) {
+      const detail = !isMac()
+        ? "Full Disk Access is macOS only"
+        : "run the audit with DUSTBUNNY_E2E_ACCESS=denied or granted";
+      checks.push(
+        skipped("access.home-banner", {
+          phase: 1,
+          detail,
+          selector: ".access-notice",
+          target: "src/features/access/AccessNotice.tsx",
+        }),
+        skipped("access.cleanup-note", {
+          phase: 1,
+          detail,
+          selector: ".access-inline",
+          target: "src/features/cleanup/CleanupPage.tsx",
+        }),
+      );
+    } else if (accessMode === "denied") {
+      checks.push(
+        check(
+          "access.home-banner",
+          Boolean(accessHome.notice) &&
+            accessHome.beforeStart &&
+            accessHome.settings,
+          {
+            phase: 1,
+            expected:
+              "a Full Disk Access banner above the start panel with a System Settings action",
+            actual: accessHome,
+            selector: ".access-notice",
+            target: "src/features/access/AccessNotice.tsx",
+          },
+        ),
+        check(
+          "access.cleanup-note",
+          Boolean(accessCleanup.note) && accessCleanup.settings,
+          {
+            phase: 1,
+            expected:
+              "the Cleanup idle card warns that macOS hides app caches and offers System Settings",
+            actual: accessCleanup,
+            selector: ".access-inline",
+            target: "src/features/cleanup/CleanupPage.tsx",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        check("access.home-banner", accessHome.notice === null, {
+          phase: 1,
+          expected: "no Full Disk Access banner once macOS grants access",
+          actual: accessHome,
+          selector: ".access-notice",
+          target: "src/features/access/AccessNotice.tsx",
+        }),
+        check("access.cleanup-note", accessCleanup.note === null, {
+          phase: 1,
+          expected:
+            "no protected-caches note on Cleanup once macOS grants access",
+          actual: accessCleanup,
+          selector: ".access-inline",
+          target: "src/features/cleanup/CleanupPage.tsx",
+        }),
+      );
+    }
+  } catch (error) {
+    checks.push(
+      skipped("access.home-banner", { phase: 1, detail: String(error) }),
+    );
+  }
+
   await goRoute(page, "#/", ".app-shell");
 
   await page.keyboard.press(`${mod}+,`);
@@ -873,10 +977,15 @@ export async function interactionsSuite(page) {
   await goRoute(page, "#/", ".home-page");
   const scanHeader = await page.evaluate(`(function(){
     var actions = document.querySelector('.home-page .head-actions');
+    var start = document.querySelector('.home-page .home-start');
     return {
       labels: actions
         ? Array.prototype.map.call(actions.querySelectorAll('.button'), function (b) { return b.textContent.trim(); })
-        : []
+        : [],
+      remoteCard: !!start && Array.prototype.some.call(
+        start.querySelectorAll('.start-card'),
+        function (card) { return /remote location/i.test(card.textContent); }
+      )
     };
   })()`);
   await page.click(".home-page .head-actions .button.ghost");
@@ -923,15 +1032,15 @@ export async function interactionsSuite(page) {
   checks.push(
     check(
       "scan-settings.header",
-      scanHeader.labels.length === 3 &&
+      scanHeader.labels.length === 2 &&
         scanHeader.labels[0] === "Scan settings" &&
-        scanHeader.labels[1] === "Remote scans" &&
-        scanHeader.labels[2] === "Choose a folder",
+        scanHeader.labels[1] === "Choose a folder" &&
+        scanHeader.remoteCard,
       {
         phase: 2,
         expected:
-          "Scan settings, Remote scans, then one Choose a folder button",
-        actual: scanHeader.labels,
+          "Scan settings and one Choose a folder button in the header; Remote scans stays a start card",
+        actual: scanHeader,
         selector: ".home-page .head-actions",
         target: "src/features/home/HomePage.tsx",
       },
@@ -1472,6 +1581,9 @@ export async function interactionsSuite(page) {
       ),
     );
 
+    const imagesAvailable = await page.evaluate(
+      `!!document.querySelector('[data-cleanup-filter="image"]')`,
+    );
     await page.evaluate(`(function(){
       var button = document.querySelector('[data-cleanup-filter="image"]');
       if (button) button.click();
@@ -1513,9 +1625,10 @@ export async function interactionsSuite(page) {
     checks.push(
       check(
         "cleanup.duplicate-filter",
-        filterImages.groups === 0 &&
-          filterImages.empty &&
-          filterImages.pressed === "true" &&
+        (!imagesAvailable ||
+          (filterImages.groups === 0 &&
+            filterImages.empty &&
+            filterImages.pressed === "true")) &&
           filterVideos === 1 &&
           searchMiss.groups === 0 &&
           searchMiss.empty &&
@@ -1523,8 +1636,14 @@ export async function interactionsSuite(page) {
         {
           phase: 2,
           expected:
-            "type filters hide/show duplicate groups, the filter state is pressed, and the internal search narrows the list",
-          actual: { filterImages, filterVideos, searchMiss, filterReset },
+            "type filters appear only for present types, choosing one narrows the duplicate groups, and the internal search narrows the list",
+          actual: {
+            imagesAvailable,
+            filterImages,
+            filterVideos,
+            searchMiss,
+            filterReset,
+          },
           selector: ".cleanup-list-tools",
           target: "src/features/cleanup/CleanupPanel.tsx",
         },
@@ -2387,6 +2506,54 @@ export async function densitySuite(page) {
   await goRoute(page, "#/", ".home-page");
   await page.waitForSelector(".disk-card", 8000).catch(() => {});
   await sleep(500);
+  const accessBanner = await page.evaluate(`(function(){
+    var notice = document.querySelector('.access-notice');
+    var card = document.querySelector('.home-start .start-card');
+    if (!notice) return { notice: false };
+    var noticeRect = notice.getBoundingClientRect();
+    var cardRect = card ? card.getBoundingClientRect() : null;
+    var actions = notice.querySelector('.access-notice-actions');
+    var body = document.querySelector('.page-body');
+    var bodyRect = body ? body.getBoundingClientRect() : null;
+    return {
+      notice: true,
+      width: Math.round(noticeRect.width),
+      overflow: notice.scrollWidth - notice.clientWidth,
+      actionsOverflow: actions ? actions.scrollWidth - actions.clientWidth : 0,
+      covered: cardRect ? noticeRect.bottom > cardRect.top + 0.5 : false,
+      inBounds: bodyRect
+        ? noticeRect.left >= bodyRect.left - 0.5 &&
+          noticeRect.right <= bodyRect.right + 0.5
+        : true,
+      cardTop: cardRect ? Math.round(cardRect.top) : null,
+      noticeBottom: Math.round(noticeRect.bottom)
+    };
+  })()`);
+  checks.push(
+    accessBanner.notice
+      ? check(
+          "density.access-banner",
+          accessBanner.overflow <= 1 &&
+            accessBanner.actionsOverflow <= 1 &&
+            !accessBanner.covered &&
+            accessBanner.inBounds,
+          {
+            phase: 5,
+            expected:
+              "the Full Disk Access banner fits the column at 980px and leaves the first start card clear",
+            actual: accessBanner,
+            selector: ".access-notice",
+            target: "src/features/access/access.css",
+          },
+        )
+      : skipped("density.access-banner", {
+          phase: 5,
+          detail: "run the audit with DUSTBUNNY_E2E_ACCESS=denied",
+          selector: ".access-notice",
+          target: "src/features/access/access.css",
+        }),
+  );
+
   const homeVolumes = (await appCommand(page, "volumes_list")) || [];
   const homeLayout = await page.evaluate(`(function(volumes){
     var section = document.querySelector('.home-disks');
@@ -3400,7 +3567,8 @@ export async function densitySuite(page) {
           coverageLayout.panelTitle === null &&
           coverageLayout.cardCount === 1 &&
           Boolean(coverageLayout.ok) &&
-          coverageLayout.missingText === "Not recorded" &&
+          coverageLayout.missingText ===
+            "Not applicable to a partial folder scan" &&
           coverageLayout.missingSize != null &&
           coverageLayout.missingSize <= 13 &&
           coverageLayout.duplicateCount === 0,

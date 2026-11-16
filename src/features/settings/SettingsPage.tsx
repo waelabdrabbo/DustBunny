@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Check,
   CircleAlert,
   Database,
@@ -27,12 +28,14 @@ import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import { isIndexStale } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
 import FormField from "@/components/FormField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
+import { AccessSettings } from "@/features/access/AccessNotice";
 import type { Settings, Theme } from "@/lib/types";
 
 import Button from "@/components/Button";
@@ -541,6 +544,17 @@ export default function SettingsPage() {
                 {formatRelative(indexStatus.data.built_at, i18n.language)}
               </span>
             ) : null}
+            {isIndexStale(indexStatus.data?.built_at) ? (
+              <span className="index-stale">
+                <AlertTriangle size={13} aria-hidden="true" />
+                {t("search.indexStale", {
+                  age: formatRelative(
+                    indexStatus.data?.built_at,
+                    i18n.language,
+                  ),
+                })}
+              </span>
+            ) : null}
           </div>
           <div className="root-picker">
             {indexRoots.map((root) => (
@@ -632,6 +646,8 @@ export default function SettingsPage() {
           ) : null}
           <p className="card-note">{t("settings.indexPrivacy")}</p>
         </section>
+
+        <AccessSettings />
 
         <section className="settings-section about-section">
           <div className="settings-section-head">

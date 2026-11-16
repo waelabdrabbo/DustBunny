@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  AccessStatus,
   AppInfo,
   ChildrenPage,
   CoverageReport,
@@ -44,6 +45,9 @@ function listenEvent<T>(
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  accessStatus: () => invoke<AccessStatus>("access_status"),
+  openPrivacySettings: () => invoke<void>("open_privacy_settings"),
+  relaunch: () => invoke<void>("app_relaunch"),
   volumes: () => invoke<VolumeInfo[]>("volumes_list"),
   pickFolder: (title?: string) =>
     invoke<string | null>("pick_folder", { title }),

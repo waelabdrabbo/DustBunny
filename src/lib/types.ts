@@ -41,6 +41,23 @@ export interface AppInfo {
   window_material: string;
 }
 
+/** One macOS-protected location the access probe could or could not read. */
+export interface AccessProbe {
+  path: string;
+  label: string;
+  exists: boolean;
+  readable: boolean;
+}
+
+/** Whether macOS privacy settings let DustBunny read protected folders. */
+export interface AccessStatus {
+  platform: string;
+  /** True when granted, false when denied, null when nothing could be probed. */
+  full_disk_access: boolean | null;
+  checked_at: string;
+  probes: AccessProbe[];
+}
+
 export interface VolumeInfo {
   id: string;
   name: string;
@@ -412,7 +429,6 @@ export interface Settings {
   protect_user_paths: string[];
   index_enabled: boolean;
   index_roots: string[];
-  index_content: boolean;
   index_exclude_patterns: string[];
   last_scan_root: string | null;
   max_snapshots: number;
@@ -496,10 +512,18 @@ export interface CleanupSummaryCategory {
   items: number;
 }
 
-/** What every executed cleanup on this machine adds up to. */
+/** What every executed cleanup on this machine adds up to, split by outcome. */
 export interface CleanupActivity {
   total_bytes: number;
   total_removed: number;
+  /** Bytes moved to the Trash; still on disk until the Trash is emptied. */
+  trashed_bytes: number;
+  trashed_removed: number;
+  deleted_bytes: number;
+  deleted_removed: number;
+  /** Journal lines written before the mode was recorded. */
+  unknown_bytes: number;
+  unknown_removed: number;
   session_count: number;
   last_at: string | null;
 }

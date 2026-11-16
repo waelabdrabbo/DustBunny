@@ -16,7 +16,7 @@ DustBunny shows where disk space actually goes with a sunburst or treemap, keeps
 - **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, old downloads, duplicates, and large files. Cache roots are listed per app on macOS and Linux; app-leftover detection is conservative and fails closed when the installed-app catalog is unavailable. The page runs its own session-only scan, so it never depends on a recent History run; the Cleanup tab inside a scan keeps the same panel. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal.
 - **OS debloating** for macOS and Windows 11. The page detects the host version and architecture, loads only that platform's catalog, verifies every tweak against the live system, and refuses protected security, update, and networking services. Essential, Balanced, and Aggressive presets are cumulative and opt-in; high-risk and app-removal changes need explicit consent. Every change captures its original state first, is written to a local history, and can be restored individually or all at once. Dry-run review and streamed progress are built in.
 - **Remote scans** — connect to an SSH server over SFTP, or to Google Drive, OneDrive, Dropbox, S3, WebDAV, and other providers through rclone. Remote runs are read-only, point-in-time, and appear in History with a source badge; passwords and cloud tokens are never stored by DustBunny.
-- **Dust Index** — a persistent local name/metadata index for whole-computer search. Build it for any set of roots, search from anywhere, and reopen it without rebuilding. Content search is not enabled in this build.
+- **Dust Index** — a persistent local name/metadata index for whole-computer search. Build it for any set of roots, search from anywhere, and reopen it without rebuilding.
 - **CLI** for scanning, history, coverage, diff, search (scan and index), cleanup, index management, completions, and info.
 - **Full RTL UI** with Arabic (including bidi path isolation, logical CSS, mirrored chrome, and RTL-aware charts) and English. Locale files are ready for additional languages.
 - **Keyboard shortcuts** and an offline Help center with contextual troubleshooting.
@@ -96,7 +96,7 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 
 ## Limitations
 
-- Dust Index content search is not in this build; name/path/metadata search works across the index and the active scan.
+- Content search is not in this build; name/path/metadata search works across the index and the active scan, and the UI does not offer a content-search control.
 - The Dust Index is refreshed manually (or via a rebuild); it does not run as an always-on daemon and does not yet carry its own watcher.
 - Remote scans are desktop-only: the CLI still accepts local paths. SSH supports direct SFTP connections (not `~/.ssh/config` aliases or ProxyJump), and shell-only servers are unsupported. Cloud providers are the ones rclone supports and require rclone installed and configured.
 - Additional LTR locales are not translated yet; the localization pipeline and full RTL layout are in place with English and Arabic.

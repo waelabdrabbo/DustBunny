@@ -2120,7 +2120,8 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
         .ok()
         .and_then(|mut slot| slot.remove(&request.token))
         .ok_or_else(|| ApiError::from("cleanup plan expired; review again".to_owned()))?;
-    if request.mode == "permanent" && !request.confirmed {
+    let permanent = request.mode == "permanent";
+    if permanent && !request.confirmed {
         restore_cleanup_plan(state, &plan);
         return Err(ApiError::from(
             "permanent deletion was not confirmed".to_owned(),
@@ -2144,7 +2145,7 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
             return Err(ApiError::from(err));
         }
     }
-    let result = if request.mode == "permanent" {
+    let result = if permanent {
         delete_paths_permanently(&plan)
     } else {
         trash_paths(&plan)
@@ -2183,7 +2184,8 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
         }
     }
     view.bump_revision();
-    if let Err(err) = append_cleanup_journal(&state.store.paths.root, &plan, &result) {
+    let mode = if permanent { "permanent" } else { "trash" };
+    if let Err(err) = append_cleanup_journal(&state.store.paths.root, mode, &plan, &result) {
         tracing::warn!(?err, "cannot write cleanup journal");
     }
     clear_summary(&cleanup_summary_path(state));
@@ -2570,6 +2572,7 @@ impl ScanRequestExt for ScanRequest {
 
 fn append_cleanup_journal(
     data_root: &Path,
+    mode: &str,
     plan: &CleanupPlan,
     result: &CleanupResult,
 ) -> std::io::Result<()> {
@@ -2582,6 +2585,7 @@ fn append_cleanup_journal(
         "scan_id": plan.scan_id,
         "token": plan.token,
         "items": plan.items,
+        "mode": mode,
         "removed": result.removed,
         "failed": result.failed,
         "bytes": result.bytes,

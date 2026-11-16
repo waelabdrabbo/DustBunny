@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Database,
   File,
   Folder,
   Link2,
+  RefreshCw,
   Search,
   Sparkles,
   X,
@@ -19,6 +21,7 @@ import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
 import { folderFilter } from "@/lib/search";
+import { isIndexStale } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
 import {
   clearRecentSearches,
@@ -81,13 +84,6 @@ export default function SearchOverlay() {
     enabled: open,
     staleTime: 5_000,
   });
-  const settings = useQuery({
-    queryKey: ["settings"],
-    queryFn: api.settingsGet,
-    enabled: open,
-    staleTime: 30_000,
-  });
-  const contentSearch = settings.data?.index_content === true;
   const indexReady = index.data?.state === "ready";
   const indexBuilding = index.data?.state === "building";
 
@@ -148,6 +144,24 @@ export default function SearchOverlay() {
     onSuccess: (status) => {
       queryClient.setQueryData(["indexStatus"], status);
       setSource("index");
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const refreshIndex = useMutation({
+    mutationFn: () =>
+      api.indexBuild(
+        (index.data?.roots ?? []).map((root) => root.display_path),
+      ),
+    onSuccess: (status) => {
+      queryClient.setQueryData(["indexStatus"], status);
+      void queryClient.invalidateQueries({ queryKey: ["indexStatus"] });
+      void queryClient.invalidateQueries({ queryKey: ["search"] });
     },
     onError: (error) =>
       toast({
@@ -321,22 +335,6 @@ export default function SearchOverlay() {
               <Database size={13} /> {t("search.allIndexed")}
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
-            {indexReady && contentSearch ? (
-              <span className="search-source is-disabled">
-                {t("search.contents")}
-              </span>
-            ) : (
-              <TextButton
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  navigate("/settings#index");
-                }}
-                className="search-settings-link"
-              >
-                {t("search.enableContent")}
-              </TextButton>
-            )}
           </div>
 
           <Dialog.Description id="search-desc" className="sr-only">
@@ -396,31 +394,57 @@ export default function SearchOverlay() {
           ) : null}
 
           {source === "index" && indexReady ? (
-            <div className="search-index-note">
-              <Database size={12} />
-              <span>
-                {t("search.indexedCount", {
-                  files: formatCount(
-                    index.data?.totals?.files ?? 0,
-                    i18n.language,
-                  ),
-                })}
-                {index.data?.built_at
-                  ? ` · ${t("search.builtAt", {
-                      when: formatRelative(index.data.built_at, i18n.language),
-                    })}`
-                  : ""}
-              </span>
-              <TextButton
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  navigate("/settings#index");
-                }}
-              >
-                {t("search.manage")}
-              </TextButton>
-            </div>
+            <>
+              <div className="search-index-note">
+                <Database size={12} />
+                <span>
+                  {t("search.indexedCount", {
+                    files: formatCount(
+                      index.data?.totals?.files ?? 0,
+                      i18n.language,
+                    ),
+                  })}
+                  {index.data?.built_at
+                    ? ` · ${t("search.builtAt", {
+                        when: formatRelative(
+                          index.data.built_at,
+                          i18n.language,
+                        ),
+                      })}`
+                    : ""}
+                </span>
+                <TextButton
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    navigate("/settings#index");
+                  }}
+                >
+                  {t("search.manage")}
+                </TextButton>
+              </div>
+              {isIndexStale(index.data?.built_at) ? (
+                <div className="search-index-stale" role="status">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>
+                    {t("search.indexStale", {
+                      age: formatRelative(index.data?.built_at, i18n.language),
+                    })}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    icon={<RefreshCw size={13} />}
+                    loading={refreshIndex.isPending}
+                    disabled={indexBuilding || refreshIndex.isPending}
+                    onClick={() => refreshIndex.mutate()}
+                  >
+                    {t("search.refreshIndex")}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {source === "scan" && !activeScanId ? (

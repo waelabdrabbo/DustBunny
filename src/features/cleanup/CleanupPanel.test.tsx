@@ -18,6 +18,8 @@ const apiMock = vi.hoisted(() => ({
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
   revealPath: vi.fn(),
+  openPath: vi.fn(),
+  appInfo: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -31,6 +33,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       cleanupPreview: apiMock.cleanupPreview,
       cleanupExecute: apiMock.cleanupExecute,
       revealPath: apiMock.revealPath,
+      openPath: apiMock.openPath,
+      appInfo: apiMock.appInfo,
     },
   };
 });
@@ -141,11 +145,37 @@ describe("CleanupPanel", () => {
     apiMock.cleanupActivity.mockResolvedValue({
       total_bytes: 0,
       total_removed: 0,
+      trashed_bytes: 0,
+      trashed_removed: 0,
+      deleted_bytes: 0,
+      deleted_removed: 0,
+      unknown_bytes: 0,
+      unknown_removed: 0,
       session_count: 0,
       last_at: null,
     });
     apiMock.cleanupPreview.mockResolvedValue(plan);
     apiMock.revealPath.mockResolvedValue(undefined);
+    apiMock.openPath.mockResolvedValue(undefined);
+    apiMock.appInfo.mockResolvedValue({
+      name: "DustBunny",
+      version: "test",
+      data_dir: "/tmp",
+      home_dir: "/Users/me",
+      common_dirs: [],
+      startup_scan: null,
+      startup_path: null,
+      startup_tab: null,
+      startup_search: false,
+      startup_search_query: null,
+      startup_route: null,
+      snapshot_count: 0,
+      snapshot_bytes: 0,
+      platform: "macos",
+      arch: "aarch64",
+      debug: false,
+      window_material: "solid",
+    });
   });
 
   afterEach(() => {
@@ -193,8 +223,49 @@ describe("CleanupPanel", () => {
       await screen.findByText(/Every copy in a duplicate group is selected/),
     ).toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Kept")).toBeInTheDocument();
+    expect(within(dialog).getByText("Original copy")).toBeInTheDocument();
     expect(within(dialog).getByText("Extra copy")).toBeInTheDocument();
+  });
+
+  it("labels a kept copy selected on its own as the original copy", async () => {
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    );
+    fireEvent.click(
+      await screen.findByLabelText("Select for cleanup archive-a.mov (Kept)"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const badge = within(dialog).getByText("Original copy");
+    expect(badge).toHaveAttribute(
+      "title",
+      "This is the copy DustBunny keeps by default. Another identical copy will remain.",
+    );
+    expect(within(dialog).queryByText("Kept")).not.toBeInTheDocument();
+  });
+
+  it("explains the disabled review until something is selected", async () => {
+    renderPanel();
+    await screen.findByRole("button", { name: /Old files/ });
+
+    expect(
+      screen.getByText("Select at least one item to review."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Review cleanup" }),
+    ).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText(/Select for cleanup archive-a\.mov/));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Select at least one item to review."),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("hides safe selection in a review-only category without a message", async () => {
@@ -234,6 +305,12 @@ describe("CleanupPanel", () => {
     apiMock.cleanupActivity.mockResolvedValue({
       total_bytes: 0,
       total_removed: 0,
+      trashed_bytes: 0,
+      trashed_removed: 0,
+      deleted_bytes: 0,
+      deleted_removed: 0,
+      unknown_bytes: 0,
+      unknown_removed: 0,
       session_count: 0,
       last_at: null,
     });
@@ -366,7 +443,7 @@ describe("CleanupPanel", () => {
     expect(
       within(dialog).queryByText(/Every copy in a duplicate group is selected/),
     ).not.toBeInTheDocument();
-    expect(within(dialog).getByText("Kept")).toBeInTheDocument();
+    expect(within(dialog).getByText("Original copy")).toBeInTheDocument();
   });
 
   it("keeps the duplicate category visible when a partial pass found nothing", async () => {
@@ -525,6 +602,12 @@ describe("CleanupPanel result", () => {
     apiMock.cleanupActivity.mockResolvedValue({
       total_bytes: 34 * 1000 ** 3,
       total_removed: 120,
+      trashed_bytes: 30 * 1000 ** 3,
+      trashed_removed: 100,
+      deleted_bytes: 4 * 1000 ** 3,
+      deleted_removed: 20,
+      unknown_bytes: 0,
+      unknown_removed: 0,
       session_count: 7,
       last_at: "2026-11-01T00:00:00Z",
     });
@@ -546,24 +629,91 @@ describe("CleanupPanel result", () => {
     expect(ledger.textContent).toContain("Move to Trash");
   });
 
-  it("reports the win, the safety net, and the running total", async () => {
+  async function execute(mode: "trash" | "permanent") {
     renderPanel();
-
     await userEvent.click(
       await screen.findByRole("button", { name: "Review cleanup" }),
     );
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Move .* to Trash/ }),
-    );
+    if (mode === "permanent") {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Delete permanently" }),
+      );
+      await userEvent.type(
+        screen.getByLabelText(/Type .* to confirm/),
+        i18n.t("cleanup.confirmWord"),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Delete .* permanently/ }),
+      );
+    } else {
+      await userEvent.click(
+        screen.getByRole("button", { name: /Move .* to Trash/ }),
+      );
+    }
+    await screen.findByText("Cleanup finished");
+  }
 
-    expect(await screen.findByText("Cleanup finished")).toBeInTheDocument();
+  it("never calls trashed bytes reclaimed and points at the Trash", async () => {
+    await execute("trash");
+
     expect(screen.getByText("1 item moved to Trash")).toBeInTheDocument();
     expect(
       screen.getByText(i18n.t("cleanup.trashReassurance")),
     ).toBeInTheDocument();
-    const total = screen.getByText(/You have reclaimed/);
-    expect((total.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
-      "34 GB",
+    expect(screen.getByText(/is waiting in the Trash/)).toBeInTheDocument();
+    expect(screen.queryByText(/reclaimed/i)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show Trash" }));
+    expect(apiMock.revealPath).toHaveBeenCalledWith("/Users/me/.Trash");
+  });
+
+  it("splits permanently deleted bytes from bytes waiting in the Trash", async () => {
+    await execute("trash");
+
+    const total = screen.getByText(/All time:/);
+    const text = (total.textContent ?? "").replace(/[\u2066\u2069]/g, "");
+    expect(text).toContain("4 GB deleted permanently");
+    expect(text).toContain("30 GB in the Trash");
+    expect(text).not.toContain("earlier cleanups");
+  });
+
+  it("accounts for journal lines written before the mode was recorded", async () => {
+    apiMock.cleanupActivity.mockResolvedValue({
+      total_bytes: 36 * 1000 ** 3,
+      total_removed: 121,
+      trashed_bytes: 30 * 1000 ** 3,
+      trashed_removed: 100,
+      deleted_bytes: 4 * 1000 ** 3,
+      deleted_removed: 20,
+      unknown_bytes: 2 * 1000 ** 3,
+      unknown_removed: 1,
+      session_count: 8,
+      last_at: "2026-11-02T00:00:00Z",
+    });
+    await execute("trash");
+
+    const total = screen.getByText(/All time:/);
+    const text = (total.textContent ?? "").replace(/[\u2066\u2069]/g, "");
+    expect(text).toContain("2 GB from earlier cleanups");
+  });
+
+  it("names the permanent deletion for this run", async () => {
+    apiMock.cleanupExecute.mockResolvedValue({
+      token: "token",
+      removed: 1,
+      failed: 0,
+      bytes: 12,
+      errors: [],
+      finished_at: "2026-11-05T00:00:00Z",
+    });
+    await execute("permanent");
+
+    const note = screen.getByText(/permanently deleted in this run/);
+    expect((note.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
+      "12 B permanently deleted in this run.",
     );
+    expect(
+      screen.queryByText(/is waiting in the Trash/),
+    ).not.toBeInTheDocument();
   });
 });

@@ -47,6 +47,7 @@ import {
   sourceLabel,
 } from "@/lib/remote";
 import { useStartScan } from "@/features/scan/useStartScan";
+import AccessNotice from "@/features/access/AccessNotice";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
 import Page from "@/app/Page";
@@ -375,6 +376,10 @@ export default function HomePage() {
             <p>{t("errors.notTauriBody")}</p>
           </div>
         </section>
+      ) : null}
+
+      {isTauri() ? (
+        <AccessNotice variant="banner" homeDir={info.data?.home_dir ?? null} />
       ) : null}
 
       {isTauri() ? (

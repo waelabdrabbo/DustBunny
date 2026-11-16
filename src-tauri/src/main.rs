@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod access;
 mod commands;
 mod debloat;
 mod live;
@@ -103,6 +104,9 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            access::access_status,
+            access::open_privacy_settings,
+            access::app_relaunch,
             commands::app_info,
             commands::volumes_list,
             commands::pick_folder,

@@ -1,8 +1,66 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import type { AppInfo, IndexStatus, Settings } from "@/lib/types";
 import SettingsPage from "./SettingsPage";
+
+const feed = vi.hoisted(() => ({
+  settingsFails: true,
+  index: {
+    state: "ready",
+    enabled: true,
+    built_at: null,
+    roots: [],
+    totals: { logical: 4096, allocated: 4096, files: 3, dirs: 1 },
+    progress: null,
+    error: null,
+  } as IndexStatus,
+}));
+
+const settings: Settings = {
+  format: 1,
+  theme: "system",
+  locale: "en",
+  chart: "sunburst",
+  chart_depth: 4,
+  chart_max_children: 12,
+  chart_metric: "allocated",
+  include_hidden: true,
+  cross_filesystems: false,
+  exclude_patterns: [],
+  live_updates: true,
+  auto_update_check: true,
+  delete_mode: "trash",
+  protect_user_paths: [],
+  index_enabled: false,
+  index_roots: [],
+  index_exclude_patterns: [],
+  last_scan_root: null,
+  max_snapshots: 25,
+  max_snapshot_age_days: 365,
+};
+
+const appInfo: AppInfo = {
+  name: "DustBunny",
+  version: "test",
+  data_dir: "/tmp",
+  home_dir: "/Users/me",
+  common_dirs: [],
+  startup_scan: null,
+  startup_path: null,
+  startup_tab: null,
+  startup_search: false,
+  startup_search_query: null,
+  startup_route: null,
+  snapshot_count: 0,
+  snapshot_bytes: 0,
+  platform: "macos",
+  arch: "aarch64",
+  debug: false,
+  window_material: "solid",
+};
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -12,30 +70,49 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       settingsGet: async () => {
-        throw new Error("settings unreadable");
+        if (feed.settingsFails) throw new Error("settings unreadable");
+        return settings;
       },
-      appInfo: async () => {
-        throw new Error("backend unavailable");
-      },
-      indexStatus: async () => {
-        throw new Error("index unavailable");
-      },
+      settingsSet: async (next: Settings) => next,
+      appInfo: async () => appInfo,
+      indexStatus: async () => feed.index,
     },
   };
 });
 
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
 describe("SettingsPage", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.settingsFails = true;
+    feed.index = {
+      state: "ready",
+      enabled: true,
+      built_at: null,
+      roots: [],
+      totals: { logical: 4096, allocated: 4096, files: 3, dirs: 1 },
+      progress: null,
+      error: null,
+    };
+  });
+
   it("replaces an endless loading state with a retryable error", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <SettingsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderPage();
 
     expect(
       await screen.findByText("Settings could not be loaded."),
@@ -44,5 +121,33 @@ describe("SettingsPage", () => {
     expect(
       screen.getByRole("button", { name: "Try again" }),
     ).toBeInTheDocument();
+  });
+
+  it("marks a ready index older than a week as stale", async () => {
+    feed.settingsFails = false;
+    feed.index = { ...feed.index, built_at: daysAgo(8) };
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "The index was built 8 days ago. New files may be missing.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Rebuild index" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a fresh index quiet", async () => {
+    feed.settingsFails = false;
+    feed.index = { ...feed.index, built_at: daysAgo(2) };
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Dust Index" });
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/New files may be missing/),
+      ).not.toBeInTheDocument(),
+    );
   });
 });

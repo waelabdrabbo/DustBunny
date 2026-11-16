@@ -695,7 +695,11 @@ describe("ScanPage header", () => {
     feed.cleanupError = true;
     renderScanPage();
 
-    expect(await screen.findByText("Summary only")).toBeInTheDocument();
+    const tag = await screen.findByText("Summary only");
+    expect(tag).toHaveAttribute(
+      "title",
+      "Only totals were kept for this scan. Scan again to explore it.",
+    );
     const rescan = await screen.findByRole("button", { name: "Scan again" });
     expect(rescan).toHaveClass("primary");
     expect(document.querySelector(".scan-clean-state")).toBeNull();
