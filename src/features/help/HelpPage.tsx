@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { BookOpenText, Command } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
 import SearchField from "@/components/SearchField";
@@ -20,6 +21,7 @@ export default function HelpPage() {
   const { t } = useTranslation();
   const setShortcutsOpen = useAppStore((state) => state.setShortcutsOpen);
   const [query, setQuery] = useState("");
+  const reducedMotion = useReducedMotion();
 
   const topics: Topic[] = useMemo(
     () => [
@@ -100,6 +102,16 @@ export default function HelpPage() {
     { key: "system", label: t("help.groupSystem") },
   ] as const;
 
+  const jumpTo = (id: string) => {
+    setQuery("");
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({
+        block: "start",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    });
+  };
+
   return (
     <Page
       className="help-page"
@@ -137,7 +149,14 @@ export default function HelpPage() {
                 <div className="help-nav-group" key={group.key}>
                   {items.length > 1 ? <span>{group.label}</span> : null}
                   {items.map((topic) => (
-                    <a key={topic.id} href={`#${topic.id}`}>
+                    <a
+                      key={topic.id}
+                      href={`#${topic.id}`}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        jumpTo(topic.id);
+                      }}
+                    >
                       {topic.title}
                     </a>
                   ))}
