@@ -1958,11 +1958,10 @@ input[type="radio"]:active:not(:disabled) {
   padding: var(--space-3) var(--space-2-5);
   border: 0;
   border-block-end: 1px solid var(--border);
-  border-radius: var(--radius-md);
   background: none;
   color: inherit;
   text-align: start;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .recent-main {
@@ -2780,6 +2779,7 @@ input[type="radio"]:active:not(:disabled) {
 
 .child-main:focus-visible,
 .history-table-link:focus-visible,
+.recent-row:focus-visible,
 .chart-center-button:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
