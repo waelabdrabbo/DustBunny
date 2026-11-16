@@ -1228,6 +1228,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .cleanup-search {
   flex: 1 1 240px;
+  max-inline-size: none;
   min-inline-size: 180px;
 }
 
@@ -5107,6 +5108,10 @@ input[type="radio"]:active:not(:disabled) {
   padding: var(--space-2-5) var(--space-4);
   border-block-end: 1px solid var(--border);
   flex-wrap: wrap;
+}
+
+.cleanup-type-filter {
+  margin-inline-start: auto;
 }
 
 .cleanup-type-filter button {
