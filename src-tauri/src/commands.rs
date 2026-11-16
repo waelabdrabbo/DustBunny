@@ -2348,6 +2348,14 @@ pub async fn path_reveal(path: String) -> ApiResult<()> {
     .await
 }
 
+#[tauri::command]
+pub async fn trash_open() -> ApiResult<()> {
+    off_thread("open trash", move || {
+        open::open_trash().map_err(ApiError::from)
+    })
+    .await
+}
+
 fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
     let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
     let progress = view.progress.lock().ok().and_then(|slot| slot.clone());

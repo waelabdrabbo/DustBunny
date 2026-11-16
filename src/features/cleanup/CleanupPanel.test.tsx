@@ -19,6 +19,7 @@ const apiMock = vi.hoisted(() => ({
   cleanupExecute: vi.fn(),
   revealPath: vi.fn(),
   openPath: vi.fn(),
+  openTrash: vi.fn(),
   appInfo: vi.fn(),
 }));
 
@@ -34,6 +35,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       cleanupExecute: apiMock.cleanupExecute,
       revealPath: apiMock.revealPath,
       openPath: apiMock.openPath,
+      openTrash: apiMock.openTrash,
       appInfo: apiMock.appInfo,
     },
   };
@@ -157,6 +159,7 @@ describe("CleanupPanel", () => {
     apiMock.cleanupPreview.mockResolvedValue(plan);
     apiMock.revealPath.mockResolvedValue(undefined);
     apiMock.openPath.mockResolvedValue(undefined);
+    apiMock.openTrash.mockResolvedValue(undefined);
     apiMock.appInfo.mockResolvedValue({
       name: "DustBunny",
       version: "test",
@@ -664,7 +667,7 @@ describe("CleanupPanel result", () => {
     expect(screen.queryByText(/reclaimed/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Show Trash" }));
-    expect(apiMock.revealPath).toHaveBeenCalledWith("/Users/me/.Trash");
+    expect(apiMock.openTrash).toHaveBeenCalled();
   });
 
   it("splits permanently deleted bytes from bytes waiting in the Trash", async () => {

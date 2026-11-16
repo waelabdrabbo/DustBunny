@@ -174,6 +174,7 @@ export const api = {
   updateRestart: () => invoke<void>("update_restart"),
   openPath: (path: string) => invoke<void>("path_open", { path }),
   revealPath: (path: string) => invoke<void>("path_reveal", { path }),
+  openTrash: () => invoke<void>("trash_open"),
   debloatOverview: () =>
     invoke<import("./types").DebloatOverview>("debloat_overview"),
   debloatPlan: (selection: import("./types").DebloatChangeRequest[]) =>

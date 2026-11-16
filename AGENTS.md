@@ -107,6 +107,7 @@ Prettier is configured in `.prettierrc` (print width 80) and `.prettierignore`; 
 ## Conventions
 
 - Every destructive path goes through `cleanup::validate_path_for_cleanup`; never send raw delete paths from the frontend.
+- The Trash is not reachable with `open`: LaunchServices refuses the folder (`-54`) and revealing it selects a hidden item, which shows its parent (the home folder). `open::open_trash` asks Finder to open the trash and activate it — without the activation its window opens behind the app.
 - Cleanup detection is platform-profiled in `cleanup_env`: the walker consumes `CleanupEnvironment` (root kinds, name tables, installed-app catalog). Keep name-only `classify_existing` for the duplicate pass; add platform behavior through the profile tables and tests that build fake profiles for macOS, Linux, and Windows rather than `cfg` checks in the walker.
 - Desktop scans persist a history record (`meta.json` + `coverage.json`), never `tree.bin`; scans stay in memory for the session, and live or cleanup changes update only the record's live counters, never the totals and catalog it measured. `AppState::new` drops persisted trees on launch. The CLI `scan --save` still writes full snapshots, so the app's startup migration removes those trees from the shared data dir.
 - Page layout goes through `src/app/Page.tsx`: a fixed header plus `.page-scroll`; use `mode="fill"` when a pane (explorer, History list) should own the scrollbar.

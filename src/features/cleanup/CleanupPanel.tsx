@@ -98,6 +98,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const confirmWord = t("cleanup.confirmWord");
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
+  const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const [category, setCategory] = useState<CleanupCategory | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -121,11 +122,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const activity = useQuery({
     queryKey: ["cleanupActivity"],
     queryFn: api.cleanupActivity,
-  });
-  const info = useQuery({
-    queryKey: ["appInfo"],
-    queryFn: api.appInfo,
-    staleTime: 60_000,
   });
   const items = cleanup.data?.items ?? NO_ITEMS;
   const initializedScan = useRef<string | null>(null);
@@ -393,18 +389,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   );
 
   // Trashed bytes are still on disk: the result points at the Trash instead of
-  // claiming the space back. A missing Trash folder falls back to the home
-  // folder, which is one step away on every platform.
-  const showTrash = useCallback(async () => {
-    const home = info.data?.home_dir;
-    if (!home) return;
-    const trash = `${home.replace(/[\\/]+$/, "")}/.Trash`;
-    try {
-      await api.revealPath(trash);
-    } catch {
-      await api.openPath(home).catch(fail);
-    }
-  }, [fail, info.data?.home_dir]);
+  // claiming the space back.
+  const showTrash = useCallback(() => {
+    void api.openTrash().catch((err: unknown) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    });
+  }, [t, toast]);
 
   const menuItems = useCallback(
     (item: CleanupItem, checked: boolean): ContextMenuEntry[] => [
@@ -977,7 +971,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 <TextButton
                   type="button"
                   className="result-note-action"
-                  onClick={() => void showTrash()}
+                  onClick={showTrash}
                 >
                   {t("cleanup.showTrash")}
                 </TextButton>

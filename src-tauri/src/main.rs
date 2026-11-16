@@ -154,6 +154,7 @@ fn main() {
             commands::settings_set,
             commands::path_open,
             commands::path_reveal,
+            commands::trash_open,
             commands::update_check,
             commands::update_install,
             commands::update_restart,
