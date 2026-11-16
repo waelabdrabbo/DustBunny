@@ -509,9 +509,7 @@ describe("ScanPage header", () => {
     });
     renderScanPage();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Search in this folder" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Search here" }));
 
     await waitFor(() =>
       expect(nodeMock.scanNode).toHaveBeenCalledWith("scan-1", 1),
@@ -602,7 +600,7 @@ describe("ScanPage header", () => {
     ).toContain("4 files");
   });
 
-  it("keeps the header actions on the title row and the path in a tooltip", async () => {
+  it("keeps the header actions on the title row without a title hint", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     renderScanPage();
@@ -616,12 +614,9 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-root-path")).toBeNull();
     const heading = document.querySelector(".scan-head-title") as HTMLElement;
     expect(heading.tagName).toBe("H1");
+    expect(heading).toHaveTextContent("fixture");
     expect(heading).not.toHaveAttribute("title");
     expect(heading).not.toHaveAttribute("role");
-    fireEvent.pointerMove(heading, { pointerType: "mouse" });
-    const tip = await screen.findByRole("tooltip");
-    expect(tip).toHaveTextContent("Scan root");
-    expect(tip).toHaveTextContent("/fixture");
   });
 
   it("reveals a file clicked in the chart instead of focusing it", async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Save, X } from "lucide-react";
+import { Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -10,9 +10,8 @@ import type { Settings } from "@/lib/types";
 import ScanSettingsFields from "./ScanSettingsFields";
 
 import Button from "@/components/Button";
-import IconButton from "@/components/IconButton";
-import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
 interface Props {
   /** The control that opens the dialog; it takes focus back when the dialog closes. */
@@ -77,24 +76,20 @@ export default function ScanSettingsDialog({ trigger }: Props) {
           <DialogHeader
             title={t("home.scanSettings")}
             description={t("home.scanSettingsHint")}
-            actions={
-              <Dialog.Close asChild>
-                <IconButton label={t("common.close")}>
-                  <X size={18} />
-                </IconButton>
-              </Dialog.Close>
-            }
+            actions={<DialogCloseButton />}
           />
 
-          {ready && draft ? (
-            <div className="scan-settings-body">
-              <ScanSettingsFields settings={draft} update={update} />
-            </div>
-          ) : query.isError ? (
-            <p className="form-error">{errorMessage(query.error)}</p>
-          ) : (
-            <LoadingState size={16} label={t("common.loading")} />
-          )}
+          <div className="dialog-body">
+            {ready && draft ? (
+              <div className="scan-settings-body">
+                <ScanSettingsFields settings={draft} update={update} />
+              </div>
+            ) : query.isError ? (
+              <p className="form-error">{errorMessage(query.error)}</p>
+            ) : (
+              <LoadingState size={16} label={t("common.loading")} />
+            )}
+          </div>
 
           <div className="dialog-actions">
             <Dialog.Close asChild>
@@ -105,10 +100,11 @@ export default function ScanSettingsDialog({ trigger }: Props) {
             <Button
               type="button"
               onClick={() => draft && save.mutate(draft)}
-              disabled={!ready || save.isPending}
+              disabled={!ready}
+              loading={save.isPending}
               variant="primary"
+              icon={<Save size={15} />}
             >
-              {save.isPending ? <Spinner size={15} /> : <Save size={15} />}
               {t("common.save")}
             </Button>
           </div>

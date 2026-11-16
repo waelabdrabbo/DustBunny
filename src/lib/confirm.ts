@@ -7,6 +7,8 @@ export interface ConfirmRequest {
   cancelLabel: string;
   /** The control focus returns to once the dialog closes. */
   returnFocus?: HTMLElement | null;
+  /** `primary` for a reversible action, e.g. restoring a captured baseline. */
+  tone?: "danger" | "primary";
 }
 
 interface ConfirmState {

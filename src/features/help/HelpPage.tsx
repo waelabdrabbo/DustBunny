@@ -104,16 +104,20 @@ export default function HelpPage() {
     <Page
       className="help-page"
       header={
-        <PageHeader title={t("help.title")} subtitle={t("help.subtitle")}>
-          <Button
-            type="button"
-            onClick={() => setShortcutsOpen(true)}
-            variant="ghost"
-          >
-            <Command size={14} />
-            {t("help.shortcutsTitle")}
-          </Button>
-        </PageHeader>
+        <PageHeader
+          title={t("help.title")}
+          subtitle={t("help.subtitle")}
+          actions={
+            <Button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              variant="ghost"
+            >
+              <Command size={14} />
+              {t("help.shortcutsTitle")}
+            </Button>
+          }
+        />
       }
     >
       <div className="help-layout">

@@ -16,6 +16,8 @@ interface Props {
   icon?: LucideIcon;
   title: string;
   body?: string;
+  /** The technical message under a human body, e.g. a command error. */
+  detail?: string;
   action?: Action;
   /** A quieter way out beside the main action. */
   secondaryAction?: { label: string; onClick: () => void };
@@ -33,14 +35,16 @@ export default function EmptyState({
   icon: Icon,
   title,
   body,
+  detail,
   action,
   secondaryAction,
-  level = 3,
+  level,
   size = "default",
   className,
 }: Props) {
   const ActionIcon = action?.icon;
-  const Heading = level === 2 ? "h2" : "h3";
+  const resolvedLevel = level ?? (size === "large" ? 2 : 3);
+  const Heading = resolvedLevel === 2 ? "h2" : "h3";
   return (
     <div
       className={cn("empty-state", size === "large" && "is-large", className)}
@@ -52,6 +56,7 @@ export default function EmptyState({
       ) : null}
       <Heading className="empty-state-title">{title}</Heading>
       {body ? <p className="empty-state-body">{body}</p> : null}
+      {detail ? <p className="empty-state-detail">{detail}</p> : null}
       {action || secondaryAction ? (
         <div className="empty-state-actions">
           {action ? (

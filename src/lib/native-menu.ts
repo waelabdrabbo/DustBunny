@@ -94,7 +94,6 @@ export async function installApplicationMenu({
     minimize,
     zoom,
     closeFile,
-    closeWindow,
   ] = await Promise.all([
     PredefinedMenuItem.new({
       item: { About: { name: t("app.name"), version: "0.1.0" } },
@@ -113,7 +112,6 @@ export async function installApplicationMenu({
     predefined("SelectAll", t("menu.selectAll")),
     predefined("Minimize", t("menu.minimize")),
     predefined("Maximize", t("menu.zoom")),
-    predefined("CloseWindow", t("menu.close")),
     predefined("CloseWindow", t("menu.close")),
   ]);
 
@@ -174,7 +172,7 @@ export async function installApplicationMenu({
 
   const windowMenu = await Submenu.new({
     text: t("menu.window"),
-    items: [minimize, zoom, await separator(), closeWindow],
+    items: [minimize, zoom, await separator()],
   });
 
   const helpMenu = await Submenu.new({
@@ -268,7 +266,6 @@ export async function installApplicationMenu({
           items: [
             { id: "minimize", label: t("menu.minimize") },
             { id: "zoom", label: t("menu.zoom") },
-            { id: "close-window", label: t("menu.close") },
           ],
         },
         {

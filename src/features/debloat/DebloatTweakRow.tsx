@@ -9,6 +9,7 @@ import { cn } from "@/lib/format";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
+import IconButton from "@/components/IconButton";
 import Tag, { type TagTone } from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 
@@ -88,12 +89,13 @@ export default function DebloatTweakRow({
               <Tag tone="quiet">{t("debloat.offBeforeTag")}</Tag>
             ) : null}
           </div>
-          <button
+          <IconButton
             type="button"
-            className="debloat-expand"
+            className="borderless"
+            size="sm"
             aria-expanded={expanded}
             aria-controls={detailsId}
-            aria-label={
+            label={
               expanded
                 ? t("debloat.hideDetails", { name: tweak.name })
                 : t("debloat.showDetails", { name: tweak.name })
@@ -101,7 +103,7 @@ export default function DebloatTweakRow({
             onClick={onExpand}
           >
             {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          </button>
+          </IconButton>
         </div>
         <p className="debloat-tweak-summary">{tweak.summary}</p>
         <div className="debloat-tweak-meta">

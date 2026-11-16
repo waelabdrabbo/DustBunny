@@ -1,12 +1,13 @@
 import { memo, useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, Copy, FileWarning, Folder } from "lucide-react";
+import { ChevronDown, Copy, FileWarning, Folder, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
 import Tooltip from "@/components/Tooltip";
+import EmptyState from "@/components/EmptyState";
 import type { CleanupItem, SafetyLevel } from "@/lib/types";
 
 export type CleanupListRow =
@@ -27,6 +28,7 @@ interface Props {
   locale: string;
   truncated: boolean;
   emptyLabel?: string;
+  emptyAction?: { label: string; onClick: () => void };
   onToggle: (nodeId: number) => void;
   onToggleGroup: (key: number) => void;
   menuItems: (item: CleanupItem, checked: boolean) => ContextMenuEntry[];
@@ -50,6 +52,7 @@ export default function CleanupItemList({
   locale,
   truncated,
   emptyLabel,
+  emptyAction,
   onToggle,
   onToggleGroup,
   menuItems,
@@ -131,7 +134,12 @@ export default function CleanupItemList({
         })}
       </div>
       {rows.length === 0 ? (
-        <div className="empty-inline">{emptyLabel ?? t("cleanup.noItems")}</div>
+        <EmptyState
+          className="cleanup-empty-state"
+          icon={Search}
+          title={emptyLabel ?? t("cleanup.noItems")}
+          action={emptyAction}
+        />
       ) : null}
       {truncated ? (
         <div className="empty-inline">{t("cleanup.truncated")}</div>

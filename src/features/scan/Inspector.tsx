@@ -33,6 +33,7 @@ import { useStartScan } from "./useStartScan";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
+import TextButton from "@/components/TextButton";
 
 import LoadingState from "@/components/LoadingState";
 interface Props {
@@ -311,13 +312,13 @@ export default function Inspector({
           <div className="empty-inline">{t("inspector.noChildren")}</div>
         ) : null}
         {children.data?.has_more ? (
-          <button
+          <TextButton
             type="button"
             className="show-more"
             onClick={() => setLimit((value) => value + 200)}
           >
             {t("inspector.showMore")}
-          </button>
+          </TextButton>
         ) : null}
         {hiddenSpace ? (
           <div className="child-row is-hidden-space" role="listitem">

@@ -1,10 +1,21 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrastRatio } from "@/charts/colors";
 
 type Tokens = Record<string, string>;
 
 const css = readFileSync("src/styles/app.css", "utf8");
+
+function featureStylesheets(): string[] {
+  return readdirSync("src/features", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) =>
+      readdirSync(join("src/features", entry.name))
+        .filter((name) => name.endsWith(".css"))
+        .map((name) => join("src/features", entry.name, name)),
+    );
+}
 
 /** The two theme blocks are the only `:root` blocks that declare a ground. */
 function themeBlocks(): { dark: Tokens; light: Tokens } {
@@ -79,6 +90,20 @@ describe("theme palette", () => {
     expect(dark["--brand-cyan"]).toBe("#0bb8cd");
     expect(dark["--brand-orange"]).toBe("#fe8343");
     expect(dark["--brand-mist"]).toBe("#ccd6e8");
+  });
+
+  it("never uses the warning fill as text", () => {
+    for (const file of ["src/styles/app.css", ...featureStylesheets()]) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(
+        /(?<![-\w])color:\s*var\(--warning-mark\)/,
+      );
+    }
+  });
+
+  it("declares every light override in the dark block", () => {
+    for (const token of Object.keys(light)) {
+      expect(dark[token], token).toBeDefined();
+    }
   });
 
   it.each(["light", "dark"] as const)("defines every %s token", (name) => {

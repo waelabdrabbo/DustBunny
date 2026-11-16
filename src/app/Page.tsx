@@ -34,7 +34,7 @@ export default function Page({
       scroller.scrollLeft = 0;
     }
     setScrolled(false);
-  }, [location.pathname]);
+  }, [location.pathname, mode]);
 
   useEffect(() => {
     if (!location.hash) return;

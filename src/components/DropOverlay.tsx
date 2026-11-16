@@ -5,7 +5,7 @@ import { usePresence } from "@/lib/usePresence";
 
 export default function DropOverlay({ active }: { active: boolean }) {
   const { t } = useTranslation();
-  const { present, leaving } = usePresence(active, 140);
+  const { present, leaving } = usePresence(active, 170);
   if (!present) return null;
   return (
     <div

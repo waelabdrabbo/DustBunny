@@ -31,22 +31,18 @@ const itemStatusTone: Record<string, TagTone> = {
 
 interface Props {
   history: DebloatHistoryRecord[];
-  baselineCount: number;
   busy: boolean;
   locale: string;
   onRestoreRecord: (record: DebloatHistoryRecord) => void;
   onRestoreItem: (record: DebloatHistoryRecord, tweakId: string) => void;
-  onRestoreAll: () => void;
 }
 
 export default function DebloatHistory({
   history,
-  baselineCount,
   busy,
   locale,
   onRestoreRecord,
   onRestoreItem,
-  onRestoreAll,
 }: Props) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -74,18 +70,6 @@ export default function DebloatHistory({
           </h2>
           <p>{t("debloat.historySubtitle")}</p>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy || baselineCount === 0}
-          icon={<RotateCcw size={13} />}
-          onClick={onRestoreAll}
-        >
-          {baselineCount > 0
-            ? t("debloat.restoreAllCount", { count: baselineCount })
-            : t("debloat.restoreAll")}
-        </Button>
       </div>
       {records.length === 0 ? (
         <p className="debloat-history-empty">{t("debloat.historyEmpty")}</p>

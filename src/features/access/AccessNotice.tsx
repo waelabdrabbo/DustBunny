@@ -12,6 +12,7 @@ import { useAppStore } from "@/lib/store";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Button from "@/components/Button";
 import TextButton from "@/components/TextButton";
+import Notice from "@/components/Notice";
 
 import { useAccessStatus } from "./useAccessStatus";
 import "./access.css";
@@ -90,76 +91,80 @@ export default function AccessNotice({
   if (variant === "inline") {
     if (!denied) return null;
     return (
-      <div className="access-inline">
-        <ShieldAlert size={14} aria-hidden="true" />
-        <p>{t("access.inlineBody")}</p>
-        <TextButton type="button" onClick={openSettings}>
-          {t("access.openSettings")}
-        </TextButton>
-      </div>
+      <Notice
+        className="access-inline"
+        tone="warning"
+        icon={ShieldAlert}
+        actions={
+          <TextButton type="button" onClick={openSettings}>
+            {t("access.openSettings")}
+          </TextButton>
+        }
+      >
+        {t("access.inlineBody")}
+      </Notice>
     );
   }
 
   if (denied && !dismissed) {
     return (
-      <section className="access-notice" aria-labelledby="access-notice-title">
-        <span className="access-notice-icon" aria-hidden="true">
-          <ShieldAlert size={18} />
-        </span>
-        <div className="access-notice-copy">
-          <h2 id="access-notice-title">{t("access.title")}</h2>
-          <p>{t("access.body")}</p>
-        </div>
-        <div className="access-notice-actions">
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={openSettings}
-          >
-            {t("access.openSettings")}
-          </Button>
-          <TextButton type="button" onClick={checkAgain}>
-            {t("access.checkAgain")}
-          </TextButton>
-          <TextButton type="button" onClick={hideDenied}>
-            {t("access.notNow")}
-          </TextButton>
-        </div>
-      </section>
+      <Notice
+        variant="banner"
+        tone="warning"
+        icon={ShieldAlert}
+        title={t("access.title")}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={openSettings}
+            >
+              {t("access.openSettings")}
+            </Button>
+            <TextButton type="button" onClick={checkAgain}>
+              {t("access.checkAgain")}
+            </TextButton>
+            <TextButton type="button" onClick={hideDenied}>
+              {t("access.notNow")}
+            </TextButton>
+          </>
+        }
+      >
+        {t("access.body")}
+      </Notice>
     );
   }
 
   if (granted && sawDenied) {
     return (
-      <section
-        className="access-notice is-granted"
-        aria-labelledby="access-granted-title"
+      <Notice
+        variant="banner"
+        tone="positive"
+        icon={CheckCircle2}
+        title={t("access.grantedTitle")}
+        actions={
+          <>
+            {homeDir ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<RefreshCw size={14} />}
+                onClick={rescan}
+              >
+                {t("access.rescan")}
+              </Button>
+            ) : null}
+            <TextButton type="button" onClick={hideGranted}>
+              {t("access.dismiss")}
+            </TextButton>
+          </>
+        }
       >
-        <span className="access-notice-icon" aria-hidden="true">
-          <CheckCircle2 size={18} />
-        </span>
-        <div className="access-notice-copy">
-          <h2 id="access-granted-title">{t("access.grantedTitle")}</h2>
-          <p>{t("access.grantedBody")}</p>
-        </div>
-        <div className="access-notice-actions">
-          {homeDir ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              icon={<RefreshCw size={14} />}
-              onClick={rescan}
-            >
-              {t("access.rescan")}
-            </Button>
-          ) : null}
-          <TextButton type="button" onClick={hideGranted}>
-            {t("access.dismiss")}
-          </TextButton>
-        </div>
-      </section>
+        {t("access.grantedBody")}
+      </Notice>
     );
   }
 

@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { cn } from "@/lib/format";
@@ -12,7 +12,7 @@ import {
 import type { DebloatHistoryRecord, DebloatPlan } from "@/lib/types";
 import Button from "@/components/Button";
 import DialogHeader from "@/components/DialogHeader";
-import IconButton from "@/components/IconButton";
+import DialogCloseButton from "@/components/DialogCloseButton";
 import Tag, { type TagTone } from "@/components/Tag";
 
 const riskTone: Record<string, TagTone> = {
@@ -67,20 +67,10 @@ export default function DebloatReviewDialog({
             description={t("debloat.reviewSubtitle", {
               os: plan?.os_name ?? "",
             })}
-            actions={
-              <Dialog.Close asChild>
-                <IconButton
-                  label={t("common.close")}
-                  disabled={busy}
-                  onClick={onClose}
-                >
-                  <X size={15} />
-                </IconButton>
-              </Dialog.Close>
-            }
+            actions={<DialogCloseButton />}
           />
           {plan ? (
-            <div className="debloat-review-body">
+            <div className="debloat-review-body dialog-body">
               <dl className="debloat-review-facts">
                 <div>
                   <dt>
@@ -237,7 +227,7 @@ export default function DebloatReviewDialog({
             </Button>
             <Button
               type="button"
-              variant={plan?.requires_consent ? "danger" : "primary"}
+              variant="primary"
               disabled={!canApply || busy}
               loading={busy}
               icon={<Check size={14} />}

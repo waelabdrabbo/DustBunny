@@ -25,6 +25,7 @@ import { isIndexStale } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import SearchField from "@/components/SearchField";
+import RetryAction from "@/components/RetryAction";
 import {
   clearRecentSearches,
   readRecentSearches,
@@ -60,6 +61,7 @@ export default function SearchOverlay() {
   const returnFocus = useReturnFocus();
   const open = useAppStore((state) => state.searchOpen);
   const setOpen = useAppStore((state) => state.setSearchOpen);
+  const entry = useAppStore((state) => state.searchEntry);
   const activeScanId = useAppStore((state) => state.activeScanId);
   const searchSeed = useAppStore((state) => state.searchSeed);
   const searchSourceHint = useAppStore((state) => state.searchSourceHint);
@@ -282,7 +284,9 @@ export default function SearchOverlay() {
           <Dialog.Title className="sr-only">
             {t("search.launcher")}
           </Dialog.Title>
-          <div className="search-bar">
+          <div
+            className={cn("search-bar", entry === "keyboard" && "is-keyboard")}
+          >
             <SearchField
               variant="bar"
               inputRef={inputRef}
@@ -393,12 +397,9 @@ export default function SearchOverlay() {
                 disabled={indexBuilding || buildIndex.isPending}
                 variant="primary"
                 size="sm"
+                loading={indexBuilding || buildIndex.isPending}
+                icon={<Database size={14} />}
               >
-                {indexBuilding || buildIndex.isPending ? (
-                  <Spinner size={14} />
-                ) : (
-                  <Database size={14} />
-                )}
                 {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
               </Button>
             </div>
@@ -460,6 +461,7 @@ export default function SearchOverlay() {
 
           {source === "scan" && !activeScanId ? (
             <EmptyState
+              className="search-no-scan"
               size="large"
               icon={Search}
               title={t("search.noScanTitle")}
@@ -532,9 +534,10 @@ export default function SearchOverlay() {
           {queryActive && search.isError ? (
             <div className="search-empty compact" role="alert">
               <p className="form-error">{errorMessage(search.error)}</p>
-              <TextButton type="button" onClick={() => void search.refetch()}>
-                {t("common.retry")}
-              </TextButton>
+              <RetryAction
+                label={t("common.retry")}
+                onClick={() => void search.refetch()}
+              />
             </div>
           ) : null}
 

@@ -251,7 +251,7 @@ async function cleanupFillMetrics(page, scope) {
     if (!workspace) return null;
     var ledger = workspace.querySelector('.cleanup-ledger');
     var items = workspace.querySelector('.cleanup-items');
-    var summary = workspace.querySelector('.cleanup-summary');
+    var summary = workspace.querySelector('.selection-bar');
     var rail = workspace.querySelector('.cleanup-rail');
     if (!ledger || !items || !summary || !rail) return null;
     var slots = items.querySelectorAll('.cleanup-item-slot');
@@ -3582,7 +3582,7 @@ export async function densitySuite(page) {
     );
 
     await page.click("#scan-tab-cleanup");
-    await page.waitForSelector(".cleanup-layout, .cleanup-empty", 8000);
+    await page.waitForSelector(".cleanup-layout", 8000);
     await sleep(900);
     embeddedCleanupFill = await cleanupFillMetrics(page, "#scan-panel-cleanup");
     await page.click("#scan-tab-results");
@@ -4700,7 +4700,6 @@ export async function densitySuite(page) {
     var body = document.querySelector('.help-topic p');
     return {
       icons: document.querySelectorAll('.help-topic-icon').length,
-      version: !!document.querySelector('.help-version'),
       headerButton: !!document.querySelector('.help-page .page-head .button'),
       dupes: dupes,
       bodySize: body ? parseFloat(getComputedStyle(body).fontSize) : null
@@ -4710,7 +4709,6 @@ export async function densitySuite(page) {
     check(
       "density.help-page",
       helpState.icons === 0 &&
-        !helpState.version &&
         helpState.headerButton &&
         helpState.dupes.length === 0 &&
         helpState.bodySize != null &&

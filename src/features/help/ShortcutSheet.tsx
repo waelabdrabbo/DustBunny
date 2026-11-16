@@ -1,13 +1,12 @@
 import { useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 
-import IconButton from "@/components/IconButton";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 function buildGroups(mod: string) {
   return [
     {
@@ -67,13 +66,7 @@ export default function ShortcutSheet() {
           <DialogHeader
             title={t("help.shortcutsTitle")}
             description={t("shortcuts.shortcutSheet")}
-            actions={
-              <Dialog.Close asChild>
-                <IconButton label={t("common.close")}>
-                  <X size={18} />
-                </IconButton>
-              </Dialog.Close>
-            }
+            actions={<DialogCloseButton />}
           />
           <div className="shortcut-groups">
             {groups.map((group) => (

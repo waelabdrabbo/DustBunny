@@ -64,7 +64,8 @@
     "comingSoon": "قريبًا",
     "pathCopied": "تم نسخ المسار",
     "clear": "مسح",
-    "dismiss": "إغلاق"
+    "dismiss": "إغلاق",
+    "localOnly": "تبقى الملفات على هذا الجهاز."
   },
   "drop": {
     "title": "أفلت للفحص",
@@ -355,7 +356,7 @@
   },
   "history": {
     "title": "السجل",
-    "subtitle": "يظهر كل موقع تفحصه هنا مع أحدث فحص له. افتحه لمراجعة أرقامه وعمليات الفحص السابقة.",
+    "subtitle": "كل موقع تفحصه، مع أحدث فحص والفحوصات السابقة.",
     "locations": "مواقع",
     "counts": "المواقع: {{locations}} · الفحوصات: {{runs}}",
     "location": "الموقع",
@@ -419,7 +420,6 @@
     "chooseFolderTitle": "اختيار مجلد لتنظيفه",
     "homeFolder": "المجلد الرئيسي",
     "scopeCount": "المجلدات: {{count}}",
-    "scopeNote": "تبقى الملفات على هذا الجهاز.",
     "scopeLabel": "النطاق",
     "privacyLabel": "الخصوصية",
     "catalogueTitle": "ما يغطيه الفحص الذكي",
@@ -437,8 +437,6 @@
     "startAgain": "بدء فحص جديد",
     "scannedWhen": "فُحص {{when}}",
     "scannedFiles": "الملفات: {{count}}",
-    "notTauriTitle": "يلزم تطبيق سطح المكتب",
-    "notTauriBody": "شغّل DustBunny كتطبيق سطح مكتب لفحص هذا الجهاز. لا تصل معاينة المتصفح إلى الفاحص.",
     "tray": "قائمة التنظيف",
     "trayEmpty": "أضف ملفات أو مجلدات من فحص لمراجعتها هنا.",
     "trayCount": "العناصر: {{count}} · {{size}}",
@@ -543,7 +541,8 @@
     "activityAllTime": "الإجمالي: {{deleted}} محذوفة نهائيًا · {{trashed}} في سلة المهملات",
     "activityAllTimeUnknown": "الإجمالي: {{deleted}} محذوفة نهائيًا · {{trashed}} في سلة المهملات · {{unknown}} من عمليات تنظيف سابقة",
     "ledgerOne": "أُعيد فحص مسار واحد · {{size}} · {{mode}}",
-    "ledgerMany": "أُعيد فحص {{count}} من المسارات · {{size}} · {{mode}}"
+    "ledgerMany": "أُعيد فحص {{count}} من المسارات · {{size}} · {{mode}}",
+    "clearFilters": "مسح عوامل التصفية"
   },
   "settings": {
     "title": "الإعدادات",
@@ -778,8 +777,6 @@
   "debloat": {
     "title": "تحسين النظام",
     "subtitle": "أوقف ميزات النظام الاختيارية. تبقى الحماية والتحديثات والشبكات كما هي.",
-    "desktopRequiredTitle": "يلزم تطبيق سطح المكتب",
-    "desktopRequiredBody": "افتح DustBunny كتطبيق سطح مكتب لقراءة إعدادات هذا الكمبيوتر. لا يمكن لمعاينة المتصفح الوصول إلى النظام.",
     "loading": "جارٍ فحص النظام…",
     "errorTitle": "تعذّرت قراءة إعدادات النظام",
     "errorBody": "لم يتغير شيء. أعد المحاولة بعد لحظة.",

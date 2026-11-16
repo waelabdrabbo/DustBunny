@@ -106,7 +106,7 @@ export default function App() {
 
   useEffect(() => {
     installCommands({
-      search: () => useAppStore.getState().setSearchOpen(true),
+      search: () => useAppStore.getState().setSearchOpen(true, "keyboard"),
       "new-scan": () => void choose(),
       "open-folder": () => void choose(t("menu.openFolder")),
       settings: () => navigate("/settings"),
@@ -172,7 +172,7 @@ export default function App() {
       const timer = window.setTimeout(() => {
         const store = useAppStore.getState();
         store.setSearchSeed(appInfo.data?.startup_search_query ?? "");
-        store.setSearchOpen(true);
+        store.setSearchOpen(true, "keyboard");
       }, 800);
       return () => window.clearTimeout(timer);
     }

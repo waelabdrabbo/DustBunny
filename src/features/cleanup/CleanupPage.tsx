@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   FolderOpen,
   HardDrive,
+  Laptop,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -26,12 +27,13 @@ import { useSmartCleanup } from "./useSmartCleanup";
 import AccessNotice from "@/features/access/AccessNotice";
 
 import Button from "@/components/Button";
-import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
+import EmptyState from "@/components/EmptyState";
 import Tooltip from "@/components/Tooltip";
+import RetryAction from "@/components/RetryAction";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -89,38 +91,43 @@ export default function CleanupPage() {
       className="cleanup-page"
       mode={results ? "fill" : "scroll"}
       header={
-        <PageHeader title={t("cleanup.title")} subtitle={t("cleanup.subtitle")}>
-          {results && scanId ? (
-            <div className="head-actions">
-              <Button
-                variant={hasItems ? "ghost" : "primary"}
-                disabled={busy}
-                loading={busy}
-                icon={<RefreshCw size={14} />}
-                onClick={rescan}
-              >
-                {t("scan.rescan")}
-              </Button>
-              <IconButton
-                type="button"
-                title={t("common.chooseFolder")}
-                disabled={busy}
-                onClick={pickAndStart}
-                label={t("common.chooseFolder")}
-              >
-                <FolderOpen size={15} />
-              </IconButton>
-            </div>
-          ) : null}
-        </PageHeader>
+        <PageHeader
+          title={t("cleanup.title")}
+          subtitle={t("cleanup.subtitle")}
+          actions={
+            results && scanId ? (
+              <>
+                <Button
+                  variant={hasItems ? "ghost" : "primary"}
+                  disabled={busy}
+                  loading={busy}
+                  icon={<RefreshCw size={14} />}
+                  onClick={rescan}
+                >
+                  {t("scan.rescan")}
+                </Button>
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={pickAndStart}
+                  variant="ghost"
+                  icon={<FolderOpen size={16} />}
+                >
+                  {t("common.chooseFolder")}
+                </Button>
+              </>
+            ) : null
+          }
+        />
       }
     >
       {phase === "unavailable" ? (
-        <section className="cleanup-state">
-          <HardDrive size={22} />
-          <h2>{t("cleanup.notTauriTitle")}</h2>
-          <p>{t("cleanup.notTauriBody")}</p>
-        </section>
+        <EmptyState
+          icon={Laptop}
+          size="large"
+          title={t("errors.notTauri")}
+          body={t("errors.notTauriBody")}
+        />
       ) : null}
 
       {phase === "idle" ? (
@@ -161,7 +168,7 @@ export default function CleanupPage() {
                 </dt>
                 <dd className="cleanup-start-scope">
                   <Tooltip value={homeDir}>
-                    <span className="cleanup-scope-path" dir="ltr">
+                    <span className="cleanup-scope-path" dir="ltr" tabIndex={0}>
                       {compactPath(homeDir, 48)}
                     </span>
                   </Tooltip>
@@ -174,7 +181,7 @@ export default function CleanupPage() {
               </dt>
               <dd className="cleanup-privacy">
                 <ShieldCheck size={13} aria-hidden="true" />
-                <span>{t("cleanup.scopeNote")}</span>
+                <span>{t("common.localOnly")}</span>
               </dd>
             </div>
           </dl>
@@ -217,11 +224,11 @@ export default function CleanupPage() {
             </div>
             <Button
               type="button"
-              disabled={stopping}
               onClick={stop}
+              loading={stopping}
               variant="danger-ghost"
+              icon={<Square size={13} />}
             >
-              {stopping ? <Spinner size={14} /> : <Square size={13} />}
               {t("scan.stop")}
             </Button>
           </div>
@@ -365,19 +372,12 @@ export default function CleanupPage() {
             <p className="form-error">{errorMessage(cleanup.error)}</p>
           ) : null}
           <div className="state-actions">
-            <Button
-              type="button"
-              disabled={cleanup.isFetching}
+            <RetryAction
+              primary
+              label={t("common.retry")}
               onClick={retryCleanup}
-              variant="primary"
-            >
-              {cleanup.isFetching ? (
-                <Spinner size={14} />
-              ) : (
-                <RefreshCw size={14} />
-              )}
-              {t("common.retry")}
-            </Button>
+              loading={cleanup.isFetching}
+            />
             <TextButton type="button" disabled={busy} onClick={rescan}>
               {t("cleanup.startAgain")}
             </TextButton>
@@ -392,6 +392,7 @@ export default function CleanupPage() {
             <HardDrive size={14} aria-hidden="true" />
             <Tooltip value={rootPath}>
               <span
+                tabIndex={0}
                 className="cleanup-result-scope"
                 dir={
                   singleRoot && !(homeDir && singleRoot === homeDir)

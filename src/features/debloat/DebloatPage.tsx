@@ -14,6 +14,8 @@ import {
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import SearchField from "@/components/SearchField";
+import SelectionBar from "@/components/SelectionBar";
+import Notice from "@/components/Notice";
 import { api, isTauri, onDebloatProgress } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
@@ -247,6 +249,7 @@ export default function DebloatPage() {
       message: t("debloat.restoreAllConfirmBody", { count }),
       okLabel: t("debloat.restoreAll"),
       cancelLabel: t("common.cancel"),
+      tone: "primary",
     });
     if (!confirmed) return;
     setBusy(true);
@@ -280,6 +283,7 @@ export default function DebloatPage() {
       message: t("debloat.restoreConfirmBody", { count: record.items.length }),
       okLabel: t("debloat.restoreThisRun"),
       cancelLabel: t("common.cancel"),
+      tone: "primary",
     });
     if (!confirmed) return;
     setBusy(true);
@@ -316,6 +320,7 @@ export default function DebloatPage() {
       }),
       okLabel: t("debloat.restore"),
       cancelLabel: t("common.cancel"),
+      tone: "primary",
     });
     if (!confirmed) return;
     setBusy(true);
@@ -344,7 +349,7 @@ export default function DebloatPage() {
   };
 
   const headerActions = data ? (
-    <div className="head-actions">
+    <>
       {data.baseline.length > 0 ? (
         <Button
           type="button"
@@ -370,24 +375,26 @@ export default function DebloatPage() {
           />
         </IconButton>
       </Tooltip>
-    </div>
+    </>
   ) : null;
 
   return (
     <Page
       className="debloat-page"
       header={
-        <PageHeader title={t("debloat.title")} subtitle={t("debloat.subtitle")}>
-          {headerActions}
-        </PageHeader>
+        <PageHeader
+          title={t("debloat.title")}
+          subtitle={t("debloat.subtitle")}
+          actions={headerActions}
+        />
       }
     >
       {!desktop ? (
         <EmptyState
           icon={Laptop}
           size="large"
-          title={t("debloat.desktopRequiredTitle")}
-          body={t("debloat.desktopRequiredBody")}
+          title={t("errors.notTauri")}
+          body={t("errors.notTauriBody")}
         />
       ) : null}
 
@@ -398,22 +405,18 @@ export default function DebloatPage() {
       ) : null}
 
       {desktop && overviewQuery.isError ? (
-        <section className="cleanup-state" role="alert">
-          <AlertTriangle size={22} />
-          <h2>{t("debloat.errorTitle")}</h2>
-          <p>{t("debloat.errorBody")}</p>
-          <p className="form-error">{errorMessage(overviewQuery.error)}</p>
-          <div className="state-actions">
-            <Button
-              type="button"
-              variant="primary"
-              icon={<RefreshCw size={14} />}
-              onClick={() => void overviewQuery.refetch()}
-            >
-              {t("common.retry")}
-            </Button>
-          </div>
-        </section>
+        <EmptyState
+          size="large"
+          icon={AlertTriangle}
+          title={t("debloat.errorTitle")}
+          body={t("debloat.errorBody")}
+          detail={errorMessage(overviewQuery.error)}
+          action={{
+            label: t("common.retry"),
+            primary: true,
+            onClick: () => void overviewQuery.refetch(),
+          }}
+        />
       ) : null}
 
       {desktop && data ? (
@@ -445,6 +448,7 @@ export default function DebloatPage() {
                   return (
                     <Tooltip key={capability.id} hint={capability.detail}>
                       <span
+                        tabIndex={0}
                         className={cn(
                           "debloat-capability",
                           !capability.available &&
@@ -472,10 +476,12 @@ export default function DebloatPage() {
           </section>
 
           {data.os.note ? (
-            <p className={cn("debloat-os-note", !data.os.supported && "warn")}>
-              <AlertTriangle size={14} aria-hidden="true" />
+            <Notice
+              tone={data.os.supported ? "neutral" : "warning"}
+              icon={AlertTriangle}
+            >
               {data.os.note}
-            </p>
+            </Notice>
           ) : null}
 
           {data.os.supported ? (
@@ -705,12 +711,14 @@ export default function DebloatPage() {
               ) : null}
 
               {pending > 0 ? (
-                <div className="debloat-actionbar">
-                  <span>
-                    {pending === 1
+                <SelectionBar
+                  sticky
+                  label={
+                    pending === 1
                       ? t("debloat.pendingOne", { count: pending })
-                      : t("debloat.pendingSummary", { count: pending })}
-                  </span>
+                      : t("debloat.pendingSummary", { count: pending })
+                  }
+                >
                   <Button
                     type="button"
                     variant="primary"
@@ -721,19 +729,17 @@ export default function DebloatPage() {
                   >
                     {t("debloat.review")}
                   </Button>
-                </div>
+                </SelectionBar>
               ) : null}
 
               <DebloatHistory
                 history={data.history}
-                baselineCount={data.baseline.length}
                 busy={busy}
                 locale={locale}
                 onRestoreRecord={(record) => void restoreRecord(record)}
                 onRestoreItem={(record, tweakId) =>
                   void restoreItem(record, tweakId)
                 }
-                onRestoreAll={() => void restoreAll()}
               />
             </>
           ) : (

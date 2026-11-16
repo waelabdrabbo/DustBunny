@@ -46,7 +46,7 @@ export default function ConfirmDialog() {
                 <Button
                   type="button"
                   onClick={() => settle(true)}
-                  variant="danger"
+                  variant={request.tone === "primary" ? "primary" : "danger"}
                 >
                   {request.okLabel}
                 </Button>

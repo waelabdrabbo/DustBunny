@@ -1,4 +1,9 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/format";
 import Spinner from "./Spinner";
 
@@ -42,7 +47,13 @@ export default function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
     >
-      {loading ? <Spinner size={size === "sm" ? 13 : 14} /> : icon}
+      {loading ? (
+        <Spinner size={size === "sm" ? 13 : 14} />
+      ) : isValidElement<{ size?: number }>(icon) ? (
+        cloneElement(icon, { size: size === "sm" ? 13 : 14 })
+      ) : (
+        icon
+      )}
       {children}
     </button>
   );

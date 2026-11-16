@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  FolderOpen,
-  KeyRound,
-  LockKeyhole,
-  ShieldAlert,
-  X,
-} from "lucide-react";
+import { FolderOpen, KeyRound, LockKeyhole, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { api } from "@/lib/api";
@@ -26,9 +20,9 @@ import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
-import IconButton from "@/components/IconButton";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 interface FormState {
   host: string;
   port: string;
@@ -155,16 +149,10 @@ export default function RemoteReconnectDialog() {
           <DialogHeader
             title={t("connections.reconnectTitle")}
             description={t("connections.reconnectHint")}
-            actions={
-              <Dialog.Close asChild>
-                <IconButton label={t("common.close")}>
-                  <X size={18} />
-                </IconButton>
-              </Dialog.Close>
-            }
+            actions={<DialogCloseButton />}
           />
           {form ? (
-            <div className="connection-form">
+            <div className="connection-form dialog-body">
               <div className="field-row">
                 <TextField
                   label={t("connections.host")}
@@ -302,6 +290,11 @@ export default function RemoteReconnectDialog() {
             </div>
           ) : null}
           <div className="dialog-actions">
+            <Dialog.Close asChild>
+              <Button type="button" variant="ghost">
+                {t("common.cancel")}
+              </Button>
+            </Dialog.Close>
             <Button
               type="button"
               onClick={() => void test()}

@@ -30,6 +30,7 @@ interface AppUiState {
   liveUpdates: boolean;
   shortcutsOpen: boolean;
   searchOpen: boolean;
+  searchEntry: "pointer" | "keyboard";
   searchSeed: string;
   searchSourceHint: SearchSource | null;
   searchFolder: string | null;
@@ -47,7 +48,7 @@ interface AppUiState {
   setChartMetric: (metric: ChartMetric) => void;
   setLiveUpdates: (enabled: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
-  setSearchOpen: (open: boolean) => void;
+  setSearchOpen: (open: boolean, entry?: "pointer" | "keyboard") => void;
   setSearchSeed: (seed: string, sourceHint?: SearchSource | null) => void;
   openSearchInFolder: (folder: string) => void;
   setActiveScanId: (scanId: string | null) => void;
@@ -57,6 +58,10 @@ interface AppUiState {
   hydrateFromSettings: (settings: Settings) => void;
   toast: (toast: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
+  /** Holds a toast open while the pointer or focus is on it. */
+  pauseToast: (id: number) => void;
+  /** Re-arms the auto-dismiss after a pause. */
+  resumeToast: (id: number) => void;
 }
 
 const storedTheme =
@@ -97,6 +102,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   liveUpdates: true,
   shortcutsOpen: false,
   searchOpen: false,
+  searchEntry: "pointer",
   searchSeed: "",
   searchSourceHint: null,
   searchFolder: null,
@@ -130,7 +136,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setChartMetric: (chartMetric) => set({ chartMetric }),
   setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
-  setSearchOpen: (searchOpen) => set({ searchOpen }),
+  setSearchOpen: (searchOpen, entry) =>
+    set(entry ? { searchOpen, searchEntry: entry } : { searchOpen }),
   setSearchSeed: (searchSeed, searchSourceHint = null) =>
     set({ searchSeed, searchSourceHint, searchFolder: null }),
   openSearchInFolder: (searchFolder) =>
@@ -187,6 +194,25 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     set((state) => ({
       toasts: state.toasts.filter((toast) => toast.id !== id),
     }));
+  },
+  pauseToast: (id) => {
+    const timer = toastTimers.get(id);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    toastTimers.delete(id);
+  },
+  resumeToast: (id) => {
+    if (toastTimers.has(id)) return;
+    if (!get().toasts.some((toast) => toast.id === id)) return;
+    toastTimers.set(
+      id,
+      window.setTimeout(() => {
+        toastTimers.delete(id);
+        set((state) => ({
+          toasts: state.toasts.filter((toast) => toast.id !== id),
+        }));
+      }, 5000),
+    );
   },
 }));
 

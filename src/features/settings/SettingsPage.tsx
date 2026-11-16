@@ -354,29 +354,30 @@ export default function SettingsPage() {
         <PageHeader
           title={t("settings.title")}
           subtitle={t("settings.subtitle")}
-        >
-          <span
-            className={cn("settings-save-state", saveState)}
-            role="status"
-            aria-live="polite"
-          >
-            {saveState === "saving" ? (
-              <>
-                <Spinner size={14} />
-                {t("settings.saving")}
-              </>
-            ) : saveState === "saved" ? (
-              <>
-                <Check size={14} />
-                {t("common.saved")}
-              </>
-            ) : saveState === "error" ? (
-              t("settings.saveError")
-            ) : (
-              t("settings.autoSave")
-            )}
-          </span>
-        </PageHeader>
+          meta={
+            <span
+              className={cn("settings-save-state", saveState)}
+              role="status"
+              aria-live="polite"
+            >
+              {saveState === "saving" ? (
+                <>
+                  <Spinner size={14} />
+                  {t("settings.saving")}
+                </>
+              ) : saveState === "saved" ? (
+                <>
+                  <Check size={14} />
+                  {t("common.saved")}
+                </>
+              ) : saveState === "error" ? (
+                t("settings.saveError")
+              ) : (
+                t("settings.autoSave")
+              )}
+            </span>
+          }
+        />
       }
     >
       <div className="settings-grid">
@@ -617,13 +618,11 @@ export default function SettingsPage() {
               }
               variant="subtle"
               size="sm"
+              loading={
+                indexStatus.data?.state === "building" || buildIndex.isPending
+              }
+              icon={<RefreshCw size={14} />}
             >
-              {indexStatus.data?.state === "building" ||
-              buildIndex.isPending ? (
-                <Spinner size={14} />
-              ) : (
-                <RefreshCw size={14} />
-              )}
               {indexStatus.data?.state === "ready"
                 ? t("settings.rebuild")
                 : t("settings.build")}
@@ -709,12 +708,9 @@ export default function SettingsPage() {
                 }
                 variant="subtle"
                 size="sm"
+                loading={updateState === "checking"}
+                icon={<RefreshCw size={14} />}
               >
-                {updateState === "checking" ? (
-                  <Spinner size={14} />
-                ) : (
-                  <RefreshCw size={14} />
-                )}
                 {t("settings.checkUpdates")}
               </Button>
             </div>
@@ -808,12 +804,9 @@ export default function SettingsPage() {
                 clearHistory.isPending || (info.data?.snapshot_count ?? 0) === 0
               }
               variant="danger-ghost"
+              loading={clearHistory.isPending}
+              icon={<Trash2 size={14} />}
             >
-              {clearHistory.isPending ? (
-                <Spinner size={14} />
-              ) : (
-                <Trash2 size={14} />
-              )}
               {t("settings.clearHistory")}
             </Button>
           </div>

@@ -1,7 +1,7 @@
 .home-start {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3-5);
   margin-block-end: var(--space-8);
 }
 
@@ -24,7 +24,7 @@
   gap: var(--space-3);
   inline-size: 100%;
   min-block-size: 68px;
-  padding: 13px 15px;
+  padding: var(--space-3) 15px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -47,7 +47,7 @@
 }
 
 .start-card:disabled {
-  opacity: 0.6;
+  opacity: var(--disabled-opacity);
 }
 
 .start-card-mark {
@@ -64,7 +64,7 @@
 .start-card-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   flex: 1;
   min-inline-size: 0;
 }

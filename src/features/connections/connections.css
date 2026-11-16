@@ -3,7 +3,7 @@
 }
 
 .remote-scan-dialog {
-  inline-size: min(760px, 94vw);
+  inline-size: var(--dialog-w-lg);
 }
 
 .remote-scan-head-actions {
@@ -13,7 +13,7 @@
 }
 
 .remote-scan-tabs {
-  margin-block: 4px 18px;
+  margin-block: var(--space-1) var(--space-4-5);
 }
 
 .remote-scan-body .connection-section {
@@ -30,7 +30,7 @@
 
 .connection-form {
   display: grid;
-  gap: 14px;
+  gap: var(--space-3-5);
 }
 
 .field-with-action {
@@ -59,7 +59,7 @@
   display: flex;
   gap: var(--space-3);
   align-items: flex-start;
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
@@ -71,7 +71,7 @@
 
 .connection-challenge code {
   display: block;
-  margin-block: 6px;
+  margin-block: var(--space-1-5);
   font-size: var(--fs-meta);
   overflow-wrap: anywhere;
 }
@@ -82,9 +82,9 @@
 
 .cloud-missing {
   display: flex;
-  gap: 14px;
+  gap: var(--space-3-5);
   align-items: flex-start;
-  padding: 14px;
+  padding: var(--space-3-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
@@ -92,8 +92,8 @@
 
 .cloud-missing code {
   display: inline-block;
-  margin-block: 4px 10px;
-  padding: 4px 8px;
+  margin-block: var(--space-1) var(--space-2-5);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--surface);
   font-size: var(--fs-meta);
@@ -103,7 +103,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-block-end: 14px;
+  margin-block-end: var(--space-3-5);
 }
 
 .cloud-remotes {
@@ -150,18 +150,18 @@
 }
 
 .cloud-local {
-  margin-block-start: 16px;
-  padding-block-start: 14px;
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3-5);
   border-block-start: 1px solid var(--border);
 }
 
 .cloud-local h3 {
   font-size: var(--fs-body);
-  margin-block: 0 4px;
+  margin-block: 0 var(--space-1);
 }
 
 .remote-dir-dialog {
-  inline-size: min(640px, 92vw);
+  inline-size: var(--dialog-w-md);
 }
 
 .remote-dir-path {
@@ -169,10 +169,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2-5);
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
-  margin-block-end: 10px;
+  margin-block-end: var(--space-2-5);
   min-inline-size: 0;
 }
 
@@ -185,7 +185,7 @@
 .remote-dir-manual {
   display: flex;
   gap: var(--space-2);
-  margin-block-end: 10px;
+  margin-block-end: var(--space-2-5);
 }
 
 .remote-dir-manual .field {
@@ -196,16 +196,14 @@
 .remote-dir-list {
   display: grid;
   gap: var(--space-0-5);
-  max-block-size: 300px;
-  overflow-y: auto;
-  margin-block-end: 14px;
+  margin-block-end: var(--space-3-5);
 }
 
 .remote-dir-row {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-2-5);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -215,21 +213,21 @@
 }
 
 .remote-dir-row:hover {
-  background: var(--surface-raised);
+  background: var(--row-hover);
 }
 
 .cloud-connect-dialog,
 .reconnect-dialog {
-  inline-size: min(520px, 92vw);
+  inline-size: var(--dialog-w-sm);
 }
 
 .cloud-connect-status {
   display: grid;
   gap: var(--space-2-5);
-  padding: 14px;
+  padding: var(--space-3-5);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
-  margin-block-end: 16px;
+  margin-block-end: var(--space-4);
 }
 
 .muted-copy {
@@ -239,6 +237,6 @@
 .remote-scan-hint {
   color: var(--muted);
   font-size: var(--fs-read);
-  margin-block: 0 2px;
+  margin-block: 0 var(--space-0-5);
   line-height: var(--lh-body);
 }

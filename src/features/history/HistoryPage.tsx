@@ -143,14 +143,18 @@ export default function HistoryPage() {
       className="history-page"
       mode="fill"
       header={
-        <PageHeader title={t("history.title")} subtitle={t("history.subtitle")}>
-          <p className="history-counts">
-            {t("history.counts", {
-              locations: formatCount(locations.length, locale),
-              runs: formatCount(scans.length, locale),
-            })}
-          </p>
-        </PageHeader>
+        <PageHeader
+          title={t("history.title")}
+          subtitle={t("history.subtitle")}
+          meta={
+            <p className="history-counts">
+              {t("history.counts", {
+                locations: formatCount(locations.length, locale),
+                runs: formatCount(scans.length, locale),
+              })}
+            </p>
+          }
+        />
       }
     >
       {history.isLoading ? (
@@ -389,7 +393,6 @@ function RowMenu({
         <IconButton
           ref={triggerRef}
           type="button"
-          size="sm"
           label={t("history.rowActions")}
         >
           <MoreHorizontal size={16} />

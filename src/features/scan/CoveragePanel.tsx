@@ -13,7 +13,8 @@ import { formatBytes, formatDuration, formatPercent } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import type { Confidence } from "@/lib/types";
 
-import Button from "@/components/Button";
+import RetryAction from "@/components/RetryAction";
+import Notice from "@/components/Notice";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
 export default function CoveragePanel({
@@ -50,14 +51,10 @@ export default function CoveragePanel({
       <div className="tab-placeholder danger">
         <ShieldAlert size={18} />
         <span>{t("errors.coverage")}</span>
-        <Button
-          type="button"
+        <RetryAction
+          label={t("common.retry")}
           onClick={() => coverage.refetch()}
-          variant="subtle"
-          size="sm"
-        >
-          {t("common.retry")}
-        </Button>
+        />
       </div>
     );
   }
@@ -147,9 +144,9 @@ export default function CoveragePanel({
       </div>
 
       {remote ? (
-        <p className="coverage-copy coverage-remote-note">
+        <Notice variant="note" className="coverage-remote-note">
           {t("coverage.remoteNote")}
-        </p>
+        </Notice>
       ) : null}
 
       {report.hidden.length > 0 ? (

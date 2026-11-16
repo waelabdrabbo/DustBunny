@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -60,6 +61,8 @@ import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
 import PageHeader from "@/components/PageHeader";
+import RetryAction from "@/components/RetryAction";
+import Tabs from "@/components/Tabs";
 import "./scan.css";
 
 import Button from "@/components/Button";
@@ -261,12 +264,6 @@ export default function ScanPage() {
       }),
   });
 
-  useEffect(() => {
-    document
-      .querySelector(".scan-page .page-scroll")
-      ?.scrollTo({ top: 0, left: 0 });
-  }, [tab]);
-
   const scanning = data?.status === "scanning";
   const progress = data?.progress;
   const focus = layout.data?.focus;
@@ -436,7 +433,6 @@ export default function ScanPage() {
   const rootLabel = singleRoot
     ? volumeLabel || shortName(singleRoot.display_path)
     : t("scan.locations", { count: rootPaths.length });
-  const rootPath = rootPaths.join(" · ");
   const primaryRoot = rootPaths[0] ?? "";
   // At a scanned volume's root, name what the chart and inspector show after
   // the volume too, not the bare mount path.
@@ -560,28 +556,6 @@ export default function ScanPage() {
     : livePaused
       ? t("scan.resumeLive")
       : t("scan.pauseLive");
-  const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const rtl = document.documentElement.dir === "rtl";
-    const current = tabs.indexOf(tab);
-    let next = current;
-    if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
-      next = (current + 1) % tabs.length;
-    } else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
-      next = (current - 1 + tabs.length) % tabs.length;
-    } else if (event.key === "Home") {
-      next = 0;
-    } else if (event.key === "End") {
-      next = tabs.length - 1;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    setTab(tabs[next]!);
-    const tabButtons =
-      event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
-    tabButtons[next]?.focus();
-  };
-
   return (
     <Page
       mode="fill"
@@ -598,22 +572,18 @@ export default function ScanPage() {
                 <ArrowLeft size={17} className="rtl-flip" />
               </IconButton>
               <div className="scan-head-heading">
-                {rootPath ? (
-                  <Tooltip label={t("scan.root")} value={rootPath}>
-                    <h1 className="display-title scan-head-title" dir="auto">
-                      {rootLabel}
-                    </h1>
-                  </Tooltip>
-                ) : (
-                  <h1 className="display-title scan-head-title" dir="auto">
-                    {rootLabel}
-                  </h1>
-                )}
+                <h1 className="display-title scan-head-title" dir="auto">
+                  {rootLabel}
+                </h1>
                 <div className="scan-head-status">
                   <Tooltip
                     hint={recordOnly ? t("history.recordOnlyHint") : undefined}
                   >
-                    <span className="scan-status" data-tone={data.status}>
+                    <span
+                      className="scan-status"
+                      data-tone={data.status}
+                      tabIndex={0}
+                    >
                       <span className="status-dot" />
                       {headStatusLabel}
                     </span>
@@ -690,14 +660,10 @@ export default function ScanPage() {
                 <Button
                   type="button"
                   onClick={rescanAction}
-                  disabled={rescan.isPending}
+                  loading={rescan.isPending}
                   variant="primary"
+                  icon={<RefreshCw size={14} />}
                 >
-                  {rescan.isPending ? (
-                    <Spinner size={14} />
-                  ) : (
-                    <RefreshCw size={14} />
-                  )}
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </Button>
               ) : (
@@ -739,30 +705,21 @@ export default function ScanPage() {
         </header>
       }
     >
-      <div
-        className="scan-tabs"
-        role="tablist"
-        aria-label={t("scan.results")}
-        onKeyDown={onTabKeyDown}
-      >
-        {tabs.map((value) => (
-          <button
-            key={value}
-            id={`scan-tab-${value}`}
-            role="tab"
-            aria-selected={tab === value}
-            aria-controls={`scan-panel-${value}`}
-            tabIndex={tab === value ? 0 : -1}
-            className={cn("scan-tab", tab === value && "is-active")}
-            onClick={() => setTab(value)}
-          >
-            {t(`scan.${value}`)}
-            {value === "coverage" && coverageIssues > 0 ? (
-              <span className="tab-badge">{coverageIssues}</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        items={tabs.map((value) => ({
+          value,
+          label: t(`scan.${value}`),
+          badge:
+            value === "coverage" && coverageIssues > 0
+              ? coverageIssues
+              : undefined,
+        }))}
+        value={tab}
+        onChange={(value) => setTab(value as typeof tab)}
+        label={t("scan.results")}
+        idPrefix="scan-tab"
+        controlsId={(value) => `scan-panel-${value}`}
+      />
 
       <TabPanel
         value="results"
@@ -821,7 +778,6 @@ export default function ScanPage() {
               <Button
                 type="button"
                 onClick={() => void searchHere()}
-                aria-label={t("search.inFolder")}
                 variant="ghost"
                 size="sm"
               >
@@ -949,17 +905,18 @@ export default function ScanPage() {
               {hint.present ? (
                 <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
                   <span>{t("chart.hint")}</span>
-                  <button
+                  <IconButton
                     type="button"
-                    className="chart-hint-close"
-                    aria-label={t("chart.hintDismiss")}
+                    className="borderless"
+                    size="sm"
+                    label={t("chart.hintDismiss")}
                     onClick={() => {
                       setHintDismissed(true);
                       markSeen("dustbunny.chartHintSeen", "v1");
                     }}
                   >
-                    <X size={12} />
-                  </button>
+                    <X size={13} />
+                  </IconButton>
                 </p>
               ) : null}
               {layout.isLoading ? (
@@ -972,14 +929,10 @@ export default function ScanPage() {
                 <div className="chart-loading error">
                   <CircleAlert size={18} />
                   {t("errors.layout")}
-                  <Button
-                    type="button"
+                  <RetryAction
+                    label={t("common.retry")}
                     onClick={() => layout.refetch()}
-                    variant="subtle"
-                    size="sm"
-                  >
-                    {t("common.retry")}
-                  </Button>
+                  />
                 </div>
               ) : null}
               {layout.data && focusDisplay ? (
@@ -1152,8 +1105,17 @@ function TabPanel({
   className: string;
   children: ReactNode;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    const panel = panelRef.current;
+    if (panel) panel.scrollTop = 0;
+  }, [active]);
+
   return (
     <div
+      ref={panelRef}
       id={`scan-panel-${value}`}
       role="tabpanel"
       aria-labelledby={`scan-tab-${value}`}

@@ -460,7 +460,9 @@ describe("DebloatPage", () => {
   it("shows the desktop requirement outside Tauri", async () => {
     feed.isTauri = false;
     renderPage();
-    expect(await screen.findByText("Desktop app required")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/needs the DustBunny desktop app/i),
+    ).toBeInTheDocument();
     expect(feed.debloatPlan).not.toHaveBeenCalled();
   });
 });

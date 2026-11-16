@@ -104,7 +104,7 @@ export default function CloudConnectDialog({
             }
           />
           <div
-            className="cloud-connect-status"
+            className="cloud-connect-status dialog-body"
             role="status"
             aria-live="polite"
           >

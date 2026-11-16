@@ -53,6 +53,24 @@ describe("Button", () => {
 });
 
 describe("IconButton", () => {
+  it("sizes the glyph from the control, not the call site", () => {
+    render(
+      <>
+        <IconButton label="Close">
+          <X size={22} />
+        </IconButton>
+        <IconButton label="Dismiss" size="sm">
+          <X size={22} />
+        </IconButton>
+      </>,
+    );
+
+    const glyph = (name: string) =>
+      screen.getByRole("button", { name }).querySelector("svg");
+    expect(glyph("Close")).toHaveAttribute("width", "16");
+    expect(glyph("Dismiss")).toHaveAttribute("width", "14");
+  });
+
   it("names an icon-only control", async () => {
     const onClick = vi.fn();
     render(

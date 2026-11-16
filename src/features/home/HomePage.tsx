@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   FolderOpen,
   HardDrive,
+  Laptop,
   RefreshCw,
   ScanLine,
   SlidersHorizontal,
@@ -61,8 +62,8 @@ import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
 import Button from "@/components/Button";
 import TextButton from "@/components/TextButton";
+import RetryAction from "@/components/RetryAction";
 import Tag from "@/components/Tag";
-import Spinner from "@/components/Spinner";
 import PageHeader from "@/components/PageHeader";
 /**
  * The home panel is a glance: the three latest places, each with its latest
@@ -279,9 +280,10 @@ export default function HomePage() {
       {history.isLoading || volumes.isLoading ? null : history.isError ? (
         <div className="recent-empty" role="alert">
           <p className="form-error">{errorMessage(history.error)}</p>
-          <TextButton type="button" onClick={() => void history.refetch()}>
-            {t("common.retry")}
-          </TextButton>
+          <RetryAction
+            label={t("common.retry")}
+            onClick={() => void history.refetch()}
+          />
         </div>
       ) : recent.length === 0 ? (
         <p className="recent-empty">
@@ -339,27 +341,28 @@ export default function HomePage() {
           className="home-head"
           title={t("home.scanTitle")}
           subtitle={subtitle}
-        >
-          <div className="head-actions">
-            <ScanSettingsDialog
-              trigger={
-                <Button type="button" variant="ghost">
-                  <SlidersHorizontal size={16} />
-                  {t("home.scanSettings")}
-                </Button>
-              }
-            />
-            <Button
-              type="button"
-              disabled={choosing}
-              onClick={() => void choose()}
-              variant="ghost"
-            >
-              {choosing ? <Spinner size={16} /> : <FolderOpen size={16} />}
-              {t("common.chooseFolder")}
-            </Button>
-          </div>
-        </PageHeader>
+          actions={
+            <>
+              <ScanSettingsDialog
+                trigger={
+                  <Button type="button" variant="ghost">
+                    <SlidersHorizontal size={16} />
+                    {t("home.scanSettings")}
+                  </Button>
+                }
+              />
+              <Button
+                type="button"
+                loading={choosing}
+                onClick={() => void choose()}
+                variant="ghost"
+                icon={<FolderOpen size={16} />}
+              >
+                {t("common.chooseFolder")}
+              </Button>
+            </>
+          }
+        />
       }
     >
       {volumes.isLoading || history.isLoading ? (
@@ -369,13 +372,12 @@ export default function HomePage() {
       ) : null}
 
       {!isTauri() ? (
-        <section className="unavailable-panel">
-          <HardDrive size={22} />
-          <div>
-            <h2>{t("errors.notTauri")}</h2>
-            <p>{t("errors.notTauriBody")}</p>
-          </div>
-        </section>
+        <EmptyState
+          icon={Laptop}
+          size="large"
+          title={t("errors.notTauri")}
+          body={t("errors.notTauriBody")}
+        />
       ) : null}
 
       {isTauri() ? (

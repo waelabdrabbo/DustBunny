@@ -1,4 +1,9 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/format";
 
 interface Props extends Omit<ComponentPropsWithRef<"button">, "aria-label"> {
@@ -31,7 +36,9 @@ export default function IconButton({
       )}
       aria-label={label}
     >
-      {children}
+      {isValidElement<{ size?: number }>(children)
+        ? cloneElement(children, { size: size === "sm" ? 14 : 16 })
+        : children}
     </button>
   );
 }

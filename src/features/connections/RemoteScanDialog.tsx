@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Server,
   Terminal,
-  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
@@ -35,9 +34,10 @@ import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
-import IconButton from "@/components/IconButton";
+import Tabs from "@/components/Tabs";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
 interface SshForm {
   host: string;
@@ -233,16 +233,6 @@ export default function RemoteScanDialog({
     }
   };
 
-  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const next = mode === "ssh" ? "cloud" : "ssh";
-    setMode(next);
-    requestAnimationFrame(() => {
-      document.getElementById(`remote-scan-tab-${next}`)?.focus();
-    });
-  };
-
   const challenge = probe?.status === "host_key_unknown" ? probe : null;
   const mismatch = probe?.status === "host_key_mismatch" ? probe : null;
   const providerButtons = [
@@ -301,47 +291,31 @@ export default function RemoteScanDialog({
                     {t("connections.checkAgain")}
                   </Button>
                 ) : null}
-                <Dialog.Close asChild>
-                  <IconButton label={t("common.close")}>
-                    <X size={18} />
-                  </IconButton>
-                </Dialog.Close>
+                <DialogCloseButton />
               </div>
             }
           />
-          <div
-            className="scan-tabs remote-scan-tabs"
-            role="tablist"
-            aria-label={t("connections.title")}
-          >
-            <button
-              type="button"
-              role="tab"
-              id="remote-scan-tab-ssh"
-              aria-selected={mode === "ssh"}
-              tabIndex={mode === "ssh" ? 0 : -1}
-              className={mode === "ssh" ? "scan-tab is-active" : "scan-tab"}
-              onClick={() => setMode("ssh")}
-              onKeyDown={onTabKeyDown}
-            >
-              <Server size={15} aria-hidden="true" />
-              {t("connections.sshTitle")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="remote-scan-tab-cloud"
-              aria-selected={mode === "cloud"}
-              tabIndex={mode === "cloud" ? 0 : -1}
-              className={mode === "cloud" ? "scan-tab is-active" : "scan-tab"}
-              onClick={() => setMode("cloud")}
-              onKeyDown={onTabKeyDown}
-            >
-              <Cloud size={15} aria-hidden="true" />
-              {t("connections.cloudTitle")}
-            </button>
-          </div>
-          <div className="remote-scan-body">
+          <Tabs
+            className="remote-scan-tabs"
+            items={[
+              {
+                value: "ssh",
+                label: t("connections.sshTitle"),
+                icon: <Server size={15} aria-hidden="true" />,
+              },
+              {
+                value: "cloud",
+                label: t("connections.cloudTitle"),
+                icon: <Cloud size={15} aria-hidden="true" />,
+              },
+            ]}
+            value={mode}
+            onChange={(value) => setMode(value as "ssh" | "cloud")}
+            label={t("connections.title")}
+            idPrefix="remote-scan-tab"
+            controlsId={(value) => `remote-scan-panel-${value}`}
+          />
+          <div className="remote-scan-body dialog-body">
             {mode === "ssh" ? (
               <section
                 id="remote-scan-panel-ssh"

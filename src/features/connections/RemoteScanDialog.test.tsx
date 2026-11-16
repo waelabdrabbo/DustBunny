@@ -85,6 +85,12 @@ describe("RemoteScanDialog", () => {
     feed.cloudConnect.mockReset();
   });
 
+  it("puts the caret in the first field when it opens", async () => {
+    renderDialog();
+    const host = await screen.findByLabelText(/host/i);
+    await waitFor(() => expect(host).toHaveFocus());
+  });
+
   it("opens on SSH and explains how to install rclone on the cloud tab", async () => {
     renderDialog();
     expect(

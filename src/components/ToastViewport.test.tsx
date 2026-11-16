@@ -14,6 +14,37 @@ afterEach(() => {
 });
 
 describe("ToastViewport", () => {
+  it("announces a danger toast assertively", () => {
+    useAppStore.setState({
+      toasts: [{ id: 1, title: "Cleanup failed", tone: "danger" }],
+    });
+    render(<ToastViewport />);
+
+    expect(screen.getByRole("region")).toHaveAttribute(
+      "aria-live",
+      "assertive",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Cleanup failed");
+  });
+
+  it("pauses its dismissal while the pointer is over it", () => {
+    useAppStore.getState().toast({ title: "Saved", tone: "success" });
+    render(<ToastViewport />);
+    const toast = screen.getByText("Saved").closest(".toast") as HTMLElement;
+
+    act(() => {
+      toast.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(useAppStore.getState().toasts).toHaveLength(1);
+
+    act(() => {
+      toast.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(useAppStore.getState().toasts).toHaveLength(0);
+  });
+
   it("holds a dismissed toast until its exit animation finishes", () => {
     useAppStore.setState({
       toasts: [{ id: 1, title: "Scan saved", tone: "success" }],

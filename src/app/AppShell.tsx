@@ -17,6 +17,8 @@ import SearchLauncher from "@/features/search/SearchLauncher";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
 import Tooltip from "@/components/Tooltip";
+import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -51,12 +53,13 @@ export default function AppShell({ version }: Props) {
     <div className={cn("app-shell", collapsed && "rail-collapsed")}>
       <WindowDragStrip />
       <Tooltip hint={railLabel} side="right">
-        <button
+        <IconButton
           type="button"
-          className="rail-toggle"
+          className="rail-toggle borderless"
+          size="sm"
           aria-expanded={!collapsed}
           aria-controls="app-rail"
-          aria-label={railLabel}
+          label={railLabel}
           onClick={() => setRailCollapsed(!collapsed)}
         >
           {collapsed ? (
@@ -64,7 +67,7 @@ export default function AppShell({ version }: Props) {
           ) : (
             <PanelLeftClose size={16} />
           )}
-        </button>
+        </IconButton>
       </Tooltip>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
@@ -97,14 +100,14 @@ export default function AppShell({ version }: Props) {
         </nav>
         <div className="rail-footer">
           <span className="rail-version">v{version}</span>
-          <button
+          <TextButton
             type="button"
             className="rail-shortcuts"
             onClick={() => useAppStore.getState().setShortcutsOpen(true)}
           >
             <span className="kbd">?</span>
             {t("help.shortcutsTitle")}
-          </button>
+          </TextButton>
         </div>
       </aside>
       <main className="app-main">

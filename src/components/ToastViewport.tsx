@@ -15,6 +15,8 @@ export default function ToastViewport() {
   const { t } = useTranslation();
   const toasts = useAppStore((state) => state.toasts);
   const dismiss = useAppStore((state) => state.dismissToast);
+  const pause = useAppStore((state) => state.pauseToast);
+  const resume = useAppStore((state) => state.resumeToast);
   const reduced = useReducedMotion();
   const [rendered, setRendered] = useState<RenderedToast[]>(() =>
     toasts.map((toast) => ({ ...toast, leaving: false })),
@@ -68,8 +70,14 @@ export default function ToastViewport() {
 
   if (rendered.length === 0) return null;
 
+  const assertive = rendered.some((toast) => toast.tone === "danger");
+
   return (
-    <div className="toast-viewport" role="region" aria-live="polite">
+    <div
+      className="toast-viewport"
+      role="region"
+      aria-live={assertive ? "assertive" : "polite"}
+    >
       {rendered.map((toast) => (
         <div
           key={toast.id}
@@ -77,7 +85,19 @@ export default function ToastViewport() {
           aria-hidden={toast.leaving || undefined}
           inert={toast.leaving || undefined}
         >
-          <div className={cn("toast", `toast-${toast.tone}`)}>
+          <div
+            className={cn("toast", `toast-${toast.tone}`)}
+            role={toast.tone === "danger" ? "alert" : undefined}
+            onMouseEnter={() => pause(toast.id)}
+            onMouseLeave={() => resume(toast.id)}
+            onFocusCapture={() => pause(toast.id)}
+            onBlurCapture={(event) => {
+              if (event.currentTarget.contains(event.relatedTarget as Node)) {
+                return;
+              }
+              resume(toast.id);
+            }}
+          >
             <div className="toast-copy">
               <strong>{toast.title}</strong>
               {toast.message ? <span>{toast.message}</span> : null}

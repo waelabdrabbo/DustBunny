@@ -13,6 +13,8 @@ import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
 import SearchField from "@/components/SearchField";
+import SelectionBar from "@/components/SelectionBar";
+import Notice from "@/components/Notice";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import { useReturnFocus } from "@/lib/useReturnFocus";
@@ -32,6 +34,7 @@ import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 import Tooltip from "@/components/Tooltip";
 interface Props {
   scanId: string;
@@ -644,9 +647,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           </div>
 
           {category === "duplicates" && cleanup.data?.duplicates_truncated ? (
-            <p className="cleanup-scan-note">
+            <Notice variant="note" className="cleanup-scan-note">
               {t("cleanup.duplicatesPartial")}
-            </p>
+            </Notice>
           ) : null}
 
           <div className="cleanup-list-tools">
@@ -690,21 +693,29 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 ? t("cleanup.noMatches")
                 : undefined
             }
+            emptyAction={
+              listFiltered && hasCategoryItems
+                ? {
+                    label: t("cleanup.clearFilters"),
+                    onClick: () => {
+                      setSearch("");
+                      setTypeFilter("all");
+                    },
+                  }
+                : undefined
+            }
             onToggle={toggle}
             onToggleGroup={toggleGroup}
             menuItems={menuItems}
           />
 
-          <div className="cleanup-summary">
-            <div>
-              <span>
-                {t("cleanup.selectedCount", { count: selectedItems.length })}
-              </span>
-              <strong>{formatBytes(selectedBytes, locale)}</strong>
-            </div>
-            {selectedItems.length === 0 ? (
-              <p className="cleanup-select-hint">{t("cleanup.selectHint")}</p>
-            ) : null}
+          <SelectionBar
+            label={t("cleanup.selectedCount", { count: selectedItems.length })}
+            value={formatBytes(selectedBytes, locale)}
+            hint={
+              selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+            }
+          >
             <Button
               variant={embedded ? "ghost" : "primary"}
               disabled={selectedItems.length === 0 || preview.isPending}
@@ -713,7 +724,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             >
               {t("cleanup.review")}
             </Button>
-          </div>
+          </SelectionBar>
         </section>
       </div>
 
@@ -727,149 +738,159 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <DialogHeader
               title={t("cleanup.reviewTitle")}
               description={t("cleanup.reviewSubtitle")}
-              actions={
-                <Dialog.Close asChild>
-                  <IconButton label={t("common.close")}>
-                    <X size={18} />
-                  </IconButton>
-                </Dialog.Close>
-              }
+              actions={<DialogCloseButton />}
             />
             {plan ? (
               <>
-                <div className="cleanup-review-summary">
-                  <div>
-                    <span>
-                      {t("cleanup.selectedCount", { count: plan.items.length })}
-                    </span>
-                    <strong>{formatBytes(plan.total_allocated, locale)}</strong>
+                <div className="dialog-body">
+                  <div className="cleanup-review-summary">
+                    <div>
+                      <span>
+                        {t("cleanup.selectedCount", {
+                          count: plan.items.length,
+                        })}
+                      </span>
+                      <strong>
+                        {formatBytes(plan.total_allocated, locale)}
+                      </strong>
+                    </div>
+                    <Tag>{t("cleanup.reviewNote")}</Tag>
                   </div>
-                  <Tag>{t("cleanup.reviewNote")}</Tag>
-                </div>
-                <p className="cleanup-review-ledger">
-                  <ShieldCheck size={14} aria-hidden="true" />
-                  <span>
-                    {t(
-                      pluralize(
-                        plan.items.length,
-                        "cleanup.ledgerOne",
-                        "cleanup.ledgerMany",
-                      ),
-                      {
-                        count: formatCount(plan.items.length, locale),
-                        size: formatBytes(plan.total_allocated, locale),
-                        mode:
-                          mode === "permanent"
-                            ? t("cleanup.deletePermanently")
-                            : t("cleanup.moveToTrash"),
-                      },
-                    )}
-                  </span>
-                </p>
-                <div className="cleanup-review-list">
-                  {plan.items.map((item) => {
-                    const duplicate = selectedById.get(item.node_id)?.duplicate;
-                    return (
-                      <div className="cleanup-review-row" key={item.node_id}>
-                        <span className={cn("safety-dot", item.safety)} />
-                        <Tooltip
-                          hint={
-                            duplicate && !duplicate.kept
-                              ? t("cleanup.duplicateKept", {
-                                  name: duplicate.kept_name,
-                                })
-                              : undefined
-                          }
-                        >
-                          <span className="cleanup-review-path" dir="ltr">
-                            {item.path}
-                          </span>
-                        </Tooltip>
-                        {duplicate ? (
+                  <p className="cleanup-review-ledger">
+                    <ShieldCheck size={14} aria-hidden="true" />
+                    <span>
+                      {t(
+                        pluralize(
+                          plan.items.length,
+                          "cleanup.ledgerOne",
+                          "cleanup.ledgerMany",
+                        ),
+                        {
+                          count: formatCount(plan.items.length, locale),
+                          size: formatBytes(plan.total_allocated, locale),
+                          mode:
+                            mode === "permanent"
+                              ? t("cleanup.deletePermanently")
+                              : t("cleanup.moveToTrash"),
+                        },
+                      )}
+                    </span>
+                  </p>
+                  <div className="cleanup-review-list">
+                    {plan.items.map((item) => {
+                      const duplicate = selectedById.get(
+                        item.node_id,
+                      )?.duplicate;
+                      return (
+                        <div className="cleanup-review-row" key={item.node_id}>
+                          <span className={cn("safety-dot", item.safety)} />
                           <Tooltip
                             hint={
-                              duplicate.kept
-                                ? t("cleanup.duplicateOriginalNote")
+                              duplicate && !duplicate.kept
+                                ? t("cleanup.duplicateKept", {
+                                    name: duplicate.kept_name,
+                                  })
                                 : undefined
                             }
                           >
                             <span
-                              className={cn(
-                                "cleanup-item-tag",
-                                duplicate.kept && "kept",
-                              )}
+                              className="cleanup-review-path"
+                              dir="ltr"
+                              tabIndex={0}
                             >
-                              {t(
-                                duplicate.kept
-                                  ? "cleanup.duplicateOriginalBadge"
-                                  : "cleanup.duplicateExtraBadge",
-                              )}
+                              {item.path}
                             </span>
                           </Tooltip>
-                        ) : null}
-                        <span>{formatBytes(item.allocated, locale)}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-                {plan.warnings.map((warning) => (
-                  <p className="cleanup-warning" key={warning}>
-                    <AlertTriangle size={14} /> {warning}
-                  </p>
-                ))}
-                {duplicateConflicts > 0 ? (
-                  <p className="cleanup-warning">
-                    <AlertTriangle size={14} />{" "}
-                    {t("cleanup.duplicateAllSelected")}
-                  </p>
-                ) : null}
-                {hasLeftovers ? (
-                  <p className="cleanup-warning">
-                    <AlertTriangle size={14} /> {t("cleanup.leftoverWarning")}
-                  </p>
-                ) : null}
-                <div className="cleanup-mode">
-                  <span className="field-label">{t("cleanup.mode")}</span>
-                  <div
-                    className="segmented wide"
-                    role="group"
-                    aria-label={t("cleanup.mode")}
-                  >
-                    <button
-                      type="button"
-                      className={mode === "trash" ? "is-active" : ""}
-                      aria-pressed={mode === "trash"}
-                      onClick={() => setMode("trash")}
-                    >
-                      <Trash2 size={13} /> {t("cleanup.moveToTrash")}
-                    </button>
-                    <button
-                      type="button"
-                      className={mode === "permanent" ? "is-active danger" : ""}
-                      aria-pressed={mode === "permanent"}
-                      onClick={() => setMode("permanent")}
-                    >
-                      {t("cleanup.deletePermanently")}
-                    </button>
+                          {duplicate ? (
+                            <Tooltip
+                              hint={
+                                duplicate.kept
+                                  ? t("cleanup.duplicateOriginalNote")
+                                  : undefined
+                              }
+                            >
+                              <span
+                                className={cn(
+                                  "cleanup-item-tag",
+                                  duplicate.kept && "kept",
+                                )}
+                              >
+                                {t(
+                                  duplicate.kept
+                                    ? "cleanup.duplicateOriginalBadge"
+                                    : "cleanup.duplicateExtraBadge",
+                                )}
+                              </span>
+                            </Tooltip>
+                          ) : null}
+                          <span>{formatBytes(item.allocated, locale)}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-                {mode === "permanent" ? (
-                  <div className="permanent-warning">
-                    <AlertTriangle size={16} />
-                    <div>
-                      <strong>{t("cleanup.permanentWarning")}</strong>
-                      <p>{t("cleanup.permanentConfirm")}</p>
-                      <input
-                        className="field confirm-field"
-                        value={confirmText}
-                        onChange={(event) => setConfirmText(event.target.value)}
-                        placeholder={confirmWord}
-                        dir="ltr"
-                        aria-label={t("cleanup.permanentConfirm")}
-                      />
+                  {plan.warnings.map((warning) => (
+                    <p className="cleanup-warning" key={warning}>
+                      <AlertTriangle size={14} /> {warning}
+                    </p>
+                  ))}
+                  {duplicateConflicts > 0 ? (
+                    <p className="cleanup-warning">
+                      <AlertTriangle size={14} />{" "}
+                      {t("cleanup.duplicateAllSelected")}
+                    </p>
+                  ) : null}
+                  {hasLeftovers ? (
+                    <p className="cleanup-warning">
+                      <AlertTriangle size={14} /> {t("cleanup.leftoverWarning")}
+                    </p>
+                  ) : null}
+                  <div className="cleanup-mode">
+                    <span className="field-label">{t("cleanup.mode")}</span>
+                    <div
+                      className="segmented wide"
+                      role="group"
+                      aria-label={t("cleanup.mode")}
+                    >
+                      <button
+                        type="button"
+                        className={mode === "trash" ? "is-active" : ""}
+                        aria-pressed={mode === "trash"}
+                        onClick={() => setMode("trash")}
+                      >
+                        <Trash2 size={13} /> {t("cleanup.moveToTrash")}
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          mode === "permanent" ? "is-active danger" : ""
+                        }
+                        aria-pressed={mode === "permanent"}
+                        onClick={() => setMode("permanent")}
+                      >
+                        {t("cleanup.deletePermanently")}
+                      </button>
                     </div>
                   </div>
-                ) : null}
+                  {mode === "permanent" ? (
+                    <div className="permanent-warning">
+                      <AlertTriangle size={16} />
+                      <div>
+                        <strong>{t("cleanup.permanentWarning")}</strong>
+                        <p>{t("cleanup.permanentConfirm")}</p>
+                        <input
+                          className="field confirm-field"
+                          value={confirmText}
+                          onChange={(event) =>
+                            setConfirmText(event.target.value)
+                          }
+                          placeholder={confirmWord}
+                          dir="ltr"
+                          aria-label={t("cleanup.permanentConfirm")}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
                 <div className="dialog-actions">
                   <Dialog.Close asChild>
                     <Button type="button" variant="ghost">
@@ -912,6 +933,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             className="dialog-content cleanup-result-dialog"
             {...resultFocus}
           >
+            <DialogCloseButton />
             <div className="result-icon">
               <Check size={24} />
             </div>

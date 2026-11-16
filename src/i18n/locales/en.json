@@ -64,7 +64,8 @@
     "comingSoon": "Coming soon",
     "pathCopied": "Path copied",
     "clear": "Clear",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "localOnly": "Files stay on this computer."
   },
   "drop": {
     "title": "Drop to scan",
@@ -355,7 +356,7 @@
   },
   "history": {
     "title": "History",
-    "subtitle": "Every location you scan is listed with its latest scan. Open one to review its figures and earlier scans.",
+    "subtitle": "Every scanned location, with its latest scan and earlier runs.",
     "locations": "locations",
     "counts": "{{locations}} locations · {{runs}} scans",
     "location": "Location",
@@ -419,7 +420,6 @@
     "chooseFolderTitle": "Choose a folder to clean",
     "homeFolder": "Home folder",
     "scopeCount": "{{count}} folders",
-    "scopeNote": "Files stay on this computer.",
     "scopeLabel": "Scope",
     "privacyLabel": "Privacy",
     "catalogueTitle": "What a smart scan covers",
@@ -437,8 +437,6 @@
     "startAgain": "Start a new scan",
     "scannedWhen": "Scanned {{when}}",
     "scannedFiles": "{{count}} files",
-    "notTauriTitle": "Desktop app required",
-    "notTauriBody": "Open DustBunny as the desktop app to scan this computer. The browser preview cannot reach the scanner.",
     "tray": "Cleanup tray",
     "trayEmpty": "Add files or folders from a scan to review them here.",
     "trayCount": "{{count}} items · {{size}}",
@@ -543,7 +541,8 @@
     "activityAllTime": "All time: {{deleted}} deleted permanently · {{trashed}} in the Trash",
     "activityAllTimeUnknown": "All time: {{deleted}} deleted permanently · {{trashed}} in the Trash · {{unknown}} from earlier cleanups",
     "ledgerOne": "1 path re-checked · {{size}} · {{mode}}",
-    "ledgerMany": "{{count}} paths re-checked · {{size}} · {{mode}}"
+    "ledgerMany": "{{count}} paths re-checked · {{size}} · {{mode}}",
+    "clearFilters": "Clear filters"
   },
   "settings": {
     "title": "Settings",
@@ -778,8 +777,6 @@
   "debloat": {
     "title": "OS Debloater",
     "subtitle": "Turn off optional system features. Security, updates, and networking stay on.",
-    "desktopRequiredTitle": "Desktop app required",
-    "desktopRequiredBody": "Open DustBunny as the desktop app to read this computer's settings. The browser preview cannot reach the system.",
     "loading": "Reading the system…",
     "errorTitle": "System settings could not be read",
     "errorBody": "Nothing was changed. Try again in a moment.",

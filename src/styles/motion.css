@@ -204,9 +204,7 @@
 
 .debloat-collapse {
   margin-block-start: 0;
-  transition:
-    grid-template-rows var(--motion-layout) var(--ease-out),
-    margin-block-start var(--motion-layout) var(--ease-out);
+  transition: grid-template-rows var(--motion-layout) var(--ease-out);
 }
 
 .debloat-collapse[data-state="open"] {

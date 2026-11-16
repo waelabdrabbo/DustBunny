@@ -4,6 +4,14 @@ interface CloseFocusEvent {
   preventDefault(): void;
 }
 
+interface OpenFocusEvent {
+  preventDefault(): void;
+  currentTarget: EventTarget | null;
+}
+
+const FIRST_FIELD =
+  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])';
+
 /**
  * Hands focus back to the control that opened a dialog. Radix restores it only
  * for a `Dialog.Trigger`; dialogs opened from a toolbar or a shortcut pass
@@ -12,10 +20,16 @@ interface CloseFocusEvent {
 export function useReturnFocus() {
   const opener = useRef<HTMLElement | null>(null);
 
-  const onOpenAutoFocus = useCallback(() => {
+  const onOpenAutoFocus = useCallback((event: OpenFocusEvent) => {
     const active = document.activeElement;
     opener.current =
       active instanceof HTMLElement && active !== document.body ? active : null;
+    const content = event.currentTarget;
+    if (!(content instanceof HTMLElement)) return;
+    const field = content.querySelector<HTMLElement>(FIRST_FIELD);
+    if (!field) return;
+    event.preventDefault();
+    field.focus();
   }, []);
 
   const onCloseAutoFocus = useCallback((event: CloseFocusEvent) => {

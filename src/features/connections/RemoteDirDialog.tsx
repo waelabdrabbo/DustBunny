@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronUp, Folder, X } from "lucide-react";
+import { ChevronUp, Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import type { CloudDir, SshDir } from "@/lib/types";
 
 import Button from "@/components/Button";
-import IconButton from "@/components/IconButton";
 import DialogHeader from "@/components/DialogHeader";
+import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
 interface Props {
   open: boolean;
@@ -57,69 +57,65 @@ export default function RemoteDirDialog({
           <DialogHeader
             title={title}
             description={t("connections.browseHint")}
-            actions={
-              <Dialog.Close asChild>
-                <IconButton label={t("common.close")}>
-                  <X size={18} />
-                </IconButton>
-              </Dialog.Close>
-            }
+            actions={<DialogCloseButton />}
           />
-          <div className="remote-dir-path">
-            <code dir="ltr">{path || "/"}</code>
-            {parent != null ? (
-              <Button
-                type="button"
-                onClick={() => onNavigate(parent)}
-                variant="ghost"
-                size="sm"
-              >
-                <ChevronUp size={14} />
-                {t("connections.up")}
-              </Button>
-            ) : null}
-          </div>
-          <form
-            className="remote-dir-manual"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (manual.trim()) onNavigate(manual.trim());
-            }}
-          >
-            <input
-              className="field"
-              dir="ltr"
-              value={manual}
-              aria-label={t("connections.folderPath")}
-              onChange={(event) => setManual(event.target.value)}
-            />
-            <Button type="submit" variant="ghost" size="sm">
-              {t("connections.go")}
-            </Button>
-          </form>
-          <div className="remote-dir-list" role="list">
-            {loading ? (
-              <LoadingState size={16} label={t("common.loading")} />
-            ) : error ? (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            ) : entries.length === 0 ? (
-              <p className="muted-copy">{t("connections.noFolders")}</p>
-            ) : (
-              entries.map((entry) => (
-                <button
-                  key={entry.path}
+          <div className="dialog-body">
+            <div className="remote-dir-path">
+              <code dir="ltr">{path || "/"}</code>
+              {parent != null ? (
+                <Button
                   type="button"
-                  className="remote-dir-row"
-                  role="listitem"
-                  onClick={() => onNavigate(entry.path)}
+                  onClick={() => onNavigate(parent)}
+                  variant="ghost"
+                  size="sm"
                 >
-                  <Folder size={16} aria-hidden="true" />
-                  <span dir="ltr">{entry.name}</span>
-                </button>
-              ))
-            )}
+                  <ChevronUp size={14} />
+                  {t("connections.up")}
+                </Button>
+              ) : null}
+            </div>
+            <form
+              className="remote-dir-manual"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (manual.trim()) onNavigate(manual.trim());
+              }}
+            >
+              <input
+                className="field"
+                dir="ltr"
+                value={manual}
+                aria-label={t("connections.folderPath")}
+                onChange={(event) => setManual(event.target.value)}
+              />
+              <Button type="submit" variant="ghost" size="sm">
+                {t("connections.go")}
+              </Button>
+            </form>
+            <div className="remote-dir-list" role="list">
+              {loading ? (
+                <LoadingState size={16} label={t("common.loading")} />
+              ) : error ? (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              ) : entries.length === 0 ? (
+                <p className="muted-copy">{t("connections.noFolders")}</p>
+              ) : (
+                entries.map((entry) => (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    className="remote-dir-row"
+                    role="listitem"
+                    onClick={() => onNavigate(entry.path)}
+                  >
+                    <Folder size={16} aria-hidden="true" />
+                    <span dir="ltr">{entry.name}</span>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
           <div className="dialog-actions">
             <Dialog.Close asChild>
