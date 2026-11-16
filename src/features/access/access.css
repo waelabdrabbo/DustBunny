@@ -24,7 +24,7 @@
   block-size: 34px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--warning-mark) 12%, transparent);
-  color: var(--warning-mark);
+  color: var(--warning);
 }
 
 .access-notice.is-granted .access-notice-icon {
@@ -77,7 +77,7 @@
 
 .access-inline svg {
   flex: 0 0 auto;
-  color: var(--warning-mark);
+  color: var(--warning);
 }
 
 .access-inline p {
@@ -92,5 +92,5 @@
 }
 
 .access-settings .access-status.is-denied {
-  color: var(--warning-mark);
+  color: var(--warning);
 }

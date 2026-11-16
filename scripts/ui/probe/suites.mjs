@@ -6651,6 +6651,248 @@ export async function motionSuite(page) {
   return checks;
 }
 
+/**
+ * Search is one control: every list filter and the ⌘K bar share the
+ * `SearchField` skin, so height, border, fill, focus treatment and the clear
+ * affordance are compared rather than assumed.
+ */
+async function searchSkin(page, container) {
+  return page.evaluate(`(function(){
+    var box = document.querySelector(${JSON.stringify(container)});
+    if (!box) return null;
+    var input = box.querySelector('input');
+    var icon = box.querySelector('svg');
+    var style = getComputedStyle(box);
+    var rect = box.getBoundingClientRect();
+    return {
+      height: Math.round(rect.height * 10) / 10,
+      width: Math.round(rect.width),
+      border: style.borderTopColor,
+      borderWidth: style.borderTopWidth,
+      radius: style.borderTopLeftRadius,
+      background: style.backgroundColor,
+      icon: icon ? Math.round(icon.getBoundingClientRect().width) : null,
+      inputFont: input ? parseFloat(getComputedStyle(input).fontSize) : null,
+      type: input ? input.type : null,
+      value: input ? input.value : null,
+      clear: !!box.querySelector('.search-field-clear')
+    };
+  })()`);
+}
+
+async function focusSkin(page, container) {
+  return page.evaluate(`(function(){
+    var box = document.querySelector(${JSON.stringify(container)});
+    if (!box) return null;
+    var input = box.querySelector('input');
+    if (!input) return null;
+    input.focus();
+    var rest = getComputedStyle(box);
+    return {
+      border: rest.borderTopColor,
+      shadow: rest.boxShadow,
+      focused: document.activeElement === input,
+      inputOutline: getComputedStyle(input).outlineStyle,
+      inputOutlineWidth: getComputedStyle(input).outlineWidth
+    };
+  })()`);
+}
+
+async function ensureCleanupPanel(page) {
+  await goRoute(page, "#/cleanup", ".cleanup-page");
+  await sleep(300);
+  if (await page.evaluate(`!!document.querySelector('.cleanup-search')`)) {
+    return true;
+  }
+  try {
+    await page.evaluate(`(function(){
+      var button = document.querySelector('.cleanup-start-actions .button.primary') ||
+        document.querySelector('.cleanup-page .head-actions .button.primary');
+      if (button) button.click();
+    })()`);
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (await page.evaluate(`!!document.querySelector('.cleanup-search')`)) {
+        return true;
+      }
+      await sleep(500);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export async function controlsSuite(page) {
+  const checks = [];
+
+  const skins = {};
+  for (const [name, route, container] of [
+    ["help", "#/help", ".help-search"],
+    ["debloat", "#/debloat", ".debloat-search"],
+  ]) {
+    await goRoute(page, route, container);
+    await sleep(250);
+    skins[name] = await searchSkin(page, container);
+  }
+
+  const cleanupReady = await ensureCleanupPanel(page);
+  skins.cleanup = cleanupReady
+    ? await searchSkin(page, ".cleanup-search")
+    : null;
+
+  for (const [name, skin] of Object.entries(skins)) {
+    checks.push(
+      check(
+        `controls.search-${name}-box`,
+        Boolean(skin) &&
+          skin.type === "text" &&
+          skin.height >= 32 &&
+          skin.height <= 36 &&
+          skin.icon === 14,
+        {
+          phase: 5,
+          expected: "one text input, 34px tall, a 14px mark and the shared box",
+          actual: skin,
+          selector: `.${name}-search`,
+          target: "src/components/SearchField.tsx",
+        },
+      ),
+    );
+    if (!skin) {
+      checks.push(
+        skipped(`controls.search-${name}-clear`, {
+          phase: 5,
+          detail: `${name} search was not reachable in this run`,
+          selector: `.${name}-search`,
+          target: "src/components/SearchField.tsx",
+        }),
+      );
+    }
+  }
+
+  const measured = Object.entries(skins).filter(([, skin]) => skin);
+  const heights = new Set(measured.map(([, skin]) => skin.height));
+  const borders = new Set(measured.map(([, skin]) => skin.border));
+  const radii = new Set(measured.map(([, skin]) => skin.radius));
+  checks.push(
+    check(
+      "controls.search-parity",
+      measured.length >= 2 &&
+        heights.size === 1 &&
+        borders.size === 1 &&
+        radii.size === 1,
+      {
+        phase: 5,
+        expected: "one height, border and radius across every list search",
+        actual: { skins: skins, heights: [...heights], borders: [...borders] },
+        selector: ".search-field",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  // The clear control appears only with a value, and clears without losing focus.
+  await goRoute(page, "#/help", ".help-search");
+  await page.fill(".help-search input", "chart");
+  const filled = await searchSkin(page, ".help-search");
+  await page.evaluate(`(function(){
+    var button = document.querySelector('.help-search .search-field-clear');
+    if (button) button.click();
+  })()`);
+  const cleared = await page.evaluate(`(function(){
+    var input = document.querySelector('.help-search input');
+    return {
+      value: input ? input.value : null,
+      focused: !!input && document.activeElement === input
+    };
+  })()`);
+  checks.push(
+    check(
+      "controls.search-clear",
+      filled?.clear === true && cleared.value === "" && cleared.focused,
+      {
+        phase: 5,
+        expected:
+          "a clear button while the field has a value; clicking it empties and refocuses",
+        actual: { filled, cleared },
+        selector: ".help-search .search-field-clear",
+        target: "src/components/SearchField.tsx",
+      },
+    ),
+  );
+
+  const rest = await searchSkin(page, ".help-search");
+  const focus = await focusSkin(page, ".help-search");
+  checks.push(
+    check(
+      "controls.search-focus",
+      Boolean(rest && focus) &&
+        focus.focused &&
+        (focus.border !== rest.border || focus.shadow !== "none"),
+      {
+        phase: 5,
+        expected: "focusing the field changes the box, not nothing",
+        actual: { rest, focus },
+        selector: ".help-search",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
+  // The ⌘K bar is the same control in its borderless variant, and it is named.
+  await openSearch(page);
+  const overlay = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.search-dialog');
+    var input = document.querySelector('.search-bar input');
+    var box = document.querySelector('.search-bar .search-field');
+    if (!dialog || !input) return null;
+    var labelledby = dialog.getAttribute('aria-labelledby');
+    var label = labelledby ? document.getElementById(labelledby) : null;
+    input.focus();
+    return {
+      name: label ? label.textContent.trim() : null,
+      focused: document.activeElement === input,
+      bar: !!box && box.classList.contains('is-bar'),
+      height: box ? Math.round(box.getBoundingClientRect().height) : null,
+      outline: getComputedStyle(input).outlineStyle,
+      outlineWidth: getComputedStyle(input).outlineWidth
+    };
+  })()`);
+  await page.fill(".search-bar input", "photo");
+  const overlayClear = await page.evaluate(`(function(){
+    var button = document.querySelector('.search-bar .search-field-clear');
+    var label = button ? button.getAttribute('aria-label') : null;
+    if (button) button.click();
+    var input = document.querySelector('.search-bar input');
+    return { label: label, value: input ? input.value : null };
+  })()`);
+  await closeDialogs(page);
+
+  checks.push(
+    check(
+      "controls.search-overlay",
+      Boolean(overlay) &&
+        Boolean(overlay.name) &&
+        overlay.focused &&
+        overlay.bar &&
+        overlay.outline !== "none" &&
+        overlayClear.label === "Clear" &&
+        overlayClear.value === "",
+      {
+        phase: 5,
+        expected:
+          "the ⌘K bar shares the control, keeps a focus ring naming it, and clears",
+        actual: { overlay, overlayClear },
+        selector: ".search-bar .search-field",
+        target: "src/features/search/SearchOverlay.tsx",
+      },
+    ),
+  );
+
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -6661,4 +6903,5 @@ export const SUITES = {
   volumes: volumesSuite,
   connections: connectionsSuite,
   motion: motionSuite,
+  controls: controlsSuite,
 };

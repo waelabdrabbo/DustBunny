@@ -58,6 +58,8 @@ import CleanupPanel from "@/features/cleanup/CleanupPanel";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
+import EmptyState from "@/components/EmptyState";
+import PageHeader from "@/components/PageHeader";
 import "./scan.css";
 
 import Button from "@/components/Button";
@@ -398,32 +400,32 @@ export default function ScanPage() {
 
   if (summary.isLoading) {
     return (
-      <div className="page loading-page">
-        <Spinner size={24} />
-        <span>{t("common.loading")}</span>
-      </div>
+      <span className="sr-only" role="status">
+        {t("common.loading")}
+      </span>
     );
   }
 
   if (summary.isError || !data) {
     return (
-      <div className="page centered-state">
-        <CircleAlert size={28} />
-        <h1>{t("scan.notFound")}</h1>
-        <p>{errorMessage(summary.error)}</p>
-        <div className="state-actions">
-          <Button type="button" onClick={() => navigate("/")} variant="primary">
-            {t("scan.backHome")}
-          </Button>
-          <Button
-            type="button"
-            onClick={() => summary.refetch()}
-            variant="ghost"
-          >
-            {t("common.retry")}
-          </Button>
-        </div>
-      </div>
+      <Page header={<PageHeader title={t("nav.scan")} />}>
+        <EmptyState
+          size="large"
+          level={2}
+          icon={CircleAlert}
+          title={t("scan.notFound")}
+          body={errorMessage(summary.error)}
+          action={{
+            label: t("scan.backHome"),
+            primary: true,
+            onClick: () => navigate("/"),
+          }}
+          secondaryAction={{
+            label: t("common.retry"),
+            onClick: () => summary.refetch(),
+          }}
+        />
+      </Page>
     );
   }
 

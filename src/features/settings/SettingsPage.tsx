@@ -33,6 +33,7 @@ import { useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
 import FormField from "@/components/FormField";
+import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import { AccessSettings } from "@/features/access/AccessNotice";
@@ -43,6 +44,7 @@ import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import PageHeader from "@/components/PageHeader";
+import EmptyState from "@/components/EmptyState";
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -192,7 +194,24 @@ export default function SettingsPage() {
       queryClient.setQueryData(["indexStatus"], status);
       setIndexRoots([]);
     },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
+
+  const requestClearIndex = async (event: MouseEvent<HTMLButtonElement>) => {
+    const confirmed = await confirmDestructive({
+      title: t("settings.clearIndexTitle"),
+      message: t("settings.clearIndexBody"),
+      okLabel: t("settings.clear"),
+      cancelLabel: t("common.cancel"),
+      returnFocus: event.currentTarget,
+    });
+    if (confirmed) clearIndex.mutate();
+  };
 
   const draftRef = useRef<Settings | null>(null);
   const pendingRef = useRef<Settings | null>(null);
@@ -256,39 +275,38 @@ export default function SettingsPage() {
     [flushPending],
   );
 
-  if (query.isLoading) {
+  if (query.isLoading || (!draft && !query.isError)) {
     return (
-      <div className="page loading-page">
-        <Spinner size={22} />
-        <span>{t("common.loading")}</span>
-      </div>
+      <span className="sr-only" role="status">
+        {t("common.loading")}
+      </span>
     );
   }
 
   if (!draft) {
-    if (!query.isError) {
-      return (
-        <div className="page loading-page">
-          <Spinner size={22} />
-          <span>{t("common.loading")}</span>
-        </div>
-      );
-    }
     return (
-      <div className="page centered-state">
-        <CircleAlert size={28} />
-        <h1>{t("errors.settings")}</h1>
-        {query.error ? <p>{errorMessage(query.error)}</p> : null}
-        <div className="state-actions">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void query.refetch()}
-          >
-            {t("common.retry")}
-          </Button>
-        </div>
-      </div>
+      <Page
+        className="settings-page"
+        header={
+          <PageHeader
+            title={t("settings.title")}
+            subtitle={t("settings.subtitle")}
+          />
+        }
+      >
+        <EmptyState
+          size="large"
+          level={2}
+          icon={CircleAlert}
+          title={t("errors.settings")}
+          body={query.error ? errorMessage(query.error) : undefined}
+          action={{
+            label: t("common.retry"),
+            primary: true,
+            onClick: () => void query.refetch(),
+          }}
+        />
+      </Page>
     );
   }
 
@@ -458,30 +476,26 @@ export default function SettingsPage() {
             </button>
           </div>
           <div className="field-row">
-            <FormField label={t("settings.keepScans")}>
-              <input
-                className="field"
-                type="number"
-                min={1}
-                max={500}
-                value={draft.max_snapshots}
-                onChange={(event) =>
-                  update("max_snapshots", Number(event.target.value))
-                }
-              />
-            </FormField>
-            <FormField label={t("settings.keepDays")}>
-              <input
-                className="field"
-                type="number"
-                min={1}
-                max={3650}
-                value={draft.max_snapshot_age_days}
-                onChange={(event) =>
-                  update("max_snapshot_age_days", Number(event.target.value))
-                }
-              />
-            </FormField>
+            <TextField
+              label={t("settings.keepScans")}
+              type="number"
+              min={1}
+              max={500}
+              value={draft.max_snapshots}
+              onChange={(event) =>
+                update("max_snapshots", Number(event.target.value))
+              }
+            />
+            <TextField
+              label={t("settings.keepDays")}
+              type="number"
+              min={1}
+              max={3650}
+              value={draft.max_snapshot_age_days}
+              onChange={(event) =>
+                update("max_snapshot_age_days", Number(event.target.value))
+              }
+            />
           </div>
         </section>
 
@@ -616,11 +630,10 @@ export default function SettingsPage() {
             </Button>
             <Button
               type="button"
-              onClick={() => clearIndex.mutate()}
+              onClick={requestClearIndex}
               disabled={indexStatus.data?.state !== "ready"}
-              variant="subtle"
+              variant="danger-ghost"
               size="sm"
-              className="danger-text"
             >
               <Trash2 size={14} /> {t("settings.clear")}
             </Button>

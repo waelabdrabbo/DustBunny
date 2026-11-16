@@ -23,6 +23,8 @@ import { copyPath } from "@/lib/clipboard";
 import { folderFilter } from "@/lib/search";
 import { isIndexStale } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
+import { useReturnFocus } from "@/lib/useReturnFocus";
+import SearchField from "@/components/SearchField";
 import {
   clearRecentSearches,
   readRecentSearches,
@@ -55,6 +57,7 @@ function useDebounced<T>(value: T, delay: number): T {
 
 export default function SearchOverlay() {
   const { t, i18n } = useTranslation();
+  const returnFocus = useReturnFocus();
   const open = useAppStore((state) => state.searchOpen);
   const setOpen = useAppStore((state) => state.setSearchOpen);
   const activeScanId = useAppStore((state) => state.activeScanId);
@@ -274,14 +277,17 @@ export default function SearchOverlay() {
         <Dialog.Content
           className="dialog-content search-dialog"
           onKeyDown={onKeyDown}
-          aria-describedby="search-desc"
+          {...returnFocus}
         >
+          <Dialog.Title className="sr-only">
+            {t("search.launcher")}
+          </Dialog.Title>
           <div className="search-bar">
-            <Search size={19} className="search-bar-icon" />
-            <input
-              ref={inputRef}
+            <SearchField
+              variant="bar"
+              inputRef={inputRef}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={setQuery}
               placeholder={
                 source === "scan"
                   ? activeScanId
@@ -291,24 +297,29 @@ export default function SearchOverlay() {
                     ? t("search.placeholderIndex")
                     : t("search.placeholderNoIndex")
               }
-              aria-label={t("common.search")}
+              label={t("common.search")}
+              clearLabel={t("common.clear")}
               role="combobox"
               aria-expanded={hits.length > 0}
               aria-controls="search-results"
               aria-autocomplete="list"
               aria-activedescendant={activeHitId}
-              autoComplete="off"
-              spellCheck={false}
+              trailing={
+                <>
+                  {search.isFetching ? (
+                    <Spinner size={16} className="muted" />
+                  ) : null}
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    onClick={() => setOpen(false)}
+                    label={t("common.close")}
+                  >
+                    <X size={16} />
+                  </IconButton>
+                </>
+              }
             />
-            {search.isFetching ? <Spinner size={16} className="muted" /> : null}
-            <IconButton
-              type="button"
-              size="sm"
-              onClick={() => setOpen(false)}
-              label={t("common.close")}
-            >
-              <X size={16} />
-            </IconButton>
           </div>
 
           <div className="search-sources">
@@ -337,7 +348,7 @@ export default function SearchOverlay() {
             </button>
           </div>
 
-          <Dialog.Description id="search-desc" className="sr-only">
+          <Dialog.Description className="sr-only">
             {t("search.description")}
           </Dialog.Description>
 

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -32,6 +33,8 @@ import "./connections.css";
 
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
+import TextField from "@/components/TextField";
+import Select from "@/components/Select";
 import IconButton from "@/components/IconButton";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
@@ -81,6 +84,7 @@ export default function RemoteScanDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const navigate = useNavigate();
   const { start } = useRemoteScan();
   const [mode, setMode] = useState<"ssh" | "cloud">("ssh");
@@ -280,12 +284,11 @@ export default function RemoteScanDialog({
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content remote-scan-dialog"
-          aria-describedby="remote-scan-desc"
+          {...returnFocus}
         >
           <DialogHeader
             title={t("connections.title")}
             description={t("connections.subtitle")}
-            descriptionId="remote-scan-desc"
             actions={
               <div className="remote-scan-head-actions">
                 {mode === "cloud" ? (
@@ -349,54 +352,45 @@ export default function RemoteScanDialog({
                 <p className="remote-scan-hint">{t("connections.sshHint")}</p>
                 <div className="connection-form">
                   <div className="field-row">
-                    <FormField label={t("connections.host")}>
-                      <input
-                        className="field"
-                        dir="ltr"
-                        autoComplete="off"
-                        placeholder="server.example.com"
-                        value={form.host}
-                        onChange={(event) => update("host", event.target.value)}
-                      />
-                    </FormField>
-                    <FormField
-                      className="narrow-field"
-                      label={t("connections.port")}
-                    >
-                      <input
-                        className="field"
-                        dir="ltr"
-                        inputMode="numeric"
-                        value={form.port}
-                        onChange={(event) => update("port", event.target.value)}
-                      />
-                    </FormField>
-                  </div>
-                  <FormField label={t("connections.user")}>
-                    <input
-                      className="field"
+                    <TextField
+                      label={t("connections.host")}
                       dir="ltr"
-                      autoComplete="username"
-                      value={form.user}
-                      onChange={(event) => update("user", event.target.value)}
+                      autoComplete="off"
+                      placeholder="server.example.com"
+                      value={form.host}
+                      onChange={(event) => update("host", event.target.value)}
                     />
-                  </FormField>
+                    <TextField
+                      fieldClassName="narrow-field"
+                      label={t("connections.port")}
+                      numeric
+                      value={form.port}
+                      onChange={(event) => update("port", event.target.value)}
+                    />
+                  </div>
+                  <TextField
+                    label={t("connections.user")}
+                    dir="ltr"
+                    autoComplete="username"
+                    value={form.user}
+                    onChange={(event) => update("user", event.target.value)}
+                  />
                   <FormField label={t("connections.auth")}>
-                    <select
-                      className="field"
+                    <Select
                       value={form.method}
-                      onChange={(event) =>
-                        update("method", event.target.value as SshAuthMethod)
+                      onValueChange={(value) =>
+                        update("method", value as SshAuthMethod)
                       }
-                    >
-                      <option value="agent">
-                        {t("connections.authAgent")}
-                      </option>
-                      <option value="key">{t("connections.authKey")}</option>
-                      <option value="password">
-                        {t("connections.authPassword")}
-                      </option>
-                    </select>
+                      options={[
+                        { value: "agent", label: t("connections.authAgent") },
+                        { value: "key", label: t("connections.authKey") },
+                        {
+                          value: "password",
+                          label: t("connections.authPassword"),
+                        },
+                      ]}
+                      aria-label={t("connections.auth")}
+                    />
                   </FormField>
                   {form.method === "key" ? (
                     <FormField label={t("connections.keyPath")}>
@@ -428,21 +422,17 @@ export default function RemoteScanDialog({
                     </FormField>
                   ) : null}
                   {form.method === "password" ? (
-                    <FormField
+                    <TextField
                       label={t("connections.password")}
                       hint={t("connections.passwordHint")}
-                    >
-                      <input
-                        className="field"
-                        dir="ltr"
-                        type="password"
-                        autoComplete="current-password"
-                        value={form.password}
-                        onChange={(event) =>
-                          update("password", event.target.value)
-                        }
-                      />
-                    </FormField>
+                      dir="ltr"
+                      type="password"
+                      autoComplete="current-password"
+                      value={form.password}
+                      onChange={(event) =>
+                        update("password", event.target.value)
+                      }
+                    />
                   ) : null}
                   <FormField label={t("connections.folder")}>
                     <div className="field-with-action">

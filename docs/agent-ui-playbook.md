@@ -137,6 +137,7 @@ persisted trees on launch; do not set that variable outside the audit.
   option label.
 - **a11y** — tab controls/panel/arrow navigation, search launcher button semantics, search
   combobox/activedescendant/scroll, nested interactive options, unnamed-focusable flags.
+- **controls** — the search boxes (Help, Cleanup, Debloat, the ⌘K bar) share one height, border, radius and clear affordance; the overlay is a named dialog and every box shows focus.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
   title/control sizes, radii, rail width, compact home, the disk cards (one card per
   disk, grouped partitions, usage bar ratio, 980px overflow), home region voids, splitter presence

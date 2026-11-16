@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import { api, onCloudConnect } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { providerLabel } from "@/lib/remote";
@@ -25,6 +26,7 @@ export default function CloudConnectDialog({
   onFinished,
 }: Props) {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const [event, setEvent] = useState<CloudConnectEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const finishedRef = useRef(onFinished);
@@ -88,14 +90,13 @@ export default function CloudConnectDialog({
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content cloud-connect-dialog"
-          aria-describedby="cloud-connect-desc"
+          {...returnFocus}
         >
           <DialogHeader
             title={t("connections.connectProvider", {
               provider: providerLabel(provider) || provider,
             })}
             description={t("connections.browserHint")}
-            descriptionId="cloud-connect-desc"
             actions={
               <IconButton onClick={cancel} label={t("common.close")}>
                 <X size={18} />

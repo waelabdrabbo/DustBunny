@@ -316,7 +316,7 @@ describe("DebloatPage", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Diagnostic reporting");
-    const search = screen.getByRole("searchbox");
+    const search = screen.getByRole("textbox", { name: /search changes/i });
     await user.type(search, "Siri");
     expect(screen.queryByText("Diagnostic reporting")).not.toBeInTheDocument();
     expect(screen.getByText("Siri agent")).toBeInTheDocument();

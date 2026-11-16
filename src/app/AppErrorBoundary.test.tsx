@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import AppErrorBoundary from "./AppErrorBoundary";
 
@@ -10,15 +11,19 @@ describe("AppErrorBoundary", () => {
   it("keeps the window usable when a page throws", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     render(
-      <AppErrorBoundary>
-        <Boom />
-      </AppErrorBoundary>,
+      <MemoryRouter>
+        <AppErrorBoundary>
+          <Boom />
+        </AppErrorBoundary>
+      </MemoryRouter>,
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "DustBunny hit an unexpected error",
-    );
-    expect(screen.getByText("boom")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: "DustBunny hit an unexpected error",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("boom");
     expect(
       screen.getByRole("button", { name: "Try again" }),
     ).toBeInTheDocument();

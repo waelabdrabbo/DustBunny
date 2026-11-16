@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  AlertTriangle,
-  Check,
-  Search,
-  ShieldCheck,
-  Trash2,
-  X,
-} from "lucide-react";
+import { AlertTriangle, Check, ShieldCheck, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -19,8 +12,10 @@ import { categoryIcon } from "./categoryIcons";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
+import SearchField from "@/components/SearchField";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import type {
   CategorySummary,
@@ -112,6 +107,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reviewFocus = useReturnFocus();
+  const resultFocus = useReturnFocus();
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -653,28 +650,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           ) : null}
 
           <div className="cleanup-list-tools">
-            <div className="cleanup-search">
-              <Search size={14} className="cleanup-search-icon" />
-              <input
-                className="field"
-                type="text"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("cleanup.searchPlaceholder")}
-                aria-label={t("cleanup.searchPlaceholder")}
-              />
-              {search ? (
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setSearch("")}
-                  label={t("common.clear")}
-                  className="cleanup-search-clear"
-                >
-                  <X size={13} />
-                </IconButton>
-              ) : null}
-            </div>
+            <SearchField
+              containerClassName="cleanup-search"
+              value={search}
+              onChange={setSearch}
+              placeholder={t("cleanup.searchPlaceholder")}
+              label={t("cleanup.searchPlaceholder")}
+              clearLabel={t("common.clear")}
+            />
             {typeFilterChoices.length > 0 ? (
               <div
                 className="segmented cleanup-type-filter"
@@ -739,12 +722,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content
             className="dialog-content cleanup-dialog"
-            aria-describedby="cleanup-review-desc"
+            {...reviewFocus}
           >
             <DialogHeader
               title={t("cleanup.reviewTitle")}
               description={t("cleanup.reviewSubtitle")}
-              descriptionId="cleanup-review-desc"
               actions={
                 <Dialog.Close asChild>
                   <IconButton label={t("common.close")}>
@@ -928,7 +910,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content
             className="dialog-content cleanup-result-dialog"
-            aria-describedby="cleanup-result-desc"
+            {...resultFocus}
           >
             <div className="result-icon">
               <Check size={24} />
@@ -941,10 +923,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 {formatBytes(result.bytes, locale)}
               </p>
             ) : null}
-            <Dialog.Description
-              id="cleanup-result-desc"
-              className="dialog-desc"
-            >
+            <Dialog.Description className="dialog-desc">
               {result
                 ? t(
                     pluralize(

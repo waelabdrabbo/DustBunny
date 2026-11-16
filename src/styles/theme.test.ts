@@ -123,9 +123,16 @@ describe("theme palette", () => {
       ).toBeGreaterThanOrEqual(4.5);
       expect(ratio(tokens, "--accent", "--bg")).toBeGreaterThanOrEqual(3);
       expect(ratio(tokens, "--focus", "--bg")).toBeGreaterThanOrEqual(3);
-      expect(
-        ratio(tokens, "--warning-mark", "--surface-sunken"),
-      ).toBeGreaterThanOrEqual(3);
+      for (const ground of [
+        "--surface-sunken",
+        "--surface",
+        "--surface-raised",
+      ] as const) {
+        expect(
+          ratio(tokens, "--warning-mark", ground),
+          ground,
+        ).toBeGreaterThanOrEqual(3);
+      }
     },
   );
 
@@ -139,9 +146,12 @@ describe("theme palette", () => {
         "--warning",
         "--info",
       ] as const) {
-        expect(ratio(tokens, tone, "--surface"), tone).toBeGreaterThanOrEqual(
-          4.5,
-        );
+        for (const ground of ["--surface", "--surface-raised"] as const) {
+          expect(
+            ratio(tokens, tone, ground),
+            `${tone} on ${ground}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
       }
     },
   );

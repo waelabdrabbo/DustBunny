@@ -73,14 +73,10 @@ export default function ScanSettingsDialog({ trigger }: Props) {
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content scan-settings-dialog"
-          aria-describedby="scan-settings-desc"
-        >
+        <Dialog.Content className="dialog-content scan-settings-dialog">
           <DialogHeader
             title={t("home.scanSettings")}
             description={t("home.scanSettingsHint")}
-            descriptionId="scan-settings-desc"
             actions={
               <Dialog.Close asChild>
                 <IconButton label={t("common.close")}>

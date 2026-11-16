@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
 import i18n from "@/i18n";
 import Button from "@/components/Button";
+import Page from "@/app/Page";
+import PageHeader from "@/components/PageHeader";
 
 interface Props {
   children: ReactNode;
@@ -29,28 +31,36 @@ export default class AppErrorBoundary extends Component<Props, State> {
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="page centered-state" role="alert">
-        <CircleAlert size={28} />
-        <h1>{i18n.t("errors.crashTitle")}</h1>
-        <p>{i18n.t("errors.crashBody")}</p>
-        <p className="muted">{this.state.error.message}</p>
-        <div className="state-actions">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => this.setState({ error: null })}
-          >
-            {i18n.t("common.retry")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => window.location.reload()}
-          >
-            {i18n.t("errors.reload")}
-          </Button>
+      <Page
+        className="crash-page"
+        header={
+          <PageHeader
+            title={i18n.t("errors.crashTitle")}
+            subtitle={i18n.t("errors.crashBody")}
+          />
+        }
+      >
+        <div className="centered-state" role="alert">
+          <CircleAlert size={28} aria-hidden="true" />
+          <p className="muted">{this.state.error.message}</p>
+          <div className="state-actions">
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => this.setState({ error: null })}
+            >
+              {i18n.t("common.retry")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => window.location.reload()}
+            >
+              {i18n.t("errors.reload")}
+            </Button>
+          </div>
         </div>
-      </div>
+      </Page>
     );
   }
 }

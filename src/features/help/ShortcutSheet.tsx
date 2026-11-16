@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 
@@ -50,6 +51,7 @@ function buildGroups(mod: string) {
 
 export default function ShortcutSheet() {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
   const mod = useModifierLabel();
@@ -60,12 +62,11 @@ export default function ShortcutSheet() {
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content shortcuts-dialog"
-          aria-describedby="shortcuts-desc"
+          {...returnFocus}
         >
           <DialogHeader
             title={t("help.shortcutsTitle")}
             description={t("shortcuts.shortcutSheet")}
-            descriptionId="shortcuts-desc"
             actions={
               <Dialog.Close asChild>
                 <IconButton label={t("common.close")}>

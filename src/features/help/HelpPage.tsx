@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { BookOpenText, Command, Search } from "lucide-react";
+import { BookOpenText, Command } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
+import SearchField from "@/components/SearchField";
 import "./help.css";
 
 import Button from "@/components/Button";
@@ -117,15 +118,14 @@ export default function HelpPage() {
     >
       <div className="help-layout">
         <aside className="help-side">
-          <label className="help-search">
-            <Search size={15} />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("common.search")}
-              aria-label={t("common.search")}
-            />
-          </label>
+          <SearchField
+            containerClassName="help-search"
+            value={query}
+            onChange={setQuery}
+            placeholder={t("common.search")}
+            label={t("common.search")}
+            clearLabel={t("common.clear")}
+          />
           <nav aria-label={t("help.title")}>
             {groups.map((group) => {
               const items = topics.filter((topic) => topic.group === group.key);

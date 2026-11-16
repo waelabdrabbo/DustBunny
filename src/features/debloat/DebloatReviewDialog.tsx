@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import { cn } from "@/lib/format";
 import {
   itemStatusKey,
@@ -44,6 +45,7 @@ export default function DebloatReviewDialog({
   onApply,
 }: Props) {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const canApply = Boolean(
     plan && plan.changes.length > 0 && (!plan.requires_consent || consent),
   );
@@ -56,7 +58,10 @@ export default function DebloatReviewDialog({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content debloat-review-dialog">
+        <Dialog.Content
+          className="dialog-content debloat-review-dialog"
+          {...returnFocus}
+        >
           <DialogHeader
             title={t("debloat.reviewTitle")}
             description={t("debloat.reviewSubtitle", {

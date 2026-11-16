@@ -575,6 +575,8 @@
     "clearHistory": "Clear history",
     "clearHistoryTitle": "Clear scan history?",
     "clearHistoryBody": "This deletes every scan record, including pinned scans. The search index and cleanup journal are not affected.",
+    "clearIndexTitle": "Clear the search index?",
+    "clearIndexBody": "Search falls back to the current scan until the index is rebuilt. Files on disk are not affected.",
     "dangerZone": "Danger zone",
     "dangerDescription": "Deletes every scan record, including pinned scans. Files on disk are not affected.",
     "historyCleared": "Cleared {{count}} scan records.",

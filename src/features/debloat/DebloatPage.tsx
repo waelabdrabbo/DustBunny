@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
+import SearchField from "@/components/SearchField";
 import { api, isTauri, onDebloatProgress } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
@@ -574,16 +575,14 @@ export default function DebloatPage() {
               </section>
 
               <div className="debloat-toolbar">
-                <label className="debloat-search">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder={t("debloat.searchPlaceholder")}
-                    aria-label={t("debloat.searchPlaceholder")}
-                    type="search"
-                  />
-                </label>
+                <SearchField
+                  containerClassName="debloat-search"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t("debloat.searchPlaceholder")}
+                  label={t("debloat.searchPlaceholder")}
+                  clearLabel={t("common.clear")}
+                />
                 <div className="debloat-toolbar-actions">
                   <TextButton
                     type="button"

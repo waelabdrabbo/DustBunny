@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
@@ -23,6 +24,8 @@ import "./connections.css";
 
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
+import TextField from "@/components/TextField";
+import Select from "@/components/Select";
 import IconButton from "@/components/IconButton";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
@@ -66,6 +69,7 @@ function toRequest(form: FormState): SshTestRequest {
 
 export default function RemoteReconnectDialog() {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const origin = useAppStore((state) => state.reconnectOrigin);
   const close = useAppStore((state) => state.closeReconnect);
   const { start } = useRemoteScan();
@@ -146,12 +150,11 @@ export default function RemoteReconnectDialog() {
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content reconnect-dialog"
-          aria-describedby="reconnect-desc"
+          {...returnFocus}
         >
           <DialogHeader
             title={t("connections.reconnectTitle")}
             description={t("connections.reconnectHint")}
-            descriptionId="reconnect-desc"
             actions={
               <Dialog.Close asChild>
                 <IconButton label={t("common.close")}>
@@ -163,69 +166,55 @@ export default function RemoteReconnectDialog() {
           {form ? (
             <div className="connection-form">
               <div className="field-row">
-                <FormField label={t("connections.host")}>
-                  <input
-                    className="field"
-                    dir="ltr"
-                    value={form.host}
-                    onChange={(event) => update("host", event.target.value)}
-                  />
-                </FormField>
-                <FormField
-                  className="narrow-field"
+                <TextField
+                  label={t("connections.host")}
+                  dir="ltr"
+                  value={form.host}
+                  onChange={(event) => update("host", event.target.value)}
+                />
+                <TextField
+                  fieldClassName="narrow-field"
                   label={t("connections.port")}
-                >
-                  <input
-                    className="field"
-                    dir="ltr"
-                    inputMode="numeric"
-                    value={form.port}
-                    onChange={(event) => update("port", event.target.value)}
-                  />
-                </FormField>
+                  numeric
+                  value={form.port}
+                  onChange={(event) => update("port", event.target.value)}
+                />
               </div>
-              <FormField label={t("connections.user")}>
-                <input
-                  className="field"
-                  dir="ltr"
-                  value={form.user}
-                  onChange={(event) => update("user", event.target.value)}
-                />
-              </FormField>
+              <TextField
+                label={t("connections.user")}
+                dir="ltr"
+                value={form.user}
+                onChange={(event) => update("user", event.target.value)}
+              />
               <FormField label={t("connections.auth")}>
-                <select
-                  className="field"
+                <Select
                   value={form.method}
-                  onChange={(event) =>
-                    update("method", event.target.value as SshAuthMethod)
+                  onValueChange={(value) =>
+                    update("method", value as SshAuthMethod)
                   }
-                >
-                  <option value="agent">{t("connections.authAgent")}</option>
-                  <option value="key">{t("connections.authKey")}</option>
-                  <option value="password">
-                    {t("connections.authPassword")}
-                  </option>
-                </select>
-              </FormField>
-              <FormField label={t("connections.folder")}>
-                <input
-                  className="field"
-                  dir="ltr"
-                  value={form.root}
-                  onChange={(event) => update("root", event.target.value)}
+                  options={[
+                    { value: "agent", label: t("connections.authAgent") },
+                    { value: "key", label: t("connections.authKey") },
+                    { value: "password", label: t("connections.authPassword") },
+                  ]}
+                  aria-label={t("connections.auth")}
                 />
               </FormField>
+              <TextField
+                label={t("connections.folder")}
+                dir="ltr"
+                value={form.root}
+                onChange={(event) => update("root", event.target.value)}
+              />
               {form.method === "password" ? (
-                <FormField label={t("connections.password")}>
-                  <input
-                    className="field"
-                    dir="ltr"
-                    type="password"
-                    autoComplete="current-password"
-                    value={form.password}
-                    onChange={(event) => update("password", event.target.value)}
-                  />
-                </FormField>
+                <TextField
+                  label={t("connections.password")}
+                  dir="ltr"
+                  type="password"
+                  autoComplete="current-password"
+                  value={form.password}
+                  onChange={(event) => update("password", event.target.value)}
+                />
               ) : null}
               {form.method === "key" ? (
                 <>
@@ -256,17 +245,15 @@ export default function RemoteReconnectDialog() {
                       </Button>
                     </div>
                   </FormField>
-                  <FormField label={t("connections.passphrase")}>
-                    <input
-                      className="field"
-                      dir="ltr"
-                      type="password"
-                      value={form.passphrase}
-                      onChange={(event) =>
-                        update("passphrase", event.target.value)
-                      }
-                    />
-                  </FormField>
+                  <TextField
+                    label={t("connections.passphrase")}
+                    dir="ltr"
+                    type="password"
+                    value={form.passphrase}
+                    onChange={(event) =>
+                      update("passphrase", event.target.value)
+                    }
+                  />
                   {probe?.status === "passphrase_required" ? (
                     <p className="field-hint">
                       {t("connections.passphraseRequired")}

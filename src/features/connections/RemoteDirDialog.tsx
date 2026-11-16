@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronUp, Folder, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/lib/useReturnFocus";
 import type { CloudDir, SshDir } from "@/lib/types";
 
 import Button from "@/components/Button";
@@ -40,6 +41,7 @@ export default function RemoteDirDialog({
   onPick,
 }: Props) {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   const [manual, setManual] = useState(path);
   useEffect(() => setManual(path), [path, open]);
   const parent = parentOf(path);
@@ -50,12 +52,11 @@ export default function RemoteDirDialog({
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content remote-dir-dialog"
-          aria-describedby="remote-dir-desc"
+          {...returnFocus}
         >
           <DialogHeader
             title={title}
             description={t("connections.browseHint")}
-            descriptionId="remote-dir-desc"
             actions={
               <Dialog.Close asChild>
                 <IconButton label={t("common.close")}>

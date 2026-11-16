@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
 import Button from "./Button";
+import TextButton from "./TextButton";
 
 interface Action {
   label: string;
@@ -16,6 +17,8 @@ interface Props {
   title: string;
   body?: string;
   action?: Action;
+  /** A quieter way out beside the main action. */
+  secondaryAction?: { label: string; onClick: () => void };
   /** Heading level for the document outline; pages sit under their own h1. */
   level?: 2 | 3;
   size?: "default" | "large";
@@ -31,6 +34,7 @@ export default function EmptyState({
   title,
   body,
   action,
+  secondaryAction,
   level = 3,
   size = "default",
   className,
@@ -48,18 +52,29 @@ export default function EmptyState({
       ) : null}
       <Heading className="empty-state-title">{title}</Heading>
       {body ? <p className="empty-state-body">{body}</p> : null}
-      {action ? (
-        <Button
-          variant={action.primary ? "primary" : "default"}
-          size={action.primary ? "md" : "sm"}
-          disabled={action.disabled}
-          icon={
-            ActionIcon ? <ActionIcon size={14} aria-hidden="true" /> : undefined
-          }
-          onClick={action.onClick}
-        >
-          {action.label}
-        </Button>
+      {action || secondaryAction ? (
+        <div className="empty-state-actions">
+          {action ? (
+            <Button
+              variant={action.primary ? "primary" : "default"}
+              size={action.primary ? "md" : "sm"}
+              disabled={action.disabled}
+              icon={
+                ActionIcon ? (
+                  <ActionIcon size={14} aria-hidden="true" />
+                ) : undefined
+              }
+              onClick={action.onClick}
+            >
+              {action.label}
+            </Button>
+          ) : null}
+          {secondaryAction ? (
+            <TextButton type="button" onClick={secondaryAction.onClick}>
+              {secondaryAction.label}
+            </TextButton>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
