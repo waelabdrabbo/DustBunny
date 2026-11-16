@@ -45,6 +45,7 @@ import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
+import Tooltip from "@/components/Tooltip";
 import DebloatHistory from "./DebloatHistory";
 import DebloatReviewDialog from "./DebloatReviewDialog";
 import DebloatTweakRow from "./DebloatTweakRow";
@@ -355,18 +356,19 @@ export default function DebloatPage() {
           {t("debloat.restoreAllCount", { count: data.baseline.length })}
         </Button>
       ) : null}
-      <IconButton
-        type="button"
-        label={t("debloat.refresh")}
-        title={t("debloat.refresh")}
-        disabled={busy || overviewQuery.isFetching}
-        onClick={() => void overviewQuery.refetch()}
-      >
-        <RefreshCw
-          size={15}
-          className={cn(overviewQuery.isFetching && "is-spinning")}
-        />
-      </IconButton>
+      <Tooltip hint={t("debloat.refresh")}>
+        <IconButton
+          type="button"
+          label={t("debloat.refresh")}
+          disabled={busy || overviewQuery.isFetching}
+          onClick={() => void overviewQuery.refetch()}
+        >
+          <RefreshCw
+            size={15}
+            className={cn(overviewQuery.isFetching && "is-spinning")}
+          />
+        </IconButton>
+      </Tooltip>
     </div>
   ) : null;
 
@@ -440,20 +442,20 @@ export default function DebloatPage() {
                         );
                   const capabilityKey = capabilityLabelKey[capability.id];
                   return (
-                    <span
-                      key={capability.id}
-                      className={cn(
-                        "debloat-capability",
-                        !capability.available &&
-                          capability.id !== "admin" &&
-                          "is-off",
-                        capability.protected && "is-protected",
-                      )}
-                      title={capability.detail}
-                    >
-                      <Icon size={13} aria-hidden="true" />
-                      {capabilityKey ? t(capabilityKey) : capability.label}
-                    </span>
+                    <Tooltip key={capability.id} hint={capability.detail}>
+                      <span
+                        className={cn(
+                          "debloat-capability",
+                          !capability.available &&
+                            capability.id !== "admin" &&
+                            "is-off",
+                          capability.protected && "is-protected",
+                        )}
+                      >
+                        <Icon size={13} aria-hidden="true" />
+                        {capabilityKey ? t(capabilityKey) : capability.label}
+                      </span>
+                    </Tooltip>
                   );
                 })}
               </div>
@@ -627,11 +629,10 @@ export default function DebloatPage() {
                     )}
                     aria-pressed={category === item.id}
                     onClick={() => setCategory(item.id)}
-                    title={t(categoryLabelKey(item.id), {
-                      defaultValue: item.description,
-                    })}
                   >
-                    {t(categoryLabelKey(item.id), { defaultValue: item.label })}
+                    {t(categoryLabelKey(item.id), {
+                      defaultValue: item.label,
+                    })}
                     <span>{item.available}</span>
                   </button>
                 ))}

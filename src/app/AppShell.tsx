@@ -16,6 +16,7 @@ import SearchOverlay from "@/features/search/SearchOverlay";
 import SearchLauncher from "@/features/search/SearchLauncher";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
+import Tooltip from "@/components/Tooltip";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -49,17 +50,22 @@ export default function AppShell({ version }: Props) {
   return (
     <div className={cn("app-shell", collapsed && "rail-collapsed")}>
       <WindowDragStrip />
-      <button
-        type="button"
-        className="rail-toggle"
-        aria-expanded={!collapsed}
-        aria-controls="app-rail"
-        aria-label={railLabel}
-        title={railLabel}
-        onClick={() => setRailCollapsed(!collapsed)}
-      >
-        {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-      </button>
+      <Tooltip hint={railLabel} side="right">
+        <button
+          type="button"
+          className="rail-toggle"
+          aria-expanded={!collapsed}
+          aria-controls="app-rail"
+          aria-label={railLabel}
+          onClick={() => setRailCollapsed(!collapsed)}
+        >
+          {collapsed ? (
+            <PanelLeftOpen size={16} />
+          ) : (
+            <PanelLeftClose size={16} />
+          )}
+        </button>
+      </Tooltip>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
           <img
@@ -80,7 +86,6 @@ export default function AppShell({ version }: Props) {
               key={to}
               to={to}
               end={end}
-              title={t(key)}
               className={({ isActive }) =>
                 cn("rail-link", isActive && "is-active")
               }

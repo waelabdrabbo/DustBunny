@@ -37,6 +37,7 @@ import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
+import Tooltip from "@/components/Tooltip";
 interface Props {
   scanId: string;
   embedded?: boolean;
@@ -561,7 +562,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       category === value && "is-active",
                     )}
                     aria-pressed={category === value}
-                    title={label}
                     onClick={() => setCategory(value)}
                   >
                     <span className="cleanup-cat-icon">
@@ -796,10 +796,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     return (
                       <div className="cleanup-review-row" key={item.node_id}>
                         <span className={cn("safety-dot", item.safety)} />
-                        <span
-                          className="cleanup-review-path"
-                          dir="ltr"
-                          title={
+                        <Tooltip
+                          hint={
                             duplicate && !duplicate.kept
                               ? t("cleanup.duplicateKept", {
                                   name: duplicate.kept_name,
@@ -807,26 +805,31 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                               : undefined
                           }
                         >
-                          {item.path}
-                        </span>
+                          <span className="cleanup-review-path" dir="ltr">
+                            {item.path}
+                          </span>
+                        </Tooltip>
                         {duplicate ? (
-                          <span
-                            className={cn(
-                              "cleanup-item-tag",
-                              duplicate.kept && "kept",
-                            )}
-                            title={
+                          <Tooltip
+                            hint={
                               duplicate.kept
                                 ? t("cleanup.duplicateOriginalNote")
                                 : undefined
                             }
                           >
-                            {t(
-                              duplicate.kept
-                                ? "cleanup.duplicateOriginalBadge"
-                                : "cleanup.duplicateExtraBadge",
-                            )}
-                          </span>
+                            <span
+                              className={cn(
+                                "cleanup-item-tag",
+                                duplicate.kept && "kept",
+                              )}
+                            >
+                              {t(
+                                duplicate.kept
+                                  ? "cleanup.duplicateOriginalBadge"
+                                  : "cleanup.duplicateExtraBadge",
+                              )}
+                            </span>
+                          </Tooltip>
                         ) : null}
                         <span>{formatBytes(item.allocated, locale)}</span>
                       </div>

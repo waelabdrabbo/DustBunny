@@ -100,7 +100,6 @@
   "search": {
     "thisScan": "This scan",
     "launcher": "Search files and folders",
-    "launcherHint": "Search names, extensions, types, sizes, and dates",
     "inFolder": "Search in this folder",
     "here": "Search here",
     "recentTitle": "Recent searches",

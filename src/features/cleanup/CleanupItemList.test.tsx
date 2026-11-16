@@ -93,7 +93,7 @@ describe("CleanupItemList", () => {
     expect(onToggle).toHaveBeenCalledWith(1);
   });
 
-  it("marks redundant copies with the copy count", () => {
+  it("marks redundant copies with the copy count", async () => {
     const items = makeItems(1);
     items[0]!.name = "archive-b.mov";
     items[0]!.duplicate = {
@@ -108,8 +108,8 @@ describe("CleanupItemList", () => {
     renderList(items);
     const badge = screen.getByText("Extra copy");
     expect(badge).toBeInTheDocument();
-    expect(badge).toHaveAttribute(
-      "title",
+    fireEvent.pointerMove(badge, { pointerType: "mouse" });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Identical copy kept at archive-a.mov",
     );
     expect(
@@ -117,7 +117,7 @@ describe("CleanupItemList", () => {
     ).toBeInTheDocument();
   });
 
-  it("marks the kept copy and its own checkbox", () => {
+  it("marks the kept copy and its own checkbox", async () => {
     const items = makeItems(1);
     items[0]!.name = "archive-a.mov";
     items[0]!.duplicate = {
@@ -133,8 +133,8 @@ describe("CleanupItemList", () => {
     renderList(items);
     const badge = screen.getByText("Kept");
     expect(badge).toBeInTheDocument();
-    expect(badge).toHaveAttribute(
-      "title",
+    fireEvent.pointerMove(badge, { pointerType: "mouse" });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "This copy stays unless you select it.",
     );
     expect(

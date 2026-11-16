@@ -292,11 +292,7 @@ export default function CoveragePanel({
                 <span className="issue-kind">
                   {issue.kind.replaceAll("_", " ")}
                 </span>
-                <span
-                  className="issue-path"
-                  dir="ltr"
-                  title={issue.display_path}
-                >
+                <span className="issue-path" dir="ltr">
                   {issue.display_path}
                 </span>
                 {issue.message ? (

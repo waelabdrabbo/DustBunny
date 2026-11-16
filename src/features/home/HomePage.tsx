@@ -517,9 +517,7 @@ function VolumeRow({
       <div className="disk-volume-main">
         <div className="disk-volume-head">
           <div className="disk-volume-title">
-            <span className="disk-volume-name" title={name}>
-              {name}
-            </span>
+            <span className="disk-volume-name">{name}</span>
             {run ? (
               <span className="disk-volume-run">
                 <span className="disk-volume-run-text">
@@ -534,7 +532,7 @@ function VolumeRow({
           <span className="disk-volume-meta">
             <span>{details}</span>
             <span aria-hidden="true">·</span>
-            <span className="disk-volume-mount" dir="ltr" title={volume.mount}>
+            <span className="disk-volume-mount" dir="ltr">
               {volume.mount}
             </span>
             {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
@@ -613,7 +611,6 @@ function RecentRow({
       ? rootLabel(root)
       : (volumeName(volumes, root.display_path) ?? rootLabel(root)),
   );
-  const path = roots.join(", ");
   const labels = roots.map(
     (root, index) => names[index] ?? compactPath(root, 64),
   );
@@ -633,12 +630,7 @@ function RecentRow({
 
   return (
     <ContextMenu items={menuItems}>
-      <button
-        type="button"
-        className="recent-row"
-        title={`${action}: ${path}`}
-        onClick={onOpen}
-      >
+      <button type="button" className="recent-row" onClick={onOpen}>
         <span className="recent-main">
           <span className="recent-root" aria-hidden="true">
             {labels.join(", ")}
@@ -651,10 +643,7 @@ function RecentRow({
             ) : null}
             <LiveBadge state={live} />
             {previous && delta !== 0 ? (
-              <span
-                className={delta > 0 ? "growth" : "shrink"}
-                title={t("home.changeVsPrevious")}
-              >
+              <span className={delta > 0 ? "growth" : "shrink"}>
                 {signedText(
                   delta > 0 ? "+" : "−",
                   formatBytes(Math.abs(delta), locale),

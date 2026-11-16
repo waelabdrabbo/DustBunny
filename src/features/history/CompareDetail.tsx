@@ -274,9 +274,7 @@ function LedgerSection({
                 <span className="change-name" dir="auto">
                   {nameOf(row.path)}
                 </span>
-                <span className="change-path" title={row.path}>
-                  {row.path}
-                </span>
+                <span className="change-path">{row.path}</span>
               </div>
               <span className="change-figures">
                 <strong className={cn("change-delta", tone(row.delta))}>

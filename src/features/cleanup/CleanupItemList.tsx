@@ -6,6 +6,7 @@ import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
+import Tooltip from "@/components/Tooltip";
 import type { CleanupItem, SafetyLevel } from "@/lib/types";
 
 export type CleanupListRow =
@@ -199,6 +200,11 @@ const CleanupRow = memo(function CleanupRow({
   const Icon = item.is_dir ? Folder : FileWarning;
   const date =
     item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
+  const duplicateHint = item.duplicate
+    ? item.duplicate.kept
+      ? t("cleanup.duplicateKeptSelf")
+      : t("cleanup.duplicateKept", { name: item.duplicate.kept_name })
+    : undefined;
   return (
     <ContextMenu items={menuItems(item, checked)}>
       <div
@@ -239,28 +245,23 @@ const CleanupRow = memo(function CleanupRow({
                 {item.name}
               </span>
               {item.duplicate ? (
-                <span
-                  className={cn(
-                    "cleanup-item-tag",
-                    item.duplicate.kept && "kept",
-                  )}
-                  title={
-                    item.duplicate.kept
-                      ? t("cleanup.duplicateKeptSelf")
-                      : t("cleanup.duplicateKept", {
-                          name: item.duplicate.kept_name,
-                        })
-                  }
-                >
-                  {t(
-                    item.duplicate.kept
-                      ? "cleanup.duplicateKeptBadge"
-                      : "cleanup.duplicateExtraBadge",
-                  )}
-                </span>
+                <Tooltip hint={duplicateHint}>
+                  <span
+                    className={cn(
+                      "cleanup-item-tag",
+                      item.duplicate.kept && "kept",
+                    )}
+                  >
+                    {t(
+                      item.duplicate.kept
+                        ? "cleanup.duplicateKeptBadge"
+                        : "cleanup.duplicateExtraBadge",
+                    )}
+                  </span>
+                </Tooltip>
               ) : null}
             </span>
-            <span className="cleanup-item-path" dir="ltr" title={item.path}>
+            <span className="cleanup-item-path" dir="ltr">
               {item.path}
             </span>
           </span>

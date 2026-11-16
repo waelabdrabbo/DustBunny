@@ -29,6 +29,7 @@ import { isModalOpen, normalizeOs } from "@/lib/platform";
 import { installApplicationMenu } from "@/lib/native-menu";
 import { appReady, setWindowTheme } from "@/lib/window";
 import { applyTheme, useAppStore } from "@/lib/store";
+import { TooltipProvider } from "@/components/Tooltip";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import { useStartScan } from "@/features/scan/useStartScan";
@@ -316,21 +317,23 @@ export default function App() {
 
   return (
     <DirectionProvider dir={dirForLocale(locale)}>
-      <Suspense fallback={null}>
-        <Routes>
-          <Route
-            element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
-          >
-            <Route index element={<HomePage />} />
-            <Route path="scan/:scanId" element={<ScanPage />} />
-            <Route path="cleanup" element={<CleanupPage />} />
-            <Route path="debloat" element={<DebloatPage />} />
-            <Route path="history" element={<HistoryPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="help" element={<HelpPage />} />
-          </Route>
-        </Routes>
-      </Suspense>
+      <TooltipProvider>
+        <Suspense fallback={null}>
+          <Routes>
+            <Route
+              element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
+            >
+              <Route index element={<HomePage />} />
+              <Route path="scan/:scanId" element={<ScanPage />} />
+              <Route path="cleanup" element={<CleanupPage />} />
+              <Route path="debloat" element={<DebloatPage />} />
+              <Route path="history" element={<HistoryPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="help" element={<HelpPage />} />
+            </Route>
+          </Routes>
+        </Suspense>
+      </TooltipProvider>
     </DirectionProvider>
   );
 }

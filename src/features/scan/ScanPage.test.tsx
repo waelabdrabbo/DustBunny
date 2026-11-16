@@ -696,8 +696,8 @@ describe("ScanPage header", () => {
     renderScanPage();
 
     const tag = await screen.findByText("Summary only");
-    expect(tag).toHaveAttribute(
-      "title",
+    fireEvent.pointerMove(tag, { pointerType: "mouse" });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Only totals were kept for this scan. Scan again to explore it.",
     );
     const rescan = await screen.findByRole("button", { name: "Scan again" });

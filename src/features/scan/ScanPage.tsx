@@ -553,6 +553,11 @@ export default function ScanPage() {
       disabled: scanning || rescan.isPending,
     },
   ];
+  const liveHint = scanning
+    ? t("scan.livePending")
+    : livePaused
+      ? t("scan.resumeLive")
+      : t("scan.pauseLive");
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
     const current = tabs.indexOf(tab);
@@ -603,14 +608,14 @@ export default function ScanPage() {
                   </h1>
                 )}
                 <div className="scan-head-status">
-                  <span
-                    className="scan-status"
-                    data-tone={data.status}
-                    title={recordOnly ? t("history.recordOnlyHint") : undefined}
+                  <Tooltip
+                    hint={recordOnly ? t("history.recordOnlyHint") : undefined}
                   >
-                    <span className="status-dot" />
-                    {headStatusLabel}
-                  </span>
+                    <span className="scan-status" data-tone={data.status}>
+                      <span className="status-dot" />
+                      {headStatusLabel}
+                    </span>
+                  </Tooltip>
                   {remote ? (
                     <Tag tone="quiet">{t("connections.remoteBadge")}</Tag>
                   ) : null}
@@ -638,35 +643,28 @@ export default function ScanPage() {
                     </span>
                   ) : null}
                   {liveEnabled ? (
-                    <span className="scan-live">
-                      <button
-                        type="button"
-                        className="scan-live-button"
-                        onClick={() => toggleLive.mutate(livePaused)}
-                        disabled={scanning || toggleLive.isPending}
-                        aria-label={
-                          scanning
-                            ? t("scan.livePending")
-                            : livePaused
-                              ? t("scan.resumeLive")
-                              : t("scan.pauseLive")
-                        }
-                        title={
-                          scanning
-                            ? t("scan.livePending")
-                            : livePaused
-                              ? t("scan.resumeLive")
-                              : t("scan.pauseLive")
-                        }
-                      >
-                        {livePaused ? <Play size={11} /> : <Pause size={11} />}
-                      </button>
-                      {livePaused ? (
-                        <span className="live-control-state">
-                          {t("common.paused")}
-                        </span>
-                      ) : null}
-                    </span>
+                    <Tooltip hint={liveHint}>
+                      <span className="scan-live">
+                        <button
+                          type="button"
+                          className="scan-live-button"
+                          onClick={() => toggleLive.mutate(livePaused)}
+                          disabled={scanning || toggleLive.isPending}
+                          aria-label={liveHint}
+                        >
+                          {livePaused ? (
+                            <Play size={11} />
+                          ) : (
+                            <Pause size={11} />
+                          )}
+                        </button>
+                        {livePaused ? (
+                          <span className="live-control-state">
+                            {t("common.paused")}
+                          </span>
+                        ) : null}
+                      </span>
+                    </Tooltip>
                   ) : null}
                 </div>
               </div>
@@ -778,7 +776,6 @@ export default function ScanPage() {
                     type="button"
                     className="crumb"
                     onClick={() => setHiddenFocus(false)}
-                    title={rootPath}
                     dir="auto"
                   >
                     {rootLabel}
@@ -798,7 +795,6 @@ export default function ScanPage() {
                       type="button"
                       className="crumb"
                       onClick={() => setFocusId(ancestor.id)}
-                      title={ancestor.path}
                       dir="auto"
                     >
                       {volumeName(volumes.data, ancestor.path) ??
@@ -824,7 +820,6 @@ export default function ScanPage() {
                 type="button"
                 onClick={() => void searchHere()}
                 aria-label={t("search.inFolder")}
-                title={t("search.inFolder")}
                 variant="ghost"
                 size="sm"
               >
@@ -833,16 +828,17 @@ export default function ScanPage() {
               </Button>
             ) : null}
             {hiddenFocus || parentId !== null ? (
-              <IconButton
-                type="button"
-                onClick={() =>
-                  hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!)
-                }
-                title={t("chart.backToParent")}
-                label={t("chart.backToParent")}
-              >
-                <ArrowUpRight size={16} className="back-up-icon" />
-              </IconButton>
+              <Tooltip hint={t("chart.backToParent")}>
+                <IconButton
+                  type="button"
+                  onClick={() =>
+                    hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!)
+                  }
+                  label={t("chart.backToParent")}
+                >
+                  <ArrowUpRight size={16} className="back-up-icon" />
+                </IconButton>
+              </Tooltip>
             ) : null}
             <div
               className="segmented"

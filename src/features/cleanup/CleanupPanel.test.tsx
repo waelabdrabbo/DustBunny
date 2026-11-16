@@ -242,8 +242,8 @@ describe("CleanupPanel", () => {
 
     const dialog = await screen.findByRole("dialog");
     const badge = within(dialog).getByText("Original copy");
-    expect(badge).toHaveAttribute(
-      "title",
+    fireEvent.pointerMove(badge, { pointerType: "mouse" });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "This is the copy DustBunny keeps by default. Another identical copy will remain.",
     );
     expect(within(dialog).queryByText("Kept")).not.toBeInTheDocument();

@@ -10,6 +10,7 @@ import { localizedState, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
 import Tag, { type TagTone } from "@/components/Tag";
+import Tooltip from "@/components/Tooltip";
 
 const riskTone: Record<DebloatTweak["risk"], TagTone> = {
   low: "quiet",
@@ -40,6 +41,11 @@ export default function DebloatTweakRow({
   const unavailable = !tweak.available || tweak.enabled === null;
   const enableBlocked = tweak.enabled === false && !tweak.can_enable;
   const switchDisabled = unavailable || enableBlocked;
+  const switchHint = unavailable
+    ? (tweak.unavailable_reason ?? t("debloat.unavailable"))
+    : enableBlocked
+      ? (tweak.enable_blocked_reason ?? t("debloat.enableBlocked"))
+      : undefined;
   const detailsId = `debloat-details-${tweak.id}`;
 
   return (
@@ -51,24 +57,21 @@ export default function DebloatTweakRow({
         expanded && "is-expanded",
       )}
     >
-      <button
-        type="button"
-        role="switch"
-        className={cn("debloat-switch", desired && "is-on")}
-        aria-checked={desired}
-        aria-label={t("debloat.toggleLabel", { name: tweak.name })}
-        disabled={switchDisabled}
-        onClick={onToggle}
-        title={
-          unavailable
-            ? (tweak.unavailable_reason ?? t("debloat.unavailable"))
-            : enableBlocked
-              ? (tweak.enable_blocked_reason ?? t("debloat.enableBlocked"))
-              : undefined
-        }
-      >
-        <span aria-hidden="true" />
-      </button>
+      <Tooltip hint={switchHint} side="left">
+        <span className="debloat-switch-slot">
+          <button
+            type="button"
+            role="switch"
+            className={cn("debloat-switch", desired && "is-on")}
+            aria-checked={desired}
+            aria-label={t("debloat.toggleLabel", { name: tweak.name })}
+            disabled={switchDisabled}
+            onClick={onToggle}
+          >
+            <span aria-hidden="true" />
+          </button>
+        </span>
+      </Tooltip>
       <div className="debloat-tweak-main">
         <div className="debloat-tweak-head">
           <div className="debloat-tweak-title">

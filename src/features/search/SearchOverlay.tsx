@@ -480,7 +480,6 @@ export default function SearchOverlay() {
                         type="button"
                         key={item.query}
                         className="search-recent-item"
-                        title={item.query}
                         onClick={() => applyRecent(item)}
                         dir="auto"
                       >

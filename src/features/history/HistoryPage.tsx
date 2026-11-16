@@ -325,7 +325,6 @@ export default function HistoryPage() {
                       delta != null && delta > 0 && "growth",
                       delta != null && delta < 0 && "shrink",
                     )}
-                    title={previous ? t("home.changeVsPrevious") : undefined}
                   >
                     <strong>
                       {delta == null || delta === 0

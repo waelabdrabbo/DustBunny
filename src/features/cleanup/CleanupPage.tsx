@@ -31,6 +31,7 @@ import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
+import Tooltip from "@/components/Tooltip";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -159,13 +160,11 @@ export default function CleanupPage() {
                   {t("cleanup.scopeLabel")}
                 </dt>
                 <dd className="cleanup-start-scope">
-                  <span
-                    className="cleanup-scope-path"
-                    dir="ltr"
-                    title={homeDir}
-                  >
-                    {compactPath(homeDir, 48)}
-                  </span>
+                  <Tooltip value={homeDir}>
+                    <span className="cleanup-scope-path" dir="ltr">
+                      {compactPath(homeDir, 48)}
+                    </span>
+                  </Tooltip>
                 </dd>
               </div>
             ) : null}
@@ -391,17 +390,18 @@ export default function CleanupPage() {
           <AccessNotice variant="inline" />
           <p className="cleanup-result-meta">
             <HardDrive size={14} aria-hidden="true" />
-            <span
-              className="cleanup-result-scope"
-              title={rootPath}
-              dir={
-                singleRoot && !(homeDir && singleRoot === homeDir)
-                  ? "ltr"
-                  : undefined
-              }
-            >
-              {scope}
-            </span>
+            <Tooltip value={rootPath}>
+              <span
+                className="cleanup-result-scope"
+                dir={
+                  singleRoot && !(homeDir && singleRoot === homeDir)
+                    ? "ltr"
+                    : undefined
+                }
+              >
+                {scope}
+              </span>
+            </Tooltip>
             <span aria-hidden="true">·</span>
             <span>
               {t("cleanup.scannedWhen", {

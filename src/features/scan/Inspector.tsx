@@ -32,6 +32,7 @@ import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Select from "@/components/Select";
+import Tooltip from "@/components/Tooltip";
 
 import LoadingState from "@/components/LoadingState";
 interface Props {
@@ -320,23 +321,26 @@ export default function Inspector({
         ) : null}
         {hiddenSpace ? (
           <div className="child-row is-hidden-space" role="listitem">
-            <button
-              type="button"
-              className="child-main"
-              onClick={hiddenSpace.onOpen}
-              title={t("coverage.hiddenHint")}
-            >
-              <span className="child-icon">
-                <CircleAlert size={15} />
-              </span>
-              <span className="child-copy">
-                <span className="child-name">{t("coverage.hiddenTitle")}</span>
-              </span>
-              <span className="child-figures">
-                <strong>{formatBytes(hiddenSpace.bytes, locale)}</strong>
-              </span>
-              <ChevronRight size={14} className="rtl-flip child-chevron" />
-            </button>
+            <Tooltip hint={t("coverage.hiddenHint")}>
+              <button
+                type="button"
+                className="child-main"
+                onClick={hiddenSpace.onOpen}
+              >
+                <span className="child-icon">
+                  <CircleAlert size={15} />
+                </span>
+                <span className="child-copy">
+                  <span className="child-name">
+                    {t("coverage.hiddenTitle")}
+                  </span>
+                </span>
+                <span className="child-figures">
+                  <strong>{formatBytes(hiddenSpace.bytes, locale)}</strong>
+                </span>
+                <ChevronRight size={14} className="rtl-flip child-chevron" />
+              </button>
+            </Tooltip>
           </div>
         ) : null}
       </div>
@@ -468,7 +472,6 @@ function ChildRow({
             onTrash();
           }}
           aria-keyshortcuts="Delete"
-          title={row.path}
           {...itemProps}
         >
           <span className="child-icon">
@@ -488,13 +491,16 @@ function ChildRow({
           ) : (
             <ArrowUpRight size={13} className="child-chevron" />
           )}
-          <span
-            className="child-bar"
-            title={t("inspector.shareOfFolder", {
+          <Tooltip
+            hint={t("inspector.shareOfFolder", {
               percent: formatPercent(fraction, locale),
             })}
-            style={{ inlineSize: `${Math.max(1.5, fraction * 100)}%` }}
-          />
+          >
+            <span
+              className="child-bar"
+              style={{ inlineSize: `${Math.max(1.5, fraction * 100)}%` }}
+            />
+          </Tooltip>
         </button>
       </ContextMenu>
     </div>

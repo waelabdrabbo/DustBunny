@@ -2651,7 +2651,7 @@ export async function densitySuite(page) {
       recentTop: recent ? Math.round(recent.getBoundingClientRect().top) : null,
       hasVolumeName: volumes.length ? section.textContent.indexOf(volumes[0].name || volumes[0].mount) !== -1 : false,
       totalLabel: totalLabel ? totalLabel.textContent.trim() : null,
-      deltas: deltas.map(function (d) { return { text: d.textContent.trim(), title: d.getAttribute('title') }; }),
+      deltas: deltas.map(function (d) { return { text: d.textContent.trim() }; }),
       voids: voids,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
       headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
@@ -2833,9 +2833,7 @@ export async function densitySuite(page) {
       "home.recent-delta",
       homeLayout != null &&
         homeLayout.deltas.length > 0 &&
-        homeLayout.deltas.every(
-          (delta) => /previous/i.test(delta.text) && delta.title,
-        ),
+        homeLayout.deltas.every((delta) => /previous/i.test(delta.text)),
       {
         phase: 5,
         expected: "every change names its baseline",

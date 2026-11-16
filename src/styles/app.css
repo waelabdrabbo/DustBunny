@@ -2189,6 +2189,7 @@ input[type="radio"]:active:not(:disabled) {
 .scan-live-button:disabled {
   color: var(--muted);
   opacity: 0.55;
+  pointer-events: none;
   cursor: default;
 }
 
@@ -2661,6 +2662,12 @@ input[type="radio"]:active:not(:disabled) {
 .tooltip-value {
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.tooltip-hint {
+  font-size: var(--fs-body);
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 

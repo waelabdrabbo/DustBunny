@@ -32,4 +32,19 @@ describe("Tooltip", () => {
     expect(tip).toHaveTextContent("/Users/me");
     expect(tip.querySelector(".tooltip-label")).toBeNull();
   });
+
+  it("renders a sentence hint in place of a value", async () => {
+    render(
+      <Tooltip hint="Search names, extensions, and dates">
+        <button type="button">Search</button>
+      </Tooltip>,
+    );
+
+    fireEvent.focus(screen.getByRole("button", { name: "Search" }));
+
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Search names, extensions, and dates");
+    expect(tip.querySelector(".tooltip-hint")).not.toBeNull();
+    expect(tip.querySelector(".tooltip-value")).toBeNull();
+  });
 });

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import type { ChartMetric, LayoutNode } from "@/lib/types";
+import Tooltip from "@/components/Tooltip";
 import {
   brighten,
   centerInks,
@@ -504,17 +505,18 @@ export default function SunburstCanvas({
         // The centre disc is drawn on the canvas, so the way up needs a real
         // element to be clickable, focusable and named. It sits exactly over
         // the disc and lets the drawing show through.
-        <button
-          type="button"
-          className="chart-center-button"
-          onClick={onUp}
-          aria-label={t("chart.backToParent")}
-          title={t("chart.backToParent")}
-          style={{
-            width: layout.innerRadius * 2,
-            height: layout.innerRadius * 2,
-          }}
-        />
+        <Tooltip hint={t("chart.backToParent")}>
+          <button
+            type="button"
+            className="chart-center-button"
+            onClick={onUp}
+            aria-label={t("chart.backToParent")}
+            style={{
+              width: layout.innerRadius * 2,
+              height: layout.innerRadius * 2,
+            }}
+          />
+        </Tooltip>
       ) : null}
       {hover ? (
         <div
