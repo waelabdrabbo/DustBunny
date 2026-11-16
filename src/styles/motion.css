@@ -21,16 +21,14 @@
 @keyframes motion-dialog-in {
   from {
     opacity: 0;
-    translate: 0 10px;
-    scale: 0.975;
+    translate: 0 -24px;
   }
 }
 
 @keyframes motion-dialog-out {
   to {
     opacity: 0;
-    translate: 0 8px;
-    scale: 0.985;
+    translate: 0 -24px;
   }
 }
 
