@@ -295,7 +295,12 @@
     "trashTitle": "Move to Trash?",
     "trashBody": "“{{name}}” ({{size}}) will move to Trash. You can restore it from the Trash.",
     "trashFolderBody": "“{{name}}” ({{size}}) and everything inside it will move to Trash. You can restore it from the Trash.",
-    "trashed": "Moved to Trash"
+    "trashed": "Moved to Trash",
+    "dropHint": "Drag items here to move them to Trash",
+    "queuedOne": "1 item",
+    "queuedMany": "{{count}} items",
+    "trashManyBody": "{{count}} items ({{size}}) will move to Trash. You can restore them from the Trash.",
+    "trashedMany": "{{count}} items moved to Trash"
   },
   "coverage": {
     "title": "Coverage",

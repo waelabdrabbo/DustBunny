@@ -1,9 +1,10 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,6 +31,7 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
+import Button from "@/components/Button";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
@@ -59,9 +61,26 @@ type SortOption = "size" | "name" | "mtime";
 const rowBytes = (row: NodeRow, metric: ChartMetric) =>
   metric === "logical" ? row.size : row.allocated;
 
-const SWIPE_LIMIT = 72;
-const SWIPE_COMMIT = 48;
-const SWIPE_INTENT = 8;
+/** How far the pointer travels before a press becomes a carried row. */
+const CARRY_INTENT = 8;
+
+type Carry = { row: NodeRow };
+
+type Queue = {
+  /** The scan and folder the rows belong to. */
+  scope: string;
+  rows: NodeRow[];
+};
+
+const EMPTY_QUEUE: NodeRow[] = [];
+
+type Press = {
+  row: NodeRow;
+  pointerId: number;
+  x: number;
+  y: number;
+  active: boolean;
+};
 
 type ItemProps = { tabIndex?: number; onFocus?: () => void };
 
@@ -74,7 +93,15 @@ interface ChildRowProps {
   locale: string;
   menuItems: ContextMenuEntry[];
   onOpen: () => void;
-  onTrash?: () => void;
+  /** Queuing into the trash tray; absent on a read-only scan. */
+  stage?: {
+    /** This row is already queued. */
+    queued: boolean;
+    /** This row is the one under the pointer. */
+    carried: boolean;
+    onGrab: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+    onQueue: () => void;
+  };
 }
 
 export default function Inspector({
@@ -94,6 +121,18 @@ export default function Inspector({
   const sortParam: SortKey =
     sort === "size" ? (metric === "logical" ? "size" : "allocated") : sort;
   const [limit, setLimit] = useState(120);
+  const scope = `${scanId}:${focus.id}`;
+  const [queue, setQueue] = useState<Queue>({ scope: "", rows: EMPTY_QUEUE });
+  /** Queuing is per folder, so another folder never inherits these rows. */
+  const queued = queue.scope === scope ? queue.rows : EMPTY_QUEUE;
+  const [carry, setCarry] = useState<Carry | null>(null);
+  const [overTray, setOverTray] = useState(false);
+  const press = useRef<Press | null>(null);
+  const overTrayRef = useRef(false);
+  const suppressClick = useRef(0);
+  const ghostRef = useRef<HTMLDivElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const point = useRef({ x: 0, y: 0 });
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const { scan } = useStartScan();
@@ -110,33 +149,166 @@ export default function Inspector({
       itemSelector: ".child-main",
       roving: true,
     });
+  const queuedIds = useMemo(
+    () => new Set(queued.map((row) => row.id)),
+    [queued],
+  );
+  const queuedBytes = queued.reduce(
+    (sum, row) => sum + rowBytes(row, metric),
+    0,
+  );
+
+  useLayoutEffect(() => {
+    const ghost = ghostRef.current;
+    if (!ghost) return;
+    ghost.style.left = `${point.current.x}px`;
+    ghost.style.top = `${point.current.y}px`;
+  });
+
+  const queueRow = useCallback(
+    (row: NodeRow) => {
+      setQueue((current) => {
+        if (
+          current.scope === scope &&
+          current.rows.some((item) => item.id === row.id)
+        ) {
+          return current;
+        }
+        const rows = current.scope === scope ? current.rows : EMPTY_QUEUE;
+        return { scope, rows: [...rows, row] };
+      });
+    },
+    [scope],
+  );
+
+  // Browser delivery of `pointerover` can trail the pointer by a frame, so the
+  // release also asks the tray's box where it landed.
+  const releaseLandsOnTray = useCallback((x: number, y: number) => {
+    if (overTrayRef.current) return true;
+    const box = trayRef.current?.getBoundingClientRect();
+    if (!box) return false;
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }, []);
+
+  const grabRow = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      press.current = {
+        row,
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        active: false,
+      };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const drop = () => {
+      press.current = null;
+      overTrayRef.current = false;
+      setCarry(null);
+      setOverTray(false);
+    };
+    const move = (event: PointerEvent) => {
+      const current = press.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      if (!current.active) {
+        if (
+          Math.hypot(event.clientX - current.x, event.clientY - current.y) <
+          CARRY_INTENT
+        ) {
+          return;
+        }
+        current.active = true;
+        setCarry({ row: current.row });
+      }
+      event.preventDefault();
+      point.current = { x: event.clientX, y: event.clientY };
+      const ghost = ghostRef.current;
+      if (!ghost) return;
+      ghost.style.left = `${event.clientX}px`;
+      ghost.style.top = `${event.clientY}px`;
+    };
+    const release = (event: PointerEvent) => {
+      const current = press.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      const carried = current.active;
+      const droppedOnTray =
+        carried && releaseLandsOnTray(event.clientX, event.clientY);
+      drop();
+      if (!carried) return;
+      suppressClick.current = performance.now() + 300;
+      if (droppedOnTray) queueRow(current.row);
+    };
+    const cancel = (event: KeyboardEvent | PointerEvent) => {
+      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      drop();
+    };
+    const swallowClick = (event: MouseEvent) => {
+      if (performance.now() >= suppressClick.current) return;
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest(".child-main"))
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // Tracked on the window: the row stops receiving the pointer as soon as a
+    // carry leaves it, and the release has to end the gesture either way.
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", cancel);
+    window.addEventListener("blur", drop);
+    window.addEventListener("click", swallowClick, true);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", cancel);
+      window.removeEventListener("blur", drop);
+      window.removeEventListener("click", swallowClick, true);
+    };
+  }, [queueRow, releaseLandsOnTray]);
 
   const trash = useMutation({
-    mutationFn: async (row: NodeRow) => {
-      const plan = await api.cleanupPreview(scanId, [
-        {
+    mutationFn: async (rows: NodeRow[]) => {
+      const plan = await api.cleanupPreview(
+        scanId,
+        rows.map((row) => ({
           node_id: row.id,
-          category: "large_files",
-          safety: "review",
-        },
-      ]);
+          category: "large_files" as const,
+          safety: "review" as const,
+        })),
+      );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
       return api.cleanupExecute(plan.token, "trash", true);
     },
-    onSuccess: (result, row) => {
+    onSuccess: (result, rows) => {
+      const first = rows[0];
       if (result.failed > 0) {
         toast({
           title: t("errors.generic"),
-          message: result.errors[0]?.message ?? row.path,
+          message: result.errors[0]?.message ?? first?.path ?? "",
           tone: "danger",
         });
       } else {
         toast({
           title: t("inspector.trashed"),
-          message: row.name,
+          message:
+            rows.length === 1
+              ? (first?.name ?? "")
+              : t("inspector.trashedMany", { count: rows.length }),
           tone: "success",
         });
       }
+      setQueue((current) => ({
+        scope,
+        rows: current.rows.filter(
+          (item) => !rows.some((row) => row.id === item.id),
+        ),
+      }));
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
@@ -154,26 +326,35 @@ export default function Inspector({
   });
 
   const requestTrash = useCallback(
-    async (row: NodeRow) => {
-      if (trash.isPending) return;
+    async (rows: NodeRow[]) => {
+      if (trash.isPending || rows.length === 0) return;
       const returnFocus =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
+      const only = rows.length === 1 ? rows[0] : null;
       const confirmed = await confirmDestructive({
         title: t("inspector.trashTitle"),
-        message: t(
-          row.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody",
-          {
-            name: row.name,
-            size: formatBytes(rowBytes(row, metric), locale),
-          },
-        ),
+        message: only
+          ? t(
+              only.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody",
+              {
+                name: only.name,
+                size: formatBytes(rowBytes(only, metric), locale),
+              },
+            )
+          : t("inspector.trashManyBody", {
+              count: rows.length,
+              size: formatBytes(
+                rows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
+                locale,
+              ),
+            }),
         okLabel: t("inspector.trash"),
         cancelLabel: t("common.cancel"),
         returnFocus,
       });
-      if (confirmed) trash.mutate(row);
+      if (confirmed) trash.mutate(rows);
     },
     [locale, metric, t, trash],
   );
@@ -206,7 +387,10 @@ export default function Inspector({
   ]);
 
   return (
-    <aside className="inspector" aria-label={t("inspector.children")}>
+    <aside
+      className={cn("inspector", carry && "is-carrying")}
+      aria-label={t("inspector.children")}
+    >
       <div className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-sort">
@@ -288,7 +472,7 @@ export default function Inspector({
                 label: t("inspector.trash"),
                 icon: <Trash2 size={14} />,
                 danger: true,
-                onSelect: () => void requestTrash(row),
+                onSelect: () => void requestTrash([row]),
               },
             );
           }
@@ -302,7 +486,16 @@ export default function Inspector({
               locale={locale}
               menuItems={menuItems}
               onOpen={openRow}
-              onTrash={readOnly ? undefined : () => void requestTrash(row)}
+              stage={
+                readOnly
+                  ? undefined
+                  : {
+                      queued: queuedIds.has(row.id),
+                      carried: carry?.row.id === row.id,
+                      onGrab: (event) => grabRow(event, row),
+                      onQueue: () => queueRow(row),
+                    }
+              }
             />
           );
         })}
@@ -345,6 +538,72 @@ export default function Inspector({
           </div>
         ) : null}
       </div>
+
+      {readOnly ? null : (
+        <div
+          ref={trayRef}
+          className={cn(
+            "inspector-tray",
+            queued.length > 0 && "is-filled",
+            carry && "is-ready",
+            carry && overTray && "is-over",
+          )}
+          aria-live="polite"
+          onPointerOver={() => {
+            overTrayRef.current = true;
+            setOverTray(true);
+          }}
+          onPointerOut={(event) => {
+            if (event.currentTarget.contains(event.relatedTarget as Node)) {
+              return;
+            }
+            overTrayRef.current = false;
+            setOverTray(false);
+          }}
+        >
+          {queued.length === 0 ? (
+            <p className="inspector-tray-hint">
+              <Trash2 size={15} aria-hidden="true" />
+              <span>{t("inspector.dropHint")}</span>
+            </p>
+          ) : (
+            <>
+              <div className="inspector-tray-figure">
+                <strong>
+                  {queued.length === 1
+                    ? t("inspector.queuedOne")
+                    : t("inspector.queuedMany", { count: queued.length })}
+                </strong>
+                <span>{formatBytes(queuedBytes, locale)}</span>
+              </div>
+              <div className="inspector-tray-actions">
+                <TextButton
+                  type="button"
+                  onClick={() => setQueue({ scope, rows: EMPTY_QUEUE })}
+                  disabled={trash.isPending}
+                >
+                  {t("common.clear")}
+                </TextButton>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={<Trash2 size={14} />}
+                  loading={trash.isPending}
+                  onClick={() => void requestTrash(queued)}
+                >
+                  {t("inspector.trash")}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {carry ? (
+        <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
+          {carry.row.is_dir ? <Folder size={14} /> : <File size={14} />}
+          <span dir="auto">{carry.row.name}</span>
+        </div>
+      ) : null}
     </aside>
   );
 }
@@ -357,122 +616,33 @@ function ChildRow({
   locale,
   menuItems,
   onOpen,
-  onTrash,
+  stage,
 }: ChildRowProps) {
   const { t } = useTranslation();
   const Icon = row.is_dir ? Folder : row.kind === "symlink" ? Link2 : File;
-  const [offset, setOffset] = useState(0);
-  const [swiping, setSwiping] = useState(false);
-  const offsetRef = useRef(0);
-  const suppressClickUntil = useRef(0);
-  const gesture = useRef({
-    active: false,
-    locked: false,
-    pointerId: -1,
-    startX: 0,
-    startY: 0,
-  });
-
-  const direction = document.documentElement.dir === "rtl" ? "rtl" : "ltr";
-  const signedOffset = offset * (direction === "rtl" ? 1 : -1);
-
-  const reset = () => {
-    offsetRef.current = 0;
-    setOffset(0);
-    setSwiping(false);
-  };
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!onTrash || event.button !== 0) return;
-    gesture.current = {
-      active: true,
-      locked: false,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-    };
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!onTrash) return;
-    const current = gesture.current;
-    if (!current.active || current.pointerId !== event.pointerId) return;
-    const dx = event.clientX - current.startX;
-    const dy = event.clientY - current.startY;
-    if (!current.locked) {
-      if (Math.abs(dx) < SWIPE_INTENT && Math.abs(dy) < SWIPE_INTENT) return;
-      if (Math.abs(dy) >= Math.abs(dx)) {
-        current.active = false;
-        return;
-      }
-      current.locked = true;
-      setSwiping(true);
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    }
-    const trailing = direction === "rtl" ? dx : -dx;
-    const next = Math.max(0, Math.min(SWIPE_LIMIT, trailing));
-    offsetRef.current = next;
-    setOffset(next);
-    if (next > 0) event.preventDefault();
-  };
-
-  const finishGesture = (
-    event: ReactPointerEvent<HTMLButtonElement>,
-    cancelled: boolean,
-  ) => {
-    const current = gesture.current;
-    if (!current.active) return;
-    current.active = false;
-    if (!current.locked) return;
-    const target = event.currentTarget;
-    if (target.hasPointerCapture?.(event.pointerId)) {
-      target.releasePointerCapture(event.pointerId);
-    }
-    suppressClickUntil.current = performance.now() + 350;
-    const commit = !cancelled && offsetRef.current >= SWIPE_COMMIT;
-    reset();
-    if (commit) onTrash?.();
-  };
-
-  const onClick = () => {
-    if (performance.now() < suppressClickUntil.current) return;
-    onOpen();
-  };
-
   return (
     <div
-      className={cn("child-row", swiping && "is-swiping")}
+      className={cn(
+        "child-row",
+        stage?.queued && "is-queued",
+        stage?.carried && "is-carried",
+      )}
       role="listitem"
-      data-armed={offset >= SWIPE_COMMIT}
-      style={{ "--swipe": `${signedOffset}px` } as CSSProperties}
     >
-      {onTrash ? (
-        <span className="child-trash" aria-hidden="true">
-          <Trash2 size={16} />
-        </span>
-      ) : null}
       <ContextMenu items={menuItems}>
         <button
           type="button"
           className={cn("child-main", row.is_dir && "is-folder")}
-          onClick={onClick}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(event) => finishGesture(event, false)}
-          onPointerCancel={(event) => finishGesture(event, true)}
-          onLostPointerCapture={() => {
-            if (!gesture.current.active) return;
-            gesture.current.active = false;
-            reset();
-          }}
+          onClick={onOpen}
+          onPointerDown={stage?.onGrab}
           onDragStart={(event) => event.preventDefault()}
           onKeyDown={(event) => {
-            if (event.key !== "Delete" || !onTrash) return;
+            if (event.key !== "Delete" || !stage) return;
             event.preventDefault();
             event.stopPropagation();
-            onTrash();
+            stage.onQueue();
           }}
-          aria-keyshortcuts="Delete"
+          aria-keyshortcuts={stage ? "Delete" : undefined}
           {...itemProps}
         >
           <span className="child-icon">

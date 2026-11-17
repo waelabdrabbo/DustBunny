@@ -3374,12 +3374,22 @@ export async function densitySuite(page) {
       var barRow = bar ? bar.closest('.child-row') : null;
       var rowBox = barRow ? barRow.getBoundingClientRect() : null;
       var barBox = bar ? bar.getBoundingClientRect() : null;
+      var tray = document.querySelector('.inspector-tray');
+      var panelBox = aside ? aside.getBoundingClientRect() : null;
+      var listBox = list ? list.getBoundingClientRect() : null;
+      var trayBox = tray ? tray.getBoundingClientRect() : null;
       return {
         inToolbar: !!toolbar && !!select && toolbar.contains(select),
         sortLabel: !!document.querySelector('.inspector-sort-label'),
         text: select ? select.textContent.trim() : null,
         stats: document.querySelectorAll('.inspector-stats').length,
-        listEndsPanel: !!aside && !!list && list.parentElement === aside && !list.nextElementSibling,
+        closesWithTray: !!aside && !!list && !!tray &&
+          list.parentElement === aside &&
+          list.nextElementSibling === tray &&
+          !tray.nextElementSibling,
+        trayBelowList: !!listBox && !!trayBox && trayBox.top >= listBox.bottom - 1,
+        trayInPanel: !!panelBox && !!trayBox && trayBox.bottom <= panelBox.bottom + 1,
+        trayHint: !!document.querySelector('.inspector-tray-hint'),
         barStartsRow: !!rowBox && !!barBox &&
           (Math.abs(barBox.left - rowBox.left) <= 1 || Math.abs(barBox.right - rowBox.right) <= 1)
       };
@@ -3428,16 +3438,26 @@ export async function densitySuite(page) {
       }),
       check(
         "density.scan-inspector-stats",
-        scanInspector.stats === 0 && scanInspector.listEndsPanel,
+        scanInspector.stats === 0 &&
+          scanInspector.closesWithTray &&
+          scanInspector.trayBelowList &&
+          scanInspector.trayInPanel,
         {
           phase: 5,
           expected:
-            "the list ends the panel, with no folder totals repeated under it",
+            "the panel closes with the trash tray under the list, with no folder totals repeated",
           actual: scanInspector,
-          selector: ".inspector-stats",
+          selector: ".inspector-tray",
           target: "src/features/scan/Inspector.tsx",
         },
       ),
+      check("density.scan-inspector-tray", scanInspector.trayHint, {
+        phase: 5,
+        expected: "the tray offers a drop target while it holds nothing",
+        actual: scanInspector,
+        selector: ".inspector-tray-hint",
+        target: "src/features/scan/Inspector.tsx",
+      }),
     );
 
     let reclaimableTotal = null;

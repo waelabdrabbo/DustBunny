@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,30 +74,71 @@ function childrenPage(rows: NodeRow[]) {
   };
 }
 
-function renderInspector(
-  metric: ChartMetric = "allocated",
-  hiddenSpace: { bytes: number; onOpen: () => void } | null = null,
-) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+/** Presses a row, carries it over the tray, and releases it there. */
+function carryToTray(source: HTMLElement, tray: HTMLElement) {
+  fireEvent.pointerDown(source, {
+    button: 0,
+    pointerId: 1,
+    clientX: 240,
+    clientY: 400,
   });
-  render(
+  fireEvent.pointerMove(window, {
+    pointerId: 1,
+    clientX: 240,
+    clientY: 430,
+  });
+  fireEvent.pointerOver(tray);
+  fireEvent.pointerUp(window, {
+    pointerId: 1,
+    clientX: 240,
+    clientY: 470,
+  });
+}
+
+function inspectorTree(
+  client: QueryClient,
+  options: {
+    metric?: ChartMetric;
+    hiddenSpace?: { bytes: number; onOpen: () => void } | null;
+    readOnly?: boolean;
+    focus?: LayoutNode;
+  } = {},
+) {
+  const {
+    metric = "allocated",
+    hiddenSpace = null,
+    readOnly = false,
+    focus: node = focus,
+  } = options;
+  return (
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <Inspector
           scanId="scan-1"
-          focus={focus}
+          focus={node}
           metric={metric}
           hiddenSpace={hiddenSpace}
           locale="en"
+          readOnly={readOnly}
           onFocus={() => {}}
           onReveal={() => {}}
         />
         <ConfirmDialog />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return client;
+}
+
+function renderInspector(
+  metric: ChartMetric = "allocated",
+  hiddenSpace: { bytes: number; onOpen: () => void } | null = null,
+  readOnly = false,
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(inspectorTree(client, { metric, hiddenSpace, readOnly }));
+  return { client, view };
 }
 
 beforeEach(async () => {
@@ -143,15 +190,18 @@ describe("Inspector", () => {
     );
   });
 
-  it("ends the panel with the list, without a totals strip", async () => {
+  it("ends the panel with the trash tray, without a totals strip", async () => {
     renderInspector();
 
     await screen.findByRole("button", { name: /Screen_Studio\.dmg/ });
     const list = document.querySelector(".child-list");
+    const tray = document.querySelector(".inspector-tray");
 
     expect(document.querySelector(".inspector-stats")).toBeNull();
     expect(list?.parentElement).toBe(document.querySelector(".inspector"));
-    expect(list?.nextElementSibling).toBeNull();
+    expect(list?.nextElementSibling).toBe(tray);
+    expect(tray?.lastElementChild?.nextElementSibling).toBeNull();
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
   });
 
   it("offers one size order rather than the two metrics", async () => {
@@ -213,37 +263,32 @@ describe("Inspector", () => {
     );
   });
 
-  it("asks before moving a dragged row to Trash", async () => {
+  it("queues a row dropped on the tray, then trashes it after asking", async () => {
     const user = userEvent.setup();
     renderInspector();
 
-    const target = await screen.findByRole("button", {
+    const source = await screen.findByRole("button", {
       name: /Screen_Studio\.dmg/,
     });
-    fireEvent.pointerDown(target, {
-      button: 0,
-      pointerId: 1,
-      clientX: 300,
-      clientY: 100,
-    });
-    fireEvent.pointerMove(target, {
-      pointerId: 1,
-      clientX: 220,
-      clientY: 102,
-    });
-    fireEvent.pointerUp(target, {
-      pointerId: 1,
-      clientX: 220,
-      clientY: 102,
-    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+
+    carryToTray(source, tray);
+
+    expect(tray).toHaveTextContent("1 item");
+    expect(tray).toHaveTextContent("92.2 KB");
+    expect(source.closest(".child-row")).toHaveClass("is-queued");
+    expect(apiMock.cleanupPreview).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
 
     const dialog = await screen.findByRole("alertdialog", {
       name: "Move to Trash?",
     });
     expect(dialog).toHaveTextContent("Screen_Studio.dmg");
-    expect(apiMock.cleanupPreview).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Move to Trash" }),
+    );
 
     await waitFor(() =>
       expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
@@ -260,38 +305,203 @@ describe("Inspector", () => {
     await waitFor(() =>
       expect(useAppStore.getState().toasts[0]?.title).toBe("Moved to Trash"),
     );
+    await waitFor(() =>
+      expect(document.querySelector(".inspector-tray")).toHaveTextContent(
+        "Drag items here to move them to Trash",
+      ),
+    );
   });
 
-  it("leaves a short drag alone", async () => {
+  it("counts every dropped row in one plan", async () => {
+    const user = userEvent.setup();
+    const second: NodeRow = {
+      ...row,
+      id: 8,
+      name: "Archive.zip",
+      path: "/fixture/Archive.zip",
+      size: 64 * 1024,
+      allocated: 60 * 1024,
+    };
+    apiMock.scanChildren.mockResolvedValue(childrenPage([row, second]));
     renderInspector();
 
-    const target = await screen.findByRole("button", {
+    const first = await screen.findByRole("button", {
       name: /Screen_Studio\.dmg/,
     });
-    fireEvent.pointerDown(target, {
-      button: 0,
-      pointerId: 1,
-      clientX: 300,
-      clientY: 100,
+    const other = await screen.findByRole("button", { name: /Archive\.zip/ });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+
+    carryToTray(first, tray);
+    carryToTray(other, tray);
+
+    expect(tray).toHaveTextContent("2 items");
+
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Move to Trash?",
     });
-    fireEvent.pointerMove(target, {
+    expect(dialog).toHaveTextContent("2 items");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Move to Trash" }),
+    );
+
+    await waitFor(() =>
+      expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
+        { node_id: 7, category: "large_files", safety: "review" },
+        { node_id: 8, category: "large_files", safety: "review" },
+      ]),
+    );
+  });
+
+  it("ignores a release over the tray that did not come from a row", async () => {
+    renderInspector();
+
+    await screen.findByRole("button", { name: /Screen_Studio\.dmg/ });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+    fireEvent.pointerOver(tray);
+    fireEvent.pointerUp(window, {
       pointerId: 1,
-      clientX: 280,
-      clientY: 101,
-    });
-    fireEvent.pointerUp(target, {
-      pointerId: 1,
-      clientX: 280,
-      clientY: 101,
+      clientX: 240,
+      clientY: 470,
     });
 
-    expect(
-      screen.queryByRole("alertdialog", { name: "Move to Trash?" }),
-    ).not.toBeInTheDocument();
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
     expect(apiMock.cleanupPreview).not.toHaveBeenCalled();
   });
 
-  it("offers the same confirmation from the keyboard", async () => {
+  it("carries the row under the pointer and only lands on the tray", async () => {
+    renderInspector();
+
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+
+    fireEvent.pointerDown(source, {
+      button: 0,
+      pointerId: 1,
+      clientX: 240,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 430,
+    });
+
+    expect(document.querySelector(".carry-ghost")).toHaveTextContent(
+      "Screen_Studio.dmg",
+    );
+    expect(source.closest(".child-row")).toHaveClass("is-carried");
+    expect(tray).toHaveClass("is-ready");
+
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 300,
+    });
+
+    expect(document.querySelector(".carry-ghost")).toBeNull();
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
+    expect(apiMock.cleanupPreview).not.toHaveBeenCalled();
+  });
+
+  it("does not queue a carried row when Escape cancels the carry", async () => {
+    renderInspector();
+
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+    fireEvent.pointerDown(source, {
+      button: 0,
+      pointerId: 1,
+      clientX: 240,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 430,
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerOver(tray);
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 470,
+    });
+
+    expect(document.querySelector(".carry-ghost")).toBeNull();
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
+  });
+
+  it("shows only the opened folder's queued rows", async () => {
+    const { client, view } = renderInspector();
+
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+    carryToTray(source, tray);
+    expect(tray).toHaveTextContent("1 item");
+
+    view.rerender(
+      inspectorTree(client, { focus: { ...focus, id: 2, name: "elsewhere" } }),
+    );
+
+    expect(document.querySelector(".inspector-tray")).toHaveTextContent(
+      "Drag items here to move them to Trash",
+    );
+  });
+
+  it("leaves a press that never travels alone", async () => {
+    renderInspector();
+
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+    fireEvent.pointerDown(source, {
+      button: 0,
+      pointerId: 1,
+      clientX: 240,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 242,
+      clientY: 402,
+    });
+    fireEvent.pointerOver(tray);
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 242,
+      clientY: 402,
+    });
+
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
+  });
+
+  it("empties the tray with Clear", async () => {
+    const user = userEvent.setup();
+    renderInspector();
+
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+    carryToTray(source, tray);
+    expect(tray).toHaveTextContent("1 item");
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(tray).toHaveTextContent("Drag items here to move them to Trash");
+    expect(source.closest(".child-row")).not.toHaveClass("is-queued");
+  });
+
+  it("queues the focused row from the keyboard without trashing it", async () => {
     const user = userEvent.setup();
     renderInspector();
 
@@ -301,42 +511,35 @@ describe("Inspector", () => {
     target.focus();
     await user.keyboard("{Delete}");
 
+    expect(document.querySelector(".inspector-tray")).toHaveTextContent(
+      "1 item",
+    );
     expect(
-      await screen.findByRole("alertdialog", { name: "Move to Trash?" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("alertdialog", { name: "Move to Trash?" }),
+    ).not.toBeInTheDocument();
+    expect(apiMock.cleanupPreview).not.toHaveBeenCalled();
   });
 
-  it("reveals the trash action toward the trailing edge in RTL", async () => {
-    document.documentElement.dir = "rtl";
-    try {
-      renderInspector();
+  it("leaves a read-only scan without a tray or a carried row", async () => {
+    renderInspector("allocated", null, true);
 
-      const target = await screen.findByRole("button", {
-        name: /Screen_Studio\.dmg/,
-      });
-      fireEvent.pointerDown(target, {
-        button: 0,
-        pointerId: 1,
-        clientX: 200,
-        clientY: 100,
-      });
-      fireEvent.pointerMove(target, {
-        pointerId: 1,
-        clientX: 280,
-        clientY: 102,
-      });
-      fireEvent.pointerUp(target, {
-        pointerId: 1,
-        clientX: 280,
-        clientY: 102,
-      });
+    const source = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    fireEvent.pointerDown(source, {
+      button: 0,
+      pointerId: 1,
+      clientX: 240,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 470,
+    });
 
-      expect(
-        await screen.findByRole("alertdialog", { name: "Move to Trash?" }),
-      ).toBeInTheDocument();
-    } finally {
-      document.documentElement.dir = "ltr";
-    }
+    expect(document.querySelector(".inspector-tray")).toBeNull();
+    expect(document.querySelector(".carry-ghost")).toBeNull();
   });
 
   it("offers the same destructive action in the row menu", async () => {
