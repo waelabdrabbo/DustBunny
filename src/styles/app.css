@@ -2710,11 +2710,49 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .explorer-controls {
+  --explorer-control: 32px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-inline-start: auto;
+}
+
+.explorer-controls .button,
+.explorer-controls .icon-button,
+.explorer-controls .select.compact,
+.explorer-controls .segmented {
+  block-size: var(--explorer-control);
+  min-block-size: var(--explorer-control);
+}
+
+.explorer-controls .icon-button {
+  inline-size: var(--explorer-control);
+}
+
+.explorer-controls .segmented {
+  padding: 0;
+  gap: 0;
+  border-radius: var(--radius-sm);
+}
+
+.explorer-controls .segmented button {
+  padding-inline: var(--space-2-5);
+  border-radius: 0;
+}
+
+.explorer-controls .segmented button:first-child {
+  border-start-start-radius: calc(var(--radius-sm) - 1px);
+  border-end-start-radius: calc(var(--radius-sm) - 1px);
+}
+
+.explorer-controls .segmented button:last-child {
+  border-start-end-radius: calc(var(--radius-sm) - 1px);
+  border-end-end-radius: calc(var(--radius-sm) - 1px);
+}
+
+.explorer-controls .segmented button.is-active {
+  box-shadow: none;
 }
 
 .back-up-icon {
