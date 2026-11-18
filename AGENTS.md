@@ -32,6 +32,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 macOS has no `timeout`; the sandbox blocks `/bin/ps`. The system `python3` has no Pillow — use the bundled interpreter from `load_workspace_dependencies` for image measurements.
 
+Run `pnpm test` and `pnpm tauri` on the system node, not the one `load_workspace_dependencies` reports: that binary is signed under a different Team ID, so `dlopen` refuses the native bindings (`rolldown` for vitest, `@tauri-apps/cli` for the e2e app). Keep `$HOME/.cargo/bin` first on `PATH` and leave the bundled node out of it.
+
 ## Testing data
 
 Use a temporary data dir and fixture:
