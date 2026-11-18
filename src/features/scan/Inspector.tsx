@@ -5,6 +5,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +15,7 @@ import {
   ArrowUpRight,
   ChevronRight,
   CircleAlert,
+  Eye,
   File,
   Folder,
   Link2,
@@ -25,10 +28,22 @@ import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatPercent, percentOf } from "@/lib/format";
 import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
-import { copyPath } from "@/lib/clipboard";
+import { copyPath, copyPaths } from "@/lib/clipboard";
+import { registerCommand } from "@/lib/commands";
 import { confirmDestructive } from "@/lib/confirm";
+import { matchesModifier } from "@/lib/platform";
+import { canQuickLook, previewPath } from "@/lib/quickLook";
+import {
+  EMPTY_SELECTION,
+  effectiveIds,
+  pruneSelection,
+  selectRow,
+  type SelectMode,
+  type SelectionState,
+} from "@/lib/selection";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useReducedMotion } from "@/lib/useReducedMotion";
+import { useScanActions } from "@/lib/scan-actions";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
 import Button from "@/components/Button";
@@ -92,7 +107,9 @@ interface ChildRowProps {
   fraction: number;
   locale: string;
   menuItems: ContextMenuEntry[];
-  onOpen: () => void;
+  selected: boolean;
+  onSelect: (mode: SelectMode) => void;
+  onActivate: () => void;
   /** Queuing into the trash tray; absent on a read-only scan. */
   stage?: {
     /** This row is already queued. */
@@ -100,7 +117,6 @@ interface ChildRowProps {
     /** This row is the one under the pointer. */
     carried: boolean;
     onGrab: (event: ReactPointerEvent<HTMLButtonElement>) => void;
-    onQueue: () => void;
   };
 }
 
@@ -117,10 +133,18 @@ export default function Inspector({
 }: Props) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
-  const [sort, setSort] = useState<SortOption>("size");
+  const [sort, setSort] = useState<SortOption>(() => {
+    const stored = localStorage.getItem("dustbunny.childSort");
+    return stored === "name" || stored === "mtime" || stored === "size"
+      ? stored
+      : "size";
+  });
   const sortParam: SortKey =
     sort === "size" ? (metric === "logical" ? "size" : "allocated") : sort;
   const [limit, setLimit] = useState(120);
+  useEffect(() => {
+    localStorage.setItem("dustbunny.childSort", sort);
+  }, [sort]);
   const scope = `${scanId}:${focus.id}`;
   const [queue, setQueue] = useState<Queue>({ scope: "", rows: EMPTY_QUEUE });
   /** Queuing is per folder, so another folder never inherits these rows. */
@@ -144,7 +168,8 @@ export default function Inspector({
   const total = (metric === "logical" ? focus.size : focus.allocated) || 1;
   const revealLabel = useRevealLabel();
   const revealedToken = useRef(0);
-  const { containerRef, onKeyDown, getItemProps } =
+  const platform = useAppStore((state) => state.platform);
+  const { containerRef, onKeyDown, getItemProps, activeIndex } =
     useListNavigation<HTMLDivElement>({
       itemSelector: ".child-main",
       roving: true,
@@ -156,6 +181,148 @@ export default function Inspector({
   const queuedBytes = queued.reduce(
     (sum, row) => sum + rowBytes(row, metric),
     0,
+  );
+
+  const rows = children.data?.rows;
+  const order = useMemo(() => (rows ?? []).map((row) => row.id), [rows]);
+  const rowsById = useMemo(
+    () => new Map((rows ?? []).map((row) => [row.id, row])),
+    [rows],
+  );
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
+  const focusedId = order[Math.min(activeIndex, order.length - 1)];
+  const actedIds = effectiveIds(selection, order, focusedId);
+
+  useEffect(() => {
+    setSelection(EMPTY_SELECTION);
+  }, [scope]);
+
+  useEffect(() => {
+    setSelection((current) => pruneSelection(current, order));
+  }, [order]);
+
+  const activateRow = useCallback(
+    (row: NodeRow) => {
+      if (row.is_dir) onFocus(row.id);
+      else if (!readOnly) onReveal(row.path);
+    },
+    [onFocus, onReveal, readOnly],
+  );
+
+  const selectRowWith = useCallback(
+    (row: NodeRow, mode: SelectMode) => {
+      setSelection((current) => selectRow(current, order, row.id, mode));
+    },
+    [order],
+  );
+
+  const copyRows = useCallback(
+    async (ids: number[]) => {
+      const picked = ids
+        .map((id) => rowsById.get(id))
+        .filter((row): row is NodeRow => Boolean(row));
+      if (picked.length === 0) return;
+      const written = await copyPaths(picked.map((row) => row.path));
+      if (!written) return;
+      toast({
+        title:
+          picked.length === 1
+            ? t("common.pathCopied")
+            : t("common.pathsCopied", { count: picked.length }),
+        message: picked.length === 1 ? picked[0]!.name : undefined,
+        tone: "success",
+      });
+    },
+    [rowsById, t, toast],
+  );
+
+  const previewRow = useCallback(
+    (row: NodeRow) => {
+      void previewPath(row.path).catch((error) =>
+        toast({
+          title: t("errors.generic"),
+          message: errorMessage(error),
+          tone: "danger",
+        }),
+      );
+    },
+    [t, toast],
+  );
+
+  const queueRows = useCallback(
+    (ids: number[]) => {
+      setQueue((current) => {
+        const existing = current.scope === scope ? current.rows : EMPTY_QUEUE;
+        const additions = ids
+          .map((id) => rowsById.get(id))
+          .filter((row): row is NodeRow => Boolean(row))
+          .filter((row) => !existing.some((item) => item.id === row.id));
+        if (additions.length === 0) return current;
+        return { scope, rows: [...existing, ...additions] };
+      });
+    },
+    [rowsById, scope],
+  );
+
+  const setRowActions = useScanActions((state) => state.setRows);
+  const actedRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    actedRef.current = actedIds;
+  }, [actedIds]);
+
+  useEffect(() => {
+    setRowActions(order.length > 0, readOnly);
+    return () => setRowActions(false, readOnly);
+  }, [order.length, readOnly, setRowActions]);
+
+  const handleListKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      onKeyDown(event);
+      if (event.defaultPrevented) return;
+      const target = event.target;
+      const onRow =
+        target instanceof Element && Boolean(target.closest(".child-main"));
+      const mod = matchesModifier(event, platform);
+      const row =
+        focusedId === undefined ? null : (rowsById.get(focusedId) ?? null);
+
+      if (event.key === "Escape" && selection.ids.length > 0) {
+        event.preventDefault();
+        setSelection(EMPTY_SELECTION);
+        return;
+      }
+      if (!onRow) return;
+
+      if (event.key === "Enter" && !mod && !event.altKey) {
+        if (!row) return;
+        event.preventDefault();
+        activateRow(row);
+        return;
+      }
+      if (event.key === " " && !mod && !event.altKey) {
+        if (!row || readOnly || !canQuickLook()) return;
+        event.preventDefault();
+        previewRow(row);
+        return;
+      }
+      if (event.key === "Delete" && !readOnly && actedIds.length > 0) {
+        event.preventDefault();
+        queueRows(actedIds);
+      }
+    },
+    [
+      activateRow,
+      actedIds,
+      focusedId,
+      onKeyDown,
+      platform,
+      previewRow,
+      queueRows,
+      readOnly,
+      rowsById,
+      selection.ids.length,
+    ],
   );
 
   useLayoutEffect(() => {
@@ -360,6 +527,32 @@ export default function Inspector({
   );
 
   useEffect(() => {
+    const disposers = [
+      registerCommand("quick-look", () => {
+        const first = actedRef.current[0];
+        const row = first === undefined ? undefined : rowsById.get(first);
+        if (row && !readOnly && canQuickLook()) previewRow(row);
+      }),
+      registerCommand("reveal", () => {
+        const first = actedRef.current[0];
+        const row = first === undefined ? undefined : rowsById.get(first);
+        if (row && !readOnly) onReveal(row.path);
+      }),
+      registerCommand("copy-path", () => {
+        void copyRows(actedRef.current);
+      }),
+      registerCommand("move-to-trash", () => {
+        if (readOnly) return;
+        const picked = actedRef.current
+          .map((id) => rowsById.get(id))
+          .filter((row): row is NodeRow => Boolean(row));
+        if (picked.length > 0) void requestTrash(picked);
+      }),
+    ];
+    return () => disposers.forEach((dispose) => dispose());
+  }, [copyRows, onReveal, previewRow, readOnly, requestTrash, rowsById]);
+
+  useEffect(() => {
     if (!revealGroup || revealGroup.token === revealedToken.current) return;
     // The chart's group is the tail in its metric's order; putting the list in
     // that order first is what makes row `from` the first grouped entry.
@@ -418,7 +611,7 @@ export default function Inspector({
         className="child-list"
         role="list"
         ref={containerRef}
-        onKeyDown={onKeyDown}
+        onKeyDown={handleListKeyDown}
       >
         {children.isLoading ? (
           <LoadingState size={16} label={t("inspector.loading")} />
@@ -426,24 +619,28 @@ export default function Inspector({
         {children.isError ? (
           <p className="form-error">{errorMessage(children.error)}</p>
         ) : null}
-        {(children.data?.rows ?? []).map((row, index) => {
+        {(rows ?? []).map((row, index) => {
           const fraction = percentOf(rowBytes(row, metric), total);
-          const openRow = () => {
-            if (row.is_dir) onFocus(row.id);
-            else if (!readOnly) onReveal(row.path);
-          };
+          const selected = selection.ids.includes(row.id);
           const menuItems: ContextMenuEntry[] = [];
           if (!readOnly) {
             menuItems.push(
               {
                 label: t("common.open"),
-                onSelect: openRow,
+                onSelect: () => activateRow(row),
               },
               {
                 label: revealLabel,
                 onSelect: () => onReveal(row.path),
               },
             );
+            if (canQuickLook()) {
+              menuItems.push({
+                label: t("common.quickLook"),
+                icon: <Eye size={14} />,
+                onSelect: () => previewRow(row),
+              });
+            }
           }
           menuItems.push({
             label: t("shortcuts.copyPath"),
@@ -485,7 +682,9 @@ export default function Inspector({
               fraction={fraction}
               locale={locale}
               menuItems={menuItems}
-              onOpen={openRow}
+              selected={selected}
+              onSelect={(mode) => selectRowWith(row, mode)}
+              onActivate={() => activateRow(row)}
               stage={
                 readOnly
                   ? undefined
@@ -493,7 +692,6 @@ export default function Inspector({
                       queued: queuedIds.has(row.id),
                       carried: carry?.row.id === row.id,
                       onGrab: (event) => grabRow(event, row),
-                      onQueue: () => queueRow(row),
                     }
               }
             />
@@ -615,33 +813,46 @@ function ChildRow({
   fraction,
   locale,
   menuItems,
-  onOpen,
+  selected,
+  onSelect,
+  onActivate,
   stage,
 }: ChildRowProps) {
   const { t } = useTranslation();
   const Icon = row.is_dir ? Folder : row.kind === "symlink" ? Link2 : File;
+  const choose = (event: ReactMouseEvent<HTMLElement>) =>
+    onSelect(
+      event.shiftKey
+        ? "extend"
+        : event.metaKey || event.ctrlKey
+          ? "toggle"
+          : "replace",
+    );
   return (
     <div
       className={cn(
         "child-row",
+        selected && "is-selected",
         stage?.queued && "is-queued",
         stage?.carried && "is-carried",
       )}
       role="listitem"
+      data-name={row.name}
+      data-selected={selected ? "true" : "false"}
     >
       <ContextMenu items={menuItems}>
         <button
           type="button"
           className={cn("child-main", row.is_dir && "is-folder")}
-          onClick={onOpen}
+          data-name={row.name}
+          aria-pressed={selected}
+          onClick={choose}
+          onDoubleClick={onActivate}
+          onContextMenu={() => {
+            if (!selected) onSelect("replace");
+          }}
           onPointerDown={stage?.onGrab}
           onDragStart={(event) => event.preventDefault()}
-          onKeyDown={(event) => {
-            if (event.key !== "Delete" || !stage) return;
-            event.preventDefault();
-            event.stopPropagation();
-            stage.onQueue();
-          }}
           aria-keyshortcuts={stage ? "Delete" : undefined}
           {...itemProps}
         >

@@ -19,7 +19,8 @@
           "x": 20,
           "y": 18
         },
-        "transparent": true
+        "transparent": true,
+        "acceptFirstMouse": true
       }
     ]
   },

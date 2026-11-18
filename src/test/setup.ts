@@ -1,8 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { useScanViews } from "@/lib/scan-view";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  useScanViews.setState({ views: {} });
+  cleanup();
+});
 
 // jsdom has no layout engine. Virtualized lists only need these two APIs to
 // mount; rows keep their CSS height, so measured geometry is not required.

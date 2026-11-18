@@ -807,7 +807,7 @@ export default function SettingsPage() {
               loading={clearHistory.isPending}
               icon={<Trash2 size={14} />}
             >
-              {t("settings.clearHistory")}
+              {t("settings.clearHistoryAction")}
             </Button>
           </div>
         </section>

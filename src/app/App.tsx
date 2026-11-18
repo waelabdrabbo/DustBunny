@@ -1,14 +1,21 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
-import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import {
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   api,
   isTauri,
   onIndexStatus,
   onOpenPath,
   onOpenScan,
+  onQuitBlocked,
   onScanFinished,
   onScanLiveChanged,
   onScanProgress,
@@ -26,9 +33,22 @@ import {
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { debloatOverviewQuery } from "@/lib/debloat";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
-import { installApplicationMenu } from "@/lib/native-menu";
-import { appReady, setWindowTheme } from "@/lib/window";
+import {
+  installApplicationMenu,
+  type NativeMenuController,
+} from "@/lib/native-menu";
+import {
+  appReady,
+  clearBackgroundSignal,
+  isInBackground,
+  setWindowTheme,
+  signalBackgroundCompletion,
+} from "@/lib/window";
 import { applyTheme, useAppStore } from "@/lib/store";
+import { useScanActions } from "@/lib/scan-actions";
+import { isRemoteSummary } from "@/lib/remote";
+import { useRescan } from "@/features/history/useRescan";
+import { confirmDestructive } from "@/lib/confirm";
 import { TooltipProvider } from "@/components/Tooltip";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
@@ -42,6 +62,16 @@ const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { ScanSummary } from "@/lib/types";
 
+const LAST_ROUTE_KEY = "dustbunny.lastRoute";
+const STATIC_ROUTES = new Set([
+  "/",
+  "/cleanup",
+  "/debloat",
+  "/history",
+  "/settings",
+  "/help",
+]);
+
 export default function App() {
   const locale = useAppStore((state) => state.locale);
   const theme = useAppStore((state) => state.theme);
@@ -49,14 +79,41 @@ export default function App() {
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useTranslation();
   const { choose } = useStartScan();
+
+  const menuRef = useRef<NativeMenuController | null>(null);
+  const restoredRoute = useRef(false);
+  const [menuReady, setMenuReady] = useState(false);
+  const platform = useAppStore((state) => state.platform);
+  const menuRows = useScanActions((state) => state.rows);
+  const menuReadOnly = useScanActions((state) => state.readOnly);
+  const menuChart = useScanActions((state) => state.chart);
+  const menuLive = useScanActions((state) => state.live);
+  const rescan = useRescan();
 
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: api.settingsGet,
     enabled: isTauri(),
   });
+  const historyQuery = useQuery({
+    queryKey: ["history"],
+    queryFn: api.historyList,
+    enabled: isTauri(),
+  });
+  const recent = useMemo(
+    () =>
+      (historyQuery.data ?? [])
+        .filter((entry) => !isRemoteSummary(entry))
+        .slice(0, 5)
+        .map((entry) => ({
+          id: entry.id,
+          label: entry.roots.map((root) => root.display_path).join(", "),
+        })),
+    [historyQuery.data],
+  );
   const appInfo = useQuery({
     queryKey: ["appInfo"],
     queryFn: api.appInfo,
@@ -126,7 +183,25 @@ export default function App() {
       platform: normalizeOs(appInfo.data.platform),
       t,
       run: runCommand,
+      recent,
+      openRecent: (scanId) => {
+        const entry = historyQuery.data?.find((item) => item.id === scanId);
+        if (entry?.available) navigate(`/scan/${scanId}`);
+        else if (entry)
+          rescan({
+            roots: entry.roots.map((root) => root.display_path),
+            options: entry.options,
+          });
+      },
     })
+      .then((controller) => {
+        if (cancelled) {
+          void controller?.close();
+          return;
+        }
+        menuRef.current = controller;
+        setMenuReady(controller !== null);
+      })
       .catch((error) => console.warn("native menu unavailable", error))
       .finally(() => {
         if (cancelled) return;
@@ -137,7 +212,29 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [appInfo.data, settingsQuery.isFetched, t]);
+  }, [
+    appInfo.data,
+    settingsQuery.isFetched,
+    t,
+    recent,
+    historyQuery.data,
+    navigate,
+    rescan,
+  ]);
+
+  useEffect(() => {
+    const menu = menuRef.current;
+    if (!menu || !menuReady) return;
+    void menu.setEnabled({
+      "quick-look": menuRows && platform === "macos",
+      reveal: menuRows && !menuReadOnly,
+      "copy-path": menuRows,
+      "move-to-trash": menuRows && !menuReadOnly,
+      sunburst: menuChart,
+      treemap: menuChart,
+      live: menuLive,
+    });
+  }, [menuReady, menuRows, menuReadOnly, menuChart, menuLive, platform]);
 
   useEffect(() => {
     const settings = settingsQuery.data;
@@ -166,6 +263,39 @@ export default function App() {
       navigate(appInfo.data.startup_route);
     }
   }, [appInfo.data?.startup_route, navigate]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    if (STATIC_ROUTES.has(location.pathname)) {
+      localStorage.setItem(LAST_ROUTE_KEY, location.pathname);
+    }
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (restoredRoute.current || !appInfo.data) return;
+    restoredRoute.current = true;
+    if (appInfo.data.startup_route) return;
+    const saved = localStorage.getItem(LAST_ROUTE_KEY);
+    if (saved && saved !== "/" && STATIC_ROUTES.has(saved)) {
+      navigate(saved, { replace: true });
+    }
+  }, [appInfo.data, navigate]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const warm = () => {
+      void import("@/features/settings/SettingsPage");
+      void import("@/features/help/HelpPage");
+      void import("@/features/history/HistoryPage");
+      void import("@/features/cleanup/CleanupPage");
+      void import("@/features/debloat/DebloatPage");
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(warm);
+    } else {
+      window.setTimeout(warm, 1_200);
+    }
+  }, []);
 
   useEffect(() => {
     if (appInfo.data?.startup_search) {
@@ -240,6 +370,23 @@ export default function App() {
         invalidateSoon(queryClient, ["children", scan_id]);
         invalidateSoon(queryClient, ["coverage", scan_id]);
       }),
+      onQuitBlocked(() => {
+        if (disposed) return;
+        void (async () => {
+          const quit = await confirmDestructive({
+            title: t("app.quitBusyTitle"),
+            message: t("app.quitBusyBody"),
+            okLabel: t("app.quitAnyway"),
+            cancelLabel: t("common.cancel"),
+            returnFocus:
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null,
+            tone: "danger",
+          });
+          if (quit) void api.quitNow();
+        })();
+      }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
@@ -282,6 +429,12 @@ export default function App() {
             tone: "success",
           });
         }
+        if (summary.status === "complete" && isInBackground()) {
+          void signalBackgroundCompletion(
+            summary.roots.map((root) => root.display_path).join(", ") ||
+              t("nav.scan"),
+          );
+        }
       }),
     ];
     for (const registration of registrations) {
@@ -300,6 +453,20 @@ export default function App() {
       unlisten.length = 0;
     };
   }, [navigate, queryClient, t, toast]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const clear = () => void clearBackgroundSignal();
+    const onVisibility = () => {
+      if (!document.hidden) clear();
+    };
+    window.addEventListener("focus", clear);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", clear);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {

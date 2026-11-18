@@ -269,6 +269,7 @@ export default function HistoryPage() {
                   <button
                     type="button"
                     className="history-table-link"
+                    data-name={rootsLabel}
                     aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
                     onClick={() => openScan(scan)}
                   />

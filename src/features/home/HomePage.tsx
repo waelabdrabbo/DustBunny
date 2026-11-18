@@ -632,7 +632,12 @@ function RecentRow({
 
   return (
     <ContextMenu items={menuItems}>
-      <button type="button" className="recent-row" onClick={onOpen}>
+      <button
+        type="button"
+        className="recent-row"
+        data-name={labels.join(", ")}
+        onClick={onOpen}
+      >
         <span className="recent-main">
           <span className="recent-root" aria-hidden="true">
             {labels.join(", ")}

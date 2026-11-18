@@ -37,7 +37,19 @@ on macOS.
 
 - Shortcuts resolve through `src/lib/commands.ts` with the platform modifier only
   (`Cmd` on macOS, `Ctrl` elsewhere); they never fire while a Radix dialog is open or while a
-  select/combobox/text field is focused (except `Cmd/Ctrl+,`).
+  select/combobox/text field is focused (except `Cmd/Ctrl+,`). Surfaces register their own
+  commands while mounted (`registerCommand`), so a menu item and its key run the same handler.
+- Lists follow the platform: type-ahead over `data-name` (700 ms prefix window), PageUp/PageDown,
+  `Cmd/Ctrl+↑/↓` for the ends.
+- The explorer's rows also take Shift-click range, `Cmd/Ctrl`-click toggle, `Shift+Cmd/Ctrl+C`
+  copy the selection's paths, and `Delete` to stage the selection in the tray. The Edit menu
+  keeps the standard text-editing items; copying rows is its own command.
+- A click selects. A double-click or Enter acts: a folder drills in, a file reveals in Finder.
+  Space runs Quick Look on the focused row (macOS; the command answers `unsupported` elsewhere).
+- Permanent deletion confirms in an alert (`confirmDestructive`), never by typing a word.
+- Work that finishes while the window is hidden sets a Dock badge and asks for attention; the
+  next focus clears both. `set_busy` blocks quitting while a cleanup or debloat apply is running
+  and the app asks before letting the quit through.
 - Search palette: combobox semantics, `aria-activedescendant`, ids, scroll-into-view,
   Home/End/PageUp/PageDown, `Cmd/Ctrl+Enter` reveal. The nested reveal button was removed from
   the option.
@@ -136,11 +148,28 @@ on macOS.
     and no content enters the 38px title-bar strip.
 16. Scan results fills the window at 1440×900 and 980×640; the inspector list scrolls inside its
     card and both charts resize with the pane. History's list scrolls under a fixed header.
+17. Point at a button, rail item, row, or menu item: the cursor stays an arrow.
+18. Click a file row: it selects and no Finder window opens. Double-click it: Finder opens once.
+    Space previews it in Quick Look. `Shift+Cmd+C` copies its path, `Delete` stages the
+    selection in the trash tray, and the Edit menu still copies text in a field.
+19. Shift-click a third row: all three select. `Cmd`-click one: it deselects.
+20. Open File: Quick Look, Show in Finder, Copy Path, and Move to Trash are greyed out until a
+    scan row list is on screen; Sunburst, Treemap, and Live updates follow an open scan.
+21. Open Review cleanup, choose Delete permanently: no word to type; the app asks in an alert
+    before anything is removed.
+22. Open any dialog: the window behind it dims but does not blur.
+23. Start a scan, close the window, let it finish: the Dock tile bounces and shows a badge;
+    clicking the app clears both and the title returns to DustBunny.
+24. Scroll History, open a scan, come back: History is where it was; the scan reopens on the
+    folder it was showing. Relaunch: the app opens the last static surface, not Home.
 
 ## Known limits
 
 - macOS 12/Safari 15 does not support `overscroll-behavior`; the rubber-band fix is reliable on
   macOS 13+.
+- Dragging a row out to Finder is not offered: `@tauri-apps/api` 2.12.4 exposes whole-window
+  dragging only, so it needs a native bridge before it can be promised.
+- Quick Look is macOS only; the menu item and Space handler are hidden elsewhere.
 - The overlay strip keeps its 38px inset in fullscreen; hiding it in fullscreen is a follow-up.
 - Synthetic probe events cannot exercise native menu accelerators or Tauri's native drag
   double-click; those are manual checks.

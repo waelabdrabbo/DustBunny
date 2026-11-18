@@ -22,7 +22,10 @@
   },
   "app": {
     "name": "DustBunny",
-    "tagline": "See exactly where your storage goes — and reclaim it with confidence."
+    "tagline": "See exactly where your storage goes — and reclaim it with confidence.",
+    "quitBusyTitle": "A cleanup is still running",
+    "quitBusyBody": "Quitting now stops it partway through. What already happened is recorded in the cleanup history.",
+    "quitAnyway": "Quit Anyway"
   },
   "nav": {
     "primary": "Main",
@@ -63,6 +66,8 @@
     "off": "Off",
     "comingSoon": "Coming soon",
     "pathCopied": "Path copied",
+    "pathsCopied": "{{count}} paths copied",
+    "quickLook": "Quick Look",
     "clear": "Clear",
     "dismiss": "Dismiss",
     "localOnly": "Files stay on this computer."
@@ -80,6 +85,11 @@
     "settings": "Settings…",
     "newScan": "New Scan",
     "openFolder": "Open Folder…",
+    "openRecent": "Open Recent",
+    "quickLook": "Quick Look",
+    "reveal": "Show in Finder",
+    "copyPath": "Copy Path",
+    "moveToTrash": "Move to Trash",
     "close": "Close Window",
     "keyboardShortcuts": "Keyboard Shortcuts",
     "appHelp": "DustBunny Help",
@@ -96,7 +106,8 @@
     "paste": "Paste",
     "selectAll": "Select All",
     "minimize": "Minimize",
-    "zoom": "Zoom"
+    "zoom": "Zoom",
+    "bringAllToFront": "Bring All to Front"
   },
   "search": {
     "thisScan": "This scan",
@@ -461,7 +472,6 @@
     "readOnlyTitle": "This location is read-only",
     "readOnlyBody": "DustBunny can scan it, but nothing on it can be deleted. Choose another folder.",
     "confirmPermanent": "Permanent deletion cannot be undone. Type DELETE to confirm.",
-    "confirmWord": "DELETE",
     "execute": "Clean {{size}}",
     "preflight": "Checking paths…",
     "pending": "Cleanup has not run yet.",
@@ -501,8 +511,9 @@
     "reviewSubtitle": "DustBunny will re-check every path before touching it.",
     "executeTrash": "Move {{size}} to Trash",
     "executeDelete": "Delete {{size}} permanently",
-    "permanentConfirm": "Type DELETE to confirm permanent deletion.",
     "permanentWarning": "Permanent deletion cannot be undone.",
+    "confirmPermanentTitle": "Delete permanently?",
+    "confirmPermanentBody": "{{count}} items ({{size}}) will be removed from disk immediately. This cannot be undone.",
     "resultTitle": "Cleanup finished",
     "resultFailed": "{{count}} items could not be removed.",
     "noItems": "No reclaimable items in this category.",
@@ -547,7 +558,8 @@
     "activityAllTimeUnknown": "All time: {{deleted}} deleted permanently · {{trashed}} in the Trash · {{unknown}} from earlier cleanups",
     "ledgerOne": "1 path re-checked · {{size}} · {{mode}}",
     "ledgerMany": "{{count}} paths re-checked · {{size}} · {{mode}}",
-    "clearFilters": "Clear filters"
+    "clearFilters": "Clear filters",
+    "finishedTitle": "Cleanup finished"
   },
   "settings": {
     "title": "Settings",
@@ -576,13 +588,14 @@
     "dataDir": "Data directory",
     "snapshots": "History records",
     "storageHint": "Scan records are kept in this folder.",
-    "clearHistory": "Clear history",
+    "clearHistoryAction": "Clear History…",
+    "clearHistory": "Clear History",
     "clearHistoryTitle": "Clear scan history?",
     "clearHistoryBody": "This deletes every scan record, including pinned scans. The search index and cleanup journal are not affected.",
     "clearIndexTitle": "Clear the search index?",
     "clearIndexBody": "Search falls back to the current scan until the index is rebuilt. Files on disk are not affected.",
-    "dangerZone": "Danger zone",
-    "dangerDescription": "Deletes every scan record, including pinned scans. Files on disk are not affected.",
+    "dangerZone": "Scan history",
+    "dangerDescription": "Clearing removes every scan record, including pinned scans. Files on disk are not affected.",
     "historyCleared": "Cleared {{count}} scan records.",
     "historyEmpty": "There is no scan history to clear.",
     "keepScans": "Keep scans",

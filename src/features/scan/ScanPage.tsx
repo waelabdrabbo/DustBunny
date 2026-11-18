@@ -42,6 +42,9 @@ import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
 import { liveLabelKey, liveState } from "@/lib/live";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
+import { registerCommand } from "@/lib/commands";
+import { useScanActions } from "@/lib/scan-actions";
+import { useScanViews } from "@/lib/scan-view";
 import { useAppStore } from "@/lib/store";
 import { usePresence } from "@/lib/usePresence";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -114,11 +117,19 @@ export default function ScanPage() {
     return () => setActiveScanId(null);
   }, [scanId, setActiveScanId]);
 
+  const rememberView = useScanViews((state) => state.remember);
+
   useEffect(() => {
-    setFocusId(null);
+    const view = scanId ? useScanViews.getState().views[scanId] : undefined;
+    setFocusId(view?.focusId ?? null);
     setGroupReveal(null);
-    setTab("results");
+    setTab(view?.tab === "cleanup" ? "cleanup" : "results");
   }, [scanId]);
+
+  useEffect(() => {
+    if (!scanId) return;
+    rememberView(scanId, { focusId, tab });
+  }, [scanId, focusId, tab, rememberView]);
 
   useEffect(() => {
     setGroupReveal(null);
@@ -265,6 +276,24 @@ export default function ScanPage() {
   });
 
   const scanning = data?.status === "scanning";
+  const publishChart = useScanActions((state) => state.setChart);
+  const liveAvailable = hasScan && !scanning && liveEnabled;
+
+  useEffect(() => {
+    publishChart(hasScan, liveAvailable);
+    return () => publishChart(false, false);
+  }, [hasScan, liveAvailable, publishChart]);
+
+  useEffect(() => {
+    const disposers = [
+      registerCommand("sunburst", () => setChart("sunburst")),
+      registerCommand("treemap", () => setChart("treemap")),
+      registerCommand("live", () => {
+        if (liveAvailable) toggleLive.mutate(livePaused);
+      }),
+    ];
+    return () => disposers.forEach((dispose) => dispose());
+  }, [liveAvailable, livePaused, setChart, toggleLive]);
   const progress = data?.progress;
   const focus = layout.data?.focus;
   const biggest = layout.data?.focus.children?.[0] ?? null;
@@ -302,7 +331,7 @@ export default function ScanPage() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (isModalOpen()) return;
+      if (event.defaultPrevented || isModalOpen()) return;
       const typing = isEditableTarget(event.target);
       if (
         matchesModifier(event, platform) &&

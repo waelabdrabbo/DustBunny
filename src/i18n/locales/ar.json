@@ -22,7 +22,10 @@
   },
   "app": {
     "name": "DustBunny",
-    "tagline": "اعرف بدقة أين تذهب سعة التخزين، واسترد المساحة بثقة."
+    "tagline": "اعرف بدقة أين تذهب سعة التخزين، واسترد المساحة بثقة.",
+    "quitBusyTitle": "لا يزال التنظيف قيد التنفيذ",
+    "quitBusyBody": "الإنهاء الآن يوقفه في منتصفه. ما تم إنجازه مسجّل في سجل التنظيف.",
+    "quitAnyway": "إنهاء على أي حال"
   },
   "nav": {
     "primary": "الرئيسي",
@@ -63,6 +66,8 @@
     "off": "متوقف",
     "comingSoon": "قريبًا",
     "pathCopied": "تم نسخ المسار",
+    "pathsCopied": "تم نسخ {{count}} مسار",
+    "quickLook": "عرض سريع",
     "clear": "مسح",
     "dismiss": "إغلاق",
     "localOnly": "تبقى الملفات على هذا الجهاز."
@@ -80,6 +85,11 @@
     "settings": "الإعدادات…",
     "newScan": "فحص جديد",
     "openFolder": "فتح مجلد…",
+    "openRecent": "فتح الأخير",
+    "quickLook": "عرض سريع",
+    "reveal": "إظهار في Finder",
+    "copyPath": "نسخ المسار",
+    "moveToTrash": "نقل إلى سلة المحذوفات",
     "close": "إغلاق النافذة",
     "keyboardShortcuts": "اختصارات لوحة المفاتيح",
     "appHelp": "مساعدة DustBunny",
@@ -96,7 +106,8 @@
     "paste": "لصق",
     "selectAll": "تحديد الكل",
     "minimize": "تصغير",
-    "zoom": "تكبير"
+    "zoom": "تكبير",
+    "bringAllToFront": "إظهار كل النوافذ"
   },
   "search": {
     "thisScan": "هذا الفحص",
@@ -461,7 +472,6 @@
     "readOnlyTitle": "هذا الموقع للقراءة فقط",
     "readOnlyBody": "يمكن لـ DustBunny فحصه، لكن لا يمكن حذف أي شيء منه. اختر مجلدًا آخر.",
     "confirmPermanent": "لا يمكن التراجع عن الحذف النهائي. اكتب ⁦DELETE⁩ للتأكيد.",
-    "confirmWord": "DELETE",
     "execute": "تنظيف {{size}}",
     "preflight": "جارٍ التحقق من المسارات…",
     "pending": "لم يُنفَّذ التنظيف بعد.",
@@ -501,8 +511,9 @@
     "reviewSubtitle": "سيعيد DustBunny التحقق من كل مسار قبل لمسه.",
     "executeTrash": "نقل {{size}} إلى سلة المهملات",
     "executeDelete": "حذف {{size}} نهائيًا",
-    "permanentConfirm": "اكتب ⁦DELETE⁩ لتأكيد الحذف النهائي.",
     "permanentWarning": "لا يمكن التراجع عن الحذف النهائي.",
+    "confirmPermanentTitle": "حذف نهائي؟",
+    "confirmPermanentBody": "ستُحذف {{count}} عناصر ({{size}}) من القرص فورًا. لا يمكن التراجع عن هذا.",
     "resultTitle": "انتهى التنظيف",
     "resultFailed": "تعذّرت إزالة {{count}} من العناصر.",
     "noItems": "لا توجد عناصر قابلة للاسترداد في هذه الفئة.",
@@ -547,7 +558,8 @@
     "activityAllTimeUnknown": "الإجمالي: {{deleted}} محذوفة نهائيًا · {{trashed}} في سلة المهملات · {{unknown}} من عمليات تنظيف سابقة",
     "ledgerOne": "أُعيد فحص مسار واحد · {{size}} · {{mode}}",
     "ledgerMany": "أُعيد فحص {{count}} من المسارات · {{size}} · {{mode}}",
-    "clearFilters": "مسح عوامل التصفية"
+    "clearFilters": "مسح عوامل التصفية",
+    "finishedTitle": "انتهى التنظيف"
   },
   "settings": {
     "title": "الإعدادات",
@@ -576,13 +588,14 @@
     "dataDir": "مجلد البيانات",
     "snapshots": "سجلات الفحص",
     "storageHint": "تُحفظ سجلات الفحص في هذا المجلد.",
+    "clearHistoryAction": "مسح السجل…",
     "clearHistory": "مسح السجل",
     "clearHistoryTitle": "مسح سجل الفحص؟",
     "clearHistoryBody": "سيؤدي هذا إلى حذف كل سجل فحص، بما في ذلك السجلات المثبتة. لا يتأثر فهرس البحث وسجل التنظيف.",
     "clearIndexTitle": "مسح فهرس البحث؟",
     "clearIndexBody": "يعود البحث إلى الفحص الحالي حتى تُعيد بناء الفهرس. لا تتأثر الملفات على القرص.",
-    "dangerZone": "منطقة الخطر",
-    "dangerDescription": "يحذف كل سجل فحص، بما في ذلك السجلات المثبتة. لا تتأثر الملفات على القرص.",
+    "dangerZone": "سجل الفحوصات",
+    "dangerDescription": "المسح يزيل كل سجلات الفحص، بما فيها المثبتة. لا تتأثر الملفات على القرص.",
     "historyCleared": "تم حذف {{count}} من سجلات الفحص.",
     "historyEmpty": "لا يوجد سجل فحص لمسحه.",
     "keepScans": "عدد الفحوصات المحفوظة",

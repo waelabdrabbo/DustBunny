@@ -89,6 +89,7 @@
   --lh-body: 1.5;
   --lh-relaxed: 1.55;
   --motion-instant: 120ms;
+  --motion-dialog: 140ms;
   --motion-fast: 150ms;
   --motion-base: 200ms;
   --motion-layout: 240ms;
@@ -203,39 +204,12 @@ button {
   color: inherit;
 }
 
-/* Everything the pointer can activate shows a pointing hand. Disabled
-   controls fall back to the arrow, and resizers keep their own cursor. */
-a[href],
-button:not(:disabled),
-[role="button"]:not([aria-disabled="true"]),
-[role="tab"]:not([aria-disabled="true"]),
-[role="option"]:not([aria-disabled="true"]),
-[role="menuitem"]:not([aria-disabled="true"]),
-[role="menuitemcheckbox"]:not([aria-disabled="true"]),
-[role="menuitemradio"]:not([aria-disabled="true"]),
-[role="checkbox"]:not([aria-disabled="true"]),
-[role="radio"]:not([aria-disabled="true"]),
-[role="switch"]:not([aria-disabled="true"]),
-summary,
-select:not(:disabled),
-input[type="checkbox"]:not(:disabled),
-input[type="radio"]:not(:disabled),
-input[type="range"]:not(:disabled),
-input[type="file"]:not(:disabled),
-input[type="color"]:not(:disabled),
-input[type="button"]:not(:disabled),
-input[type="submit"]:not(:disabled),
-input[type="reset"]:not(:disabled),
-.check-row,
-.cleanup-check,
-.search-result,
-.search-source {
-  cursor: pointer;
-}
-
-a {
+a,
+a:hover,
+a:any-link {
   color: inherit;
   text-decoration: none;
+  cursor: default;
 }
 
 img,
@@ -986,6 +960,21 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   background: var(--row-hover);
 }
 
+.child-row.is-selected .child-main,
+.child-row.is-selected .child-main:hover {
+  background: var(--row-selected);
+}
+
+.child-row.is-selected::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  background: var(--accent);
+  z-index: 2;
+}
+
 .icon-button.tiny {
   width: var(--control-icon-sm);
   height: var(--control-icon-sm);
@@ -1098,7 +1087,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-radius: var(--radius-sm);
   color: var(--text);
   font-size: var(--fs-body);
-  cursor: pointer;
   outline: none;
   user-select: none;
 }
@@ -1962,7 +1950,6 @@ input[type="radio"]:active:not(:disabled) {
   background: none;
   color: inherit;
   text-align: start;
-  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .recent-main {
@@ -2065,9 +2052,12 @@ input[type="radio"]:active:not(:disabled) {
   position: fixed;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   z-index: var(--z-dialog-overlay);
+}
+
+.search-overlay {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .dialog-content {
@@ -2078,7 +2068,7 @@ input[type="radio"]:active:not(:disabled) {
   margin-inline: auto;
   transform: translateY(-50%);
   inline-size: var(--dialog-w-md);
-  max-height: min(820px, calc(100vh - 32px));
+  max-height: min(820px, calc(100vh - var(--titlebar-height) - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2769,7 +2759,6 @@ input[type="radio"]:active:not(:disabled) {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  cursor: pointer;
   z-index: 1;
 }
 
@@ -2974,7 +2963,6 @@ input[type="radio"]:active:not(:disabled) {
   padding: var(--space-2) var(--space-3-5);
   text-align: start;
   color: inherit;
-  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .child-row.is-queued .child-main {
@@ -3550,7 +3538,6 @@ input[type="radio"]:active:not(:disabled) {
   align-items: center;
   padding: var(--space-2-5);
   border-block-end: 1px solid var(--border);
-  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .history-table-link {
@@ -3558,7 +3545,6 @@ input[type="radio"]:active:not(:disabled) {
   inset: 0;
   border: 0;
   background: none;
-  cursor: pointer;
 }
 
 .history-table-cell {
@@ -3685,7 +3671,6 @@ input[type="radio"]:active:not(:disabled) {
   border-radius: var(--radius-sm);
   font-size: var(--fs-body);
   color: var(--text);
-  cursor: pointer;
   outline: none;
   user-select: none;
 }
@@ -4682,7 +4667,6 @@ input[type="radio"]:active:not(:disabled) {
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4-5);
   border-block-end: 1px solid var(--border);
-  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .search-result-icon {
@@ -5240,7 +5224,6 @@ input[type="radio"]:active:not(:disabled) {
   display: flex;
   align-items: center;
   border-block-end: 1px solid var(--border);
-  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-item:hover {
@@ -5283,7 +5266,6 @@ input[type="radio"]:active:not(:disabled) {
   text-align: start;
   padding-block: var(--space-2);
   padding-inline: var(--space-2-5) var(--space-4);
-  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .cleanup-group-main:hover {
@@ -5572,12 +5554,6 @@ input[type="radio"]:active:not(:disabled) {
 .permanent-warning p {
   color: var(--muted);
   margin-block: var(--space-0-5) var(--space-2);
-}
-
-.confirm-field {
-  max-width: 200px;
-  font-family: var(--font-mono);
-  border-color: color-mix(in srgb, var(--negative) 40%, var(--border));
 }
 
 .cleanup-result-dialog {

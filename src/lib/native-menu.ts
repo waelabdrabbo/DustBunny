@@ -9,10 +9,24 @@ import { isTauri } from "./api";
 import { e2eState, type MenuModel } from "./e2e";
 import type { Os } from "./platform";
 
+export interface RecentScan {
+  id: string;
+  label: string;
+}
+
 interface InstallOptions {
   platform: Os;
   t: (key: string) => string;
   run: (id: CommandId) => void;
+  /** Recorded locations the File menu can reopen. */
+  recent?: RecentScan[];
+  openRecent?: (id: string) => void;
+}
+
+export interface NativeMenuController {
+  /** Greys out commands the current surface cannot run. */
+  setEnabled(entries: Partial<Record<CommandId, boolean>>): Promise<void>;
+  close(): Promise<void>;
 }
 
 type PredefinedKind =
@@ -29,28 +43,10 @@ type PredefinedKind =
   | "SelectAll"
   | "Minimize"
   | "Maximize"
-  | "CloseWindow";
+  | "CloseWindow"
+  | "BringAllToFront";
 
 let currentMenu: Menu | null = null;
-
-async function commandItem(
-  id: CommandId,
-  label: string,
-  run: (id: CommandId) => void,
-  accelerator?: string,
-): Promise<MenuItem> {
-  try {
-    return await MenuItem.new({
-      id,
-      text: label,
-      accelerator,
-      action: () => run(id),
-    });
-  } catch {
-    // An unsupported accelerator should not remove the command.
-    return MenuItem.new({ id, text: label, action: () => run(id) });
-  }
-}
 
 /**
  * Predefined items keep their native behavior (hide, quit, standard clipboard)
@@ -75,8 +71,33 @@ export async function installApplicationMenu({
   platform,
   t,
   run,
-}: InstallOptions): Promise<void> {
-  if (platform !== "macos" || !isTauri()) return;
+  recent = [],
+  openRecent,
+}: InstallOptions): Promise<NativeMenuController | null> {
+  if (platform !== "macos" || !isTauri()) return null;
+
+  const items = new Map<string, MenuItem>();
+
+  const commandItem = async (
+    id: CommandId,
+    label: string,
+    accelerator?: string,
+  ): Promise<MenuItem> => {
+    let item: MenuItem;
+    try {
+      item = await MenuItem.new({
+        id,
+        text: label,
+        accelerator,
+        action: () => run(id),
+      });
+    } catch {
+      // An unsupported accelerator should not remove the command.
+      item = await MenuItem.new({ id, text: label, action: () => run(id) });
+    }
+    items.set(id, item);
+    return item;
+  };
 
   const [
     about,
@@ -94,6 +115,7 @@ export async function installApplicationMenu({
     minimize,
     zoom,
     closeFile,
+    bringAllToFront,
   ] = await Promise.all([
     PredefinedMenuItem.new({
       item: { About: { name: t("app.name"), version: "0.1.0" } },
@@ -113,6 +135,7 @@ export async function installApplicationMenu({
     predefined("Minimize", t("menu.minimize")),
     predefined("Maximize", t("menu.zoom")),
     predefined("CloseWindow", t("menu.close")),
+    predefined("BringAllToFront", t("menu.bringAllToFront")),
   ]);
 
   const appMenu = await Submenu.new({
@@ -120,7 +143,7 @@ export async function installApplicationMenu({
     items: [
       about,
       await separator(),
-      await commandItem("settings", t("menu.settings"), run, "CmdOrCtrl+,"),
+      await commandItem("settings", t("menu.settings"), "CmdOrCtrl+,"),
       await separator(),
       services,
       await separator(),
@@ -132,15 +155,43 @@ export async function installApplicationMenu({
     ],
   });
 
+  const recentItems: (MenuItem | PredefinedMenuItem)[] = [];
+  for (const scan of recent) {
+    try {
+      recentItems.push(
+        await MenuItem.new({
+          id: `open-recent:${scan.id}`,
+          text: scan.label,
+          action: () => openRecent?.(scan.id),
+        }),
+      );
+    } catch {
+      // A stale record should not block the menu.
+    }
+  }
+
+  const recentMenu =
+    recentItems.length > 0
+      ? await Submenu.new({
+          text: t("menu.openRecent"),
+          items: recentItems,
+        })
+      : null;
+
   const fileMenu = await Submenu.new({
     text: t("menu.file"),
     items: [
-      await commandItem("new-scan", t("menu.newScan"), run, "CmdOrCtrl+N"),
+      await commandItem("new-scan", t("menu.newScan"), "CmdOrCtrl+N"),
+      await commandItem("open-folder", t("menu.openFolder"), "CmdOrCtrl+O"),
+      ...(recentMenu ? [recentMenu] : []),
+      await separator(),
+      await commandItem("quick-look", t("menu.quickLook")),
+      await commandItem("reveal", t("menu.reveal"), "Shift+CmdOrCtrl+R"),
+      await commandItem("copy-path", t("menu.copyPath")),
       await commandItem(
-        "open-folder",
-        t("menu.openFolder"),
-        run,
-        "CmdOrCtrl+O",
+        "move-to-trash",
+        t("menu.moveToTrash"),
+        "CmdOrCtrl+Backspace",
       ),
       await separator(),
       closeFile,
@@ -155,16 +206,19 @@ export async function installApplicationMenu({
   const viewMenu = await Submenu.new({
     text: t("menu.view"),
     items: [
-      await commandItem("scan", t("nav.scan"), run),
-      await commandItem("cleanup", t("nav.cleanup"), run),
-      await commandItem("debloat", t("nav.debloat"), run),
-      await commandItem("history", t("nav.history"), run),
+      await commandItem("sunburst", t("chart.sunburst")),
+      await commandItem("treemap", t("chart.treemap")),
+      await commandItem("live", t("scan.liveUpdates")),
       await separator(),
-      await commandItem("search", t("common.search"), run, "CmdOrCtrl+K"),
+      await commandItem("scan", t("nav.scan")),
+      await commandItem("cleanup", t("nav.cleanup")),
+      await commandItem("debloat", t("nav.debloat")),
+      await commandItem("history", t("nav.history")),
+      await separator(),
+      await commandItem("search", t("common.search"), "CmdOrCtrl+K"),
       await commandItem(
         "shortcuts",
         t("menu.keyboardShortcuts"),
-        run,
         "CmdOrCtrl+/",
       ),
     ],
@@ -172,12 +226,12 @@ export async function installApplicationMenu({
 
   const windowMenu = await Submenu.new({
     text: t("menu.window"),
-    items: [minimize, zoom, await separator()],
+    items: [minimize, zoom, await separator(), bringAllToFront],
   });
 
   const helpMenu = await Submenu.new({
     text: t("menu.help"),
-    items: [await commandItem("help", t("menu.appHelp"), run, "F1")],
+    items: [await commandItem("help", t("menu.appHelp"), "F1")],
   });
 
   const menu = await Menu.new({
@@ -228,6 +282,18 @@ export async function installApplicationMenu({
               label: t("menu.openFolder"),
               accelerator: "CmdOrCtrl+O",
             },
+            ...recent.map((scan) => ({
+              id: `open-recent:${scan.id}`,
+              label: scan.label,
+            })),
+            { id: "quick-look", label: t("menu.quickLook") },
+            {
+              id: "reveal",
+              label: t("menu.reveal"),
+              accelerator: "Shift+CmdOrCtrl+R",
+            },
+            { id: "copy-path", label: t("menu.copyPath") },
+            { id: "move-to-trash", label: t("menu.moveToTrash") },
             { id: "close-window", label: t("menu.close") },
           ],
         },
@@ -245,6 +311,9 @@ export async function installApplicationMenu({
         {
           title: t("menu.view"),
           items: [
+            { id: "sunburst", label: t("chart.sunburst") },
+            { id: "treemap", label: t("chart.treemap") },
+            { id: "live", label: t("scan.liveUpdates") },
             { id: "scan", label: t("nav.scan") },
             { id: "cleanup", label: t("nav.cleanup") },
             { id: "debloat", label: t("nav.debloat") },
@@ -266,6 +335,7 @@ export async function installApplicationMenu({
           items: [
             { id: "minimize", label: t("menu.minimize") },
             { id: "zoom", label: t("menu.zoom") },
+            { id: "bring-all-to-front", label: t("menu.bringAllToFront") },
           ],
         },
         {
@@ -276,4 +346,23 @@ export async function installApplicationMenu({
     };
     state.menu = model;
   }
+
+  return {
+    async setEnabled(entries) {
+      await Promise.all(
+        Object.entries(entries).map(([id, enabled]) => {
+          const item = items.get(id);
+          if (!item || enabled === undefined) return Promise.resolve();
+          return item.setEnabled(enabled).catch(() => {});
+        }),
+      );
+    },
+    async close() {
+      try {
+        await menu.close();
+      } catch {
+        // the menu may already be gone
+      }
+    },
+  };
 }

@@ -4,12 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ShieldCheck, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatCount, pluralize } from "@/lib/format";
 import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
 import { categoryIcon } from "./categoryIcons";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
+import { confirmDestructive } from "@/lib/confirm";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
 import SearchField from "@/components/SearchField";
@@ -93,7 +95,6 @@ function matchesSearch(query: string, values: string[]): boolean {
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const confirmWord = t("cleanup.confirmWord");
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
   const toast = useAppStore((state) => state.toast);
@@ -106,7 +107,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const [mode, setMode] = useState<"trash" | "permanent">("trash");
-  const [confirmText, setConfirmText] = useState("");
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -429,7 +429,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     onSuccess: (next) => {
       setPlan(next);
       setError(null);
-      setConfirmText("");
       setResult(null);
       setReviewOpen(true);
     },
@@ -450,19 +449,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   }, [platform, preview, selectedItems.length]);
 
   const execute = useMutation({
-    mutationFn: () =>
-      api.cleanupExecute(
-        plan!.token,
-        mode,
-        mode === "trash" || confirmText === confirmWord,
-      ),
+    mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
     onSuccess: (next) => {
       setResult(next);
       setResultOpen(true);
       setPlan(null);
       setReviewOpen(false);
       setSelected(new Set());
-      setConfirmText("");
+      if (isInBackground()) {
+        void signalBackgroundCompletion(t("cleanup.finishedTitle"));
+      }
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
@@ -474,6 +470,40 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     },
     onError: fail,
   });
+
+  useEffect(() => {
+    void api.setBusy(execute.isPending).catch(() => {});
+  }, [execute.isPending]);
+
+  useEffect(
+    () => () => {
+      void api.setBusy(false).catch(() => {});
+    },
+    [],
+  );
+
+  const requestExecute = async () => {
+    if (!plan || execute.isPending) return;
+    if (mode === "permanent") {
+      const returnFocus =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const confirmed = await confirmDestructive({
+        title: t("cleanup.confirmPermanentTitle"),
+        message: t("cleanup.confirmPermanentBody", {
+          count: plan.items.length,
+          size: formatBytes(plan.total_allocated, locale),
+        }),
+        okLabel: t("cleanup.deletePermanently"),
+        cancelLabel: t("common.cancel"),
+        tone: "danger",
+        returnFocus,
+      });
+      if (!confirmed) return;
+    }
+    execute.mutate();
+  };
 
   if (cleanup.isLoading) {
     return (
@@ -876,17 +906,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       <AlertTriangle size={16} />
                       <div>
                         <strong>{t("cleanup.permanentWarning")}</strong>
-                        <p>{t("cleanup.permanentConfirm")}</p>
-                        <input
-                          className="field confirm-field"
-                          value={confirmText}
-                          onChange={(event) =>
-                            setConfirmText(event.target.value)
-                          }
-                          placeholder={confirmWord}
-                          dir="ltr"
-                          aria-label={t("cleanup.permanentConfirm")}
-                        />
                       </div>
                     </div>
                   ) : null}
@@ -899,13 +918,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </Dialog.Close>
                   <Button
                     variant={mode === "permanent" ? "danger" : "primary"}
-                    disabled={
-                      execute.isPending ||
-                      (mode === "permanent" && confirmText !== confirmWord)
-                    }
+                    disabled={execute.isPending}
                     loading={execute.isPending}
                     icon={<Trash2 size={15} />}
-                    onClick={() => execute.mutate()}
+                    onClick={() => void requestExecute()}
                   >
                     {mode === "permanent"
                       ? t("cleanup.executeDelete", {

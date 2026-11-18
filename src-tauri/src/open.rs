@@ -58,6 +58,26 @@ pub fn reveal_path(path: &Path) -> Result<()> {
         .map_err(|err| Error::internal(format!("cannot reveal {}: {err}", path.display())))
 }
 
+/// Show a path in Quick Look. The panel is owned by the `qlmanage` process, so
+/// the child is reaped on its own thread instead of leaving a zombie per peek.
+#[cfg(target_os = "macos")]
+pub fn quick_look(path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Err(Error::NotFound(path.display().to_string()));
+    }
+    let mut child = Command::new("qlmanage")
+        .arg("-p")
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|err| Error::internal(format!("cannot preview {}: {err}", path.display())))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Open the folder the platform moves trashed items into.
 #[cfg(target_os = "macos")]
 pub fn open_trash() -> Result<()> {

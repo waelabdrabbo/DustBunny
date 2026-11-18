@@ -2334,6 +2334,7 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
 
 #[tauri::command]
 pub async fn path_open(path: String) -> ApiResult<()> {
+    record_action("open", &path);
     off_thread("open path", move || {
         open::open_path(&PathBuf::from(path)).map_err(ApiError::from)
     })
@@ -2342,10 +2343,31 @@ pub async fn path_open(path: String) -> ApiResult<()> {
 
 #[tauri::command]
 pub async fn path_reveal(path: String) -> ApiResult<()> {
+    record_action("reveal", &path);
     off_thread("reveal path", move || {
         open::reveal_path(&PathBuf::from(path)).map_err(ApiError::from)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn quick_look(path: String) -> ApiResult<()> {
+    record_action("quicklook", &path);
+    #[cfg(target_os = "macos")]
+    {
+        off_thread("quick look", move || {
+            open::quick_look(&PathBuf::from(path)).map_err(ApiError::from)
+        })
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err(ApiError {
+            code: "unsupported".to_owned(),
+            message: "Quick Look is available on macOS only".to_owned(),
+        })
+    }
 }
 
 #[tauri::command]
@@ -2619,6 +2641,26 @@ pub struct DevWindowInfo {
     pub scale_factor: f64,
 }
 
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Destructive work is in flight; quitting now would stop it mid-way.
+#[tauri::command]
+pub fn set_busy(busy: bool) -> ApiResult<()> {
+    BUSY.store(busy, Ordering::SeqCst);
+    Ok(())
+}
+
+pub fn is_busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub fn quit_now(app: AppHandle) -> ApiResult<()> {
+    BUSY.store(false, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
+}
+
 fn require_e2e() -> ApiResult<()> {
     if cfg!(feature = "e2e-testing") {
         Ok(())
@@ -2627,6 +2669,50 @@ fn require_e2e() -> ApiResult<()> {
             code: "e2e".to_owned(),
             message: "this command is only available with the e2e-testing feature".to_owned(),
         })
+    }
+}
+
+/// OS-level side effects the native probe can observe, in order.
+#[cfg(feature = "e2e-testing")]
+static ACTION_LOG: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn record_action(kind: &str, path: &str) {
+    #[cfg(feature = "e2e-testing")]
+    {
+        if let Ok(mut log) = ACTION_LOG.lock() {
+            log.push((kind.to_owned(), path.to_owned()));
+        }
+    }
+    #[cfg(not(feature = "e2e-testing"))]
+    {
+        let _ = (kind, path);
+    }
+}
+
+/// The OS side effects this run performed; the native probe uses it to prove a
+/// row click stays inside the app and that a preview reaches the platform.
+#[tauri::command]
+pub fn dev_action_log(clear: Option<bool>) -> ApiResult<Vec<serde_json::Value>> {
+    require_e2e()?;
+    #[cfg(feature = "e2e-testing")]
+    {
+        let mut log = ACTION_LOG.lock().map_err(|_| ApiError {
+            code: "e2e".to_owned(),
+            message: "the action log is poisoned".to_owned(),
+        })?;
+        let records: Vec<serde_json::Value> = log
+            .iter()
+            .map(|(kind, path)| json!({ "kind": kind, "path": path }))
+            .collect();
+        if clear.unwrap_or(false) {
+            log.clear();
+        }
+        Ok(records)
+    }
+    #[cfg(not(feature = "e2e-testing"))]
+    {
+        let _ = clear;
+        Ok(Vec::new())
     }
 }
 

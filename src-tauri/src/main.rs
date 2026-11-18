@@ -154,22 +154,31 @@ fn main() {
             commands::settings_set,
             commands::path_open,
             commands::path_reveal,
+            commands::quick_look,
             commands::trash_open,
             commands::update_check,
             commands::update_install,
             commands::update_restart,
             commands::dev_set_window_size,
             commands::dev_window_info,
+            commands::dev_action_log,
             commands::dev_layout_calls,
             commands::dev_request_close,
             commands::dev_show_window,
+            commands::set_busy,
+            commands::quit_now,
             commands::set_window_theme,
             commands::app_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DustBunny")
         .run(|app_handle, event| match event {
-            RunEvent::ExitRequested { .. } => {
+            RunEvent::ExitRequested { api, .. } => {
+                if !QUITTING.load(Ordering::SeqCst) && commands::is_busy() {
+                    api.prevent_exit();
+                    let _ = app_handle.emit("quit-blocked", ());
+                    return;
+                }
                 QUITTING.store(true, Ordering::SeqCst);
                 if let Some(window) = app_handle.get_webview_window("main") {
                     window_chrome::save_webview(&window);

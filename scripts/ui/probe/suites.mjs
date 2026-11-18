@@ -480,16 +480,16 @@ export async function shellSuite(page) {
       selector: "body",
       target: "src/styles/app.css",
     }),
-    check("button.cursor", data.buttonCursor === "pointer", {
+    check("button.cursor", data.buttonCursor === "default", {
       phase: 1,
-      expected: "pointer",
+      expected: "default",
       actual: data.buttonCursor,
       selector: "button",
       target: "src/styles/app.css",
     }),
-    check("rail-link.cursor", data.linkCursor === "pointer", {
+    check("rail-link.cursor", data.linkCursor !== "pointer", {
       phase: 1,
-      expected: "pointer",
+      expected: "default",
       actual: data.linkCursor,
       selector: ".rail-link",
       target: "src/styles/app.css",
@@ -5381,7 +5381,7 @@ export async function nativeSuite(page) {
         /^About DustBunny$/.test(appItems.about?.label ?? "") &&
         /^Hide DustBunny$/.test(appItems.hide?.label ?? "") &&
         /^Quit DustBunny$/.test(appItems.quit?.label ?? "") &&
-        !menuJson.includes("dustbunny"),
+        !JSON.stringify(appItems).includes("dustbunny"),
       {
         phase: 3,
         expected: "About/Hide/Quit use DustBunny, no lowercase package name",
@@ -5528,6 +5528,7 @@ export async function nativeSuite(page) {
     for (const section of arabicSections) {
       if (englishTitles.includes(section.title)) offenders.push(section.title);
       for (const item of section.items || []) {
+        if (String(item.id).startsWith("open-recent:")) continue;
         if (englishItems.includes(item.label)) offenders.push(item.label);
         if (/dustbunny/.test(item.label)) offenders.push(item.label);
       }
@@ -6580,9 +6581,11 @@ export async function motionSuite(page) {
 
   // Accordion details stay mounted while collapsing, so the track can shrink.
   await goRoute(page, "#/debloat", ".debloat-page");
-  await page.waitForSelector(".debloat-expand", 6000).catch(() => {});
+  await page
+    .waitForSelector(".debloat-tweak-head [aria-expanded]", 6000)
+    .catch(() => {});
   const clickedOpen = await page.evaluate(`(function(){
-    var button = document.querySelector('.debloat-expand');
+    var button = document.querySelector('.debloat-tweak-head [aria-expanded]');
     if (!button) return false;
     button.click();
     return true;
@@ -6623,7 +6626,7 @@ export async function motionSuite(page) {
   );
 
   const clickedClosed = await page.evaluate(`(function(){
-    var button = document.querySelector('.debloat-expand');
+    var button = document.querySelector('.debloat-tweak-head [aria-expanded]');
     if (!button) return false;
     button.click();
     return true;
@@ -6911,6 +6914,456 @@ export async function controlsSuite(page) {
   return checks;
 }
 
+/**
+ * Desktop conventions that a browser would give away for free: an arrow cursor,
+ * a click that selects instead of acting, Space as Quick Look, and a dialog
+ * layer without a full-window blur. The OS side effects are read from
+ * `dev_action_log`, so "nothing opened" is an assertion and not a guess.
+ */
+async function desktopActionLog(page, clear) {
+  const records = await appCommand(page, "dev_action_log", { clear }).catch(
+    () => null,
+  );
+  return Array.isArray(records) ? records : null;
+}
+
+/** An arrow cursor on chrome, rows, and options — never the browser hand. */
+async function desktopPointerChecks(page) {
+  const checks = [];
+  await goRoute(page, "#/history", ".history-page");
+  await sleep(400);
+  const cursors = await page.evaluate(`(function(){
+    function cursor(selector) {
+      var el = document.querySelector(selector);
+      return el ? getComputedStyle(el).cursor : null;
+    }
+    return {
+      button: cursor('button'),
+      railLink: cursor('.rail-link'),
+      row: cursor('.history-table-link'),
+      launcher: cursor('.search-launcher')
+    };
+  })()`);
+  const handFree = Object.entries(cursors).filter(
+    ([, value]) => value !== null && value === "pointer",
+  );
+  checks.push(
+    check("pointer.arrow-cursor", handFree.length === 0, {
+      phase: 1,
+      expected: "no sampled control shows the pointing hand",
+      actual: cursors,
+      selector: "button,.rail-link,.history-table-link,.search-launcher",
+      target: "src/styles/app.css",
+      detail: handFree.map(([key, value]) => `${key}=${value}`).join(", "),
+    }),
+  );
+  return checks;
+}
+
+/** A click selects, a double-click opens, Space previews, Shift extends. */
+/** Clicks a row the way a pointer would, without depending on window focus. */
+const clickRowScript = (selector, shift) => `(function(){
+  var row = document.querySelector(${JSON.stringify(selector)});
+  if (!row) return null;
+  row.dispatchEvent(new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    detail: 1,
+    shiftKey: ${shift ? "true" : "false"},
+    view: window
+  }));
+  return row.getAttribute("data-name");
+})()`;
+
+const doubleClickRowScript = (selector) => `(function(){
+  var row = document.querySelector(${JSON.stringify(selector)});
+  if (!row) return null;
+  row.dispatchEvent(new MouseEvent("dblclick", {
+    bubbles: true,
+    cancelable: true,
+    detail: 2,
+    view: window
+  }));
+  return row.getAttribute("data-name");
+})()`;
+
+/** Backspace walks up the chart until the scan root is the focused folder. */
+async function ensureRoot(page) {
+  for (let step = 0; step < 8; step += 1) {
+    const canGoUp = await page.evaluate(
+      `Boolean(document.querySelector(".chart-center-button"))`,
+    );
+    if (!canGoUp) return;
+    await page.keyboard.press("Backspace");
+    await sleep(500);
+  }
+}
+
+/** Drills into folders until a file row is on screen. */
+async function ensureFileRow(page) {
+  const hasFile = () =>
+    page.evaluate(
+      `Boolean(document.querySelector(".child-main:not(.is-folder)"))`,
+    );
+  if (await hasFile()) return true;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const drilled = await page.evaluate(`(function(){
+      var row = document.querySelector(".child-main.is-folder");
+      if (!row) return false;
+      row.dispatchEvent(new MouseEvent("dblclick", {
+        bubbles: true,
+        cancelable: true,
+        detail: 2,
+        view: window
+      }));
+      return true;
+    })()`);
+    if (!drilled) return false;
+    await sleep(900);
+    if (await hasFile()) return true;
+  }
+  return false;
+}
+
+/** A click selects, a double-click opens, Space previews, Shift extends. */
+async function desktopSelectionChecks(page) {
+  const checks = [];
+  const scanId = firstScanId();
+  if (!scanId) {
+    return [
+      skipped("select.click-selects", {
+        phase: 2,
+        detail: "no seeded scan",
+        target: "src/features/scan/Inspector.tsx",
+      }),
+      skipped("select.double-click-opens", {
+        phase: 2,
+        detail: "no seeded scan",
+        target: "src/features/scan/Inspector.tsx",
+      }),
+      skipped("select.space-previews", {
+        phase: 2,
+        detail: "no seeded scan",
+        target: "src/lib/quickLook.ts",
+      }),
+      skipped("select.shift-range", {
+        phase: 2,
+        detail: "no seeded scan",
+        target: "src/lib/selection.ts",
+      }),
+      skipped("list.type-ahead", {
+        phase: 2,
+        detail: "no seeded scan",
+        target: "src/hooks/useListNavigation.ts",
+      }),
+    ];
+  }
+
+  await ensureScan(page);
+  const rows = await page.evaluate(
+    `document.querySelectorAll(".child-main").length`,
+  );
+  if (!rows) {
+    return [
+      skipped("select.click-selects", {
+        phase: 2,
+        detail: "the inspector rendered no rows",
+        target: "src/features/scan/Inspector.tsx",
+      }),
+      skipped("select.double-click-opens", {
+        phase: 2,
+        detail: "the inspector rendered no rows",
+        target: "src/features/scan/Inspector.tsx",
+      }),
+      skipped("select.space-previews", {
+        phase: 2,
+        detail: "the inspector rendered no rows",
+        target: "src/lib/quickLook.ts",
+      }),
+      skipped("select.shift-range", {
+        phase: 2,
+        detail: "the inspector rendered no rows",
+        target: "src/lib/selection.ts",
+      }),
+      skipped("list.type-ahead", {
+        phase: 2,
+        detail: "the inspector rendered no rows",
+        target: "src/hooks/useListNavigation.ts",
+      }),
+    ];
+  }
+
+  // A click selects and does nothing else.
+  await ensureRoot(page);
+  await desktopActionLog(page, true);
+  const clickedName = await page.evaluate(clickRowScript(".child-main", false));
+  await sleep(300);
+  const clickedState = await page.evaluate(`(function(){
+    var row = document.querySelector(".child-row.is-selected .child-main");
+    return {
+      selected: row ? row.getAttribute("data-name") : null,
+      pressed: row ? row.getAttribute("aria-pressed") : null
+    };
+  })()`);
+  const afterClick = await desktopActionLog(page, false);
+  checks.push(
+    check(
+      "select.click-selects",
+      clickedName !== null &&
+        clickedState.selected === clickedName &&
+        clickedState.pressed === "true" &&
+        Array.isArray(afterClick) &&
+        afterClick.length === 0,
+      {
+        phase: 2,
+        expected:
+          "a click marks the row selected and performs no open or reveal",
+        actual: { clickedName, clickedState, actions: afterClick },
+        selector: ".child-row[data-selected]",
+        target: "src/features/scan/Inspector.tsx",
+      },
+    ),
+  );
+
+  // The Edit menu owns the text-editing shortcuts, so copying rows is the
+  // explicit Copy Path command rather than a hijacked Cmd/Ctrl+C.
+  await page.evaluate(`(function(){
+    var row = document.querySelector(".child-main");
+    if (row) { row.focus(); row.click(); }
+  })()`);
+  await sleep(250);
+  await page.keyboard.press(`${primaryMod()}+Shift+c`);
+  await sleep(700);
+  const copiedToast = await page.evaluate(`(function(){
+    return Array.prototype.slice
+      .call(document.querySelectorAll(".toast"))
+      .map(function (toast) { return toast.textContent.trim(); })
+      .join(" | ");
+  })()`);
+  checks.push(
+    check("edit.copy-path-shortcut", /copied/i.test(copiedToast), {
+      phase: 2,
+      expected: "Shift+Cmd/Ctrl+C copies the selection's path",
+      actual: copiedToast,
+      selector: ".toast",
+      target: "src/features/scan/ScanPage.tsx",
+    }),
+  );
+
+  // Shift extends from the anchor over the root's rows.
+  const range = await page.evaluate(`(function(){
+    var rows = document.querySelectorAll(".child-main");
+    if (rows.length < 3) return { rows: rows.length };
+    rows[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+    rows[2].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true, view: window }));
+    return { rows: rows.length };
+  })()`);
+  await sleep(300);
+  const rangeSelected = await page.evaluate(
+    `document.querySelectorAll('.child-row[data-selected="true"]').length`,
+  );
+  checks.push(
+    check("select.shift-range", range.rows >= 3 && rangeSelected === 3, {
+      phase: 2,
+      expected: "three rows selected after a click and a Shift-click",
+      actual: { ...range, selected: rangeSelected },
+      selector: ".child-row[data-selected]",
+      target: "src/lib/selection.ts",
+    }),
+  );
+
+  // Type-ahead jumps by the first letter of another row's name.
+  const typeAhead = await page.evaluate(`(function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll(".child-main"));
+    var named = rows.filter(function (row) {
+      return (row.getAttribute("data-name") || "").length > 0;
+    });
+    if (named.length < 2) return null;
+    var last = named[named.length - 1];
+    var letter = last.getAttribute("data-name").charAt(0);
+    named[0].focus();
+    return { letter: letter };
+  })()`);
+  if (typeAhead) {
+    await page.keyboard.press(typeAhead.letter);
+    await sleep(250);
+    const focusedName = await page.evaluate(`(function(){
+      var active = document.activeElement;
+      var item = active && active.closest ? active.closest(".child-row") : null;
+      return item ? item.getAttribute("data-name") : null;
+    })()`);
+    checks.push(
+      check(
+        "list.type-ahead",
+        typeof focusedName === "string" &&
+          focusedName.toLowerCase().startsWith(typeAhead.letter.toLowerCase()),
+        {
+          phase: 2,
+          expected: `typing "${typeAhead.letter}" focuses a row whose name starts with it`,
+          actual: { focusedName, typed: typeAhead.letter },
+          selector: ".child-row[data-name]",
+          target: "src/hooks/useListNavigation.ts",
+        },
+      ),
+    );
+  } else {
+    checks.push(
+      skipped("list.type-ahead", {
+        phase: 2,
+        detail: "fewer than two named rows",
+        target: "src/hooks/useListNavigation.ts",
+      }),
+    );
+  }
+
+  // A double-click on a file reveals it once; the click before it selected.
+  const fileReady = await ensureFileRow(page);
+  if (!fileReady) {
+    checks.push(
+      skipped("select.double-click-opens", {
+        phase: 2,
+        detail: "the seeded scan has no file rows",
+        target: "src/features/scan/Inspector.tsx",
+      }),
+      skipped("select.space-previews", {
+        phase: 2,
+        detail: "the seeded scan has no file rows",
+        target: "src/lib/quickLook.ts",
+      }),
+    );
+    return checks;
+  }
+
+  await desktopActionLog(page, true);
+  const doubleName = await page.evaluate(
+    doubleClickRowScript(".child-main:not(.is-folder)"),
+  );
+  await sleep(400);
+  const afterDouble = await desktopActionLog(page, false);
+  const opened = Array.isArray(afterDouble)
+    ? afterDouble.filter(
+        (entry) => entry.kind === "reveal" || entry.kind === "open",
+      )
+    : [];
+  checks.push(
+    check(
+      "select.double-click-opens",
+      doubleName !== null && opened.length === 1,
+      {
+        phase: 2,
+        expected: "a double-click on a file performs exactly one reveal",
+        actual: { doubleName, actions: afterDouble },
+        selector: ".child-row",
+        target: "src/features/scan/Inspector.tsx",
+      },
+    ),
+  );
+
+  // Space is Quick Look, never the row's button.
+  await desktopActionLog(page, true);
+  const spaceTarget = await page.evaluate(`(function(){
+    var row = document.querySelector(".child-main:not(.is-folder)");
+    if (!row) return false;
+    row.focus();
+    return document.activeElement === row;
+  })()`);
+  if (isMac()) {
+    // The bridge spells the space bar "Space"; the webview's real key is " ".
+    await page.keyboard.press(" ");
+    await sleep(500);
+    const afterSpace = await desktopActionLog(page, false);
+    const previewed =
+      Array.isArray(afterSpace) &&
+      afterSpace.some((entry) => entry.kind === "quicklook");
+    const openedBySpace =
+      Array.isArray(afterSpace) &&
+      afterSpace.some(
+        (entry) => entry.kind === "reveal" || entry.kind === "open",
+      );
+    checks.push(
+      check(
+        "select.space-previews",
+        spaceTarget && previewed && !openedBySpace,
+        {
+          phase: 2,
+          expected: "Space previews the focused row and opens nothing",
+          actual: { focused: spaceTarget, actions: afterSpace },
+          selector: ".child-row",
+          target: "src/lib/quickLook.ts",
+        },
+      ),
+    );
+  } else {
+    checks.push(
+      skipped("select.space-previews", {
+        phase: 2,
+        detail: "Quick Look is macOS only",
+        target: "src/lib/quickLook.ts",
+      }),
+    );
+  }
+
+  return checks;
+}
+
+async function desktopDialogChecks(page) {
+  const checks = [];
+  const mod = primaryMod();
+  await page.keyboard.press(`${mod}+/`);
+  await sleep(400);
+  const dialogLayer = await page.evaluate(`(function(){
+    var overlay = document.querySelector('.dialog-overlay');
+    var content = document.querySelector('.dialog-content');
+    if (!overlay || !content) return null;
+    var overlayStyle = getComputedStyle(overlay);
+    var contentStyle = getComputedStyle(content);
+    return {
+      backdrop:
+        overlayStyle.backdropFilter ||
+        overlayStyle.getPropertyValue('-webkit-backdrop-filter') ||
+        'none',
+      duration: contentStyle.animationDuration
+    };
+  })()`);
+  await closeDialogs(page);
+  const blurFree =
+    dialogLayer !== null &&
+    (dialogLayer.backdrop === "none" || dialogLayer.backdrop === "");
+  const shortMotion =
+    dialogLayer !== null && parseFloat(dialogLayer.duration) <= 0.2;
+  checks.push(
+    check("dialog.no-backdrop-blur", blurFree, {
+      phase: 5,
+      expected: "the dialog scrim does not blur the window behind it",
+      actual: dialogLayer ? dialogLayer.backdrop : null,
+      selector: ".dialog-overlay",
+      target: "src/styles/app.css",
+    }),
+    check("dialog.enter-motion", shortMotion, {
+      phase: 5,
+      expected: "the dialog enters in 200ms or less",
+      actual: dialogLayer ? dialogLayer.duration : null,
+      selector: ".dialog-content",
+      target: "src/styles/motion.css",
+    }),
+  );
+  return checks;
+}
+
+/**
+ * Desktop conventions a browser would gift for free: an arrow cursor, a click
+ * that selects instead of acting, Space as Quick Look, and no full-window blur
+ * behind a modal. OS side effects come from `dev_action_log`, so "nothing
+ * opened" is an assertion and not a guess.
+ */
+export async function desktopSuite(page) {
+  const checks = [];
+  checks.push(...(await desktopPointerChecks(page)));
+  checks.push(...(await desktopSelectionChecks(page)));
+  checks.push(...(await desktopDialogChecks(page)));
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -6922,4 +7375,5 @@ export const SUITES = {
   connections: connectionsSuite,
   motion: motionSuite,
   controls: controlsSuite,
+  desktop: desktopSuite,
 };

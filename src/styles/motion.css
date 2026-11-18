@@ -21,14 +21,14 @@
 @keyframes motion-dialog-in {
   from {
     opacity: 0;
-    translate: 0 -24px;
+    translate: 0 -6px;
   }
 }
 
 @keyframes motion-dialog-out {
   to {
     opacity: 0;
-    translate: 0 -24px;
+    translate: 0 -6px;
   }
 }
 
@@ -95,11 +95,11 @@
 }
 
 .dialog-content[data-state="open"] {
-  animation: motion-dialog-in var(--motion-overlay) var(--ease-out) both;
+  animation: motion-dialog-in var(--motion-dialog) var(--ease-out) both;
 }
 
 .dialog-content[data-state="closed"] {
-  animation: motion-dialog-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-dialog-out var(--motion-instant) var(--ease-in) both;
 }
 
 /* ---------- Menus, selects, tooltips ---------- */

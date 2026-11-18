@@ -357,7 +357,6 @@ export default function TreemapCanvas({
   };
 
   // The remainder tile has no click action, so it keeps the arrow.
-  const clickable = Boolean(hover && !hover.node.data.is_other);
 
   return (
     <div ref={hostRef} className={cn("chart-canvas-host", className)}>
@@ -365,7 +364,6 @@ export default function TreemapCanvas({
         ref={canvasRef}
         className="chart-canvas"
         role="img"
-        style={{ cursor: clickable ? "pointer" : "default" }}
         aria-label={`${t("chart.treemap")}: ${focus.name || t("inspector.allLocations")}, ${formatBytes(
           metric === "logical" ? focus.size : focus.allocated,
           locale,

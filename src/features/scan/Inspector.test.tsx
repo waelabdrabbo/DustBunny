@@ -62,6 +62,32 @@ const row: NodeRow = {
   is_dir: false,
 };
 
+const folderRow: NodeRow = {
+  id: 8,
+  name: "Archive",
+  path: "/fixture/Archive",
+  kind: "dir",
+  size: 40 * 1024,
+  allocated: 40 * 1024,
+  mtime: 1_700_000_000,
+  file_count: 0,
+  flags: 0,
+  is_dir: true,
+};
+
+const thirdRow: NodeRow = {
+  id: 9,
+  name: "notes.txt",
+  path: "/fixture/notes.txt",
+  kind: "file",
+  size: 4 * 1024,
+  allocated: 4 * 1024,
+  mtime: 1_700_000_000,
+  file_count: 0,
+  flags: 0,
+  is_dir: false,
+};
+
 function childrenPage(rows: NodeRow[]) {
   return {
     scan_id: "scan-1",
@@ -102,6 +128,8 @@ function inspectorTree(
     hiddenSpace?: { bytes: number; onOpen: () => void } | null;
     readOnly?: boolean;
     focus?: LayoutNode;
+    onFocus?: () => void;
+    onReveal?: () => void;
   } = {},
 ) {
   const {
@@ -109,6 +137,8 @@ function inspectorTree(
     hiddenSpace = null,
     readOnly = false,
     focus: node = focus,
+    onFocus = () => {},
+    onReveal = () => {},
   } = options;
   return (
     <QueryClientProvider client={client}>
@@ -120,8 +150,8 @@ function inspectorTree(
           hiddenSpace={hiddenSpace}
           locale="en"
           readOnly={readOnly}
-          onFocus={() => {}}
-          onReveal={() => {}}
+          onFocus={onFocus}
+          onReveal={onReveal}
         />
         <ConfirmDialog />
       </MemoryRouter>
@@ -138,6 +168,16 @@ function renderInspector(
     defaultOptions: { queries: { retry: false } },
   });
   const view = render(inspectorTree(client, { metric, hiddenSpace, readOnly }));
+  return { client, view };
+}
+
+function renderInspectorWith(
+  options: NonNullable<Parameters<typeof inspectorTree>[1]>,
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(inspectorTree(client, options));
   return { client, view };
 }
 
@@ -232,6 +272,84 @@ describe("Inspector", () => {
       "size",
       0,
       120,
+    );
+  });
+
+  it("selects a row instead of opening it", async () => {
+    const user = userEvent.setup();
+    const onReveal = vi.fn();
+    const onFocus = vi.fn();
+    renderInspectorWith({ onReveal, onFocus });
+
+    const item = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    await user.click(item);
+
+    expect(item).toHaveAttribute("aria-pressed", "true");
+    expect(item.closest(".child-row")).toHaveAttribute("data-selected", "true");
+    expect(onReveal).not.toHaveBeenCalled();
+    expect(onFocus).not.toHaveBeenCalled();
+  });
+
+  it("opens a file on double-click", async () => {
+    const user = userEvent.setup();
+    const onReveal = vi.fn();
+    renderInspectorWith({ onReveal });
+
+    const item = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    await user.dblClick(item);
+
+    expect(onReveal).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a folder with Enter rather than a click", async () => {
+    const user = userEvent.setup();
+    const onFocus = vi.fn();
+    apiMock.scanChildren.mockResolvedValue(childrenPage([folderRow]));
+    renderInspectorWith({ onFocus });
+
+    const item = await screen.findByRole("button", { name: /Archive/ });
+    await user.click(item);
+    expect(onFocus).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    expect(onFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("extends the selection from the anchor with Shift", async () => {
+    const user = userEvent.setup();
+    apiMock.scanChildren.mockResolvedValue(
+      childrenPage([row, folderRow, thirdRow]),
+    );
+    renderInspectorWith({});
+
+    await user.click(
+      await screen.findByRole("button", { name: /Screen_Studio\.dmg/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /notes\.txt/ }), {
+      shiftKey: true,
+    });
+
+    expect(
+      document.querySelectorAll('.child-row[data-selected="true"]'),
+    ).toHaveLength(3);
+  });
+
+  it("stages the selection in the tray when Delete is pressed", async () => {
+    const user = userEvent.setup();
+    renderInspectorWith({});
+
+    const item = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    await user.click(item);
+    await user.keyboard("{Delete}");
+
+    expect(document.querySelector(".inspector-tray")).toHaveTextContent(
+      "1 item",
     );
   });
 

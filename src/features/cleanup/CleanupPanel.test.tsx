@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { CleanupItem, CleanupPlan, CleanupScan } from "@/lib/types";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import CleanupPanel from "./CleanupPanel";
 
 const apiMock = vi.hoisted(() => ({
@@ -132,6 +133,7 @@ function renderPanel() {
   render(
     <QueryClientProvider client={client}>
       <CleanupPanel scanId="scan-1" />
+      <ConfirmDialog />
     </QueryClientProvider>,
   );
 }
@@ -641,12 +643,12 @@ describe("CleanupPanel result", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Delete permanently" }),
       );
-      await userEvent.type(
-        screen.getByLabelText(/Type .* to confirm/),
-        i18n.t("cleanup.confirmWord"),
-      );
       await userEvent.click(
         await screen.findByRole("button", { name: /Delete .* permanently/ }),
+      );
+      const alert = await screen.findByRole("alertdialog");
+      await userEvent.click(
+        within(alert).getByRole("button", { name: "Delete permanently" }),
       );
     } else {
       await userEvent.click(

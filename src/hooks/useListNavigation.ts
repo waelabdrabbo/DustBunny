@@ -15,6 +15,16 @@ type ItemProps = { tabIndex?: number; onFocus?: () => void };
 
 const EMPTY_ITEM_PROPS: ItemProps = {};
 
+/** Rows a PageUp/PageDown moves through. */
+const PAGE = 10;
+
+/** After this pause a new keystroke starts a different prefix. */
+const TYPE_AHEAD_RESET = 700;
+
+function rowName(row: HTMLElement): string {
+  return (row.getAttribute("data-name") ?? "").toLowerCase();
+}
+
 export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
   itemSelector,
   roving = false,
@@ -24,6 +34,7 @@ export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
   const containerRef = useRef<T>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const pendingFocus = useRef<number | null>(null);
+  const typed = useRef({ buffer: "", at: 0 });
 
   const focusIndex = useCallback(
     (index: number) => {
@@ -64,13 +75,50 @@ export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
       if (!Number.isInteger(current) || current < 0) return;
       const total = count ?? rows.length;
 
+      const jump = event.metaKey || event.ctrlKey;
       let next = current;
-      if (event.key === "ArrowDown") next = Math.min(total - 1, current + 1);
-      else if (event.key === "ArrowUp") next = Math.max(0, current - 1);
+      if (event.key === "ArrowDown") next = jump ? total - 1 : current + 1;
+      else if (event.key === "ArrowUp") next = jump ? 0 : current - 1;
       else if (event.key === "Home") next = 0;
       else if (event.key === "End") next = total - 1;
-      else return;
+      else if (event.key === "PageDown") next = current + PAGE;
+      else if (event.key === "PageUp") next = current - PAGE;
+      else if (
+        !jump &&
+        !event.altKey &&
+        event.key.length === 1 &&
+        event.key !== " "
+      ) {
+        const now = performance.now();
+        const state = typed.current;
+        state.buffer =
+          now - state.at > TYPE_AHEAD_RESET
+            ? event.key
+            : state.buffer + event.key;
+        state.at = now;
+        const needle = state.buffer.toLowerCase();
+        const match = (start: number) => {
+          for (let step = 1; step <= total; step += 1) {
+            const index = (start + step) % total;
+            const row = rows[index];
+            if (row && rowName(row).startsWith(needle)) return index;
+          }
+          return -1;
+        };
+        const found = needle.length === 1 ? match(current) : match(current - 1);
+        // An unmatched letter belongs to the page's shortcuts, not this list.
+        if (found < 0) return;
+        event.preventDefault();
+        setActiveIndex(found);
+        onActivate?.(found);
+        if (!focusIndex(found)) {
+          rows[found]?.focus();
+          pendingFocus.current = null;
+        }
+        return;
+      } else return;
 
+      next = Math.max(0, Math.min(total - 1, next));
       event.preventDefault();
       setActiveIndex(next);
       onActivate?.(next);

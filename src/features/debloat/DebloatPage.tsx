@@ -18,6 +18,7 @@ import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import { api, isTauri, onDebloatProgress } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
+import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
@@ -188,6 +189,17 @@ export default function DebloatPage() {
     }
   };
 
+  useEffect(() => {
+    void api.setBusy(busy).catch(() => {});
+  }, [busy]);
+
+  useEffect(
+    () => () => {
+      void api.setBusy(false).catch(() => {});
+    },
+    [],
+  );
+
   const applyPlan = async (dryRun: boolean) => {
     if (!plan) return;
     setBusy(true);
@@ -204,6 +216,9 @@ export default function DebloatPage() {
       setPreview(null);
       setConsent(false);
       setSelection({});
+      if (isInBackground()) {
+        void signalBackgroundCompletion(t("debloat.applyComplete"));
+      }
       await queryClient.invalidateQueries({ queryKey: ["debloat"] });
       const tone =
         record.status === "failed"

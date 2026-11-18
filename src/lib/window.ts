@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isTauri } from "./api";
 import type { Theme } from "./types";
 
@@ -12,4 +13,40 @@ export function setWindowTheme(theme: Theme): Promise<void> {
   return isTauri()
     ? invoke("set_window_theme", { theme }).then(() => undefined)
     : Promise.resolve();
+}
+
+const BASE_TITLE = "DustBunny";
+
+/** Mission Control and the window menu read this even with the title hidden. */
+export async function setWindowTitle(suffix?: string): Promise<void> {
+  if (!isTauri()) return;
+  const title = suffix ? `${BASE_TITLE} — ${suffix}` : BASE_TITLE;
+  await getCurrentWindow()
+    .setTitle(title)
+    .catch(() => {});
+}
+
+/**
+ * A hidden window still has a Dock tile. Work that finished while the app was
+ * in the background asks for attention and leaves a badge until it is seen.
+ */
+export async function signalBackgroundCompletion(title: string): Promise<void> {
+  if (!isTauri()) return;
+  const window = getCurrentWindow();
+  await Promise.all([
+    setWindowTitle(title),
+    window.requestUserAttention(UserAttentionType.Critical).catch(() => {}),
+    window.setBadgeLabel("•").catch(() => {}),
+  ]);
+}
+
+export async function clearBackgroundSignal(): Promise<void> {
+  if (!isTauri()) return;
+  const window = getCurrentWindow();
+  await Promise.all([window.setBadgeLabel().catch(() => {}), setWindowTitle()]);
+}
+
+/** True when the user is looking at another app or the window is hidden. */
+export function isInBackground(): boolean {
+  return document.hidden || !document.hasFocus();
 }
