@@ -2,8 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
 import i18n from "@/i18n";
 import Button from "@/components/Button";
-import Page from "@/app/Page";
-import PageHeader from "@/components/PageHeader";
+import WindowDragStrip from "@/components/WindowDragStrip";
 
 interface Props {
   children: ReactNode;
@@ -31,19 +30,16 @@ export default class AppErrorBoundary extends Component<Props, State> {
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <Page
-        className="crash-page"
-        header={
-          <PageHeader
-            title={i18n.t("errors.crashTitle")}
-            subtitle={i18n.t("errors.crashBody")}
-          />
-        }
-      >
-        <div className="centered-state" role="alert">
-          <CircleAlert size={28} aria-hidden="true" />
-          <p className="muted">{this.state.error.message}</p>
-          <div className="state-actions">
+      <div className="crash-page">
+        <WindowDragStrip />
+        <div className="crash-panel" role="alert">
+          <span className="crash-mark" aria-hidden="true">
+            <CircleAlert size={22} strokeWidth={1.7} />
+          </span>
+          <h1 className="crash-title">{i18n.t("errors.crashTitle")}</h1>
+          <p className="crash-body">{i18n.t("errors.crashBody")}</p>
+          <p className="crash-detail">{this.state.error.message}</p>
+          <div className="crash-actions">
             <Button
               type="button"
               variant="primary"
@@ -60,7 +56,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
             </Button>
           </div>
         </div>
-      </Page>
+      </div>
     );
   }
 }
