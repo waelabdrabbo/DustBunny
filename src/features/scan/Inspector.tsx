@@ -32,7 +32,7 @@ import { copyPath, copyPaths } from "@/lib/clipboard";
 import { registerCommand } from "@/lib/commands";
 import { confirmDestructive } from "@/lib/confirm";
 import { matchesModifier } from "@/lib/platform";
-import { canQuickLook, previewPath } from "@/lib/quickLook";
+import { canQuickLook, previewPaths } from "@/lib/quickLook";
 import {
   EMPTY_SELECTION,
   effectiveIds,
@@ -237,8 +237,20 @@ export default function Inspector({
   );
 
   const previewRow = useCallback(
-    (row: NodeRow) => {
-      void previewPath(row.path).catch((error) =>
+    (row: NodeRow, group?: number[]) => {
+      const ids = group?.includes(row.id) ? group : [row.id];
+      const items = ids
+        .map((id) => rowsById.get(id))
+        .filter((item): item is NodeRow => item !== undefined);
+      if (items.length === 0) return;
+      const index = Math.max(
+        items.findIndex((item) => item.id === row.id),
+        0,
+      );
+      void previewPaths(
+        items.map((item) => item.path),
+        index,
+      ).catch((error) =>
         toast({
           title: t("errors.generic"),
           message: errorMessage(error),
@@ -246,7 +258,7 @@ export default function Inspector({
         }),
       );
     },
-    [t, toast],
+    [rowsById, t, toast],
   );
 
   const queueRows = useCallback(
@@ -531,7 +543,8 @@ export default function Inspector({
       registerCommand("quick-look", () => {
         const first = actedRef.current[0];
         const row = first === undefined ? undefined : rowsById.get(first);
-        if (row && !readOnly && canQuickLook()) previewRow(row);
+        if (row && !readOnly && canQuickLook())
+          previewRow(row, actedRef.current);
       }),
       registerCommand("reveal", () => {
         const first = actedRef.current[0];

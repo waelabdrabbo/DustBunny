@@ -58,8 +58,10 @@ pub fn reveal_path(path: &Path) -> Result<()> {
         .map_err(|err| Error::internal(format!("cannot reveal {}: {err}", path.display())))
 }
 
-/// Show a path in Quick Look. The panel is owned by the `qlmanage` process, so
-/// the child is reaped on its own thread instead of leaving a zombie per peek.
+/// Show a path in Quick Look through the `qlmanage` tool, which is only reached
+/// when the app cannot host the shared panel. The panel is owned by the
+/// `qlmanage` process, so the child is reaped on its own thread instead of
+/// leaving a zombie per peek.
 #[cfg(target_os = "macos")]
 pub fn quick_look(path: &Path) -> Result<()> {
     if !path.exists() {

@@ -5,6 +5,8 @@ mod commands;
 mod debloat;
 mod live;
 mod open;
+#[cfg(target_os = "macos")]
+mod quick_look;
 mod state;
 mod volumes;
 mod window_chrome;

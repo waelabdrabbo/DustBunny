@@ -9,6 +9,6 @@ export function canQuickLook(): boolean {
   return detectOs() === "macos";
 }
 
-export function previewPath(path: string): Promise<void> {
-  return api.quickLook(path);
+export function previewPaths(paths: string[], index: number): Promise<void> {
+  return api.quickLook(paths, index);
 }

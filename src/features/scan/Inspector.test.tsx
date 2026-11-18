@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { runCommand } from "@/lib/commands";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
 import { useAppStore } from "@/lib/store";
 import { useConfirmStore } from "@/lib/confirm";
@@ -20,6 +21,7 @@ const apiMock = vi.hoisted(() => ({
   scanChildren: vi.fn(),
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
+  quickLook: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -188,6 +190,8 @@ beforeEach(async () => {
   apiMock.scanChildren.mockReset();
   apiMock.cleanupPreview.mockReset();
   apiMock.cleanupExecute.mockReset();
+  apiMock.quickLook.mockReset();
+  apiMock.quickLook.mockResolvedValue(undefined);
   apiMock.scanChildren.mockResolvedValue(childrenPage([row]));
   apiMock.cleanupPreview.mockResolvedValue({
     token: "plan-1",
@@ -336,6 +340,31 @@ describe("Inspector", () => {
     expect(
       document.querySelectorAll('.child-row[data-selected="true"]'),
     ).toHaveLength(3);
+  });
+
+  it("peeks the selection as one panel, from the row that opened it", async () => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.platform = "macos";
+    try {
+      apiMock.scanChildren.mockResolvedValue(
+        childrenPage([row, folderRow, thirdRow]),
+      );
+      renderInspectorWith({});
+
+      await user.click(await screen.findByRole("button", { name: /Archive/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /notes\.txt/ }),
+        { shiftKey: true },
+      );
+      runCommand("quick-look");
+
+      expect(apiMock.quickLook).toHaveBeenCalledWith(
+        [folderRow.path, thirdRow.path],
+        0,
+      );
+    } finally {
+      delete document.documentElement.dataset.platform;
+    }
   });
 
   it("stages the selection in the tray when Delete is pressed", async () => {

@@ -1,4 +1,6 @@
 use crate::open;
+#[cfg(target_os = "macos")]
+use crate::quick_look;
 use crate::state::{
     AppState, CleanupCache, CloudConnectJob, IndexData, IndexStatus, ScanView, SshChallenge,
 };
@@ -2351,18 +2353,24 @@ pub async fn path_reveal(path: String) -> ApiResult<()> {
 }
 
 #[tauri::command]
-pub async fn quick_look(path: String) -> ApiResult<()> {
-    record_action("quicklook", &path);
+pub async fn quick_look(app: AppHandle, paths: Vec<String>, index: usize) -> ApiResult<()> {
+    let current = paths
+        .get(index)
+        .or_else(|| paths.first())
+        .cloned()
+        .unwrap_or_default();
+    record_action("quicklook", &current);
     #[cfg(target_os = "macos")]
     {
         off_thread("quick look", move || {
-            open::quick_look(&PathBuf::from(path)).map_err(ApiError::from)
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            quick_look::present(&app, &paths, index).map_err(ApiError::from)
         })
         .await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = path;
+        let _ = (app, paths, index);
         Err(ApiError {
             code: "unsupported".to_owned(),
             message: "Quick Look is available on macOS only".to_owned(),

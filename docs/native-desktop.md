@@ -150,7 +150,8 @@ on macOS.
     card and both charts resize with the pane. History's list scrolls under a fixed header.
 17. Point at a button, rail item, row, or menu item: the cursor stays an arrow.
 18. Click a file row: it selects and no Finder window opens. Double-click it: Finder opens once.
-    Space previews it in Quick Look. `Shift+Cmd+C` copies its path, `Delete` stages the
+    Space previews the selection in one Quick Look panel, starting at its first row; the arrow
+    keys walk the rest and Escape closes it. `Shift+Cmd+C` copies its path, `Delete` stages the
     selection in the trash tray, and the Edit menu still copies text in a field.
 19. Shift-click a third row: all three select. `Cmd`-click one: it deselects.
 20. Open File: Quick Look, Show in Finder, Copy Path, and Move to Trash are greyed out until a

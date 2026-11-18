@@ -174,7 +174,8 @@ export const api = {
   updateRestart: () => invoke<void>("update_restart"),
   openPath: (path: string) => invoke<void>("path_open", { path }),
   revealPath: (path: string) => invoke<void>("path_reveal", { path }),
-  quickLook: (path: string) => invoke<void>("quick_look", { path }),
+  quickLook: (paths: string[], index: number) =>
+    invoke<void>("quick_look", { paths, index }),
   setBusy: (busy: boolean) => invoke<void>("set_busy", { busy }),
   quitNow: () => invoke<void>("quit_now"),
   openTrash: () => invoke<void>("trash_open"),
