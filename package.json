@@ -32,11 +32,8 @@
     "icons:car": "node scripts/build-app-icon.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "5.3.0",
-    "@fontsource-variable/geist": "5.3.0",
-    "@fontsource-variable/geist-mono": "5.3.0",
+    "@fontsource-variable/inter": "5.3.0",
     "@fontsource/ibm-plex-sans-arabic": "5.3.0",
-    "@fontsource/noto-sans-hebrew": "5.3.0",
     "@radix-ui/react-alert-dialog": "1.2.1",
     "@radix-ui/react-checkbox": "1.4.1",
     "@radix-ui/react-context-menu": "2.4.1",

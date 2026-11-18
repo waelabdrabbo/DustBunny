@@ -1,12 +1,8 @@
-import "@fontsource-variable/bricolage-grotesque";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/inter";
 import "@fontsource/ibm-plex-sans-arabic/400.css";
 import "@fontsource/ibm-plex-sans-arabic/500.css";
 import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource/ibm-plex-sans-arabic/700.css";
-import "@fontsource/noto-sans-hebrew/400.css";
-import "@fontsource/noto-sans-hebrew/600.css";
 import "./styles/app.css";
 import "./styles/motion.css";
 

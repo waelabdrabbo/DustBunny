@@ -307,14 +307,14 @@ export default function TreemapCanvas({
         ctx.textBaseline = "middle";
         ctx.globalAlpha = tile.alpha;
         ctx.font =
-          '500 10.5px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
+          '500 10.5px "Inter Variable", "IBM Plex Sans Arabic", monospace';
         const sizeWidth = ctx.measureText(value).width;
         ctx.font =
-          '650 11.5px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
+          '650 11.5px "Inter Variable", "IBM Plex Sans Arabic", sans-serif';
         const text = fitText(ctx, label, width - sizeWidth - 22);
         if (text) ctx.fillText(text, tile.x0 + 7, middle);
         ctx.font =
-          '500 10.5px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
+          '500 10.5px "Inter Variable", "IBM Plex Sans Arabic", monospace';
         ctx.textAlign = "right";
         ctx.globalAlpha = 0.8 * tile.alpha;
         ctx.fillText(value, tile.x1 - 7, middle);
@@ -323,12 +323,12 @@ export default function TreemapCanvas({
       }
       ctx.globalAlpha = tile.alpha;
       ctx.font =
-        '600 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
+        '600 11px "Inter Variable", "IBM Plex Sans Arabic", sans-serif';
       const text = fitText(ctx, label, width - 12);
       if (text) ctx.fillText(text, tile.x0 + 6, tile.y0 + 5);
       if (height > 32) {
         ctx.font =
-          '500 11px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
+          '500 11px "Inter Variable", "IBM Plex Sans Arabic", monospace';
         ctx.globalAlpha = 0.78 * tile.alpha;
         const valueText = fitText(ctx, value, width - 12);
         if (valueText) ctx.fillText(valueText, tile.x0 + 6, tile.y0 + 20);

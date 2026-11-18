@@ -63,15 +63,9 @@
   --control-icon-sm: 24px;
   --disabled-opacity: 0.7;
   --rail-width: 208px;
-  --font-ui:
-    "Geist Variable", "IBM Plex Sans Arabic", "Noto Sans Hebrew", system-ui,
-    sans-serif;
-  --font-display:
-    "Bricolage Grotesque Variable", "IBM Plex Sans Arabic", "Noto Sans Hebrew",
-    system-ui, sans-serif;
-  --font-mono:
-    "Geist Mono Variable", "IBM Plex Sans Arabic", ui-monospace, SFMono-Regular,
-    monospace;
+  --font-ui: "Inter Variable", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-display: var(--font-ui);
+  --font-mono: var(--font-ui);
   --content-max: 1560px;
   --fs-micro: 11px;
   --fs-meta: 12px;
@@ -260,10 +254,6 @@ html[lang="ar"] h3,
 html[lang="ar"] .display-title {
   font-family: "IBM Plex Sans Arabic", var(--font-display);
   letter-spacing: 0;
-}
-
-html[lang="he"] body {
-  font-family: "Noto Sans Hebrew", var(--font-ui);
 }
 
 .sr-only {

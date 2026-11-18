@@ -352,18 +352,17 @@ export default function SunburstCanvas({
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = center.title;
-    ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Bricolage Grotesque Variable", "IBM Plex Sans Arabic", sans-serif`;
+    ctx.font = `${Math.max(13, Math.min(22, innerRadius * 0.15))}px "Inter Variable", "IBM Plex Sans Arabic", sans-serif`;
     ctx.fillText(
       truncate(ctx, centerName, innerRadius * 1.8),
       cx,
       cy - innerRadius * 0.14,
     );
     ctx.fillStyle = center.meta;
-    ctx.font =
-      '500 12px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace';
+    ctx.font = '500 12px "Inter Variable", "IBM Plex Sans Arabic", monospace';
     ctx.fillText(centerValue, cx, cy + innerRadius * 0.2);
     if (centerCaption && innerRadius >= 34) {
-      ctx.font = `500 ${Math.max(9, Math.min(11, innerRadius * 0.07))}px "Geist Mono Variable", "IBM Plex Sans Arabic", monospace`;
+      ctx.font = `500 ${Math.max(9, Math.min(11, innerRadius * 0.07))}px "Inter Variable", "IBM Plex Sans Arabic", monospace`;
       ctx.fillText(
         truncate(ctx, centerCaption, innerRadius * 1.7),
         cx,
@@ -377,7 +376,7 @@ export default function SunburstCanvas({
     ctx.direction = "ltr";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = '500 11px "Geist Variable", "IBM Plex Sans Arabic", sans-serif';
+    ctx.font = '500 11px "Inter Variable", "IBM Plex Sans Arabic", sans-serif';
     for (const { wedge, tone, x0, x1, r0, r1 } of labels) {
       const span = x1 - x0;
       const mid = (x0 + x1) / 2;
