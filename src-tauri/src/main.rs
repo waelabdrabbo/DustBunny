@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod access;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod app_icon;
 mod commands;
 mod debloat;
 mod live;
@@ -74,6 +76,8 @@ fn main() {
             })?;
             app.manage(state);
             app.manage(debloat::DebloatState::default());
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            app_icon::install();
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
 
