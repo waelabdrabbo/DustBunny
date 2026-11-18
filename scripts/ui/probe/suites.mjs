@@ -7309,40 +7309,56 @@ async function desktopSelectionChecks(page) {
 async function desktopDialogChecks(page) {
   const checks = [];
   const mod = primaryMod();
+  const readLayer = () =>
+    page.evaluate(`(function(){
+      var overlays = Array.prototype.map.call(
+        document.querySelectorAll('.dialog-overlay'),
+        function (overlay) {
+          var style = getComputedStyle(overlay);
+          return (
+            style.backdropFilter ||
+            style.getPropertyValue('-webkit-backdrop-filter') ||
+            'none'
+          );
+        }
+      );
+      var content = document.querySelector('.dialog-content');
+      return {
+        backdrops: overlays,
+        duration: content ? getComputedStyle(content).animationDuration : null
+      };
+    })()`);
   await page.keyboard.press(`${mod}+/`);
   await sleep(400);
-  const dialogLayer = await page.evaluate(`(function(){
-    var overlay = document.querySelector('.dialog-overlay');
-    var content = document.querySelector('.dialog-content');
-    if (!overlay || !content) return null;
-    var overlayStyle = getComputedStyle(overlay);
-    var contentStyle = getComputedStyle(content);
-    return {
-      backdrop:
-        overlayStyle.backdropFilter ||
-        overlayStyle.getPropertyValue('-webkit-backdrop-filter') ||
-        'none',
-      duration: contentStyle.animationDuration
-    };
-  })()`);
+  const shortcutLayer = await readLayer();
   await closeDialogs(page);
+  await openSearch(page);
+  const searchLayer = await readLayer();
+  await closeDialogs(page);
+  const dimsWithoutBlur = (layer) =>
+    layer !== null &&
+    layer.backdrops.length > 0 &&
+    layer.backdrops.every((backdrop) => backdrop === "none" || backdrop === "");
   const blurFree =
-    dialogLayer !== null &&
-    (dialogLayer.backdrop === "none" || dialogLayer.backdrop === "");
+    dimsWithoutBlur(shortcutLayer) && dimsWithoutBlur(searchLayer);
   const shortMotion =
-    dialogLayer !== null && parseFloat(dialogLayer.duration) <= 0.2;
+    shortcutLayer !== null && parseFloat(shortcutLayer.duration) <= 0.2;
   checks.push(
     check("dialog.no-backdrop-blur", blurFree, {
       phase: 5,
-      expected: "the dialog scrim does not blur the window behind it",
-      actual: dialogLayer ? dialogLayer.backdrop : null,
+      expected:
+        "every dialog scrim, including the ⌘K launcher, dims without blurring the window",
+      actual: {
+        shortcuts: shortcutLayer ? shortcutLayer.backdrops : null,
+        search: searchLayer ? searchLayer.backdrops : null,
+      },
       selector: ".dialog-overlay",
       target: "src/styles/app.css",
     }),
     check("dialog.enter-motion", shortMotion, {
       phase: 5,
       expected: "the dialog enters in 200ms or less",
-      actual: dialogLayer ? dialogLayer.duration : null,
+      actual: shortcutLayer ? shortcutLayer.duration : null,
       selector: ".dialog-content",
       target: "src/styles/motion.css",
     }),

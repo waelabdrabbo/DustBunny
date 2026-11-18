@@ -275,7 +275,7 @@ export default function SearchOverlay() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay search-overlay" />
+        <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className="dialog-content search-dialog"
           onKeyDown={onKeyDown}

@@ -2109,11 +2109,6 @@ input[type="radio"]:active:not(:disabled) {
   z-index: var(--z-dialog-overlay);
 }
 
-.search-overlay {
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
 .dialog-content {
   position: fixed;
   z-index: var(--z-dialog);
