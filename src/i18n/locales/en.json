@@ -114,6 +114,8 @@
     "launcher": "Search files and folders",
     "inFolder": "Search in this folder",
     "here": "Search here",
+    "scopeIn": "In folder",
+    "scopeClear": "Search the whole scan",
     "recentTitle": "Recent searches",
     "allIndexedInstead": "Search all indexed files instead",
     "allIndexed": "All indexed files",

@@ -285,7 +285,7 @@ describe("SearchOverlay", () => {
     ).toHaveClass("is-active");
   });
 
-  it("applies a seeded folder as a scope without putting it in the field", async () => {
+  it("opens a folder scope without searching until a query is typed", async () => {
     useAppStore.setState({
       searchSeed: "",
       searchSourceHint: "scan",
@@ -293,15 +293,59 @@ describe("SearchOverlay", () => {
     });
     renderOverlay();
 
-    expect(await screen.findByRole("combobox")).toHaveValue("");
+    const input = await screen.findByRole("combobox");
+    expect(input).toHaveValue("");
+    expect(await screen.findByText("In folder")).toBeInTheDocument();
+    expect(screen.getByText("projects")).toBeInTheDocument();
+    expect(apiMock.searchScan).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "photo" } });
     await waitFor(() =>
       expect(apiMock.searchScan).toHaveBeenCalledWith(
         "scan-1",
-        'in:"/fixture/projects"',
+        'in:"/fixture/projects" photo',
         80,
       ),
     );
     expect(useAppStore.getState().searchFolder).toBeNull();
+  });
+
+  it("clears the folder scope from the panel", async () => {
+    useAppStore.setState({
+      searchSeed: "",
+      searchSourceHint: "scan",
+      searchFolder: "/fixture/projects",
+    });
+    renderOverlay();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Search the whole scan" }),
+    );
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "photo" },
+    });
+
+    await waitFor(() =>
+      expect(apiMock.searchScan).toHaveBeenCalledWith("scan-1", "photo", 80),
+    );
+  });
+
+  it("waits for two characters before searching", async () => {
+    renderOverlay();
+
+    const input = await screen.findByRole("combobox");
+    expect(apiMock.searchScan).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "p" } });
+    expect(
+      await screen.findByText("Type at least two characters."),
+    ).toBeInTheDocument();
+    expect(apiMock.searchScan).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "ph" } });
+    await waitFor(() =>
+      expect(apiMock.searchScan).toHaveBeenCalledWith("scan-1", "ph", 80),
+    );
   });
 
   it("drops the folder scope when switching to the global index", async () => {

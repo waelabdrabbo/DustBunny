@@ -16,7 +16,13 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import {
+  cn,
+  formatBytes,
+  formatCount,
+  formatRelative,
+  shortName,
+} from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
@@ -126,7 +132,7 @@ export default function SearchOverlay() {
   const searchQuery = scopeFilter
     ? `${scopeFilter} ${debounced}`.trim()
     : debounced;
-  const queryActive = searchQuery.length >= 2 && sourceAvailable;
+  const queryActive = debounced.length >= 2 && sourceAvailable;
   const enabled = open && queryActive;
 
   const search = useQuery({
@@ -176,7 +182,7 @@ export default function SearchOverlay() {
       }),
   });
 
-  const hits = search.data?.hits ?? [];
+  const hits = queryActive ? (search.data?.hits ?? []) : [];
   const activeHit = hits[Math.min(active, hits.length - 1)];
   const activeHitId = activeHit ? `search-hit-${activeHit.node_id}` : undefined;
 
@@ -344,6 +350,7 @@ export default function SearchOverlay() {
               aria-pressed={source === "index"}
               onClick={() => {
                 setSource("index");
+                setScope(null);
                 inputRef.current?.focus();
               }}
             >
@@ -351,6 +358,21 @@ export default function SearchOverlay() {
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
           </div>
+
+          {scope && source === "scan" ? (
+            <div className="search-scope">
+              <Folder size={13} aria-hidden="true" />
+              <span>{t("search.scopeIn")}</span>
+              <strong dir="auto">{shortName(scope)}</strong>
+              <IconButton
+                size="sm"
+                onClick={() => setScope(null)}
+                label={t("search.scopeClear")}
+              >
+                <X size={12} />
+              </IconButton>
+            </div>
+          ) : null}
 
           <Dialog.Description className="sr-only">
             {t("search.description")}
@@ -474,7 +496,7 @@ export default function SearchOverlay() {
             />
           ) : null}
 
-          {debounced.length === 0 && sourceAvailable && !scopeFilter ? (
+          {debounced.length === 0 && sourceAvailable ? (
             <>
               {recent.length > 0 ? (
                 <section
@@ -521,7 +543,7 @@ export default function SearchOverlay() {
             </>
           ) : null}
 
-          {debounced.length > 0 && debounced.length < 2 && !scopeFilter ? (
+          {debounced.length > 0 && debounced.length < 2 ? (
             <div className="search-hint">{t("search.typeAtLeast")}</div>
           ) : null}
 

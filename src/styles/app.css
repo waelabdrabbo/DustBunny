@@ -4727,6 +4727,29 @@ input[type="radio"]:active:not(:disabled) {
   flex: 0 0 auto;
 }
 
+.search-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-4-5);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-sunken);
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  flex: 0 0 auto;
+}
+
+.search-scope strong {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
 .search-source {
   display: inline-flex;
   align-items: center;
