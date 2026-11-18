@@ -501,7 +501,7 @@ export default function RemoteScanDialog({
               >
                 <p className="remote-scan-hint">{t("connections.cloudHint")}</p>
                 {cloud.isLoading ? (
-                  <LoadingState size={16} label={t("common.loading")} />
+                  <LoadingState rows={3} label={t("common.loading")} />
                 ) : cloud.isError ? (
                   <p className="form-error" role="alert">
                     {errorMessage(cloud.error)}

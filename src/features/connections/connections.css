@@ -229,6 +229,16 @@
   margin-block-end: var(--space-4);
 }
 
+.cloud-connect-state {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--fs-body);
+}
+
+.cloud-connect-status .progress-sweep {
+  margin-block: 0;
+}
+
 .muted-copy {
   color: var(--muted);
 }

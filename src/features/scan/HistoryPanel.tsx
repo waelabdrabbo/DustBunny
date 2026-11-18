@@ -96,7 +96,11 @@ export default function HistoryPanel({
               ),
             )}
             {history.isLoading ? (
-              <LoadingState size={16} label={t("common.loading")} />
+              <LoadingState
+                rows={3}
+                density="compact"
+                label={t("common.loading")}
+              />
             ) : null}
             {!history.isLoading && !history.isError && runs.length === 0 ? (
               <div className="empty-panel">
@@ -113,7 +117,7 @@ export default function HistoryPanel({
           aria-label={t("history.compare")}
         >
           {history.isLoading ? (
-            <LoadingState size={16} label={t("common.loading")} />
+            <LoadingState rows={4} label={t("common.loading")} />
           ) : history.isError ? (
             <p className="form-error">{errorMessage(history.error)}</p>
           ) : !currentRun ? (
@@ -135,7 +139,7 @@ export default function HistoryPanel({
                 </strong>
               </header>
               {comparison.isLoading ? (
-                <LoadingState size={16} label={t("common.loading")} />
+                <LoadingState rows={3} label={t("common.loading")} />
               ) : null}
               {comparison.isError ? (
                 <p className="form-error">{errorMessage(comparison.error)}</p>

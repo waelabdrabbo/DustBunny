@@ -10,7 +10,6 @@ import type { CloudConnectEvent } from "@/lib/types";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
-import LoadingState from "@/components/LoadingState";
 import DialogHeader from "@/components/DialogHeader";
 interface Props {
   open: boolean;
@@ -114,7 +113,10 @@ export default function CloudConnectDialog({
               </p>
             ) : (
               <>
-                <LoadingState label={t(`connections.connectState.${state}`)} />
+                <p className="cloud-connect-state">
+                  {t(`connections.connectState.${state}`)}
+                </p>
+                <div className="progress-sweep" />
                 {event?.url ? (
                   <Button
                     type="button"

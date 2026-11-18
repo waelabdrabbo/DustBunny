@@ -158,7 +158,7 @@ export default function HistoryPage() {
       }
     >
       {history.isLoading ? (
-        <LoadingState size={18} label={t("common.loading")} />
+        <LoadingState rows={8} label={t("common.loading")} />
       ) : null}
 
       {!history.isLoading && history.isError ? (

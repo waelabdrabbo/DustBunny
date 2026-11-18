@@ -621,7 +621,7 @@ export default function Inspector({
         onKeyDown={handleListKeyDown}
       >
         {children.isLoading ? (
-          <LoadingState size={16} label={t("inspector.loading")} />
+          <LoadingState rows={7} label={t("inspector.loading")} />
         ) : null}
         {children.isError ? (
           <p className="form-error">{errorMessage(children.error)}</p>

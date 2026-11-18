@@ -94,7 +94,11 @@ export default function RemoteDirDialog({
             </form>
             <div className="remote-dir-list" role="list">
               {loading ? (
-                <LoadingState size={16} label={t("common.loading")} />
+                <LoadingState
+                  rows={5}
+                  density="compact"
+                  label={t("common.loading")}
+                />
               ) : error ? (
                 <p className="form-error" role="alert">
                   {error}
