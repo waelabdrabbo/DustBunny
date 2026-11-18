@@ -501,6 +501,68 @@ describe("Inspector", () => {
     );
   });
 
+  it("carries every selected row to the tray", async () => {
+    apiMock.scanChildren.mockResolvedValue(
+      childrenPage([row, folderRow, thirdRow]),
+    );
+    renderInspector();
+
+    const first = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const last = await screen.findByRole("button", { name: /notes\.txt/ });
+    fireEvent.click(first);
+    fireEvent.click(last, { shiftKey: true });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+
+    fireEvent.pointerDown(last, {
+      button: 0,
+      pointerId: 1,
+      clientX: 240,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 430,
+    });
+
+    expect(document.querySelector(".carry-ghost")).toHaveTextContent("3 items");
+
+    fireEvent.pointerOver(tray);
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 240,
+      clientY: 470,
+    });
+
+    expect(tray).toHaveTextContent("3 items");
+    expect(document.querySelectorAll(".child-row.is-queued")).toHaveLength(3);
+  });
+
+  it("carries only the pressed row when it is outside the selection", async () => {
+    apiMock.scanChildren.mockResolvedValue(
+      childrenPage([row, folderRow, thirdRow]),
+    );
+    renderInspector();
+
+    const first = await screen.findByRole("button", {
+      name: /Screen_Studio\.dmg/,
+    });
+    const folder = await screen.findByRole("button", { name: /Archive/ });
+    const last = await screen.findByRole("button", { name: /notes\.txt/ });
+    fireEvent.click(first);
+    fireEvent.click(folder, { metaKey: true });
+    const tray = document.querySelector(".inspector-tray") as HTMLElement;
+
+    carryToTray(last, tray);
+
+    expect(tray).toHaveTextContent("1 item");
+    expect(tray).toHaveTextContent("4.1 KB");
+    expect(document.querySelectorAll(".child-row.is-queued")).toHaveLength(1);
+    expect(last.closest(".child-row")).toHaveClass("is-queued");
+  });
+
   it("ignores a release over the tray that did not come from a row", async () => {
     renderInspector();
 

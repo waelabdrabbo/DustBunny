@@ -79,7 +79,7 @@ const rowBytes = (row: NodeRow, metric: ChartMetric) =>
 /** How far the pointer travels before a press becomes a carried row. */
 const CARRY_INTENT = 8;
 
-type Carry = { row: NodeRow };
+type Carry = { rows: NodeRow[] };
 
 type Queue = {
   /** The scan and folder the rows belong to. */
@@ -90,7 +90,8 @@ type Queue = {
 const EMPTY_QUEUE: NodeRow[] = [];
 
 type Press = {
-  row: NodeRow;
+  /** The rows that travel together: the selection, or the pressed row alone. */
+  rows: NodeRow[];
   pointerId: number;
   x: number;
   y: number;
@@ -177,6 +178,10 @@ export default function Inspector({
   const queuedIds = useMemo(
     () => new Set(queued.map((row) => row.id)),
     [queued],
+  );
+  const carriedIds = useMemo(
+    () => new Set((carry?.rows ?? EMPTY_QUEUE).map((row) => row.id)),
+    [carry],
   );
   const queuedBytes = queued.reduce(
     (sum, row) => sum + rowBytes(row, metric),
@@ -344,22 +349,6 @@ export default function Inspector({
     ghost.style.top = `${point.current.y}px`;
   });
 
-  const queueRow = useCallback(
-    (row: NodeRow) => {
-      setQueue((current) => {
-        if (
-          current.scope === scope &&
-          current.rows.some((item) => item.id === row.id)
-        ) {
-          return current;
-        }
-        const rows = current.scope === scope ? current.rows : EMPTY_QUEUE;
-        return { scope, rows: [...rows, row] };
-      });
-    },
-    [scope],
-  );
-
   // Browser delivery of `pointerover` can trail the pointer by a frame, so the
   // release also asks the tray's box where it landed.
   const releaseLandsOnTray = useCallback((x: number, y: number) => {
@@ -372,15 +361,20 @@ export default function Inspector({
   const grabRow = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
       if (event.button !== 0 || event.pointerType === "touch") return;
+      const group = actedIds.includes(row.id)
+        ? actedIds
+            .map((id) => rowsById.get(id))
+            .filter((item): item is NodeRow => Boolean(item))
+        : [row];
       press.current = {
-        row,
+        rows: group,
         pointerId: event.pointerId,
         x: event.clientX,
         y: event.clientY,
         active: false,
       };
     },
-    [],
+    [actedIds, rowsById],
   );
 
   useEffect(() => {
@@ -401,7 +395,7 @@ export default function Inspector({
           return;
         }
         current.active = true;
-        setCarry({ row: current.row });
+        setCarry({ rows: current.rows });
       }
       event.preventDefault();
       point.current = { x: event.clientX, y: event.clientY };
@@ -419,7 +413,7 @@ export default function Inspector({
       drop();
       if (!carried) return;
       suppressClick.current = performance.now() + 300;
-      if (droppedOnTray) queueRow(current.row);
+      if (droppedOnTray) queueRows(current.rows.map((row) => row.id));
     };
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if (event instanceof KeyboardEvent && event.key !== "Escape") return;
@@ -449,7 +443,7 @@ export default function Inspector({
       window.removeEventListener("blur", drop);
       window.removeEventListener("click", swallowClick, true);
     };
-  }, [queueRow, releaseLandsOnTray]);
+  }, [queueRows, releaseLandsOnTray]);
 
   const trash = useMutation({
     mutationFn: async (rows: NodeRow[]) => {
@@ -703,7 +697,7 @@ export default function Inspector({
                   ? undefined
                   : {
                       queued: queuedIds.has(row.id),
-                      carried: carry?.row.id === row.id,
+                      carried: carriedIds.has(row.id),
                       onGrab: (event) => grabRow(event, row),
                     }
               }
@@ -811,8 +805,12 @@ export default function Inspector({
       )}
       {carry ? (
         <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
-          {carry.row.is_dir ? <Folder size={14} /> : <File size={14} />}
-          <span dir="auto">{carry.row.name}</span>
+          {carry.rows[0]?.is_dir ? <Folder size={14} /> : <File size={14} />}
+          <span dir="auto">
+            {carry.rows.length === 1
+              ? carry.rows[0]?.name
+              : t("inspector.queuedMany", { count: carry.rows.length })}
+          </span>
         </div>
       ) : null}
     </aside>
