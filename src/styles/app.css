@@ -2116,7 +2116,7 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .recent-figures strong {
-  font-size: var(--fs-card);
+  font-size: var(--fs-meta);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
