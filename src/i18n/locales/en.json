@@ -111,6 +111,7 @@
   },
   "search": {
     "thisScan": "This scan",
+    "latestScan": "Latest scan",
     "launcher": "Search files and folders",
     "inFolder": "Search in this folder",
     "here": "Search here",

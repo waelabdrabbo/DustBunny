@@ -82,6 +82,8 @@ export default function SearchOverlay() {
   const [source, setSource] = useState<SearchSource>("scan");
   const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Whether the last source choice was the user's, so the default leaves it be. */
+  const pickedSource = useRef(false);
   const mod = useModifierLabel();
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
@@ -98,36 +100,52 @@ export default function SearchOverlay() {
   const indexReady = index.data?.state === "ready";
   const indexBuilding = index.data?.state === "building";
 
+  const history = useQuery({
+    queryKey: ["history"],
+    queryFn: api.historyList,
+    enabled: open && !activeScanId,
+  });
+  const latestScan = history.data?.find((scan) => scan.available) ?? null;
+  /** The page's scan while a scan page is open, the newest loaded one otherwise. */
+  const scanId = activeScanId ?? latestScan?.id ?? null;
+  const scanLabel =
+    !activeScanId && latestScan ? t("search.latestScan") : t("search.thisScan");
+
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setScope(null);
+    pickedSource.current = false;
   }, [open]);
+
+  useEffect(() => {
+    if (!open || pickedSource.current || searchSourceHint) return;
+    if (activeScanId || scanId) return;
+    if (!indexReady || history.isLoading) return;
+    setSource("index");
+  }, [
+    open,
+    searchSourceHint,
+    activeScanId,
+    scanId,
+    indexReady,
+    history.isLoading,
+  ]);
 
   useEffect(() => {
     if (!open) return;
     setActive(0);
     setRecent(readRecentSearches());
     window.setTimeout(() => inputRef.current?.focus(), 30);
-    if (!activeScanId && indexReady && !searchSourceHint) setSource("index");
     if (searchSeed || searchFolder) {
       setQuery(searchSeed);
       setScope(searchFolder);
       if (searchSourceHint) setSource(searchSourceHint);
       setSearchSeed("");
     }
-  }, [
-    open,
-    activeScanId,
-    indexReady,
-    searchSeed,
-    searchFolder,
-    searchSourceHint,
-    setSearchSeed,
-  ]);
+  }, [open, searchSeed, searchFolder, searchSourceHint, setSearchSeed]);
 
-  const sourceAvailable =
-    source === "scan" ? Boolean(activeScanId) : indexReady;
+  const sourceAvailable = source === "scan" ? Boolean(scanId) : indexReady;
   const scopeFilter = source === "scan" && scope ? folderFilter(scope) : "";
   const searchQuery = scopeFilter
     ? `${scopeFilter} ${debounced}`.trim()
@@ -139,12 +157,12 @@ export default function SearchOverlay() {
     queryKey: [
       "search",
       source,
-      source === "scan" ? activeScanId : "index",
+      source === "scan" ? scanId : "index",
       searchQuery,
     ],
     queryFn: () =>
       source === "scan"
-        ? api.searchScan(activeScanId!, searchQuery, 80)
+        ? api.searchScan(scanId!, searchQuery, 80)
         : api.indexSearch(searchQuery, 80),
     enabled,
     staleTime: 10_000,
@@ -197,10 +215,10 @@ export default function SearchOverlay() {
 
   const openHit = async (hit: SearchHit) => {
     remember();
-    if (source === "scan" && activeScanId) {
+    if (source === "scan" && scanId) {
       setOpen(false);
       navigate(
-        `/scan/${activeScanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`,
+        `/scan/${scanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`,
       );
       return;
     }
@@ -230,9 +248,9 @@ export default function SearchOverlay() {
 
   const applyRecent = (item: RecentSearch) => {
     const next =
-      item.source === "scan" && !activeScanId && indexReady
+      item.source === "scan" && !scanId && indexReady
         ? "index"
-        : item.source === "index" && !indexReady && activeScanId
+        : item.source === "index" && !indexReady && Boolean(scanId)
           ? "scan"
           : item.source;
     setSource(next);
@@ -300,7 +318,7 @@ export default function SearchOverlay() {
               onChange={setQuery}
               placeholder={
                 source === "scan"
-                  ? activeScanId
+                  ? scanId
                     ? t("search.placeholderScan")
                     : t("search.placeholderNoScan")
                   : indexReady
@@ -338,17 +356,19 @@ export default function SearchOverlay() {
               className={cn("search-source", source === "scan" && "is-active")}
               aria-pressed={source === "scan"}
               onClick={() => {
+                pickedSource.current = true;
                 setSource("scan");
                 inputRef.current?.focus();
               }}
             >
-              <Sparkles size={13} /> {t("search.thisScan")}
+              <Sparkles size={13} /> {scanLabel}
             </button>
             <button
               type="button"
               className={cn("search-source", source === "index" && "is-active")}
               aria-pressed={source === "index"}
               onClick={() => {
+                pickedSource.current = true;
                 setSource("index");
                 setScope(null);
                 inputRef.current?.focus();
@@ -481,7 +501,7 @@ export default function SearchOverlay() {
             </>
           ) : null}
 
-          {source === "scan" && !activeScanId ? (
+          {source === "scan" && !scanId && !history.isLoading ? (
             <EmptyState
               className="search-no-scan"
               size="large"

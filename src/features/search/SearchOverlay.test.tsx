@@ -11,11 +11,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { readRecentSearches } from "@/lib/recentSearches";
 import { useAppStore } from "@/lib/store";
-import type { SearchHit } from "@/lib/types";
+import type { HistoryEntry, SearchHit } from "@/lib/types";
 import SearchOverlay from "./SearchOverlay";
 
 const apiMock = vi.hoisted(() => ({
   indexStatus: vi.fn(),
+  historyList: vi.fn(),
   searchScan: vi.fn(),
   indexSearch: vi.fn(),
   indexBuild: vi.fn(),
@@ -38,6 +39,13 @@ const emptyResult = {
   took_ms: 1,
   truncated: false,
 };
+
+const scanEntry = (id: string, available: boolean) =>
+  ({
+    id,
+    available,
+    roots: [{ display_path: `/fixture/${id}` }],
+  }) as unknown as HistoryEntry;
 
 const hit: SearchHit = {
   node_id: 7,
@@ -77,6 +85,7 @@ beforeEach(async () => {
     progress: null,
     error: null,
   });
+  apiMock.historyList.mockResolvedValue([]);
   apiMock.searchScan.mockResolvedValue(emptyResult);
   apiMock.indexSearch.mockResolvedValue(emptyResult);
   apiMock.indexBuild.mockResolvedValue({ state: "building" });
@@ -308,6 +317,43 @@ describe("SearchOverlay", () => {
       ),
     );
     expect(useAppStore.getState().searchFolder).toBeNull();
+  });
+
+  it("searches the newest loaded scan when no scan page is open", async () => {
+    useAppStore.setState({
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    apiMock.historyList.mockResolvedValue([
+      scanEntry("scan-new", false),
+      scanEntry("scan-old", true),
+    ]);
+    renderOverlay();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Latest scan" }));
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "photo" },
+    });
+
+    await waitFor(() =>
+      expect(apiMock.searchScan).toHaveBeenCalledWith("scan-old", "photo", 80),
+    );
+  });
+
+  it("keeps the no-scan state when no run is still loaded", async () => {
+    useAppStore.setState({
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    apiMock.historyList.mockResolvedValue([scanEntry("scan-old", false)]);
+    renderOverlay();
+
+    fireEvent.click(await screen.findByRole("button", { name: "This scan" }));
+    expect(await screen.findByText("No scan is open")).toBeInTheDocument();
   });
 
   it("clears the folder scope from the panel", async () => {
