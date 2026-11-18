@@ -762,6 +762,8 @@
     "cloudHint": "Provided by rclone, which keeps the provider credentials.",
     "rcloneMissing": "rclone is not installed or is not on PATH.",
     "rcloneInstallHint": "Install rclone, connect a provider in rclone config, then choose Check again.",
+    "copyInstallCommand": "Copy install command",
+    "commandCopied": "Install command copied",
     "rcloneSite": "rclone.org",
     "connectProvider": "Connect {{provider}}",
     "connectProviderShort": "Connect {{provider}}",

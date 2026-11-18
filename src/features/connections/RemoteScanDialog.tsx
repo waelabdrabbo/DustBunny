@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  Check,
   Cloud,
   CloudCog,
+  Copy,
   FolderOpen,
   Globe2,
   HardDrive,
@@ -15,8 +17,10 @@ import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 import { providerLabel } from "@/lib/remote";
+import { useAppStore } from "@/lib/store";
 import type {
   CloudDir,
   SshAuthMethod,
@@ -36,6 +40,8 @@ import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import Tabs from "@/components/Tabs";
 import Spinner from "@/components/Spinner";
+import IconButton from "@/components/IconButton";
+import Tooltip from "@/components/Tooltip";
 import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
@@ -76,6 +82,12 @@ function sshRequest(form: SshForm): SshTestRequest {
   };
 }
 
+const installCommand = navigator.platform.toLowerCase().includes("win")
+  ? "winget install Rclone.Rclone"
+  : navigator.platform.toLowerCase().includes("mac")
+    ? "brew install rclone"
+    : "sudo apt install rclone";
+
 export default function RemoteScanDialog({
   open,
   onOpenChange,
@@ -106,6 +118,20 @@ export default function RemoteScanDialog({
   const [dirMode, setDirMode] = useState<"ssh" | "cloud" | null>(null);
   const [cloudRemote, setCloudRemote] = useState<string | null>(null);
   const [connectProvider, setConnectProvider] = useState<string | null>(null);
+  const [commandCopied, setCommandCopied] = useState(false);
+  const toast = useAppStore((state) => state.toast);
+
+  useEffect(() => {
+    if (!commandCopied) return;
+    const timer = window.setTimeout(() => setCommandCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [commandCopied]);
+
+  const copyInstallCommand = async () => {
+    if (!(await copyText(installCommand))) return;
+    setCommandCopied(true);
+    toast({ title: t("connections.commandCopied"), tone: "success" });
+  };
 
   const update = <K extends keyof SshForm>(key: K, value: SshForm[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -515,13 +541,18 @@ export default function RemoteScanDialog({
                         <p className="field-hint">
                           {t("connections.rcloneInstallHint")}
                         </p>
-                        <code dir="ltr">
-                          {navigator.platform.toLowerCase().includes("win")
-                            ? "winget install Rclone.Rclone"
-                            : navigator.platform.toLowerCase().includes("mac")
-                              ? "brew install rclone"
-                              : "sudo apt install rclone"}
-                        </code>
+                        <div className="cloud-missing-command">
+                          <code dir="ltr">{installCommand}</code>
+                          <Tooltip hint={t("connections.copyInstallCommand")}>
+                            <IconButton
+                              label={t("connections.copyInstallCommand")}
+                              size="sm"
+                              onClick={() => void copyInstallCommand()}
+                            >
+                              {commandCopied ? <Check /> : <Copy />}
+                            </IconButton>
+                          </Tooltip>
+                        </div>
                         <div className="connection-actions">
                           <Button
                             type="button"

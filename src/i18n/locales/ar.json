@@ -762,6 +762,8 @@
     "cloudHint": "يوفرها rclone الذي يحتفظ ببيانات اعتماد المزود.",
     "rcloneMissing": "rclone غير مثبت أو غير موجود في PATH.",
     "rcloneInstallHint": "ثبّت rclone، واربط مزودًا في إعدادات rclone، ثم اختر تحقق مرة أخرى.",
+    "copyInstallCommand": "نسخ أمر التثبيت",
+    "commandCopied": "تم نسخ أمر التثبيت",
     "rcloneSite": "موقع rclone",
     "connectProvider": "ربط {{provider}}",
     "connectProviderShort": "ربط {{provider}}",

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useAppStore } from "@/lib/store";
 import type { CloudStatus, SshProbeResponse } from "@/lib/types";
 import RemoteScanDialog from "./RemoteScanDialog";
 
@@ -78,6 +79,7 @@ async function openCloudTab() {
 describe("RemoteScanDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    useAppStore.setState({ toasts: [] });
     feed.status = missing;
     feed.startScan.mockReset();
     feed.sshTest.mockReset();
@@ -101,6 +103,26 @@ describe("RemoteScanDialog", () => {
       await within(cloud).findByText(/rclone is not installed/i),
     ).toBeInTheDocument();
     expect(within(cloud).getByText(/install rclone/)).toBeInTheDocument();
+  });
+
+  it("copies the install command and confirms it", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    renderDialog();
+    const cloud = await openCloudTab();
+    const command = await within(cloud).findByText(/rclone/i, {
+      selector: "code",
+    });
+    await user.click(
+      within(cloud).getByRole("button", { name: /copy install command/i }),
+    );
+
+    expect(writeText).toHaveBeenCalledWith(command.textContent);
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts[0]?.title).toBe(
+        "Install command copied",
+      ),
+    );
   });
 
   it("shows configured cloud remotes and scans one", async () => {
