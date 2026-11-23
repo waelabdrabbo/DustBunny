@@ -1,4 +1,3 @@
-import { lazy, Suspense } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,7 +12,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import SearchOverlay from "@/features/search/SearchOverlay";
 import SearchLauncher from "@/features/search/SearchLauncher";
+import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
 import Tooltip from "@/components/Tooltip";
 import IconButton from "@/components/IconButton";
@@ -24,12 +25,7 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
-
-const SearchOverlay = lazy(() => import("@/features/search/SearchOverlay"));
-const ShortcutSheet = lazy(() => import("@/features/help/ShortcutSheet"));
-const RemoteReconnectDialog = lazy(
-  () => import("@/features/connections/RemoteReconnectDialog"),
-);
+import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
@@ -66,9 +62,6 @@ export default function AppShell({ version }: Props) {
   const { t } = useTranslation();
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
-  const searchOpen = useAppStore((state) => state.searchOpen);
-  const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
-  const reconnectOpen = useAppStore((state) => state.reconnectOrigin !== null);
   const { scan } = useStartScan();
   const dragging = useDragDrop(scan);
   const theme = useResolvedTheme();
@@ -140,12 +133,10 @@ export default function AppShell({ version }: Props) {
       <main className="app-main">
         <Outlet />
       </main>
-      <Suspense fallback={null}>
-        {searchOpen ? <SearchOverlay /> : null}
-        {shortcutsOpen ? <ShortcutSheet /> : null}
-        {reconnectOpen ? <RemoteReconnectDialog /> : null}
-      </Suspense>
+      <SearchOverlay />
+      <ShortcutSheet />
       <ConfirmDialog />
+      <RemoteReconnectDialog />
       <DropOverlay active={dragging} />
       <ToastViewport />
     </div>
