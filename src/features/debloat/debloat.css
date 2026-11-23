@@ -186,9 +186,9 @@
     transform var(--motion-instant) var(--ease-out);
 }
 
-.debloat-preset:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
+.debloat-preset:hover:not(:disabled):not(.is-active) {
+  border-color: var(--muted);
+  background: var(--surface-hover);
 }
 
 .debloat-preset:active {
@@ -271,8 +271,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.debloat-category:hover {
+.debloat-category:hover:not(:disabled):not(.is-active) {
   border-color: var(--border-strong);
+  background: var(--row-hover);
   color: var(--text);
 }
 
@@ -307,10 +308,6 @@
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
-}
-
-.debloat-tweak:hover {
-  border-color: var(--border-strong);
 }
 
 .debloat-tweak.is-unavailable {
@@ -358,6 +355,15 @@
     background-color var(--motion-base) var(--ease-standard);
 }
 
+.debloat-switch:hover:not(:disabled) {
+  border-color: var(--muted);
+  background: var(--active);
+}
+
+.debloat-switch:hover:not(:disabled) > span {
+  background: var(--text);
+}
+
 .debloat-switch:active:not(:disabled) > span {
   scale: 0.86;
 }
@@ -367,7 +373,13 @@
   background: var(--accent-solid);
 }
 
-.debloat-switch.is-on > span {
+.debloat-switch.is-on:hover:not(:disabled) {
+  border-color: var(--accent-solid-strong);
+  background: var(--accent-solid-strong);
+}
+
+.debloat-switch.is-on > span,
+.debloat-switch.is-on:hover:not(:disabled) > span {
   background: var(--accent-solid-ink);
   transform: translateX(14px);
 }
@@ -605,8 +617,9 @@
   align-items: center;
   gap: var(--space-2-5);
   inline-size: 100%;
-  padding: var(--space-2) var(--space-0-5);
+  padding: var(--space-2) var(--space-1-5);
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   text-align: start;
@@ -615,7 +628,7 @@
 }
 
 .debloat-history-summary:hover {
-  background: var(--surface-raised);
+  background: var(--row-hover);
 }
 
 .debloat-history-chevron {
@@ -863,8 +876,18 @@
 }
 
 .debloat-review-skipped summary {
+  padding: var(--space-1) var(--space-1-5);
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: var(--fs-meta);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.debloat-review-skipped summary:hover {
+  background: var(--row-hover);
+  color: var(--text);
 }
 
 .debloat-review-skipped ul {
@@ -896,6 +919,14 @@
   border: 1px solid color-mix(in srgb, var(--warning-mark) 40%, var(--border));
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning-mark) 6%, var(--surface));
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.debloat-consent:hover {
+  border-color: color-mix(in srgb, var(--warning-mark) 65%, var(--border));
+  background: color-mix(in srgb, var(--warning-mark) 11%, var(--surface));
 }
 
 .debloat-consent input {

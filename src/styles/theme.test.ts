@@ -58,6 +58,7 @@ const required = [
   "--bg-elevated",
   "--surface",
   "--surface-raised",
+  "--surface-hover",
   "--surface-sunken",
   "--active",
   "--border",
@@ -74,8 +75,10 @@ const required = [
   "--accent-wash",
   "--positive",
   "--negative",
+  "--negative-strong",
   "--negative-ink",
   "--negative-soft",
+  "--row-hover",
   "--warning",
   "--warning-mark",
   "--info",
@@ -146,6 +149,15 @@ describe("theme palette", () => {
       expect(
         ratio(tokens, "--negative-ink", "--negative"),
       ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        ratio(tokens, "--negative-ink", "--negative-strong"),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(value(tokens, "--surface-hover")).not.toBe(
+        value(tokens, "--surface"),
+      );
+      expect(ratio(tokens, "--text", "--surface-hover")).toBeGreaterThanOrEqual(
+        7,
+      );
       expect(ratio(tokens, "--accent", "--bg")).toBeGreaterThanOrEqual(3);
       expect(ratio(tokens, "--focus", "--bg")).toBeGreaterThanOrEqual(3);
       for (const ground of [

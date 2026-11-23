@@ -224,6 +224,7 @@
   background: transparent;
   color: inherit;
   text-align: start;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .remote-dir-row:hover {

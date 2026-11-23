@@ -36,8 +36,8 @@
 }
 
 .start-card:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
+  border-color: var(--muted);
+  background: var(--surface-hover);
 }
 
 .start-card:active:not(:disabled) {

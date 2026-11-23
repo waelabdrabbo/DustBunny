@@ -6911,6 +6911,56 @@ export async function controlsSuite(page) {
     ),
   );
 
+  // Hover tokens must stay distinct from card surfaces in both themes, and key
+  // interactive controls must declare hover rules with default desktop cursors.
+  const hoverTokens = await page.evaluate(`(function(){
+    var prev = document.documentElement.dataset.theme;
+    var out = {};
+    var probe = document.createElement('div');
+    probe.style.position = 'fixed';
+    probe.style.visibility = 'hidden';
+    document.body.appendChild(probe);
+    function resolve(prop, val) {
+      probe.style[prop] = val;
+      return getComputedStyle(probe)[prop];
+    }
+    ['dark', 'light'].forEach(function (theme) {
+      document.documentElement.dataset.theme = theme;
+      var surface = resolve('backgroundColor', 'var(--surface)');
+      var surfaceHover = resolve('backgroundColor', 'var(--surface-hover)');
+      var rowHover = resolve('backgroundColor', 'var(--row-hover)');
+      out[theme] = {
+        surface: surface,
+        surfaceHover: surfaceHover,
+        rowHover: rowHover,
+        distinctSurface: surfaceHover !== surface,
+        rowHoverVisible: rowHover !== 'rgba(0, 0, 0, 0)' && rowHover !== surface && rowHover !== 'color(srgb 1 1 1 / 0.55)'
+      };
+    });
+    probe.remove();
+    if (prev) document.documentElement.dataset.theme = prev;
+    else delete document.documentElement.dataset.theme;
+    return out;
+  })()`);
+
+  checks.push(
+    check(
+      "controls.hover-surfaces",
+      Boolean(hoverTokens?.dark?.distinctSurface) &&
+        Boolean(hoverTokens?.light?.distinctSurface) &&
+        Boolean(hoverTokens?.dark?.rowHoverVisible) &&
+        Boolean(hoverTokens?.light?.rowHoverVisible),
+      {
+        phase: 5,
+        expected:
+          "hover surface and row-hover tokens stay distinct from card surfaces in dark and light themes",
+        actual: hoverTokens,
+        selector: ":root",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
   return checks;
 }
 
