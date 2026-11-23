@@ -26,12 +26,15 @@ export async function setWindowTitle(suffix?: string): Promise<void> {
     .catch(() => {});
 }
 
+let backgroundSignaled = false;
+
 /**
  * A hidden window still has a Dock tile. Work that finished while the app was
  * in the background asks for attention and leaves a badge until it is seen.
  */
 export async function signalBackgroundCompletion(title: string): Promise<void> {
   if (!isTauri()) return;
+  backgroundSignaled = true;
   const window = getCurrentWindow();
   await Promise.all([
     setWindowTitle(title),
@@ -41,7 +44,8 @@ export async function signalBackgroundCompletion(title: string): Promise<void> {
 }
 
 export async function clearBackgroundSignal(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isTauri() || !backgroundSignaled) return;
+  backgroundSignaled = false;
   const window = getCurrentWindow();
   await Promise.all([window.setBadgeLabel().catch(() => {}), setWindowTitle()]);
 }

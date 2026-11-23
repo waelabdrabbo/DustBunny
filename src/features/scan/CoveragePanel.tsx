@@ -9,7 +9,12 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { accounting } from "@/lib/accounting";
 import { errorMessage } from "@/lib/errors";
-import { formatBytes, formatDuration, formatPercent } from "@/lib/format";
+import {
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatPercent,
+} from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import type { Confidence } from "@/lib/types";
 
@@ -371,7 +376,7 @@ function Count({
   return (
     <div>
       <dt>{label}</dt>
-      <dd>{new Intl.NumberFormat(locale).format(value)}</dd>
+      <dd>{formatCount(value, locale)}</dd>
     </div>
   );
 }

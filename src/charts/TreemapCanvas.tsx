@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify } from "d3-hierarchy";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes } from "@/lib/format";
@@ -14,7 +14,11 @@ import {
   REMAINDER_ALPHA,
   rgb,
 } from "./colors";
-import { buildReclaimableIndex, lensFill } from "./lenses";
+import {
+  buildDominantTypeIndex,
+  buildReclaimableIndex,
+  lensFill,
+} from "./lenses";
 import type { ChartCarryDrop, ChartCarryItem } from "./SunburstCanvas";
 import {
   TreemapAnimator,
@@ -78,11 +82,39 @@ function createHatchPattern(
   return ctx.createPattern(tile, "repeat");
 }
 
-interface Hover {
+interface HitResult {
   key: string;
   node: LaidNode;
-  x: number;
-  y: number;
+}
+
+function hasAncestorId(node: LaidNode, targetId: number): boolean {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (cursor.data.id === targetId) return true;
+    cursor = cursor.parent;
+  }
+  return false;
+}
+
+function hasSelectedAncestor(
+  node: LaidNode,
+  selectedIds: ReadonlySet<number>,
+): boolean {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (selectedIds.has(cursor.data.id)) return true;
+    cursor = cursor.parent;
+  }
+  return false;
+}
+
+function topAncestorId(node: LaidNode): number {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (cursor.depth === 1) return cursor.data.id;
+    cursor = cursor.parent;
+  }
+  return node.data.id;
 }
 
 interface LabelTarget {
@@ -91,7 +123,7 @@ interface LabelTarget {
   header: boolean;
 }
 
-export default function TreemapCanvas({
+const TreemapCanvas = memo(function TreemapCanvas({
   focus,
   metric,
   lens = "structure",
@@ -114,11 +146,14 @@ export default function TreemapCanvas({
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [hover, setHover] = useState<Hover | null>(null);
+  const hoverKeyRef = useRef<string | null>(null);
+  const lastHoverIdRef = useRef<number | null>(null);
+  const hoverRafRef = useRef(0);
   const reducedMotion = useReducedMotion();
   const animatorRef = useRef<TreemapAnimator | null>(null);
   if (animatorRef.current === null) animatorRef.current = new TreemapAnimator();
   const [animating, setAnimating] = useState(false);
+  const animatingRef = useRef(false);
   const drawRef = useRef<() => void>(() => {});
   const targetedLayoutRef = useRef<LaidLayout | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -135,6 +170,10 @@ export default function TreemapCanvas({
   const reclaimable = useMemo(
     () => buildReclaimableIndex(focus, reclaimableIds),
     [focus, reclaimableIds],
+  );
+  const dominantTypes = useMemo(
+    () => (lens === "type" ? buildDominantTypeIndex(focus) : undefined),
+    [focus, lens],
   );
 
   const root = useMemo(() => {
@@ -175,10 +214,28 @@ export default function TreemapCanvas({
 
   const palette = paletteFor(theme, focus.children?.length ?? 1);
 
+  const setHoverKey = useCallback((nextKey: string | null) => {
+    if (hoverKeyRef.current === nextKey) return;
+    hoverKeyRef.current = nextKey;
+    if (animatingRef.current || hoverRafRef.current) return;
+    hoverRafRef.current = requestAnimationFrame(() => {
+      hoverRafRef.current = 0;
+      drawRef.current();
+    });
+  }, []);
+
   useEffect(() => {
-    // A drill changes the boxes under the pointer; a leftover hover would name
-    // the previous folder's tile in the tooltip.
-    setHover(null);
+    return () => {
+      if (hoverRafRef.current) {
+        cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = 0;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    hoverKeyRef.current = null;
+    lastHoverIdRef.current = null;
   }, [focus.id]);
 
   useEffect(() => {
@@ -236,6 +293,7 @@ export default function TreemapCanvas({
   }, [reducedMotion]);
 
   useEffect(() => {
+    animatingRef.current = animating;
     if (!animating) return;
     const animator = animatorRef.current;
     if (!animator) return;
@@ -246,8 +304,10 @@ export default function TreemapCanvas({
       last = now;
       const settled = animator.step(elapsed);
       drawRef.current();
-      if (settled) setAnimating(false);
-      else raf = requestAnimationFrame(tick);
+      if (settled) {
+        animatingRef.current = false;
+        setAnimating(false);
+      } else raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -262,17 +322,19 @@ export default function TreemapCanvas({
     // size actually changes; every other draw clears the context itself.
     const pixelWidth = Math.floor(size.width * dpr);
     const pixelHeight = Math.floor(size.height * dpr);
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    canvas.style.width = `${size.width}px`;
-    canvas.style.height = `${size.height}px`;
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      canvas.style.width = `${size.width}px`;
+      canvas.style.height = `${size.height}px`;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
 
     const labels: LabelTarget[] = [];
-    const hoverKey = hover?.key ?? null;
+    const hoverKey = hoverKeyRef.current;
     const activeExternalId = hoverKey ? null : hoveredId;
     const inset = 1;
     if (lens === "reclaimable" && !hatchRef.current) {
@@ -299,17 +361,14 @@ export default function TreemapCanvas({
         theme,
         reclaimable,
         nowSec,
+        dominantTypes,
       );
       const toneEnd =
         lens === "structure" ? familyFill(tone, 1.1, theme) : tone;
       const matchesExternal =
-        activeExternalId !== null &&
-        (tile.node.data.id === activeExternalId ||
-          tile.node.ancestors().some((a) => a.data.id === activeExternalId));
+        activeExternalId !== null && hasAncestorId(tile.node, activeExternalId);
       const isSelected =
-        selectedIds.size > 0 &&
-        (selectedIds.has(tile.node.data.id) ||
-          tile.node.ancestors().some((a) => selectedIds.has(a.data.id)));
+        selectedIds.size > 0 && hasSelectedAncestor(tile.node, selectedIds);
       const isHovered = hoverKey === tile.key || matchesExternal || isSelected;
       const fill = isHovered ? brighten(tone) : tone;
       const fillEnd = isHovered ? brighten(toneEnd) : toneEnd;
@@ -328,15 +387,19 @@ export default function TreemapCanvas({
       // Inset fills leave the parent fill showing as a 2px seam instead of
       // drawing an outline around every nested box.
       ctx.globalAlpha = tile.alpha;
-      const gradient = ctx.createLinearGradient(
-        tile.x0,
-        tile.y0,
-        tile.x1,
-        tile.y1,
-      );
-      gradient.addColorStop(0, rgb(fill, alpha));
-      gradient.addColorStop(1, rgb(fillEnd, alpha));
-      ctx.fillStyle = gradient;
+      if (fill === fillEnd) {
+        ctx.fillStyle = rgb(fill, alpha);
+      } else {
+        const gradient = ctx.createLinearGradient(
+          tile.x0,
+          tile.y0,
+          tile.x1,
+          tile.y1,
+        );
+        gradient.addColorStop(0, rgb(fill, alpha));
+        gradient.addColorStop(1, rgb(fillEnd, alpha));
+        ctx.fillStyle = gradient;
+      }
       ctx.fillRect(
         tile.x0 + inset,
         tile.y0 + inset,
@@ -428,7 +491,7 @@ export default function TreemapCanvas({
       ctx.restore();
     }
   }, [
-    hover,
+    dominantTypes,
     hoveredId,
     layout,
     lens,
@@ -472,7 +535,7 @@ export default function TreemapCanvas({
           return;
         }
         current.active = true;
-        setHover(null);
+        setHoverKey(null);
         onCarryStart?.(current.item, event.clientX, event.clientY);
       }
       event.preventDefault();
@@ -500,7 +563,7 @@ export default function TreemapCanvas({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", cancelDrag);
     };
-  }, [onCarryEnd, onCarryPoint, onCarryStart]);
+  }, [onCarryEnd, onCarryPoint, onCarryStart, setHoverKey]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -510,7 +573,7 @@ export default function TreemapCanvas({
   const hitTest = (event: {
     clientX: number;
     clientY: number;
-  }): Hover | null => {
+  }): HitResult | null => {
     const canvas = canvasRef.current;
     const animator = animatorRef.current;
     if (!canvas || !animator) return null;
@@ -518,7 +581,7 @@ export default function TreemapCanvas({
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
     const tile = animator.tileAt(x, y);
-    return tile ? { key: tile.key, node: tile.node, x, y } : null;
+    return tile ? { key: tile.key, node: tile.node } : null;
   };
 
   // The remainder tile has no click action, so it keeps the arrow.
@@ -562,25 +625,30 @@ export default function TreemapCanvas({
         onPointerMove={(event) => {
           if (dragRef.current?.active) return;
           const hit = hitTest(event);
-          setHover(hit);
+          setHoverKey(hit?.key ?? null);
           if (onHoverId) {
+            let nextHoverId: number | null = null;
             if (hit?.node.data.is_other && hit.node.depth === 1) {
-              onHoverId(hit.node.data.id);
-            } else {
-              const top = hit?.node
-                .ancestors()
-                .find((entry) => entry.depth === 1)?.data.id;
-              onHoverId(
-                hit && !hit.node.data.is_other && hit.node.data.id >= 0
-                  ? (top ?? hit.node.data.id)
-                  : null,
-              );
+              nextHoverId = hit.node.data.id;
+            } else if (
+              hit &&
+              !hit.node.data.is_other &&
+              hit.node.data.id >= 0
+            ) {
+              nextHoverId = topAncestorId(hit.node);
+            }
+            if (lastHoverIdRef.current !== nextHoverId) {
+              lastHoverIdRef.current = nextHoverId;
+              onHoverId(nextHoverId);
             }
           }
         }}
         onPointerLeave={() => {
-          setHover(null);
-          onHoverId?.(null);
+          setHoverKey(null);
+          if (lastHoverIdRef.current !== null) {
+            lastHoverIdRef.current = null;
+            onHoverId?.(null);
+          }
         }}
         onClick={(event) => {
           if (performance.now() < suppressClickRef.current) return;
@@ -597,9 +665,7 @@ export default function TreemapCanvas({
             onFocus(hit.node.data.id);
             return;
           }
-          const top = hit.node.ancestors().find((entry) => entry.depth === 1)
-            ?.data.id;
-          onSelect?.(top ?? hit.node.data.id);
+          onSelect?.(topAncestorId(hit.node));
         }}
         onDoubleClick={(event) => {
           const hit = hitTest(event);
@@ -610,7 +676,9 @@ export default function TreemapCanvas({
       />
     </div>
   );
-}
+});
+
+export default TreemapCanvas;
 
 function fitText(
   ctx: CanvasRenderingContext2D,

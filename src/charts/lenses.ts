@@ -210,6 +210,79 @@ export function fileTypeColor(
     : FILE_TYPE_PALETTE.dark[fileType];
 }
 
+const FILE_TYPES: readonly FileType[] = [
+  "video",
+  "image",
+  "audio",
+  "code",
+  "document",
+  "archive",
+  "binary",
+  "other",
+];
+
+const FILE_TYPE_INDEX: Record<FileType, number> = {
+  video: 0,
+  image: 1,
+  audio: 2,
+  code: 3,
+  document: 4,
+  archive: 5,
+  binary: 6,
+  other: 7,
+};
+
+export type DominantTypeIndex = WeakMap<LayoutNode, FileType | "dir">;
+
+export function buildDominantTypeIndex(
+  focus: LayoutNode | undefined,
+): DominantTypeIndex {
+  const index: DominantTypeIndex = new WeakMap();
+  if (!focus) return index;
+
+  const walk = (node: LayoutNode): Float64Array | null => {
+    if (!node.is_dir) {
+      const kind = inferFileType(node.name, false);
+      index.set(node, kind);
+      if (kind === "dir") return null;
+      const weights = new Float64Array(FILE_TYPES.length);
+      weights[FILE_TYPE_INDEX[kind]] = Math.max(1, node.allocated);
+      return weights;
+    }
+    if (!node.children || node.children.length === 0) {
+      index.set(node, "dir");
+      return null;
+    }
+    const weights = new Float64Array(FILE_TYPES.length);
+    for (const child of node.children) {
+      if (child.is_other || child.id < 0) continue;
+      if (child.is_dir && (!child.children || child.children.length === 0)) {
+        index.set(child, "dir");
+        continue;
+      }
+      const childWeights = walk(child);
+      if (!childWeights) continue;
+      for (let i = 0; i < FILE_TYPES.length; i++) {
+        weights[i] = (weights[i] ?? 0) + (childWeights[i] ?? 0);
+      }
+    }
+    let best: FileType | "dir" = "dir";
+    let bestBytes = 0;
+    for (let i = 0; i < FILE_TYPES.length; i++) {
+      const bytes = weights[i]!;
+      if (bytes > bestBytes) {
+        bestBytes = bytes;
+        best = FILE_TYPES[i]!;
+      }
+    }
+    index.set(node, best);
+    return bestBytes > 0 ? weights : null;
+  };
+
+  walk(focus);
+  return index;
+}
+
 export function dominantFileType(node: LayoutNode): FileType | "dir" {
   if (!node.is_dir) return inferFileType(node.name, false);
   if (!node.children || node.children.length === 0) return "dir";
@@ -276,6 +349,7 @@ export function lensFill(
   theme: string,
   reclaimable: ReclaimableIndex,
   nowSec: number,
+  dominantTypes?: DominantTypeIndex,
 ): string {
   if (node.id < 0 && !node.is_other) return neutralFill(theme, "hidden");
   if (node.is_other || branch < 0) return neutralFill(theme, "other");
@@ -290,7 +364,8 @@ export function lensFill(
   }
 
   if (lens === "type") {
-    return fileTypeColor(dominantFileType(node), theme);
+    const kind = dominantTypes?.get(node) ?? dominantFileType(node);
+    return fileTypeColor(kind, theme);
   }
 
   const tones =

@@ -6381,9 +6381,8 @@ input[type="radio"]:active:not(:disabled) {
   padding: var(--space-1-5) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
+  box-shadow: var(--shadow-soft);
   pointer-events: none;
   margin-inline: auto;
   inline-size: fit-content;

@@ -1,8 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
+  return clsx(inputs);
 }
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
@@ -12,6 +11,7 @@ const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
 // share one formatter per shape.
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
 
 /** A flat options object as a cache key, without a JSON pass per call. */
 function optionsKey(options: object): string {
@@ -115,6 +115,14 @@ export function formatDate(
   return dateFormat(locale, options).format(date);
 }
 
+function relativeFormat(locale: string): Intl.RelativeTimeFormat {
+  const cached = relativeFormats.get(locale);
+  if (cached) return cached;
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  relativeFormats.set(locale, format);
+  return format;
+}
+
 export function formatRelative(
   iso: string | null | undefined,
   locale = "en",
@@ -123,7 +131,7 @@ export function formatRelative(
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const rtf = relativeFormat(locale);
   const abs = Math.abs(diffSeconds);
   if (abs < 60) return rtf.format(diffSeconds, "second");
   if (abs < 3600) return rtf.format(Math.round(diffSeconds / 60), "minute");

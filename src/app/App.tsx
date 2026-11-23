@@ -28,7 +28,7 @@ import { volumeChangeLabels } from "@/lib/volumes";
 import {
   discardInvalidations,
   flushInvalidations,
-  invalidateSoon,
+  invalidateSoonMany,
 } from "@/lib/queryInvalidation";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { debloatOverviewQuery } from "@/lib/debloat";
@@ -85,6 +85,8 @@ export default function App() {
 
   const menuRef = useRef<NativeMenuController | null>(null);
   const restoredRoute = useRef(false);
+  const readySentRef = useRef(false);
+  const tRef = useRef(t);
   const [menuReady, setMenuReady] = useState(false);
   const platform = useAppStore((state) => state.platform);
   const menuRows = useScanActions((state) => state.rows);
@@ -97,11 +99,13 @@ export default function App() {
     queryKey: ["settings"],
     queryFn: api.settingsGet,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const historyQuery = useQuery({
     queryKey: ["history"],
     queryFn: api.historyList,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const recent = useMemo(
     () =>
@@ -114,10 +118,22 @@ export default function App() {
         })),
     [historyQuery.data],
   );
+  const recentKey = useMemo(
+    () => recent.map((entry) => `${entry.id}\u0000${entry.label}`).join("\n"),
+    [recent],
+  );
+  const recentRef = useRef(recent);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+  useEffect(() => {
+    recentRef.current = recent;
+  }, [recent]);
   const appInfo = useQuery({
     queryKey: ["appInfo"],
     queryFn: api.appInfo,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
 
   useEffect(() => {
@@ -177,15 +193,31 @@ export default function App() {
   }, [choose, navigate, t]);
 
   useEffect(() => {
-    if (!appInfo.data || !settingsQuery.isFetched) return;
+    if (readySentRef.current || !appInfo.data || !settingsQuery.isFetched) {
+      return;
+    }
+    readySentRef.current = true;
+    const timer = window.setTimeout(() => {
+      void appReady();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [appInfo.data, settingsQuery.isFetched]);
+
+  const appPlatform = appInfo.data?.platform;
+
+  useEffect(() => {
+    if (!appPlatform || !settingsQuery.isFetched) return;
     let cancelled = false;
     void installApplicationMenu({
-      platform: normalizeOs(appInfo.data.platform),
+      platform: normalizeOs(appPlatform),
       t,
       run: runCommand,
-      recent,
+      recent: recentRef.current,
       openRecent: (scanId) => {
-        const entry = historyQuery.data?.find((item) => item.id === scanId);
+        const entries = queryClient.getQueryData<
+          Awaited<ReturnType<typeof api.historyList>>
+        >(["history"]);
+        const entry = entries?.find((item) => item.id === scanId);
         if (entry?.available) navigate(`/scan/${scanId}`);
         else if (entry)
           rescan({
@@ -202,22 +234,16 @@ export default function App() {
         menuRef.current = controller;
         setMenuReady(controller !== null);
       })
-      .catch((error) => console.warn("native menu unavailable", error))
-      .finally(() => {
-        if (cancelled) return;
-        window.setTimeout(() => {
-          if (!cancelled) void appReady();
-        }, 30);
-      });
+      .catch((error) => console.warn("native menu unavailable", error));
     return () => {
       cancelled = true;
     };
   }, [
-    appInfo.data,
+    appPlatform,
     settingsQuery.isFetched,
     t,
-    recent,
-    historyQuery.data,
+    recentKey,
+    queryClient,
     navigate,
     rescan,
   ]);
@@ -331,8 +357,10 @@ export default function App() {
               }
             : previous,
         );
-        invalidateSoon(queryClient, ["layout", scan_id]);
-        invalidateSoon(queryClient, ["children", scan_id]);
+        invalidateSoonMany(queryClient, [
+          ["layout", scan_id],
+          ["children", scan_id],
+        ]);
       }),
       onScanSaving(({ scan_id }) => {
         if (disposed) return;
@@ -349,7 +377,7 @@ export default function App() {
           .then((summary) => navigate(`/scan/${summary.id}`))
           .catch((error) =>
             toast({
-              title: t("errors.scanStart"),
+              title: tRef.current("errors.scanStart"),
               message: errorMessage(error),
               tone: "danger",
             }),
@@ -366,18 +394,20 @@ export default function App() {
             ? { ...previous, live, totals: totals ?? previous.totals }
             : previous,
         );
-        invalidateSoon(queryClient, ["layout", scan_id]);
-        invalidateSoon(queryClient, ["children", scan_id]);
-        invalidateSoon(queryClient, ["coverage", scan_id]);
+        invalidateSoonMany(queryClient, [
+          ["layout", scan_id],
+          ["children", scan_id],
+          ["coverage", scan_id],
+        ]);
       }),
       onQuitBlocked(() => {
         if (disposed) return;
         void (async () => {
           const quit = await confirmDestructive({
-            title: t("app.quitBusyTitle"),
-            message: t("app.quitBusyBody"),
-            okLabel: t("app.quitAnyway"),
-            cancelLabel: t("common.cancel"),
+            title: tRef.current("app.quitBusyTitle"),
+            message: tRef.current("app.quitBusyBody"),
+            okLabel: tRef.current("app.quitAnyway"),
+            cancelLabel: tRef.current("common.cancel"),
             returnFocus:
               document.activeElement instanceof HTMLElement
                 ? document.activeElement
@@ -392,14 +422,14 @@ export default function App() {
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
         if (added.length > 0) {
           toast({
-            title: t("volumes.connected"),
+            title: tRef.current("volumes.connected"),
             message: volumeChangeLabels(added),
             tone: "success",
           });
         }
         if (removed.length > 0) {
           toast({
-            title: t("volumes.disconnected"),
+            title: tRef.current("volumes.disconnected"),
             message: volumeChangeLabels(removed),
             tone: "neutral",
           });
@@ -418,13 +448,13 @@ export default function App() {
         void queryClient.invalidateQueries({ queryKey: ["history"] });
         if (summary.error) {
           toast({
-            title: t("errors.generic"),
+            title: tRef.current("errors.generic"),
             message: summary.error,
             tone: "danger",
           });
         } else if (summary.status === "complete" && saved) {
           toast({
-            title: t("scan.saved"),
+            title: tRef.current("scan.saved"),
             message: summary.roots.map((root) => root.display_path).join(", "),
             tone: "success",
           });
@@ -432,7 +462,7 @@ export default function App() {
         if (summary.status === "complete" && isInBackground()) {
           void signalBackgroundCompletion(
             summary.roots.map((root) => root.display_path).join(", ") ||
-              t("nav.scan"),
+              tRef.current("nav.scan"),
           );
         }
       }),
@@ -452,7 +482,7 @@ export default function App() {
       for (const cleanup of unlisten) cleanup();
       unlisten.length = 0;
     };
-  }, [navigate, queryClient, t, toast]);
+  }, [navigate, queryClient, toast]);
 
   useEffect(() => {
     if (!isTauri()) return;

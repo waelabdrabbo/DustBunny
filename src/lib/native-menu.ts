@@ -116,6 +116,34 @@ export async function installApplicationMenu({
     zoom,
     closeFile,
     bringAllToFront,
+    sepApp1,
+    sepApp2,
+    sepApp3,
+    sepApp4,
+    sepFile1,
+    sepFile2,
+    sepEdit1,
+    sepView1,
+    sepView2,
+    sepWindow1,
+    itemSettings,
+    itemNewScan,
+    itemOpenFolder,
+    itemQuickLook,
+    itemReveal,
+    itemCopyPath,
+    itemMoveToTrash,
+    itemSunburst,
+    itemTreemap,
+    itemLive,
+    itemScan,
+    itemCleanup,
+    itemDebloat,
+    itemHistory,
+    itemSearch,
+    itemShortcuts,
+    itemHelp,
+    recentEntries,
   ] = await Promise.all([
     PredefinedMenuItem.new({
       item: { About: { name: t("app.name"), version: "0.1.0" } },
@@ -136,39 +164,47 @@ export async function installApplicationMenu({
     predefined("Maximize", t("menu.zoom")),
     predefined("CloseWindow", t("menu.close")),
     predefined("BringAllToFront", t("menu.bringAllToFront")),
-  ]);
-
-  const appMenu = await Submenu.new({
-    text: t("app.name"),
-    items: [
-      about,
-      await separator(),
-      await commandItem("settings", t("menu.settings"), "CmdOrCtrl+,"),
-      await separator(),
-      services,
-      await separator(),
-      hide,
-      hideOthers,
-      showAll,
-      await separator(),
-      quit,
-    ],
-  });
-
-  const recentItems: (MenuItem | PredefinedMenuItem)[] = [];
-  for (const scan of recent) {
-    try {
-      recentItems.push(
-        await MenuItem.new({
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    separator(),
+    commandItem("settings", t("menu.settings"), "CmdOrCtrl+,"),
+    commandItem("new-scan", t("menu.newScan"), "CmdOrCtrl+N"),
+    commandItem("open-folder", t("menu.openFolder"), "CmdOrCtrl+O"),
+    commandItem("quick-look", t("menu.quickLook")),
+    commandItem("reveal", t("menu.reveal"), "Shift+CmdOrCtrl+R"),
+    commandItem("copy-path", t("menu.copyPath")),
+    commandItem("move-to-trash", t("menu.moveToTrash"), "CmdOrCtrl+Backspace"),
+    commandItem("sunburst", t("chart.sunburst")),
+    commandItem("treemap", t("chart.treemap")),
+    commandItem("live", t("scan.liveUpdates")),
+    commandItem("scan", t("nav.scan")),
+    commandItem("cleanup", t("nav.cleanup")),
+    commandItem("debloat", t("nav.debloat")),
+    commandItem("history", t("nav.history")),
+    commandItem("search", t("common.search"), "CmdOrCtrl+K"),
+    commandItem("shortcuts", t("menu.keyboardShortcuts"), "CmdOrCtrl+/"),
+    commandItem("help", t("menu.appHelp"), "F1"),
+    Promise.all(
+      recent.map((scan) =>
+        MenuItem.new({
           id: `open-recent:${scan.id}`,
           text: scan.label,
           action: () => openRecent?.(scan.id),
-        }),
-      );
-    } catch {
-      // A stale record should not block the menu.
-    }
-  }
+        }).catch(() => null),
+      ),
+    ),
+  ]);
+
+  const recentItems: (MenuItem | PredefinedMenuItem)[] = recentEntries.filter(
+    (entry): entry is MenuItem => entry !== null,
+  );
 
   const recentMenu =
     recentItems.length > 0
@@ -178,61 +214,68 @@ export async function installApplicationMenu({
         })
       : null;
 
-  const fileMenu = await Submenu.new({
-    text: t("menu.file"),
-    items: [
-      await commandItem("new-scan", t("menu.newScan"), "CmdOrCtrl+N"),
-      await commandItem("open-folder", t("menu.openFolder"), "CmdOrCtrl+O"),
-      ...(recentMenu ? [recentMenu] : []),
-      await separator(),
-      await commandItem("quick-look", t("menu.quickLook")),
-      await commandItem("reveal", t("menu.reveal"), "Shift+CmdOrCtrl+R"),
-      await commandItem("copy-path", t("menu.copyPath")),
-      await commandItem(
-        "move-to-trash",
-        t("menu.moveToTrash"),
-        "CmdOrCtrl+Backspace",
-      ),
-      await separator(),
-      closeFile,
-    ],
-  });
-
-  const editMenu = await Submenu.new({
-    text: t("menu.edit"),
-    items: [undo, redo, await separator(), cut, copy, paste, selectAll],
-  });
-
-  const viewMenu = await Submenu.new({
-    text: t("menu.view"),
-    items: [
-      await commandItem("sunburst", t("chart.sunburst")),
-      await commandItem("treemap", t("chart.treemap")),
-      await commandItem("live", t("scan.liveUpdates")),
-      await separator(),
-      await commandItem("scan", t("nav.scan")),
-      await commandItem("cleanup", t("nav.cleanup")),
-      await commandItem("debloat", t("nav.debloat")),
-      await commandItem("history", t("nav.history")),
-      await separator(),
-      await commandItem("search", t("common.search"), "CmdOrCtrl+K"),
-      await commandItem(
-        "shortcuts",
-        t("menu.keyboardShortcuts"),
-        "CmdOrCtrl+/",
-      ),
-    ],
-  });
-
-  const windowMenu = await Submenu.new({
-    text: t("menu.window"),
-    items: [minimize, zoom, await separator(), bringAllToFront],
-  });
-
-  const helpMenu = await Submenu.new({
-    text: t("menu.help"),
-    items: [await commandItem("help", t("menu.appHelp"), "F1")],
-  });
+  const [appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu] =
+    await Promise.all([
+      Submenu.new({
+        text: t("app.name"),
+        items: [
+          about,
+          sepApp1,
+          itemSettings,
+          sepApp2,
+          services,
+          sepApp3,
+          hide,
+          hideOthers,
+          showAll,
+          sepApp4,
+          quit,
+        ],
+      }),
+      Submenu.new({
+        text: t("menu.file"),
+        items: [
+          itemNewScan,
+          itemOpenFolder,
+          ...(recentMenu ? [recentMenu] : []),
+          sepFile1,
+          itemQuickLook,
+          itemReveal,
+          itemCopyPath,
+          itemMoveToTrash,
+          sepFile2,
+          closeFile,
+        ],
+      }),
+      Submenu.new({
+        text: t("menu.edit"),
+        items: [undo, redo, sepEdit1, cut, copy, paste, selectAll],
+      }),
+      Submenu.new({
+        text: t("menu.view"),
+        items: [
+          itemSunburst,
+          itemTreemap,
+          itemLive,
+          sepView1,
+          itemScan,
+          itemCleanup,
+          itemDebloat,
+          itemHistory,
+          sepView2,
+          itemSearch,
+          itemShortcuts,
+        ],
+      }),
+      Submenu.new({
+        text: t("menu.window"),
+        items: [minimize, zoom, sepWindow1, bringAllToFront],
+      }),
+      Submenu.new({
+        text: t("menu.help"),
+        items: [itemHelp],
+      }),
+    ]);
 
   const menu = await Menu.new({
     items: [appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu],

@@ -1029,7 +1029,12 @@ pub struct DuplicateScan {
 /// as `node_modules` or `Caches` are skipped as a whole, because deleting the
 /// directory already covers everything below it.
 pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<DuplicateCandidate> {
-    let mut candidates = Vec::new();
+    enum SizeBucket {
+        One(NodeId),
+        Many(Vec<NodeId>),
+    }
+
+    let mut by_size: HashMap<u64, SizeBucket> = HashMap::new();
     let mut stack: Vec<NodeId> = tree.scan_roots();
     while let Some(id) = stack.pop() {
         let node = &tree.nodes[id as usize];
@@ -1052,14 +1057,37 @@ pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<Duplicat
         if node.kind != EntryKind::File || node.allocated == 0 || node.size < min_bytes {
             continue;
         }
-        candidates.push(DuplicateCandidate {
-            node_id: id,
-            name: tree.name(id),
-            path: tree.path(id),
-            size: node.size,
-            allocated: node.allocated,
-            mtime: node.mtime,
-        });
+        match by_size.entry(node.size) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(SizeBucket::One(id));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                SizeBucket::One(first) => {
+                    let first = *first;
+                    slot.insert(SizeBucket::Many(vec![first, id]));
+                }
+                SizeBucket::Many(ids) => ids.push(id),
+            },
+        }
+    }
+
+    let mut candidates = Vec::new();
+    for bucket in by_size.into_values() {
+        let SizeBucket::Many(ids) = bucket else {
+            continue;
+        };
+        candidates.reserve(ids.len());
+        for id in ids {
+            let node = &tree.nodes[id as usize];
+            candidates.push(DuplicateCandidate {
+                node_id: id,
+                name: tree.name(id),
+                path: tree.path(id),
+                size: node.size,
+                allocated: node.allocated,
+                mtime: node.mtime,
+            });
+        }
     }
     candidates
 }
@@ -1349,8 +1377,10 @@ pub fn validate_path_for_cleanup(
         )));
     }
     for protected in protected_paths() {
-        let is_root = protected == b"/";
-        if canonical_key == protected || (!is_root && canonical_key.starts_with(&protected)) {
+        let is_root = protected.as_slice() == b"/";
+        if canonical_key == *protected
+            || (!is_root && canonical_key.starts_with(protected.as_slice()))
+        {
             return Err(Error::safety(format!(
                 "{} is a protected system location",
                 path.display()
@@ -1360,46 +1390,49 @@ pub fn validate_path_for_cleanup(
     Ok(())
 }
 
-fn protected_paths() -> Vec<Vec<u8>> {
-    #[allow(unused_mut)]
-    let mut paths: Vec<PathBuf> = vec![
-        PathBuf::from("/"),
-        PathBuf::from("/System"),
-        PathBuf::from("/Library"),
-        PathBuf::from("/usr"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/sbin"),
-        PathBuf::from("/etc"),
-        PathBuf::from("/dev"),
-        PathBuf::from("/proc"),
-        PathBuf::from("/sys"),
-        PathBuf::from("/boot"),
-    ];
-    #[cfg(target_os = "macos")]
-    {
-        paths.extend([
-            PathBuf::from("/private/etc"),
-            PathBuf::from("/private/var/db"),
-            PathBuf::from("/private/var/vm"),
-            PathBuf::from("/System/Volumes/Data"),
-        ]);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        paths.push(PathBuf::from("/private"));
-    }
-    #[cfg(windows)]
-    {
-        for drive in [
-            "C:\\Windows",
-            "C:\\Program Files",
-            "C:\\Program Files (x86)",
-            "C:\\ProgramData",
-        ] {
-            paths.push(PathBuf::from(drive));
+fn protected_paths() -> &'static [Vec<u8>] {
+    static PROTECTED: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    PROTECTED.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut paths: Vec<PathBuf> = vec![
+            PathBuf::from("/"),
+            PathBuf::from("/System"),
+            PathBuf::from("/Library"),
+            PathBuf::from("/usr"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/sbin"),
+            PathBuf::from("/etc"),
+            PathBuf::from("/dev"),
+            PathBuf::from("/proc"),
+            PathBuf::from("/sys"),
+            PathBuf::from("/boot"),
+        ];
+        #[cfg(target_os = "macos")]
+        {
+            paths.extend([
+                PathBuf::from("/private/etc"),
+                PathBuf::from("/private/var/db"),
+                PathBuf::from("/private/var/vm"),
+                PathBuf::from("/System/Volumes/Data"),
+            ]);
         }
-    }
-    paths.into_iter().map(|path| path_key(&path)).collect()
+        #[cfg(not(target_os = "macos"))]
+        {
+            paths.push(PathBuf::from("/private"));
+        }
+        #[cfg(windows)]
+        {
+            for drive in [
+                "C:\\Windows",
+                "C:\\Program Files",
+                "C:\\Program Files (x86)",
+                "C:\\ProgramData",
+            ] {
+                paths.push(PathBuf::from(drive));
+            }
+        }
+        paths.into_iter().map(|path| path_key(&path)).collect()
+    })
 }
 
 pub fn plan_from_nodes(
@@ -1409,8 +1442,10 @@ pub fn plan_from_nodes(
     scan_roots: &[PathBuf],
     data_dir: &Path,
 ) -> Result<CleanupPlan> {
-    let mut seen = std::collections::HashSet::new();
-    let mut selected: Vec<NodeId> = Vec::new();
+    let mut seen = std::collections::HashSet::with_capacity(nodes.len());
+    let mut selected_set = std::collections::HashSet::with_capacity(nodes.len());
+    let mut selected_ancestors = std::collections::HashSet::new();
+    let mut selected: Vec<(NodeId, PathBuf)> = Vec::new();
     for node in nodes {
         if !seen.insert(node) {
             continue;
@@ -1426,26 +1461,37 @@ pub fn plan_from_nodes(
         }
         let path = tree.path(node);
         validate_path_for_cleanup(&path, scan_roots, data_dir)?;
-        if selected.iter().any(|existing| {
-            let existing_path = tree.path(*existing);
-            path.starts_with(&existing_path) || existing_path.starts_with(&path)
-        }) {
+        if selected_ancestors.contains(&node) {
             continue;
         }
-        selected.push(node);
+        let mut has_selected_ancestor = false;
+        let mut cursor = entry.parent;
+        while cursor != crate::tree::NO_NODE && cursor != tree.root_id {
+            if selected_set.contains(&cursor) {
+                has_selected_ancestor = true;
+                break;
+            }
+            cursor = tree.nodes[cursor as usize].parent;
+        }
+        if has_selected_ancestor {
+            continue;
+        }
+        selected_set.insert(node);
+        let mut ancestor = entry.parent;
+        while ancestor != crate::tree::NO_NODE && ancestor != tree.root_id {
+            if !selected_ancestors.insert(ancestor) {
+                break;
+            }
+            ancestor = tree.nodes[ancestor as usize].parent;
+        }
+        selected.push((node, path));
     }
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(selected.len());
     let mut warnings = Vec::new();
     let mut total = 0u64;
-    let roots = tree.scan_roots();
-    for node in selected {
+    for (node, path) in selected {
         let entry = &tree.nodes[node as usize];
-        let path = tree.path(node);
         total = total.saturating_add(entry.allocated);
-        if roots.iter().any(|root| path.starts_with(tree.path(*root))) {
-            // Keep the scope validation above as the source of truth; this
-            // branch only records the decision for the UI.
-        }
         items.push(CleanupPlanItem {
             node_id: node,
             path: path.display().to_string(),

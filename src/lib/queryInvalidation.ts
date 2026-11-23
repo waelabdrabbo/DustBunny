@@ -52,6 +52,25 @@ export function invalidateSoon(client: QueryClient, queryKey: QueryKey) {
   state.timer = setTimeout(() => run(client, state), wait);
 }
 
+export function invalidateSoonMany(
+  client: QueryClient,
+  queryKeys: readonly QueryKey[],
+) {
+  if (queryKeys.length === 0) return;
+  const state = stateFor(client);
+  for (const queryKey of queryKeys) {
+    queue(state, queryKey);
+  }
+  const now = Date.now();
+  if (now - state.lastRun >= WINDOW_MS) {
+    run(client, state);
+    return;
+  }
+  if (state.timer) return;
+  const wait = Math.max(0, state.lastRun + WINDOW_MS - now);
+  state.timer = setTimeout(() => run(client, state), wait);
+}
+
 /** Run any coalesced invalidation immediately, e.g. before a forced refetch. */
 export function flushInvalidations(client: QueryClient) {
   const state = pendingByClient.get(client);

@@ -247,8 +247,7 @@ export default function ScanPage() {
     refetchInterval: (query) => {
       const data = query.state.data;
       if (!data) return false;
-      if (data.status === "scanning") return 1200;
-      if (!data.saved && !data.error) return 1200;
+      if (data.status === "scanning") return isTauri() ? 5000 : 1200;
       if (data.live.enabled && data.live.state === "pending") return 1500;
       return false;
     },
@@ -258,6 +257,7 @@ export default function ScanPage() {
     queryKey: ["volumes"],
     queryFn: api.volumes,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
 
   const cleanup = useQuery({
@@ -605,6 +605,47 @@ export default function ScanPage() {
     }
   };
 
+  const singleRoot = data && data.roots.length === 1 ? data.roots[0] : null;
+  const volumeLabel = singleRoot?.is_volume_root
+    ? volumeName(volumes.data, singleRoot.display_path)
+    : undefined;
+  const focusDisplay = useMemo(
+    () =>
+      focus && volumeLabel && ancestors.length === 0
+        ? { ...focus, name: volumeLabel }
+        : focus,
+    [focus, volumeLabel, ancestors.length],
+  );
+  const foldsHidden =
+    Boolean(hiddenSlice) &&
+    !hiddenFocus &&
+    groupStack.length === 0 &&
+    ancestors.length === 0 &&
+    Boolean(focusDisplay);
+  const chartFocus = useMemo(
+    () =>
+      hiddenFocus && hiddenSlice
+        ? hiddenSlice
+        : activeGroup && groupLayout
+          ? groupLayout
+          : foldsHidden && hiddenSlice && focusDisplay
+            ? {
+                ...focusDisplay,
+                size: focusDisplay.size + hiddenSlice.size,
+                allocated: focusDisplay.allocated + hiddenSlice.allocated,
+                children: [...focusDisplay.children, hiddenSlice],
+              }
+            : focusDisplay,
+    [
+      hiddenFocus,
+      hiddenSlice,
+      activeGroup,
+      groupLayout,
+      foldsHidden,
+      focusDisplay,
+    ],
+  );
+
   if (!scanId) return null;
 
   const revealNode = async (id: number) => {
@@ -651,42 +692,11 @@ export default function ScanPage() {
     );
   }
 
-  const singleRoot = data.roots.length === 1 ? data.roots[0] : null;
-  const volumeLabel = singleRoot?.is_volume_root
-    ? volumeName(volumes.data, singleRoot.display_path)
-    : undefined;
   const rootLabel = singleRoot
     ? volumeLabel || shortName(singleRoot.display_path)
     : t("scan.locations", { count: rootPaths.length });
   const primaryRoot = rootPaths[0] ?? "";
-  // At a scanned volume's root, name what the chart and inspector show after
-  // the volume too, not the bare mount path.
-  const focusDisplay =
-    focus && volumeLabel && ancestors.length === 0
-      ? { ...focus, name: volumeLabel }
-      : focus;
   const focusLabel = shortName(focusDisplay?.name ?? "") || rootLabel;
-  // At a volume's root the chart also paints the space no file accounts for, so
-  // it stands for the whole volume rather than for the scan.
-  const foldsHidden =
-    Boolean(hiddenSlice) &&
-    !hiddenFocus &&
-    groupStack.length === 0 &&
-    ancestors.length === 0 &&
-    Boolean(focusDisplay);
-  const chartFocus =
-    hiddenFocus && hiddenSlice
-      ? hiddenSlice
-      : activeGroup && groupLayout
-        ? groupLayout
-        : foldsHidden && hiddenSlice && focusDisplay
-          ? {
-              ...focusDisplay,
-              size: focusDisplay.size + hiddenSlice.size,
-              allocated: focusDisplay.allocated + hiddenSlice.allocated,
-              children: [...focusDisplay.children, hiddenSlice],
-            }
-          : focusDisplay;
   const activeOther =
     !hiddenFocus && chartFocus
       ? (chartFocus.children.find((child) => child.is_other) ?? null)

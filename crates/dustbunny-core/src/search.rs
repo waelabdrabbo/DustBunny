@@ -178,15 +178,83 @@ impl Filters {
         self.min_size.is_none_or(|min| size >= min) && self.max_size.is_none_or(|max| size <= max)
     }
 
-    fn mtime_matches(&self, mtime: i64) -> bool {
+    fn mtime_bounds(&self) -> (Option<i64>, Option<i64>) {
+        if self.modified_within_days.is_none() && self.modified_before_days.is_none() {
+            return (None, None);
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_secs() as i64)
-            .unwrap_or(0);
-        let age = (now - mtime).max(0) as u64 / 86_400;
-        self.modified_within_days.is_none_or(|days| age <= days)
-            && self.modified_before_days.is_none_or(|days| age >= days)
+            .unwrap_or(0) as i128;
+        let min_mtime = self.modified_within_days.map(|days| {
+            let span = (days as i128).saturating_mul(86_400).saturating_add(86_399);
+            now.saturating_sub(span)
+                .clamp(i64::MIN as i128, i64::MAX as i128) as i64
+        });
+        let max_mtime = self.modified_before_days.and_then(|days| {
+            if days == 0 {
+                None
+            } else {
+                let span = (days as i128).saturating_mul(86_400);
+                Some(
+                    now.saturating_sub(span)
+                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+                )
+            }
+        });
+        (min_mtime, max_mtime)
     }
+
+    fn pure_kind_mask(&self) -> Option<u8> {
+        if self.types.is_empty() {
+            return None;
+        }
+        let mut mask = 0u8;
+        for wanted in &self.types {
+            match wanted.as_str() {
+                "file" => mask |= 1 << 0,
+                "dir" | "folder" => mask |= 1 << 1,
+                "symlink" => mask |= 1 << 2,
+                _ => return None,
+            }
+        }
+        Some(mask)
+    }
+}
+
+fn kind_bit(kind: EntryKind) -> u8 {
+    match kind {
+        EntryKind::File => 1 << 0,
+        EntryKind::Directory => 1 << 1,
+        EntryKind::Symlink => 1 << 2,
+        EntryKind::Other => 0,
+    }
+}
+
+fn scoped_subtree_root(tree: &Tree, in_path: &str, posix_paths: bool) -> Option<NodeId> {
+    if in_path.is_empty() {
+        return None;
+    }
+    let dir_id = tree.find_by_path(std::path::Path::new(in_path))?;
+    if tree.nodes[dir_id as usize].kind != EntryKind::Directory {
+        return None;
+    }
+    if tree.display_path_for(dir_id, posix_paths) != in_path {
+        return None;
+    }
+    let parent = tree.nodes[dir_id as usize].parent;
+    let target_name = tree.name_bytes(dir_id);
+    if parent != crate::tree::NO_NODE && !tree.is_root(dir_id) {
+        for &sibling in tree.children(parent) {
+            if sibling != dir_id
+                && !tree.nodes[sibling as usize].dead
+                && tree.name_bytes(sibling).starts_with(target_name)
+            {
+                return None;
+            }
+        }
+    }
+    Some(dir_id)
 }
 
 /// Search a scan tree. Returns at most `limit` hits; the fastest path is used
@@ -230,26 +298,53 @@ pub fn search_tree_with(
         .filter(|term| !term.text.is_empty())
         .filter_map(|term| query_mask(&term.text))
         .try_fold(0u64, |acc, next| Some(acc | next));
+    let (min_mtime, max_mtime) = filters.mtime_bounds();
+    let pure_kind_mask = filters.pure_kind_mask();
+    let scoped_root = filters
+        .in_path
+        .as_deref()
+        .and_then(|in_path| scoped_subtree_root(tree, in_path, posix_paths));
+    let needs_in_path_check = filters.in_path.is_some() && scoped_root.is_none();
     let needs_path = filters.path_glob.is_some()
-        || filters.in_path.is_some()
+        || needs_in_path_check
         || filters.terms.iter().any(|term| term.path_only)
         || filters.negative_terms.iter().any(|term| term.path_only);
-    let wants_extension = !filters.types.is_empty() || !filters.extensions.is_empty();
-    let mut ranked: BinaryHeap<Reverse<Ranked<'_>>> = BinaryHeap::new();
+    let wants_extension =
+        (pure_kind_mask.is_none() && !filters.types.is_empty()) || !filters.extensions.is_empty();
+    let mut ranked: BinaryHeap<Reverse<Ranked<'_>>> =
+        BinaryHeap::with_capacity(limit.saturating_add(1));
     let mut total_matched = 0usize;
     let mut lower = String::new();
 
-    for (index, node) in tree.nodes.iter().enumerate() {
-        if node.dead || index == tree.root_id as usize {
-            continue;
+    let mut visit = |id: NodeId| {
+        let node = &tree.nodes[id as usize];
+        if node.dead || id == tree.root_id {
+            return;
         }
         if let Some(mask) = mask
             && mask != 0
             && (node.mask & mask) != mask
         {
-            continue;
+            return;
         }
-        let id = index as NodeId;
+        if !filters.size_matches(node.size) {
+            return;
+        }
+        if let Some(min) = min_mtime
+            && node.mtime < min
+        {
+            return;
+        }
+        if let Some(max) = max_mtime
+            && node.mtime > max
+        {
+            return;
+        }
+        if let Some(allowed) = pure_kind_mask
+            && (kind_bit(node.kind) & allowed) == 0
+        {
+            return;
+        }
         let lossy;
         let name = match std::str::from_utf8(tree.name_bytes(id)) {
             Ok(name) => name,
@@ -260,8 +355,8 @@ pub fn search_tree_with(
         };
         if wants_extension {
             let extension = extension_of(name);
-            if !filters.type_matches(node.kind, extension) {
-                continue;
+            if pure_kind_mask.is_none() && !filters.type_matches(node.kind, extension) {
+                return;
             }
             if !filters.extensions.is_empty()
                 && !filters
@@ -269,60 +364,78 @@ pub fn search_tree_with(
                     .iter()
                     .any(|wanted| wanted.eq_ignore_ascii_case(extension))
             {
-                continue;
+                return;
             }
         }
-        if !filters.size_matches(node.size) || !filters.mtime_matches(node.mtime) {
-            continue;
-        }
-        let path = if needs_path {
-            tree.display_path_for(id, posix_paths)
-        } else {
-            String::new()
-        };
-        if let Some(path_glob) = &filters.path_glob
-            && !path_glob.is_match(&path)
-        {
-            continue;
-        }
-        if let Some(in_path) = &filters.in_path
-            && !path.starts_with(in_path)
-        {
-            continue;
-        }
         let mut score = 0i32;
-        let mut matched_all = true;
+        let mut has_path_terms = false;
         for term in &filters.terms {
             if term.text.is_empty() {
                 continue;
             }
-            let haystack = if term.path_only { path.as_str() } else { name };
-            let Some(value) = score_term(haystack, term, filters.case_sensitive, &mut lower) else {
-                matched_all = false;
-                break;
+            if term.path_only {
+                has_path_terms = true;
+                continue;
+            }
+            let Some(value) = score_term(name, term, filters.case_sensitive, &mut lower) else {
+                return;
             };
             score += value;
         }
-        if !matched_all {
-            continue;
-        }
-        let mut excluded = false;
+        let mut has_path_negatives = false;
         for term in &filters.negative_terms {
-            let haystack = if term.path_only { path.as_str() } else { name };
-            if score_term(haystack, term, filters.case_sensitive, &mut lower).is_some() {
-                excluded = true;
-                break;
+            if term.path_only {
+                has_path_negatives = true;
+                continue;
+            }
+            if score_term(name, term, filters.case_sensitive, &mut lower).is_some() {
+                return;
             }
         }
-        if excluded {
-            continue;
+        if needs_path {
+            let path = tree.display_path_for(id, posix_paths);
+            if let Some(path_glob) = &filters.path_glob
+                && !path_glob.is_match(&path)
+            {
+                return;
+            }
+            if needs_in_path_check
+                && let Some(in_path) = &filters.in_path
+                && !path.starts_with(in_path)
+            {
+                return;
+            }
+            if has_path_terms {
+                for term in &filters.terms {
+                    if term.text.is_empty() || !term.path_only {
+                        continue;
+                    }
+                    let Some(value) =
+                        score_term(path.as_str(), term, filters.case_sensitive, &mut lower)
+                    else {
+                        return;
+                    };
+                    score += value;
+                }
+            }
+            if has_path_negatives {
+                for term in &filters.negative_terms {
+                    if !term.path_only {
+                        continue;
+                    }
+                    if score_term(path.as_str(), term, filters.case_sensitive, &mut lower).is_some()
+                    {
+                        return;
+                    }
+                }
+            }
         }
         if filters.terms.is_empty() {
             score += 10;
         }
         total_matched += 1;
         if limit == 0 {
-            continue;
+            return;
         }
         let candidate = Ranked {
             tree,
@@ -337,6 +450,24 @@ pub fn search_tree_with(
         {
             ranked.pop();
             ranked.push(Reverse(candidate));
+        }
+    };
+
+    if let Some(root) = scoped_root {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let node = &tree.nodes[id as usize];
+            if node.dead {
+                continue;
+            }
+            visit(id);
+            if node.kind == EntryKind::Directory {
+                stack.extend_from_slice(tree.children(id));
+            }
+        }
+    } else {
+        for index in 0..tree.nodes.len() {
+            visit(index as NodeId);
         }
     }
 
@@ -407,10 +538,12 @@ impl PartialEq for Ranked<'_> {
 impl Eq for Ranked<'_> {}
 
 fn compare_names(tree: &Tree, a: NodeId, b: NodeId) -> Ordering {
-    match (
-        std::str::from_utf8(tree.name_bytes(a)),
-        std::str::from_utf8(tree.name_bytes(b)),
-    ) {
+    let left = tree.name_bytes(a);
+    let right = tree.name_bytes(b);
+    if left.is_ascii() && right.is_ascii() {
+        return left.cmp(right);
+    }
+    match (std::str::from_utf8(left), std::str::from_utf8(right)) {
         (Ok(left), Ok(right)) => left.cmp(right),
         _ => tree.name(a).cmp(&tree.name(b)),
     }

@@ -163,9 +163,25 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   openReconnect: (reconnectOrigin) => set({ reconnectOrigin }),
   closeReconnect: () => set({ reconnectOrigin: null }),
   hydrateFromSettings: (settings) => {
-    const locale = settings.locale ?? get().locale;
-    applyTheme(settings.theme);
-    void setLanguage(locale);
+    const current = get();
+    const locale = settings.locale ?? current.locale;
+    if (settings.theme !== current.theme) {
+      applyTheme(settings.theme);
+    }
+    if (locale !== current.locale) {
+      void setLanguage(locale);
+    }
+    if (
+      settings.theme === current.theme &&
+      locale === current.locale &&
+      settings.chart === current.chart &&
+      settings.chart_depth === current.chartDepth &&
+      settings.chart_max_children === current.chartMaxChildren &&
+      settings.chart_metric === current.chartMetric &&
+      settings.live_updates === current.liveUpdates
+    ) {
+      return;
+    }
     set({
       theme: settings.theme,
       locale,

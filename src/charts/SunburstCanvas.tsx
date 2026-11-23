@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes, shortName, cn } from "@/lib/format";
 import { useReducedMotion } from "@/lib/useReducedMotion";
@@ -14,7 +14,11 @@ import {
   REMAINDER_ALPHA,
   rgb,
 } from "./colors";
-import { buildReclaimableIndex, lensFill } from "./lenses";
+import {
+  buildDominantTypeIndex,
+  buildReclaimableIndex,
+  lensFill,
+} from "./lenses";
 import { chordWidth, fitsHorizontally, labelAngle, wrapLines } from "./labels";
 import {
   layoutSunburst,
@@ -91,11 +95,39 @@ function createHatchPattern(
   return ctx.createPattern(tile, "repeat");
 }
 
-interface Hover {
+interface HitResult {
   key: string;
   node: LaidNode;
-  x: number;
-  y: number;
+}
+
+function hasAncestorId(node: LaidNode, targetId: number): boolean {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (cursor.data.id === targetId) return true;
+    cursor = cursor.parent;
+  }
+  return false;
+}
+
+function hasSelectedAncestor(
+  node: LaidNode,
+  selectedIds: ReadonlySet<number>,
+): boolean {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (selectedIds.has(cursor.data.id)) return true;
+    cursor = cursor.parent;
+  }
+  return false;
+}
+
+function topAncestorId(node: LaidNode): number {
+  let cursor: LaidNode | null = node;
+  while (cursor) {
+    if (cursor.depth === 1) return cursor.data.id;
+    cursor = cursor.parent;
+  }
+  return node.data.id;
 }
 
 interface HitSlice extends DrawnSlice {
@@ -111,7 +143,7 @@ interface LabelTarget {
   r1: number;
 }
 
-export default function SunburstCanvas({
+const SunburstCanvas = memo(function SunburstCanvas({
   focus,
   metric,
   lens = "structure",
@@ -136,13 +168,16 @@ export default function SunburstCanvas({
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [hover, setHover] = useState<Hover | null>(null);
+  const hoverKeyRef = useRef<string | null>(null);
+  const lastHoverIdRef = useRef<number | null>(null);
+  const hoverRafRef = useRef(0);
   const nodesRef = useRef<HitSlice[]>([]);
   const reducedMotion = useReducedMotion();
   const animatorRef = useRef<SunburstAnimator | null>(null);
   if (animatorRef.current === null)
     animatorRef.current = new SunburstAnimator();
   const [animating, setAnimating] = useState(false);
+  const animatingRef = useRef(false);
   const drawRef = useRef<() => void>(() => {});
   const targetedLayoutRef = useRef<SunburstLayout | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -160,6 +195,10 @@ export default function SunburstCanvas({
     () => buildReclaimableIndex(focus, reclaimableIds),
     [focus, reclaimableIds],
   );
+  const dominantTypes = useMemo(
+    () => (lens === "type" ? buildDominantTypeIndex(focus) : undefined),
+    [focus, lens],
+  );
 
   const layout = useMemo(
     () => layoutSunburst(focus, metric, size.width, size.height),
@@ -167,10 +206,28 @@ export default function SunburstCanvas({
   );
   const palette = paletteFor(theme, focus.children?.length ?? 1);
 
+  const setHoverKey = useCallback((nextKey: string | null) => {
+    if (hoverKeyRef.current === nextKey) return;
+    hoverKeyRef.current = nextKey;
+    if (animatingRef.current || hoverRafRef.current) return;
+    hoverRafRef.current = requestAnimationFrame(() => {
+      hoverRafRef.current = 0;
+      drawRef.current();
+    });
+  }, []);
+
   useEffect(() => {
-    // A drill changes every slice under the pointer; a leftover hover would name
-    // the previous folder's slice in the tooltip.
-    setHover(null);
+    return () => {
+      if (hoverRafRef.current) {
+        cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = 0;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    hoverKeyRef.current = null;
+    lastHoverIdRef.current = null;
   }, [focus.id]);
 
   useEffect(() => {
@@ -229,6 +286,7 @@ export default function SunburstCanvas({
   }, [reducedMotion]);
 
   useEffect(() => {
+    animatingRef.current = animating;
     if (!animating) return;
     const animator = animatorRef.current;
     if (!animator) return;
@@ -239,8 +297,10 @@ export default function SunburstCanvas({
       last = now;
       const settled = animator.step(elapsed);
       drawRef.current();
-      if (settled) setAnimating(false);
-      else raf = requestAnimationFrame(tick);
+      if (settled) {
+        animatingRef.current = false;
+        setAnimating(false);
+      } else raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -255,10 +315,12 @@ export default function SunburstCanvas({
     // size actually changes; every other draw clears the context itself.
     const pixelWidth = Math.floor(size.width * dpr);
     const pixelHeight = Math.floor(size.height * dpr);
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    canvas.style.width = `${size.width}px`;
-    canvas.style.height = `${size.height}px`;
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      canvas.style.width = `${size.width}px`;
+      canvas.style.height = `${size.height}px`;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -269,7 +331,7 @@ export default function SunburstCanvas({
     const innerRadius = layout.innerRadius;
     const drawn: HitSlice[] = [];
     const labels: LabelTarget[] = [];
-    const hoverKey = hover?.key ?? null;
+    const hoverKey = hoverKeyRef.current;
     const activeExternalId = hoverKey ? null : hoveredId;
     if (lens === "reclaimable" && !hatchRef.current) {
       hatchRef.current = createHatchPattern(ctx);
@@ -351,15 +413,13 @@ export default function SunburstCanvas({
         theme,
         reclaimable,
         nowSec,
+        dominantTypes,
       );
       const matchesExternal =
         activeExternalId !== null &&
-        (wedge.node.data.id === activeExternalId ||
-          wedge.node.ancestors().some((a) => a.data.id === activeExternalId));
+        hasAncestorId(wedge.node, activeExternalId);
       const isSelected =
-        selectedIds.size > 0 &&
-        (selectedIds.has(wedge.node.data.id) ||
-          wedge.node.ancestors().some((a) => selectedIds.has(a.data.id)));
+        selectedIds.size > 0 && hasSelectedAncestor(wedge.node, selectedIds);
       const isHovered = hoverKey === wedge.key || matchesExternal || isSelected;
       const neutral = wedge.node.data.id < 0 || wedge.node.data.is_other;
       const settled = wedge.node.data.is_other ? REMAINDER_ALPHA : 1;
@@ -533,8 +593,8 @@ export default function SunburstCanvas({
     ctx.globalAlpha = 1;
   }, [
     centerCaption,
+    dominantTypes,
     focus,
-    hover,
     hoveredId,
     layout,
     lens,
@@ -578,7 +638,7 @@ export default function SunburstCanvas({
           return;
         }
         current.active = true;
-        setHover(null);
+        setHoverKey(null);
         onCarryStart?.(current.item, event.clientX, event.clientY);
       }
       event.preventDefault();
@@ -606,7 +666,7 @@ export default function SunburstCanvas({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", cancelDrag);
     };
-  }, [onCarryEnd, onCarryPoint, onCarryStart]);
+  }, [onCarryEnd, onCarryPoint, onCarryStart, setHoverKey]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -616,7 +676,7 @@ export default function SunburstCanvas({
   const hitTest = (event: {
     clientX: number;
     clientY: number;
-  }): Hover | null => {
+  }): HitResult | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -629,7 +689,7 @@ export default function SunburstCanvas({
       size.width / 2,
       size.height / 2,
     );
-    return hit ? { key: hit.key, node: hit.node, x, y } : null;
+    return hit ? { key: hit.key, node: hit.node } : null;
   };
 
   return (
@@ -671,25 +731,30 @@ export default function SunburstCanvas({
         onPointerMove={(event) => {
           if (dragRef.current?.active) return;
           const hit = hitTest(event);
-          setHover(hit);
+          setHoverKey(hit?.key ?? null);
           if (onHoverId) {
+            let nextHoverId: number | null = null;
             if (hit?.node.data.is_other && hit.node.depth === 1) {
-              onHoverId(hit.node.data.id);
-            } else {
-              const top = hit?.node
-                .ancestors()
-                .find((entry) => entry.depth === 1)?.data.id;
-              onHoverId(
-                hit && !hit.node.data.is_other && hit.node.data.id >= 0
-                  ? (top ?? hit.node.data.id)
-                  : null,
-              );
+              nextHoverId = hit.node.data.id;
+            } else if (
+              hit &&
+              !hit.node.data.is_other &&
+              hit.node.data.id >= 0
+            ) {
+              nextHoverId = topAncestorId(hit.node);
+            }
+            if (lastHoverIdRef.current !== nextHoverId) {
+              lastHoverIdRef.current = nextHoverId;
+              onHoverId(nextHoverId);
             }
           }
         }}
         onPointerLeave={() => {
-          setHover(null);
-          onHoverId?.(null);
+          setHoverKey(null);
+          if (lastHoverIdRef.current !== null) {
+            lastHoverIdRef.current = null;
+            onHoverId?.(null);
+          }
         }}
         onClick={(event) => {
           if (performance.now() < suppressClickRef.current) return;
@@ -706,9 +771,7 @@ export default function SunburstCanvas({
             onFocus(hit.node.data.id);
             return;
           }
-          const top = hit.node.ancestors().find((entry) => entry.depth === 1)
-            ?.data.id;
-          onSelect?.(top ?? hit.node.data.id);
+          onSelect?.(topAncestorId(hit.node));
         }}
         onDoubleClick={(event) => {
           const hit = hitTest(event);
@@ -736,7 +799,9 @@ export default function SunburstCanvas({
       ) : null}
     </div>
   );
-}
+});
+
+export default SunburstCanvas;
 
 function truncate(
   ctx: CanvasRenderingContext2D,

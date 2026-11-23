@@ -30,7 +30,6 @@ import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { isIndexStale } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
-import { setWindowTheme } from "@/lib/window";
 import Page from "@/app/Page";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
@@ -142,8 +141,10 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
+    let disposed = false;
     let dispose: (() => void) | undefined;
     void onUpdateProgress((event) => {
+      if (disposed) return;
       if (event.state === "downloading") {
         setUpdateState("downloading");
         setUpdateProgress({
@@ -154,9 +155,13 @@ export default function SettingsPage() {
         setUpdateState("installed");
       }
     }).then((cleanup) => {
-      dispose = cleanup;
+      if (disposed) cleanup();
+      else dispose = cleanup;
     });
-    return () => dispose?.();
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
   }, []);
 
   const checkUpdate = useMutation({
@@ -247,6 +252,8 @@ export default function SettingsPage() {
     },
   });
 
+  const saveMutate = save.mutate;
+
   const flushPending = useCallback(() => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
@@ -256,8 +263,8 @@ export default function SettingsPage() {
     if (!pending) return;
     pendingRef.current = null;
     setSaveState("saving");
-    save.mutate(pending);
-  }, [save]);
+    saveMutate(pending);
+  }, [saveMutate]);
 
   useEffect(() => {
     if (query.data && draft == null) {
@@ -335,9 +342,6 @@ export default function SettingsPage() {
     if (!current) return;
     commit({ ...current, theme: value }, true);
     setTheme(value);
-    void setWindowTheme(value).catch((error) =>
-      console.warn("native window theme unavailable", error),
-    );
   };
 
   const chooseLocale = (value: string) => {

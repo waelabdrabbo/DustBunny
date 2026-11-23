@@ -82,21 +82,25 @@ export default function HomePage() {
     queryKey: ["appInfo"],
     queryFn: api.appInfo,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const volumes = useQuery({
     queryKey: ["volumes"],
     queryFn: api.volumes,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const history = useQuery({
     queryKey: ["history"],
     queryFn: api.historyList,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const summary = useQuery({
     queryKey: ["cleanupSummary"],
     queryFn: api.cleanupLastSummary,
     enabled: isTauri(),
+    staleTime: 5 * 60_000,
   });
   const locale = i18n.language;
   const theme = useResolvedTheme();
