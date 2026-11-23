@@ -405,6 +405,29 @@ pub fn stamp_read_only_mounts(roots: &mut [crate::coverage::RootCoverage]) {
     }
 }
 
+pub fn stamp_read_only_mounts_cached(
+    roots: &mut [crate::coverage::RootCoverage],
+    cache: &mut std::collections::HashMap<String, Option<bool>>,
+) {
+    for root in roots {
+        let cached = if let Some(entry) = cache.get(&root.display_path) {
+            *entry
+        } else {
+            let path = Path::new(&root.display_path);
+            let value = if path.exists() {
+                Some(is_read_only_mount(path))
+            } else {
+                None
+            };
+            cache.insert(root.display_path.clone(), value);
+            value
+        };
+        if let Some(read_only) = cached {
+            root.read_only_mount = read_only;
+        }
+    }
+}
+
 pub fn is_network_filesystem(fs: &str) -> bool {
     let fs = fs.to_ascii_lowercase();
     [

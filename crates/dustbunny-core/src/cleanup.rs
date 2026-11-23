@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -329,8 +329,9 @@ const AI_CACHE_DIRS: &[&str] = &[
 ];
 
 /// The role of the current node inside the platform profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum At {
+    #[default]
     None,
     CacheChild,
     SupportChild,
@@ -346,23 +347,12 @@ struct PendingRoot {
     kind: RootKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Trail {
     in_downloads: bool,
     in_ai_tool: bool,
     at: At,
-    pending: Arc<Vec<PendingRoot>>,
-}
-
-impl Default for Trail {
-    fn default() -> Self {
-        Self {
-            in_downloads: false,
-            in_ai_tool: false,
-            at: At::None,
-            pending: Arc::new(Vec::new()),
-        }
-    }
+    pending: Option<Arc<[PendingRoot]>>,
 }
 
 enum ChildAction {
@@ -414,7 +404,7 @@ impl<'a> Accumulator<'a> {
             safety,
             name: self.tree.name(id),
             path_b64: encode_path(&path),
-            path: self.tree.display_path(id),
+            path: path.display().to_string(),
             size: node.size,
             allocated: node.allocated,
             mtime: node.mtime,
@@ -485,7 +475,6 @@ pub fn scan_tree_for_cleanup(
             continue;
         }
         let name_bytes = tree.name_bytes(id);
-        let name = String::from_utf8_lossy(name_bytes);
         let age = now.saturating_sub(node.mtime);
         let is_scan_root = tree.is_root(id);
         let mut descend_at = At::None;
@@ -505,12 +494,14 @@ pub fn scan_tree_for_cleanup(
                 }
             }
             At::CacheChild => {
+                let name = String::from_utf8_lossy(name_bytes);
                 let (category, safety, reason) =
                     classify_cache_child(environment, &name, node.kind, node.allocated, age);
                 accumulator.push(id, category, safety, reason);
                 continue;
             }
             At::SupportChild => {
+                let name = String::from_utf8_lossy(name_bytes);
                 match support_child_action(environment, &name, node.kind, node.allocated, age) {
                     ChildAction::Item(category, safety, reason) => {
                         accumulator.push(id, category, safety, reason);
@@ -538,6 +529,7 @@ pub fn scan_tree_for_cleanup(
                 descend_at = At::None;
             }
             At::AppDataChild => {
+                let name = String::from_utf8_lossy(name_bytes);
                 if let Some((category, safety, reason)) =
                     app_data_child_action(environment, &name, node.kind, age)
                 {
@@ -585,11 +577,35 @@ pub fn scan_tree_for_cleanup(
         }
 
         if node.kind == EntryKind::Directory {
+            let fast_inline = descend_at == At::None && trail.pending.is_none();
             for child in tree.children(id).iter().copied() {
-                if tree.nodes[child as usize].dead {
+                let child_node = &tree.nodes[child as usize];
+                if child_node.dead {
                     continue;
                 }
-                let next = child_trail(&trail, tree.name_bytes(child), descend_at, descend_ai);
+                let child_name = tree.name_bytes(child);
+                if fast_inline && child_node.kind != EntryKind::Directory {
+                    if descend_ai {
+                        if is_ai_cache_like(child_name, child_node.kind) {
+                            accumulator.push(
+                                child,
+                                CleanupCategory::AiTools,
+                                SafetyLevel::Review,
+                                REASON_AI_CACHE,
+                            );
+                        }
+                    } else if let Some((category, safety, reason)) = classify_existing(
+                        child_name,
+                        trail.in_downloads || child_name == b"Downloads".as_slice(),
+                        child_node.kind,
+                        child_node.allocated,
+                        now.saturating_sub(child_node.mtime),
+                    ) {
+                        accumulator.push(child, category, safety, reason);
+                    }
+                    continue;
+                }
+                let next = child_trail(&trail, child_name, descend_at, descend_ai);
                 stack.push((child, next));
             }
         }
@@ -619,16 +635,23 @@ fn seed_trail(tree: &Tree, id: NodeId, environment: &CleanupEnvironment) -> Trai
         in_downloads: is_downloads_root(tree, id),
         in_ai_tool: false,
         at: exact.map(At::Exact).unwrap_or(At::None),
-        pending: Arc::new(pending),
+        pending: if pending.is_empty() {
+            None
+        } else {
+            Some(pending.into())
+        },
     }
 }
 
 fn child_trail(parent: &Trail, name: &[u8], inherited: At, in_ai_tool: bool) -> Trail {
-    let (pending, exhausted) = if parent.pending.is_empty() {
-        (Arc::clone(&parent.pending), None)
-    } else {
-        let child_name = OsBytes::from(name.to_vec()).as_os_str();
-        advance_pending(&parent.pending, &child_name)
+    use os_str_bytes::OsStrBytes;
+
+    let (pending, exhausted) = match &parent.pending {
+        None => (None, None),
+        Some(active) => {
+            let child_name = OsStr::assert_from_raw_bytes(name);
+            advance_pending(active, child_name.as_ref())
+        }
     };
     Trail {
         in_downloads: parent.in_downloads || name == b"Downloads".as_slice(),
@@ -639,10 +662,9 @@ fn child_trail(parent: &Trail, name: &[u8], inherited: At, in_ai_tool: bool) -> 
 }
 
 fn advance_pending(
-    pending: &Arc<Vec<PendingRoot>>,
+    pending: &[PendingRoot],
     name: &OsStr,
-) -> (Arc<Vec<PendingRoot>>, Option<RootKind>) {
-    let mut matched = false;
+) -> (Option<Arc<[PendingRoot]>>, Option<RootKind>) {
     let mut exhausted = None;
     let mut next = Vec::new();
     for root in pending.iter() {
@@ -652,7 +674,6 @@ fn advance_pending(
         if !component_eq(front, name) {
             continue;
         }
-        matched = true;
         if root.remaining.len() == 1 {
             exhausted = exhausted.or(Some(root.kind));
         } else {
@@ -662,10 +683,10 @@ fn advance_pending(
             });
         }
     }
-    if matched {
-        (Arc::new(next), exhausted)
+    if next.is_empty() {
+        (None, exhausted)
     } else {
-        (Arc::new(Vec::new()), None)
+        (Some(next.into()), exhausted)
     }
 }
 
@@ -1128,6 +1149,9 @@ pub fn find_duplicates(
     let mut truncated = false;
     let mut hashed_files = 0usize;
     let mut hashed_bytes = 0u64;
+    let mut hash_buf = vec![0u8; 128 * 1024];
+    let mut verify_left_buf = vec![0u8; 128 * 1024];
+    let mut verify_right_buf = vec![0u8; 128 * 1024];
 
     'groups: for (_, files) in groups {
         if items.len() >= options.max_items {
@@ -1147,19 +1171,48 @@ pub fn find_duplicates(
             truncated = true;
         }
 
+        const HEAD_SAMPLE_BYTES: usize = 16 * 1024;
+        let to_hash: Vec<DuplicateCandidate> = if file_size > HEAD_SAMPLE_BYTES as u64 {
+            let mut head_buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
+            for file in files.into_iter().take(available) {
+                if let Ok((head_hash, read_bytes)) =
+                    hash_file_head(&file.path, &mut hash_buf[..HEAD_SAMPLE_BYTES])
+                {
+                    hashed_bytes = hashed_bytes.saturating_add(read_bytes as u64);
+                    head_buckets.entry(head_hash).or_default().push(file);
+                }
+            }
+            head_buckets
+                .into_values()
+                .filter(|bucket| bucket.len() > 1)
+                .flatten()
+                .collect()
+        } else {
+            files.into_iter().take(available).collect()
+        };
+
         let mut buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
-        for file in files.into_iter().take(available) {
-            let hash = hash_file(&file.path);
+        for file in to_hash {
+            if hashed_files >= options.max_files
+                || hashed_bytes.saturating_add(file_size) > options.max_bytes
+            {
+                truncated = true;
+                break;
+            }
+            let hash = hash_file(&file.path, &mut hash_buf);
             hashed_files += 1;
             hashed_bytes = hashed_bytes.saturating_add(file_size);
             if let Ok(hash) = hash {
                 buckets.entry(hash).or_default().push(file);
             }
         }
-        let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets.into_values().collect();
+        let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets
+            .into_values()
+            .filter(|bucket| bucket.len() > 1)
+            .collect();
         buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
         for bucket in buckets {
-            for mut group in verify_bucket(bucket) {
+            for mut group in verify_bucket(bucket, &mut verify_left_buf, &mut verify_right_buf) {
                 group.sort_by(|left, right| {
                     left.mtime
                         .cmp(&right.mtime)
@@ -1210,7 +1263,11 @@ pub fn find_duplicates(
     DuplicateScan { items, truncated }
 }
 
-fn verify_bucket(bucket: Vec<DuplicateCandidate>) -> Vec<Vec<DuplicateCandidate>> {
+fn verify_bucket(
+    bucket: Vec<DuplicateCandidate>,
+    left_buf: &mut [u8],
+    right_buf: &mut [u8],
+) -> Vec<Vec<DuplicateCandidate>> {
     let mut groups = Vec::new();
     let mut used = vec![false; bucket.len()];
     for index in 0..bucket.len() {
@@ -1223,7 +1280,12 @@ fn verify_bucket(bucket: Vec<DuplicateCandidate>) -> Vec<Vec<DuplicateCandidate>
             if used[candidate] {
                 continue;
             }
-            if files_equal(&bucket[index].path, &bucket[candidate].path) {
+            if files_equal(
+                &bucket[index].path,
+                &bucket[candidate].path,
+                left_buf,
+                right_buf,
+            ) {
                 used[candidate] = true;
                 group.push(bucket[candidate].clone());
             }
@@ -1235,12 +1297,26 @@ fn verify_bucket(bucket: Vec<DuplicateCandidate>) -> Vec<Vec<DuplicateCandidate>
     groups
 }
 
-fn hash_file(path: &Path) -> std::io::Result<u32> {
+fn hash_file_head(path: &Path, buffer: &mut [u8]) -> std::io::Result<(u32, usize)> {
+    let mut file = File::open(path)?;
+    let mut filled = 0usize;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&buffer[..filled]);
+    Ok((hasher.finalize(), filled))
+}
+
+fn hash_file(path: &Path, buffer: &mut [u8]) -> std::io::Result<u32> {
     let mut file = File::open(path)?;
     let mut hasher = crc32fast::Hasher::new();
-    let mut buffer = vec![0u8; 128 * 1024];
     loop {
-        let read = file.read(&mut buffer)?;
+        let read = file.read(buffer)?;
         if read == 0 {
             break;
         }
@@ -1249,26 +1325,38 @@ fn hash_file(path: &Path) -> std::io::Result<u32> {
     Ok(hasher.finalize())
 }
 
-fn files_equal(left: &Path, right: &Path) -> bool {
-    let (Ok(left), Ok(right)) = (File::open(left), File::open(right)) else {
+fn files_equal(left: &Path, right: &Path, left_buf: &mut [u8], right_buf: &mut [u8]) -> bool {
+    let (Ok(mut left), Ok(mut right)) = (File::open(left), File::open(right)) else {
         return false;
     };
-    let mut left = BufReader::new(left);
-    let mut right = BufReader::new(right);
+    let mut left_pos = 0usize;
+    let mut left_len = 0usize;
+    let mut right_pos = 0usize;
+    let mut right_len = 0usize;
     loop {
-        let (left_buf, right_buf) = match (left.fill_buf(), right.fill_buf()) {
-            (Ok(left_buf), Ok(right_buf)) => (left_buf, right_buf),
-            _ => return false,
-        };
-        if left_buf.is_empty() || right_buf.is_empty() {
-            return left_buf.is_empty() && right_buf.is_empty();
+        if left_pos == left_len {
+            left_pos = 0;
+            left_len = match left.read(left_buf) {
+                Ok(n) => n,
+                Err(_) => return false,
+            };
         }
-        let compared = left_buf.len().min(right_buf.len());
-        if left_buf[..compared] != right_buf[..compared] {
+        if right_pos == right_len {
+            right_pos = 0;
+            right_len = match right.read(right_buf) {
+                Ok(n) => n,
+                Err(_) => return false,
+            };
+        }
+        if left_len == 0 || right_len == 0 {
+            return left_len == 0 && right_len == 0;
+        }
+        let compared = (left_len - left_pos).min(right_len - right_pos);
+        if left_buf[left_pos..left_pos + compared] != right_buf[right_pos..right_pos + compared] {
             return false;
         }
-        left.consume(compared);
-        right.consume(compared);
+        left_pos += compared;
+        right_pos += compared;
     }
 }
 

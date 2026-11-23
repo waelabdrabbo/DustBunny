@@ -292,6 +292,7 @@ pub struct AppState {
     pub index_status: Mutex<IndexStatus>,
     pub index_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
     pub index_build_lock: Mutex<()>,
+    pub index_load_lock: Mutex<()>,
     pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
@@ -320,8 +321,9 @@ impl AppState {
                 Err(err) => tracing::warn!(?err, "could not drop persisted scan trees"),
             }
         }
+        let settings_existed = store.paths.settings_file.exists();
         let settings = Settings::load_or_default(&store.paths.settings_file);
-        if let Err(err) = settings.save(&store.paths.settings_file) {
+        if !settings_existed && let Err(err) = settings.save(&store.paths.settings_file) {
             tracing::warn!(?err, "cannot persist settings on startup");
         }
         if let Err(err) = store.apply_retention(
@@ -378,6 +380,7 @@ impl AppState {
             index_status: Mutex::new(index_status),
             index_cancel: Mutex::new(None),
             index_build_lock: Mutex::new(()),
+            index_load_lock: Mutex::new(()),
             cleanup_plans: Mutex::new(HashMap::new()),
             cleanup_cache: Mutex::new(None),
             ssh_challenges: Mutex::new(HashMap::new()),
@@ -432,23 +435,39 @@ impl AppState {
     }
 
     pub fn remember(&self, view: Arc<ScanView>) {
-        let Ok(mut scans) = self.scans.lock() else {
-            return;
-        };
-        view.touch(self.tick());
-        scans.insert(view.id.clone(), view);
-        while scans.len() > MAX_LOADED_VIEWS {
-            let target = pick_eviction(
-                scans
-                    .values()
-                    .map(|view| (view.id.clone(), view.eviction_facts())),
-            );
-            let Some(id) = target else {
-                break;
+        let mut evicted: Vec<Arc<ScanView>> = Vec::new();
+        {
+            let Ok(mut scans) = self.scans.lock() else {
+                return;
             };
-            scans.remove(&id);
-            tracing::debug!(scan_id = %id, "evicted a loaded scan tree");
+            view.touch(self.tick());
+            scans.insert(view.id.clone(), view);
+            while scans.len() > MAX_LOADED_VIEWS {
+                let target = pick_eviction(
+                    scans
+                        .values()
+                        .map(|view| (view.id.clone(), view.eviction_facts())),
+                );
+                let Some(id) = target else {
+                    break;
+                };
+                if let Some(removed) = scans.remove(&id) {
+                    evicted.push(removed);
+                }
+                tracing::debug!(scan_id = %id, "evicted a loaded scan tree");
+            }
         }
+        drop(evicted);
+    }
+
+    pub fn loaded_live_states(&self) -> HashMap<String, LiveStateMeta> {
+        let Ok(scans) = self.scans.lock() else {
+            return HashMap::new();
+        };
+        scans
+            .iter()
+            .map(|(id, view)| (id.clone(), view.live()))
+            .collect()
     }
 
     pub fn get_loaded(&self, id: &str) -> Option<Arc<ScanView>> {

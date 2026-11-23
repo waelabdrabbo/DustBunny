@@ -105,6 +105,8 @@ where
         globs,
         excluded_dirs: Vec::new(),
         entries: HashMap::new(),
+        last_parent_path: String::new(),
+        last_parent_id: root_id,
     };
     let root_mtime = 0;
     if let Ok(mut tree) = prepared.tree.write() {
@@ -131,14 +133,17 @@ where
             Ok(line) => match rclone::parse_lsjson_line(&line) {
                 Ok(Some(item)) => {
                     last_item = Instant::now();
-                    state.set_current_path(builder.full_display(&item.path));
                     batch.push(item);
-                    if batch.len() >= BATCH_ITEMS
-                        && let Err(err) = flush(prepared, &mut builder, &mut batch, &mut state)
-                    {
-                        parse_error = Some(err);
-                        let _ = child.kill();
-                        break;
+                    if batch.len() >= BATCH_ITEMS {
+                        if let Some(last) = batch.last() {
+                            state.set_current_path(builder.full_display(&last.path));
+                        }
+                        if let Err(err) = flush(prepared, &mut builder, &mut batch, &mut state) {
+                            parse_error = Some(err);
+                            let _ = child.kill();
+                            break;
+                        }
+                        state.maybe_emit(prepared, &mut on_progress, false);
                     }
                 }
                 Ok(None) => {}
@@ -237,7 +242,9 @@ struct Builder {
     globs: Arc<GlobSet>,
     excluded_dirs: Vec<String>,
     /// Every inserted path so a duplicate listing cannot create two nodes.
-    entries: HashMap<(NodeId, Vec<u8>), NodeId>,
+    entries: HashMap<NodeId, HashMap<Box<[u8]>, NodeId>>,
+    last_parent_path: String,
+    last_parent_id: NodeId,
 }
 
 impl Builder {
@@ -251,36 +258,39 @@ impl Builder {
         }
         if self.is_excluded(&relative) {
             if item.is_dir {
-                self.excluded_dirs.push(relative);
+                let mut prefix = String::with_capacity(relative.len() + 1);
+                prefix.push_str(&relative);
+                prefix.push('/');
+                self.excluded_dirs.push(prefix);
             }
             return;
         }
         if !self.include_hidden && has_hidden_component(&relative) {
             return;
         }
-        let components: Vec<&str> = relative
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect();
-        if components.is_empty() {
+        let (parent_path, name) = match relative.rsplit_once('/') {
+            Some((parent, name)) => (parent, name),
+            None => ("", relative.as_str()),
+        };
+        if name.is_empty() {
             return;
         }
-        let (name, parent) = match components.split_last() {
-            Some((name, parent)) => (*name, parent),
-            None => return,
-        };
-        let Some(parent_id) = self.ensure_parent(tree, parent) else {
+        let Some(parent_id) = self.ensure_parent_path(tree, parent_path) else {
             return;
         };
-        let key = (parent_id, name.as_bytes().to_vec());
-        if self.entries.contains_key(&key) {
+        let name_bytes = name.as_bytes();
+        if self
+            .entries
+            .get(&parent_id)
+            .is_some_and(|children| children.contains_key(name_bytes))
+        {
             return;
         }
         if item.is_dir {
             let id = match tree.insert_entry(
                 parent_id,
                 NewEntry {
-                    name: name.as_bytes().to_vec(),
+                    name: name_bytes.to_vec(),
                     kind: EntryKind::Directory,
                     flags: 0,
                     size: 0,
@@ -291,7 +301,10 @@ impl Builder {
                 Some(id) => id,
                 None => return,
             };
-            self.entries.insert(key, id);
+            self.entries
+                .entry(parent_id)
+                .or_default()
+                .insert(name_bytes.into(), id);
             state.progress.dirs_visited = state.progress.dirs_visited.saturating_add(1);
         } else {
             let size = item.size;
@@ -303,7 +316,7 @@ impl Builder {
             let id = match tree.insert_entry(
                 parent_id,
                 NewEntry {
-                    name: name.as_bytes().to_vec(),
+                    name: name_bytes.to_vec(),
                     kind: EntryKind::File,
                     flags,
                     size,
@@ -314,20 +327,33 @@ impl Builder {
                 Some(id) => id,
                 None => return,
             };
-            self.entries.insert(key, id);
+            self.entries
+                .entry(parent_id)
+                .or_default()
+                .insert(name_bytes.into(), id);
             state.progress.files = state.progress.files.saturating_add(1);
         }
     }
 
-    /// Create or reuse every directory component below the scan root.
-    fn ensure_parent(&mut self, tree: &mut Tree, components: &[&str]) -> Option<NodeId> {
+    fn ensure_parent_path(&mut self, tree: &mut Tree, parent_path: &str) -> Option<NodeId> {
+        if parent_path.is_empty() {
+            return Some(self.root_id);
+        }
+        if self.last_parent_path == parent_path {
+            return Some(self.last_parent_id);
+        }
         let mut parent = self.root_id;
-        for component in components {
+        for component in parent_path.split('/') {
             if component.is_empty() {
                 continue;
             }
-            let key = (parent, component.as_bytes().to_vec());
-            if let Some(id) = self.entries.get(&key).copied() {
+            let comp_bytes = component.as_bytes();
+            if let Some(id) = self
+                .entries
+                .get(&parent)
+                .and_then(|children| children.get(comp_bytes))
+                .copied()
+            {
                 if tree.nodes.get(id as usize).map(|node| node.kind) != Some(EntryKind::Directory) {
                     return None;
                 }
@@ -337,7 +363,7 @@ impl Builder {
             let id = tree.insert_entry(
                 parent,
                 NewEntry {
-                    name: component.as_bytes().to_vec(),
+                    name: comp_bytes.to_vec(),
                     kind: EntryKind::Directory,
                     flags: 0,
                     size: 0,
@@ -345,18 +371,25 @@ impl Builder {
                     mtime: 0,
                 },
             )?;
-            self.entries.insert(key, id);
+            self.entries
+                .entry(parent)
+                .or_default()
+                .insert(comp_bytes.into(), id);
             parent = id;
         }
+        self.last_parent_path.clear();
+        self.last_parent_path.push_str(parent_path);
+        self.last_parent_id = parent;
         Some(parent)
     }
 
     fn is_excluded(&self, relative: &str) -> bool {
-        if self
-            .excluded_dirs
-            .iter()
-            .any(|prefix| relative == prefix || relative.starts_with(&format!("{prefix}/")))
-        {
+        if self.excluded_dirs.iter().any(|prefix| {
+            relative.starts_with(prefix.as_str())
+                || (relative.len() + 1 == prefix.len()
+                    && prefix.as_bytes()[relative.len()] == b'/'
+                    && prefix.starts_with(relative))
+        }) {
             return true;
         }
         if self.globs.is_empty() {
@@ -512,6 +545,8 @@ mod tests {
             globs: Arc::new(GlobSetBuilder::new().build().unwrap()),
             excluded_dirs: Vec::new(),
             entries: HashMap::new(),
+            last_parent_path: String::new(),
+            last_parent_id: root,
         };
         for item in [
             RcloneItem {

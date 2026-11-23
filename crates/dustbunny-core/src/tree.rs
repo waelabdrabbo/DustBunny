@@ -232,6 +232,77 @@ impl Tree {
         Some(id)
     }
 
+    /// Insert a batch of children into one directory and roll up their totals once.
+    pub fn insert_entries_batch<I>(&mut self, parent: NodeId, entries: I) -> Vec<NodeId>
+    where
+        I: IntoIterator<Item = NewEntry>,
+    {
+        if !self.is_dir(parent) || self.nodes.get(parent as usize).is_none_or(|node| node.dead) {
+            return Vec::new();
+        }
+        let iter = entries.into_iter();
+        let (lower, _) = iter.size_hint();
+        let parent_dir = self.nodes[parent as usize].dir_index as usize;
+        if lower > 0 {
+            self.nodes.reserve(lower);
+            self.dirs[parent_dir].children.reserve(lower);
+        }
+        let mut inserted = Vec::with_capacity(lower);
+        let mut total_size = 0u64;
+        let mut total_allocated = 0u64;
+        let mut total_files = 0u32;
+        let mut total_dirs = 0u32;
+        let mut partial_flags = 0u16;
+
+        for entry in iter {
+            let (name_off, name_len) = self.intern_name(&entry.name);
+            let mask = ascii_mask(&entry.name);
+            let is_dir = entry.kind == EntryKind::Directory;
+            let dir_index = if is_dir {
+                let index = self.dirs.len() as u32;
+                self.dirs.push(DirData::default());
+                index
+            } else {
+                NO_NODE
+            };
+            let (file_delta, dir_delta) = match entry.kind {
+                EntryKind::Directory => (0, 1),
+                _ => (1, 0),
+            };
+            let node_size = if is_dir { 0 } else { entry.size };
+            let node_allocated = if is_dir { 0 } else { entry.allocated };
+            let id = self.push_node(Node {
+                parent,
+                name_off,
+                name_len,
+                kind: entry.kind,
+                flags: entry.flags,
+                size: node_size,
+                allocated: node_allocated,
+                file_count: file_delta,
+                dir_count: dir_delta,
+                mtime: entry.mtime,
+                dir_index,
+                mask,
+                dead: false,
+            });
+            self.dirs[parent_dir].children.push(id);
+            total_size = total_size.saturating_add(entry.size);
+            total_allocated = total_allocated.saturating_add(entry.allocated);
+            total_files = total_files.saturating_add(file_delta);
+            total_dirs = total_dirs.saturating_add(dir_delta);
+            partial_flags |= entry.flags & FLAG_PARTIAL;
+            inserted.push(id);
+        }
+
+        if !inserted.is_empty() {
+            self.propagate(parent, total_size, total_allocated, total_files, total_dirs);
+            self.nodes[parent as usize].flags |= partial_flags;
+            self.sync_bottom();
+        }
+        inserted
+    }
+
     fn propagate(
         &mut self,
         parent: NodeId,
@@ -426,26 +497,27 @@ impl Tree {
         }
     }
 
-    /// Case-folded name keys. Ordering by name is the one sort that cannot
-    /// compare raw bytes: building the key once per child beats allocating a
-    /// lowercased string for every comparison.
-    fn name_keys(&self, children: Vec<NodeId>) -> Vec<(String, NodeId)> {
-        children
-            .into_iter()
-            .map(|child| (self.name(child).to_lowercase(), child))
-            .collect()
-    }
-
-    fn compare_name_keys(left: &(String, NodeId), right: &(String, NodeId)) -> std::cmp::Ordering {
-        left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+    fn compare_name_asc(&self, left: NodeId, right: NodeId) -> std::cmp::Ordering {
+        let left_bytes = self.name_bytes(left);
+        let right_bytes = self.name_bytes(right);
+        let ord = if left_bytes.is_ascii() && right_bytes.is_ascii() {
+            left_bytes
+                .iter()
+                .map(u8::to_ascii_lowercase)
+                .cmp(right_bytes.iter().map(u8::to_ascii_lowercase))
+        } else {
+            self.name(left)
+                .to_lowercase()
+                .cmp(&self.name(right).to_lowercase())
+        };
+        ord.then_with(|| left.cmp(&right))
     }
 
     pub fn children_sorted(&self, id: NodeId, sort: ChildSort) -> Vec<NodeId> {
         let mut out = self.live_children(id);
         if sort == ChildSort::NameAsc {
-            let mut keyed = self.name_keys(out);
-            keyed.sort_unstable_by(Self::compare_name_keys);
-            return keyed.into_iter().map(|(_, child)| child).collect();
+            out.sort_unstable_by(|left, right| self.compare_name_asc(*left, *right));
+            return out;
         }
         out.sort_unstable_by(|left, right| self.compare_children(sort, *left, *right));
         out
@@ -456,14 +528,51 @@ impl Tree {
     /// full sort when a chart or a page needs a dozen rows.
     pub fn top_children(&self, id: NodeId, sort: ChildSort, limit: usize) -> Vec<NodeId> {
         let mut children = self.live_children(id);
+        self.partial_sort_children(&mut children, sort, limit);
+        children
+    }
+
+    pub fn filtered_children_page(
+        &self,
+        id: NodeId,
+        sort: ChildSort,
+        needle: &str,
+        limit: usize,
+    ) -> (Vec<NodeId>, usize) {
+        let needle_lower = needle.to_lowercase();
+        let ascii_needle = needle_lower.is_ascii().then_some(needle_lower.as_bytes());
+        let mut matched: Vec<NodeId> = self
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|&child| {
+                if self.nodes[child as usize].dead {
+                    return false;
+                }
+                let raw = self.name_bytes(child);
+                if let Some(needle_bytes) = ascii_needle
+                    && raw.is_ascii()
+                {
+                    return contains_ascii_case_insensitive(raw, needle_bytes);
+                }
+                self.name(child).to_lowercase().contains(&needle_lower)
+            })
+            .collect();
+        let total = matched.len();
+        self.partial_sort_children(&mut matched, sort, limit);
+        (matched, total)
+    }
+
+    fn partial_sort_children(&self, children: &mut Vec<NodeId>, sort: ChildSort, limit: usize) {
         if sort == ChildSort::NameAsc {
-            let mut keyed = self.name_keys(children);
-            if limit < keyed.len() {
-                keyed.select_nth_unstable_by(limit, Self::compare_name_keys);
-                keyed.truncate(limit);
+            if limit < children.len() {
+                children.select_nth_unstable_by(limit, |left, right| {
+                    self.compare_name_asc(*left, *right)
+                });
+                children.truncate(limit);
             }
-            keyed.sort_unstable_by(Self::compare_name_keys);
-            return keyed.into_iter().map(|(_, child)| child).collect();
+            children.sort_unstable_by(|left, right| self.compare_name_asc(*left, *right));
+            return;
         }
         if limit < children.len() {
             children.select_nth_unstable_by(limit, |left, right| {
@@ -472,42 +581,87 @@ impl Tree {
             children.truncate(limit);
         }
         children.sort_unstable_by(|left, right| self.compare_children(sort, *left, *right));
-        children
     }
 
-    /// Full path of a node as platform-native bytes.
-    pub fn path_bytes(&self, id: NodeId) -> Vec<u8> {
+    /// Append the full path of a node as platform-native bytes into `out`.
+    pub fn path_bytes_into(&self, id: NodeId, out: &mut Vec<u8>) {
         if id == self.root_id {
-            return Vec::new();
+            return;
         }
-        let mut chain = Vec::new();
+        let mut stack_chain = [0u32; 32];
+        let mut stack_len = 0usize;
+        let mut heap_chain: Vec<NodeId> = Vec::new();
         let mut current = id;
         loop {
-            chain.push(current);
+            if heap_chain.is_empty() && stack_len < stack_chain.len() {
+                stack_chain[stack_len] = current;
+                stack_len += 1;
+            } else {
+                if heap_chain.is_empty() {
+                    heap_chain.reserve(stack_len + 16);
+                    heap_chain.extend_from_slice(&stack_chain[..stack_len]);
+                }
+                heap_chain.push(current);
+            }
             let node = &self.nodes[current as usize];
             if node.flags & FLAG_SCAN_ROOT != 0 || current == self.root_id {
                 break;
             }
             current = node.parent;
         }
-        chain.reverse();
-        let Some(&first) = chain.first() else {
-            return Vec::new();
+
+        let chain: &[NodeId] = if heap_chain.is_empty() {
+            &stack_chain[..stack_len]
+        } else {
+            &heap_chain
         };
+        let Some(&first) = chain.last() else {
+            return;
+        };
+        let sep = std::path::MAIN_SEPARATOR as u8;
         let first_bytes = self.name_bytes(first);
-        let mut path = PathBuf::from(OsBytes::from(first_bytes.to_vec()).as_os_str());
-        for &node_id in &chain[1..] {
-            path.push(OsBytes::from(self.name_bytes(node_id).to_vec()).as_os_str());
+        let mut total_len = first_bytes.len();
+        for &node_id in chain[..chain.len() - 1].iter().rev() {
+            total_len += 1 + self.name_bytes(node_id).len();
         }
-        OsBytes::from_path(&path).0
+        out.reserve(total_len);
+        out.extend_from_slice(first_bytes);
+        for &node_id in chain[..chain.len() - 1].iter().rev() {
+            let component = self.name_bytes(node_id);
+            if component.is_empty() {
+                continue;
+            }
+            let needs_sep = match out.last().copied() {
+                None => false,
+                Some(b'/') => false,
+                #[cfg(windows)]
+                Some(b'\\') => false,
+                Some(_) => true,
+            };
+            if needs_sep {
+                out.push(sep);
+            }
+            out.extend_from_slice(component);
+        }
+    }
+
+    /// Full path of a node as platform-native bytes.
+    pub fn path_bytes(&self, id: NodeId) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.path_bytes_into(id, &mut out);
+        out
     }
 
     pub fn path(&self, id: NodeId) -> PathBuf {
-        PathBuf::from(OsBytes::from(self.path_bytes(id)).as_os_str())
+        OsBytes::from(self.path_bytes(id)).into_path_buf()
     }
 
     pub fn display_path(&self, id: NodeId) -> String {
-        OsBytes::from(self.path_bytes(id)).display()
+        let bytes = self.path_bytes(id);
+        match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(err) => OsBytes::from(err.into_bytes()).display(),
+        }
     }
 
     /// A display path for a remote source keeps forward slashes on every
@@ -629,6 +783,28 @@ impl Default for Tree {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn contains_ascii_case_insensitive(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.len() < needle_lower.len() {
+        return false;
+    }
+    let first = needle_lower[0];
+    let limit = haystack.len() - needle_lower.len();
+    for start in 0..=limit {
+        if haystack[start].to_ascii_lowercase() == first
+            && haystack[start + 1..start + needle_lower.len()]
+                .iter()
+                .zip(&needle_lower[1..])
+                .all(|(h, n)| h.to_ascii_lowercase() == *n)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Build a 64-bit ASCII letter/digit mask. Non-ASCII names deliberately return

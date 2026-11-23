@@ -21,10 +21,67 @@ pub enum ChangeKind {
     Changed,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct RankedChange {
     key: u64,
-    change: DiffChange,
+    change: ChangeKind,
+    base_id: NodeId,
+    target_id: NodeId,
+}
+
+impl RankedChange {
+    fn materialize(self, base: &Tree, target: &Tree) -> DiffChange {
+        match self.change {
+            ChangeKind::Changed => {
+                let base_node = &base.nodes[self.base_id as usize];
+                let target_node = &target.nodes[self.target_id as usize];
+                DiffChange {
+                    path: target.display_path(self.target_id),
+                    name: target.name(self.target_id),
+                    kind: "file".to_owned(),
+                    is_dir: false,
+                    change: ChangeKind::Changed,
+                    base_allocated: base_node.allocated,
+                    target_allocated: target_node.allocated,
+                    delta: target_node.allocated as i64 - base_node.allocated as i64,
+                    base_size: base_node.size,
+                    target_size: target_node.size,
+                }
+            }
+            ChangeKind::Removed => {
+                let node = &base.nodes[self.base_id as usize];
+                let is_dir = node.kind == EntryKind::Directory;
+                DiffChange {
+                    path: base.display_path(self.base_id),
+                    name: base.name(self.base_id),
+                    kind: if is_dir { "dir" } else { "file" }.to_owned(),
+                    is_dir,
+                    change: ChangeKind::Removed,
+                    base_allocated: node.allocated,
+                    target_allocated: 0,
+                    delta: -(node.allocated as i64),
+                    base_size: node.size,
+                    target_size: 0,
+                }
+            }
+            ChangeKind::Added => {
+                let node = &target.nodes[self.target_id as usize];
+                let is_dir = node.kind == EntryKind::Directory;
+                DiffChange {
+                    path: target.display_path(self.target_id),
+                    name: target.name(self.target_id),
+                    kind: if is_dir { "dir" } else { "file" }.to_owned(),
+                    is_dir,
+                    change: ChangeKind::Added,
+                    base_allocated: 0,
+                    target_allocated: node.allocated,
+                    delta: node.allocated as i64,
+                    base_size: 0,
+                    target_size: node.size,
+                }
+            }
+        }
+    }
 }
 
 impl PartialEq for RankedChange {
@@ -137,7 +194,7 @@ pub fn compare_snapshots(
         changes: Vec::new(),
         truncated: false,
     };
-    let mut heap: BinaryHeap<Reverse<RankedChange>> = BinaryHeap::new();
+    let mut heap: BinaryHeap<Reverse<RankedChange>> = BinaryHeap::with_capacity(201);
 
     for (path, base_root) in &base_root_map {
         if let Some(target_root) = target_root_map.get(path) {
@@ -160,17 +217,11 @@ pub fn compare_snapshots(
             summary.removed_bytes = summary.removed_bytes.saturating_add(node.allocated);
             push_change(
                 &mut heap,
-                DiffChange {
-                    path: base_tree.display_path(*base_root),
-                    name: base_tree.name(*base_root),
-                    kind: "dir".to_owned(),
-                    is_dir: true,
+                RankedChange {
+                    key: node.allocated,
                     change: ChangeKind::Removed,
-                    base_allocated: node.allocated,
-                    target_allocated: 0,
-                    delta: -(node.allocated as i64),
-                    base_size: node.size,
-                    target_size: 0,
+                    base_id: *base_root,
+                    target_id: 0,
                 },
             );
         }
@@ -186,17 +237,11 @@ pub fn compare_snapshots(
             summary.added_bytes = summary.added_bytes.saturating_add(node.allocated);
             push_change(
                 &mut heap,
-                DiffChange {
-                    path: target_tree.display_path(*target_root),
-                    name: target_tree.name(*target_root),
-                    kind: "dir".to_owned(),
-                    is_dir: true,
+                RankedChange {
+                    key: node.allocated,
                     change: ChangeKind::Added,
-                    base_allocated: 0,
-                    target_allocated: node.allocated,
-                    delta: node.allocated as i64,
-                    base_size: 0,
-                    target_size: node.size,
+                    base_id: 0,
+                    target_id: *target_root,
                 },
             );
         }
@@ -213,7 +258,7 @@ pub fn compare_snapshots(
     summary.truncated = heap.len() >= 200;
     let mut changes: Vec<DiffChange> = heap
         .into_iter()
-        .map(|Reverse(ranked)| ranked.change)
+        .map(|Reverse(ranked)| ranked.materialize(base_tree, target_tree))
         .collect();
     changes.sort_by_key(|a| std::cmp::Reverse(a.delta.abs()));
     summary.changes = changes;
@@ -222,74 +267,67 @@ pub fn compare_snapshots(
 
 fn diff_dirs(
     base: &Tree,
-    base_dir: NodeId,
+    base_root_dir: NodeId,
     target: &Tree,
-    target_dir: NodeId,
+    target_root_dir: NodeId,
     summary: &mut DiffSummary,
     heap: &mut BinaryHeap<Reverse<RankedChange>>,
 ) {
-    let base_children: HashMap<Vec<u8>, NodeId> = base
-        .children(base_dir)
-        .iter()
-        .filter(|id| !base.nodes[**id as usize].dead)
-        .map(|id| (base.name_bytes(*id).to_vec(), *id))
-        .collect();
-    let target_children: HashMap<Vec<u8>, NodeId> = target
-        .children(target_dir)
-        .iter()
-        .filter(|id| !target.nodes[**id as usize].dead)
-        .map(|id| (target.name_bytes(*id).to_vec(), *id))
-        .collect();
-
-    for (name, base_id) in &base_children {
-        let base_node = &base.nodes[*base_id as usize];
-        match target_children.get(name) {
-            Some(target_id) => {
-                let target_node = &target.nodes[*target_id as usize];
-                if base_node.kind == EntryKind::Directory
-                    && target_node.kind == EntryKind::Directory
-                {
-                    diff_dirs(base, *base_id, target, *target_id, summary, heap);
-                } else if base_node.kind != EntryKind::Directory
-                    && target_node.kind != EntryKind::Directory
-                {
-                    let base_alloc = base_node.allocated;
-                    let target_alloc = target_node.allocated;
-                    if base_alloc != target_alloc
-                        || base_node.size != target_node.size
-                        || base_node.mtime != target_node.mtime
-                    {
-                        summary.changed_files += 1;
-                        let delta = target_alloc as i64 - base_alloc as i64;
-                        push_change(
-                            heap,
-                            DiffChange {
-                                path: target.display_path(*target_id),
-                                name: target.name(*target_id),
-                                kind: "file".to_owned(),
-                                is_dir: false,
-                                change: ChangeKind::Changed,
-                                base_allocated: base_alloc,
-                                target_allocated: target_alloc,
-                                delta,
-                                base_size: base_node.size,
-                                target_size: target_node.size,
-                            },
-                        );
-                    }
-                } else {
-                    remove_subtree_summary(base, *base_id, summary, heap);
-                    add_subtree_summary(target, *target_id, summary, heap);
-                }
-            }
-            None => {
-                remove_subtree_summary(base, *base_id, summary, heap);
+    let mut stack = vec![(base_root_dir, target_root_dir)];
+    while let Some((base_dir, target_dir)) = stack.pop() {
+        let target_raw = target.children(target_dir);
+        let mut target_children: HashMap<&[u8], NodeId> = HashMap::with_capacity(target_raw.len());
+        for &id in target_raw {
+            if !target.nodes[id as usize].dead {
+                target_children.insert(target.name_bytes(id), id);
             }
         }
-    }
-    for (name, target_id) in &target_children {
-        if !base_children.contains_key(name) {
-            add_subtree_summary(target, *target_id, summary, heap);
+
+        for &base_id in base.children(base_dir) {
+            let base_node = &base.nodes[base_id as usize];
+            if base_node.dead {
+                continue;
+            }
+            match target_children.remove(base.name_bytes(base_id)) {
+                Some(target_id) => {
+                    let target_node = &target.nodes[target_id as usize];
+                    if base_node.kind == EntryKind::Directory
+                        && target_node.kind == EntryKind::Directory
+                    {
+                        stack.push((base_id, target_id));
+                    } else if base_node.kind != EntryKind::Directory
+                        && target_node.kind != EntryKind::Directory
+                    {
+                        let base_alloc = base_node.allocated;
+                        let target_alloc = target_node.allocated;
+                        if base_alloc != target_alloc
+                            || base_node.size != target_node.size
+                            || base_node.mtime != target_node.mtime
+                        {
+                            summary.changed_files += 1;
+                            let delta = target_alloc as i64 - base_alloc as i64;
+                            push_change(
+                                heap,
+                                RankedChange {
+                                    key: delta.unsigned_abs(),
+                                    change: ChangeKind::Changed,
+                                    base_id,
+                                    target_id,
+                                },
+                            );
+                        }
+                    } else {
+                        remove_subtree_summary(base, base_id, summary, heap);
+                        add_subtree_summary(target, target_id, summary, heap);
+                    }
+                }
+                None => {
+                    remove_subtree_summary(base, base_id, summary, heap);
+                }
+            }
+        }
+        for target_id in target_children.into_values() {
+            add_subtree_summary(target, target_id, summary, heap);
         }
     }
 }
@@ -310,22 +348,11 @@ fn remove_subtree_summary(
     summary.removed_bytes = summary.removed_bytes.saturating_add(node.allocated);
     push_change(
         heap,
-        DiffChange {
-            path: tree.display_path(id),
-            name: tree.name(id),
-            kind: if node.kind == EntryKind::Directory {
-                "dir"
-            } else {
-                "file"
-            }
-            .to_owned(),
-            is_dir: node.kind == EntryKind::Directory,
+        RankedChange {
+            key: node.allocated,
             change: ChangeKind::Removed,
-            base_allocated: node.allocated,
-            target_allocated: 0,
-            delta: -(node.allocated as i64),
-            base_size: node.size,
-            target_size: 0,
+            base_id: id,
+            target_id: 0,
         },
     );
 }
@@ -346,33 +373,20 @@ fn add_subtree_summary(
     summary.added_bytes = summary.added_bytes.saturating_add(node.allocated);
     push_change(
         heap,
-        DiffChange {
-            path: tree.display_path(id),
-            name: tree.name(id),
-            kind: if node.kind == EntryKind::Directory {
-                "dir"
-            } else {
-                "file"
-            }
-            .to_owned(),
-            is_dir: node.kind == EntryKind::Directory,
+        RankedChange {
+            key: node.allocated,
             change: ChangeKind::Added,
-            base_allocated: 0,
-            target_allocated: node.allocated,
-            delta: node.allocated as i64,
-            base_size: 0,
-            target_size: node.size,
+            base_id: 0,
+            target_id: id,
         },
     );
 }
 
-fn push_change(heap: &mut BinaryHeap<Reverse<RankedChange>>, change: DiffChange) {
-    let key = change.delta.unsigned_abs();
-    let ranked = RankedChange { key, change };
+fn push_change(heap: &mut BinaryHeap<Reverse<RankedChange>>, ranked: RankedChange) {
     if heap.len() < 200 {
         heap.push(Reverse(ranked));
     } else if let Some(Reverse(smallest)) = heap.peek()
-        && key > smallest.key
+        && ranked.key > smallest.key
     {
         heap.pop();
         heap.push(Reverse(ranked));

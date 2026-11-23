@@ -23,10 +23,13 @@ const UNAME: &str = "/usr/bin/uname";
 const CSRUTIL: &str = "/usr/bin/csrutil";
 const ID: &str = "/usr/bin/id";
 
+type LaunchdIndex = Vec<(bool, HashSet<String>)>;
+
 pub struct MacExecutor {
     runner: SharedRunner,
     launchd_dirs: Vec<PathBuf>,
     identity: Mutex<Option<(u32, bool)>>,
+    launchd_index: Mutex<Option<LaunchdIndex>>,
 }
 
 impl MacExecutor {
@@ -35,6 +38,7 @@ impl MacExecutor {
             runner,
             launchd_dirs: default_launchd_dirs(),
             identity: Mutex::new(None),
+            launchd_index: Mutex::new(None),
         }
     }
 
@@ -43,6 +47,7 @@ impl MacExecutor {
             runner,
             launchd_dirs,
             identity: Mutex::new(None),
+            launchd_index: Mutex::new(None),
         }
     }
 
@@ -183,10 +188,24 @@ impl MacExecutor {
         &self,
         requests: &[(String, String)],
     ) -> HashMap<(String, String), Result<CapturedState>> {
-        requests
-            .iter()
-            .map(|request| (request.clone(), self.read_defaults(&request.0, &request.1)))
-            .collect()
+        if requests.len() <= 1 {
+            return requests
+                .iter()
+                .map(|request| (request.clone(), self.read_defaults(&request.0, &request.1)))
+                .collect();
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = requests
+                .iter()
+                .map(|request| {
+                    scope.spawn(|| (request.clone(), self.read_defaults(&request.0, &request.1)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        })
     }
 
     fn read_defaults(&self, domain: &str, key: &str) -> Result<CapturedState> {
@@ -215,27 +234,48 @@ impl MacExecutor {
 
     fn resolve_domains(&self, label: &str, requested: LaunchdDomain) -> Vec<String> {
         let mut domains = Vec::new();
-        for dir in &self.launchd_dirs {
-            if !dir.join(format!("{label}.plist")).is_file() {
-                continue;
-            }
-            let domain = if dir
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().contains("LaunchAgents"))
-            {
-                format!("gui/{}", self.identity().0)
-            } else {
-                "system".to_owned()
-            };
-            if !domains.contains(&domain) {
-                domains.push(domain);
+        let uid = self.identity().0;
+        let gui_domain = format!("gui/{uid}");
+        if let Ok(mut slot) = self.launchd_index.lock() {
+            let index = slot.get_or_insert_with(|| {
+                self.launchd_dirs
+                    .iter()
+                    .map(|dir| {
+                        let is_agent = dir
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().contains("LaunchAgents"));
+                        let mut names = HashSet::new();
+                        if let Ok(entries) = std::fs::read_dir(dir) {
+                            for entry in entries.flatten() {
+                                if let Some(name) = entry.file_name().to_str()
+                                    && let Some(stem) = name.strip_suffix(".plist")
+                                {
+                                    names.insert(stem.to_owned());
+                                }
+                            }
+                        }
+                        (is_agent, names)
+                    })
+                    .collect()
+            });
+            for (is_agent, names) in index.iter() {
+                if !names.contains(label) {
+                    continue;
+                }
+                let domain = if *is_agent {
+                    gui_domain.clone()
+                } else {
+                    "system".to_owned()
+                };
+                if !domains.contains(&domain) {
+                    domains.push(domain);
+                }
             }
         }
         match requested {
             LaunchdDomain::System => domains.retain(|domain| domain == "system"),
             LaunchdDomain::Gui => {
-                let gui = format!("gui/{}", self.identity().0);
-                domains.retain(|domain| domain == &gui);
+                domains.retain(|domain| domain == &gui_domain);
             }
             LaunchdDomain::Auto => {}
         }

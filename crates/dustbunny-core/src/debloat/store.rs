@@ -103,6 +103,29 @@ impl DebloatStore {
             return Ok(Vec::new());
         }
         let file = fs::File::open(&self.history_file)?;
+        if limit > 0 {
+            let mut ring = std::collections::VecDeque::with_capacity(limit.saturating_add(1));
+            for line in BufReader::new(file).lines() {
+                let line = line?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if ring.len() == limit * 2 {
+                    ring.pop_front();
+                }
+                ring.push_back(line);
+            }
+            let mut records = Vec::with_capacity(limit);
+            while let Some(line) = ring.pop_back() {
+                if let Ok(record) = serde_json::from_str::<HistoryRecord>(&line) {
+                    records.push(record);
+                    if records.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            return Ok(records);
+        }
         let mut records = Vec::new();
         for line in BufReader::new(file).lines() {
             let line = line?;
@@ -114,17 +137,29 @@ impl DebloatStore {
             }
         }
         records.reverse();
-        if limit > 0 {
-            records.truncate(limit);
-        }
         Ok(records)
     }
 
     pub fn find_history(&self, id: &str) -> Result<Option<HistoryRecord>> {
-        Ok(self
-            .read_history(0)?
-            .into_iter()
-            .find(|record| record.id == id))
+        if !self.history_file.is_file() {
+            return Ok(None);
+        }
+        let file = fs::File::open(&self.history_file)?;
+        let mut lines = Vec::new();
+        for line in BufReader::new(file).lines() {
+            let line = line?;
+            if line.contains(id) {
+                lines.push(line);
+            }
+        }
+        for line in lines.into_iter().rev() {
+            if let Ok(record) = serde_json::from_str::<HistoryRecord>(&line)
+                && record.id == id
+            {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
     }
 }
 

@@ -238,12 +238,10 @@ fn run(
                     if is_ignored(path.as_path(), &roots, &excludes, app_data.as_deref()) {
                         continue;
                     }
-                    let is_dir = path.is_dir();
-                    let parent: Option<PathBuf> = match path.parent() {
-                        Some(parent) => Some(parent.to_path_buf()),
-                        None if is_dir => Some(path.clone()),
-                        None => None,
-                    };
+                    let parent: Option<PathBuf> = path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .or_else(|| path.is_dir().then(|| path.clone()));
                     if let Some(parent) = parent
                         && is_under_roots(&parent, &roots)
                     {
@@ -281,34 +279,29 @@ fn run(
                 .map(|tree| tree.total_allocated)
                 .unwrap_or(0);
             for dir in collapse_dirs(dirs) {
-                // Reading the directory and its metadata is the slow part; do it
-                // before taking the tree write lock so readers (chart, inspector,
-                // status) are never parked behind a filesystem listing.
-                let known = view
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                // Snapshot existing directory child names under a brief read lock,
+                // drop the lock, and walk any new subtrees with no lock held.
+                let existing_dirs = view
                     .tree
                     .read()
-                    .map(|tree| tree.find_by_path(&dir).is_some_and(|id| tree.is_dir(id)))
-                    .unwrap_or(false);
-                if !known {
+                    .ok()
+                    .and_then(|tree| existing_dir_names(&tree, &dir));
+                let Some(existing_dirs) = existing_dirs else {
                     continue;
-                }
+                };
                 let listing = list_dir(&dir, &config, &excludes, app_data.as_deref(), &roots);
                 let prepared = match &listing {
-                    Ok(listing) => view
-                        .tree
-                        .read()
-                        .map(|tree| {
-                            prepare_listing(
-                                &tree,
-                                &dir,
-                                listing,
-                                &config,
-                                &excludes,
-                                app_data.as_deref(),
-                                &roots,
-                            )
-                        })
-                        .unwrap_or_default(),
+                    Ok(listing) => prepare_listing_unlocked(
+                        &existing_dirs,
+                        listing,
+                        &config,
+                        &excludes,
+                        app_data.as_deref(),
+                        &roots,
+                    ),
                     Err(_) => PreparedListing::default(),
                 };
                 let result = view.tree.write().map(|mut tree| {
@@ -337,26 +330,29 @@ fn run(
                     Err(_) => return Err(Error::internal("scan tree lock poisoned")),
                 }
             }
-            let after_alloc = view
+            let (after_alloc, totals) = view
                 .tree
                 .read()
-                .map(|tree| tree.total_allocated)
-                .unwrap_or(before_alloc);
-            let totals = view
-                .tree
-                .read()
-                .map(|tree| SnapshotTotals {
-                    logical: tree.total_logical,
-                    allocated: tree.total_allocated,
-                    files: tree.total_files,
-                    dirs: tree.total_dirs,
+                .map(|tree| {
+                    (
+                        tree.total_allocated,
+                        SnapshotTotals {
+                            logical: tree.total_logical,
+                            allocated: tree.total_allocated,
+                            files: tree.total_files,
+                            dirs: tree.total_dirs,
+                        },
+                    )
                 })
-                .unwrap_or(SnapshotTotals {
-                    logical: 0,
-                    allocated: 0,
-                    files: 0,
-                    dirs: 0,
-                });
+                .unwrap_or((
+                    before_alloc,
+                    SnapshotTotals {
+                        logical: 0,
+                        allocated: 0,
+                        files: 0,
+                        dirs: 0,
+                    },
+                ));
             if stats.has_changes() || stats.errors {
                 let mut live = view.live();
                 live.enabled = true;
@@ -561,11 +557,25 @@ struct PreparedListing {
     errors: bool,
 }
 
+fn existing_dir_names(tree: &Tree, dir: &Path) -> Option<HashSet<Vec<u8>>> {
+    let dir_id = tree.find_by_path(dir)?;
+    if !tree.is_dir(dir_id) {
+        return None;
+    }
+    let names = tree
+        .children(dir_id)
+        .iter()
+        .copied()
+        .filter(|&id| !tree.nodes[id as usize].dead && tree.kind(id) == EntryKind::Directory)
+        .map(|id| tree.name_bytes(id).to_vec())
+        .collect();
+    Some(names)
+}
+
 /// Read every entry in `listing` that is not already a known directory, and its
-/// subtree, before the caller takes the write lock.
-fn prepare_listing(
-    tree: &Tree,
-    dir: &Path,
+/// subtree, without holding any tree lock.
+fn prepare_listing_unlocked(
+    existing_dirs: &HashSet<Vec<u8>>,
     listing: &DirListing,
     config: &LiveConfig,
     excludes: &GlobSet,
@@ -573,17 +583,11 @@ fn prepare_listing(
     roots: &[(PathBuf, u64)],
 ) -> PreparedListing {
     let mut prepared = PreparedListing::default();
-    let Some(dir_id) = tree.find_by_path(dir) else {
-        return prepared;
-    };
     for entry in &listing.entries {
         if entry.kind != EntryKind::Directory {
             continue;
         }
-        if tree
-            .find_child(dir_id, &entry.name)
-            .is_some_and(|id| tree.kind(id) == EntryKind::Directory)
-        {
+        if existing_dirs.contains(&entry.name) {
             continue;
         }
         let subtree = prepare_entry(
@@ -948,21 +952,21 @@ mod tests {
         }
 
         fn refresh_path(&self, dir: &Path) -> ChangeStats {
+            let existing_dirs = {
+                let tree = self.tree.read().unwrap();
+                existing_dir_names(&tree, dir)
+            };
             let listing = list_dir(dir, &self.config, &self.excludes, None, &self.roots);
-            let prepared = match &listing {
-                Ok(listing) => {
-                    let tree = self.tree.read().unwrap();
-                    prepare_listing(
-                        &tree,
-                        dir,
-                        listing,
-                        &self.config,
-                        &self.excludes,
-                        None,
-                        &self.roots,
-                    )
-                }
-                Err(_) => PreparedListing::default(),
+            let prepared = match (&listing, existing_dirs) {
+                (Ok(listing), Some(existing)) => prepare_listing_unlocked(
+                    &existing,
+                    listing,
+                    &self.config,
+                    &self.excludes,
+                    None,
+                    &self.roots,
+                ),
+                _ => PreparedListing::default(),
             };
             let mut tree = self.tree.write().unwrap();
             refresh_dir(

@@ -144,9 +144,20 @@ pub fn status() -> CloudStatus {
             error: None,
         };
     };
-    let version = version(&bin);
+    let (version, remotes_res, config, local_sync) = std::thread::scope(|scope| {
+        let version = scope.spawn(|| version(&bin));
+        let remotes = scope.spawn(|| list_remotes(&bin));
+        let config = scope.spawn(|| config_path(&bin));
+        let local_sync = scope.spawn(local_sync_folders);
+        (
+            version.join().unwrap_or(None),
+            remotes.join().unwrap_or_else(|_| Ok(Vec::new())),
+            config.join().unwrap_or(None),
+            local_sync.join().unwrap_or_default(),
+        )
+    });
     let mut error = None;
-    let remotes = match list_remotes(&bin) {
+    let remotes = match remotes_res {
         Ok(remotes) => remotes,
         Err(err) => {
             error = Some(err.to_string());
@@ -157,9 +168,9 @@ pub fn status() -> CloudStatus {
         installed: true,
         version,
         path: Some(bin.display().to_string()),
-        config_path: config_path(&bin),
+        config_path: config,
         remotes,
-        local_sync: local_sync_folders(),
+        local_sync,
         error,
     }
 }

@@ -124,7 +124,10 @@ pub fn trust_host(host: &str, port: u16, public_key: &str) -> Result<()> {
 }
 
 fn with_runtime<T>(work: impl FnOnce(&Runtime) -> T) -> T {
-    let runtime = Runtime::new().expect("cannot start the SSH runtime");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("cannot start the SSH runtime");
     work(&runtime)
 }
 
@@ -468,7 +471,10 @@ pub(crate) fn run<F>(prepared: &PreparedScan, on_progress: F) -> Result<ScanOutc
 where
     F: FnMut(&ScanProgress),
 {
-    let runtime = Runtime::new().map_err(Error::Io)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(Error::Io)?;
     runtime.block_on(run_async(prepared, on_progress))
 }
 
@@ -553,31 +559,41 @@ where
                 match result {
                     Ok(entries) => {
                         state.progress.dirs_visited = state.progress.dirs_visited.saturating_add(1);
-                        let mut tree = prepared
-                            .tree
-                            .write()
-                            .map_err(|_| Error::internal("scan tree lock poisoned"))?;
+                        let has_globs = !globs.is_empty();
+                        let trimmed_display = display.trim_end_matches('/');
+                        let mut batch = Vec::with_capacity(entries.len());
+                        let mut dir_names: Vec<(usize, String)> = Vec::new();
                         for entry in entries {
-                            let child_display = format!("{}/{}", display.trim_end_matches('/'), entry.name);
-                            let is_excluded = (entry.name.starts_with('.') && !prepared.options.include_hidden)
-                                || globs.is_match(&child_display);
+                            let is_excluded = (entry.name.starts_with('.')
+                                && !prepared.options.include_hidden)
+                                || (has_globs
+                                    && globs.is_match(format!(
+                                        "{trimmed_display}/{}",
+                                        entry.name
+                                    )));
                             if is_excluded {
                                 state.progress.excluded_entries += 1;
                                 continue;
                             }
-                            let name = entry.name.clone();
-                            let kind = entry.kind;
-                            let new_id = tree.insert_entry(node_id, entry.into_new_entry());
-                            if kind == EntryKind::Directory {
-                                if let Some(new_id) = new_id {
-                                    queue.push_back((new_id, join_remote(&path, &name)));
+                            match entry.kind {
+                                EntryKind::Directory => {
+                                    dir_names.push((batch.len(), entry.name.clone()));
                                 }
-                            } else if kind == EntryKind::File {
-                                state.progress.files += 1;
-                            } else if kind == EntryKind::Symlink {
-                                state.progress.symlinks += 1;
-                            } else {
-                                state.progress.special += 1;
+                                EntryKind::File => state.progress.files += 1,
+                                EntryKind::Symlink => state.progress.symlinks += 1,
+                                EntryKind::Other => state.progress.special += 1,
+                            }
+                            batch.push(entry.into_new_entry());
+                        }
+                        let mut tree = prepared
+                            .tree
+                            .write()
+                            .map_err(|_| Error::internal("scan tree lock poisoned"))?;
+                        let inserted = tree.insert_entries_batch(node_id, batch);
+                        drop(tree);
+                        for (idx, name) in dir_names {
+                            if let Some(&new_id) = inserted.get(idx) {
+                                queue.push_back((new_id, join_remote(&path, &name)));
                             }
                         }
                     }

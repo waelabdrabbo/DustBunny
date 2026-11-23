@@ -1031,7 +1031,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             ps_quote(&spec.name)
         ));
     }
-    script.push_str(")\n$registry = @()\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  $item = Get-ItemProperty -Path $path -Name $spec.name -ErrorAction SilentlyContinue\n  $property = $null\n  if ($null -ne $item) { $property = $item.PSObject.Properties[$spec.name] }\n  if ($null -eq $property) {\n    $registry += @{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null }\n  } else {\n    $kind = [string](Get-Item -Path $path).GetValueKind($spec.name)\n    $raw = $property.Value\n    $data = switch ($kind) {\n      'DWord' { [uint32]$raw }\n      'QWord' { [uint64]$raw }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry += @{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data }\n  }\n}\n");
+    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  if ($null -eq $regKey -or $null -eq $regKey.GetValue($spec.name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($spec.name)\n    $raw = $regKey.GetValue($spec.name)\n    $data = switch ($kind) {\n      'DWord' { [uint32]$raw }\n      'QWord' { [uint64]$raw }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
     script.push_str("$appxNames = @(");
     script.push_str(
         &appx_names
@@ -1040,7 +1040,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             .collect::<Vec<_>>()
             .join(","),
     );
-    script.push_str(")\n$appx = @()\nforeach ($name in $appxNames) {\n  $p = Get-AppxPackage -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1\n  if ($null -eq $p) { $appx += @{ name=$name; installed=$false; location=$null; full=$null } } else { $appx += @{ name=$name; installed=$true; location=[string]$p.InstallLocation; full=[string]$p.PackageFullName } }\n}\n");
+    script.push_str(")\n$appxMap = @{}\nforeach ($p in (Get-AppxPackage -ErrorAction SilentlyContinue)) {\n  if ($null -ne $p -and $null -ne $p.Name -and -not $appxMap.ContainsKey($p.Name.ToLowerInvariant())) {\n    $appxMap[$p.Name.ToLowerInvariant()] = $p\n  }\n}\n$appx = [System.Collections.Generic.List[object]]::new()\nforeach ($name in $appxNames) {\n  $p = $appxMap[$name.ToLowerInvariant()]\n  if ($null -eq $p) { $appx.Add(@{ name=$name; installed=$false; location=$null; full=$null }) } else { $appx.Add(@{ name=$name; installed=$true; location=[string]$p.InstallLocation; full=[string]$p.PackageFullName }) }\n}\n");
     script.push_str("$serviceNames = @(");
     script.push_str(
         &services
@@ -1049,7 +1049,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             .collect::<Vec<_>>()
             .join(","),
     );
-    script.push_str(")\n$services = @()\nforeach ($name in $serviceNames) {\n  $item = Get-ItemProperty -Path ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $name) -Name 'Start' -ErrorAction SilentlyContinue\n  $start = $null\n  if ($null -ne $item) { $start = [int]$item.Start }\n  $services += @{ name=$name; start=$start }\n}\n");
+    script.push_str(")\n$services = [System.Collections.Generic.List[object]]::new()\nforeach ($name in $serviceNames) {\n  $item = Get-ItemProperty -Path ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $name) -Name 'Start' -ErrorAction SilentlyContinue\n  $start = $null\n  if ($null -ne $item) { $start = [int]$item.Start }\n  $services.Add(@{ name=$name; start=$start })\n}\n");
     script.push_str("$taskSpecs = @(\n");
     for (path, name) in &tasks {
         script.push_str(&format!(
@@ -1058,8 +1058,8 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             ps_quote(name)
         ));
     }
-    script.push_str(")\n$tasks = @()\nforeach ($spec in $taskSpecs) {\n  $task = Get-ScheduledTask -TaskPath $spec.path -TaskName $spec.name -ErrorAction SilentlyContinue\n  if ($null -eq $task) { $tasks += @{ path=$spec.path; name=$spec.name; present=$false; enabled=$false } } else { $tasks += @{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') } }\n}\n");
-    script.push_str("$startup = @()\nforeach ($hive in @('HKCU','HKLM')) {\n  $key = $hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n  $item = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue\n  if ($null -ne $item) {\n    foreach ($property in $item.PSObject.Properties) {\n      if ($property.Name -like 'PS*') { continue }\n      $kind = [string](Get-Item -Path $key).GetValueKind($property.Name)\n      $startup += @{ hive=$hive; name=[string]$property.Name; value=[string]$property.Value; kind=$kind }\n    }\n  }\n}\n");
+    script.push_str(")\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
+    script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $key = $hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n  $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n  if ($null -ne $regKey) {\n    foreach ($valueName in $regKey.GetValueNames()) {\n      if ([string]::IsNullOrEmpty($valueName)) { continue }\n      $kind = [string]$regKey.GetValueKind($valueName)\n      $startup.Add(@{ hive=$hive; name=[string]$valueName; value=[string]$regKey.GetValue($valueName); kind=$kind })\n    }\n  }\n}\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
     script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
     script
@@ -1438,7 +1438,7 @@ mod tests {
         assert!(script.contains("Microsoft Compatibility Appraiser"));
         assert!(script.contains("Get-AppxPackage"));
         assert!(script.contains("Get-ScheduledTask"));
-        assert!(script.contains("PSObject.Properties"));
+        assert!(script.contains("GetValueNames"));
         assert!(script.contains("CurrentVersion\\\\Run") || script.contains("CurrentVersion\\Run"));
     }
 

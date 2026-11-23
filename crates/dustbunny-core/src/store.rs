@@ -437,8 +437,21 @@ impl SnapshotStore {
     pub fn drop_saved_trees(&self) -> Result<(usize, u64)> {
         let mut changed = 0usize;
         let mut freed = 0u64;
-        for meta in self.list()? {
-            let dir = self.snapshot_dir(&meta.id);
+        if !self.paths.scans.is_dir() {
+            return Ok((changed, freed));
+        }
+        for entry in fs::read_dir(&self.paths.scans)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let dir = entry.path();
+            if !dir.join(META_FILE).is_file() {
+                continue;
+            }
             let mut removed = false;
             for name in [TREE_FILE, LIVE_FILE] {
                 let path = dir.join(name);
@@ -553,9 +566,24 @@ impl<W: Write> Write for CrcWriter<W> {
     }
 }
 
+struct CountingWriter<W: Write> {
+    inner: W,
+    bytes: u64,
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes = self.bytes.saturating_add(written as u64);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
-    let uncompressed = postcard::to_stdvec(tree)
-        .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))?;
     let tmp = path.with_extension("tmp");
     {
         let mut file = fs::File::create(&tmp)?;
@@ -564,8 +592,19 @@ fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
             inner: file,
             hasher: crc32fast::Hasher::new(),
         };
-        let mut encoder = zstd::stream::write::Encoder::new(writer, 3)?;
-        encoder.write_all(&uncompressed)?;
+        let encoder = zstd::stream::write::Encoder::new(writer, 3)?;
+        let buffered = std::io::BufWriter::with_capacity(256 * 1024, encoder);
+        let mut counting = CountingWriter {
+            inner: buffered,
+            bytes: 0,
+        };
+        postcard::to_io(tree, &mut counting)
+            .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))?;
+        let uncompressed_len = counting.bytes;
+        let encoder = counting
+            .inner
+            .into_inner()
+            .map_err(|err| Error::Io(err.into_error()))?;
         let mut writer = encoder.finish()?;
         let crc = writer.hasher.finalize();
         let file = &mut writer.inner;
@@ -574,7 +613,7 @@ fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
         header[..8].copy_from_slice(TREE_MAGIC);
         header[8..12].copy_from_slice(&TREE_FORMAT_VERSION.to_le_bytes());
         header[12..16].copy_from_slice(&crc.to_le_bytes());
-        header[16..24].copy_from_slice(&(uncompressed.len() as u64).to_le_bytes());
+        header[16..24].copy_from_slice(&uncompressed_len.to_le_bytes());
         file.write_all(&header)?;
         file.sync_all()?;
     }
@@ -647,7 +686,7 @@ pub fn decode_path(encoded: &str) -> Result<PathBuf> {
     let bytes = BASE64
         .decode(encoded)
         .map_err(|err| Error::Internal(format!("invalid path encoding: {err}")))?;
-    Ok(PathBuf::from(OsBytes::from(bytes).as_os_str()))
+    Ok(OsBytes::from(bytes).into_path_buf())
 }
 
 /// Metadata used by tests and diagnostics.

@@ -24,12 +24,20 @@ impl OsBytes {
         Self::from_os(path.as_os_str())
     }
 
-    pub fn as_os_str(&self) -> OsString {
-        OsString::assert_from_raw_vec(self.0.clone())
+    pub fn as_os_str(&self) -> std::borrow::Cow<'_, OsStr> {
+        OsStr::assert_from_raw_bytes(&self.0)
+    }
+
+    pub fn into_os_string(self) -> OsString {
+        OsString::assert_from_raw_vec(self.0)
     }
 
     pub fn to_path_buf(&self) -> PathBuf {
-        PathBuf::from(self.as_os_str())
+        Path::new(&*self.as_os_str()).to_path_buf()
+    }
+
+    pub fn into_path_buf(self) -> PathBuf {
+        PathBuf::from(self.into_os_string())
     }
 
     pub fn display(&self) -> String {

@@ -30,7 +30,6 @@ use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -458,6 +457,7 @@ pub async fn update_install(app: AppHandle) -> ApiResult<()> {
     let version_for_progress = version.clone();
     let app_for_progress = app.clone();
     let mut downloaded = 0usize;
+    let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let _ = app.emit(
         "update-progress",
         json!({ "state": "starting", "version": version, "downloaded": 0, "total": null }),
@@ -466,15 +466,19 @@ pub async fn update_install(app: AppHandle) -> ApiResult<()> {
         .download_and_install(
             move |chunk, total| {
                 downloaded += chunk;
-                let _ = app_for_progress.emit(
-                    "update-progress",
-                    json!({
-                        "state": "downloading",
-                        "version": version_for_progress,
-                        "downloaded": downloaded,
-                        "total": total,
-                    }),
-                );
+                let done = total.is_some_and(|expected| downloaded as u64 >= expected);
+                if done || last_emit.elapsed() >= std::time::Duration::from_millis(100) {
+                    last_emit = std::time::Instant::now();
+                    let _ = app_for_progress.emit(
+                        "update-progress",
+                        json!({
+                            "state": "downloading",
+                            "version": version_for_progress,
+                            "downloaded": downloaded,
+                            "total": total,
+                        }),
+                    );
+                }
             },
             || {},
         )
@@ -791,20 +795,35 @@ pub async fn index_search(
                 .map_err(|_| ApiError::from("index tree lock poisoned".to_owned()))?;
             return Ok(dustbunny_core::search::search_tree(&tree, &query, limit));
         }
-        let index_store = IndexStore::open(&state.store.paths.root)?;
-        let _meta = index_store
-            .meta()?
-            .ok_or_else(|| ApiError::from("the Dust Index has not been built".to_owned()))?;
-        let tree = index_store
-            .load_tree()?
-            .ok_or_else(|| ApiError::from("the Dust Index tree is missing".to_owned()))?;
-        let response = dustbunny_core::search::search_tree(&tree, &query, limit);
-        if let Ok(mut slot) = state.index.lock() {
-            *slot = Some(Arc::new(IndexData {
-                tree: Arc::new(std::sync::RwLock::new(tree)),
-            }));
-        }
-        Ok(response)
+        let data = {
+            let _load_guard = state
+                .index_load_lock
+                .lock()
+                .map_err(|_| ApiError::from("index load lock poisoned".to_owned()))?;
+            if let Some(data) = state.index.lock().ok().and_then(|slot| slot.clone()) {
+                data
+            } else {
+                let index_store = IndexStore::open(&state.store.paths.root)?;
+                let _meta = index_store.meta()?.ok_or_else(|| {
+                    ApiError::from("the Dust Index has not been built".to_owned())
+                })?;
+                let tree = index_store
+                    .load_tree()?
+                    .ok_or_else(|| ApiError::from("the Dust Index tree is missing".to_owned()))?;
+                let data = Arc::new(IndexData {
+                    tree: Arc::new(std::sync::RwLock::new(tree)),
+                });
+                if let Ok(mut slot) = state.index.lock() {
+                    *slot = Some(Arc::clone(&data));
+                }
+                data
+            }
+        };
+        let tree = data
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("index tree lock poisoned".to_owned()))?;
+        Ok(dustbunny_core::search::search_tree(&tree, &query, limit))
     })
     .await
 }
@@ -1015,17 +1034,6 @@ pub async fn remote_cloud_connect(
     app: AppHandle,
     provider: String,
 ) -> ApiResult<CloudConnectStart> {
-    let state = app.state::<AppState>();
-    let mut slot = state
-        .cloud_connect
-        .lock()
-        .map_err(|_| ApiError::from("cloud connection lock poisoned".to_owned()))?;
-    if slot.is_some() {
-        return Err(ApiError {
-            code: "busy".to_owned(),
-            message: "a cloud connection is already waiting for the browser".to_owned(),
-        });
-    }
     let (remote, args) = match provider.as_str() {
         "google_drive" => (
             "dustbunny-gdrive",
@@ -1049,46 +1057,74 @@ pub async fn remote_cloud_connect(
         });
     };
     let remote = remote.to_owned();
-    let bin = rclone::detect()
-        .ok_or_else(|| ApiError::from("rclone is not installed or is not on PATH".to_owned()))?;
-    if rclone::remote_exists(&bin, &remote)? {
-        return Ok(CloudConnectStart {
-            started: false,
-            remote,
+    off_thread("cloud connect", move || {
+        let state = app.state::<AppState>();
+        {
+            let slot = state
+                .cloud_connect
+                .lock()
+                .map_err(|_| ApiError::from("cloud connection lock poisoned".to_owned()))?;
+            if slot.is_some() {
+                return Err(ApiError {
+                    code: "busy".to_owned(),
+                    message: "a cloud connection is already waiting for the browser".to_owned(),
+                });
+            }
+        }
+        let bin = rclone::detect().ok_or_else(|| {
+            ApiError::from("rclone is not installed or is not on PATH".to_owned())
+        })?;
+        if rclone::remote_exists(&bin, &remote)? {
+            return Ok(CloudConnectStart {
+                started: false,
+                remote,
+            });
+        }
+        let job = Arc::new(CloudConnectJob {
+            cancel: Arc::new(AtomicBool::new(false)),
         });
-    }
-    let job = Arc::new(CloudConnectJob {
-        cancel: Arc::new(AtomicBool::new(false)),
-    });
-    *slot = Some(Arc::clone(&job));
-    drop(slot);
+        {
+            let mut slot = state
+                .cloud_connect
+                .lock()
+                .map_err(|_| ApiError::from("cloud connection lock poisoned".to_owned()))?;
+            if slot.is_some() {
+                return Err(ApiError {
+                    code: "busy".to_owned(),
+                    message: "a cloud connection is already waiting for the browser".to_owned(),
+                });
+            }
+            *slot = Some(Arc::clone(&job));
+        }
 
-    let remote_for_thread = remote.clone();
-    let provider_for_thread = provider.clone();
-    let app_for_thread = app.clone();
-    let job_for_thread = Arc::clone(&job);
-    if let Err(err) = std::thread::Builder::new()
-        .name("dustbunny-cloud-connect".to_owned())
-        .spawn(move || {
-            run_cloud_connect(
-                app_for_thread,
-                job_for_thread,
-                bin,
-                remote_for_thread,
-                provider_for_thread,
-                args,
-            );
+        let remote_for_thread = remote.clone();
+        let provider_for_thread = provider.clone();
+        let app_for_thread = app.clone();
+        let job_for_thread = Arc::clone(&job);
+        if let Err(err) = std::thread::Builder::new()
+            .name("dustbunny-cloud-connect".to_owned())
+            .spawn(move || {
+                run_cloud_connect(
+                    app_for_thread,
+                    job_for_thread,
+                    bin,
+                    remote_for_thread,
+                    provider_for_thread,
+                    args,
+                );
+            })
+        {
+            clear_cloud_job(&app, &job);
+            return Err(ApiError::from(format!(
+                "cannot start the rclone connection: {err}"
+            )));
+        }
+        Ok(CloudConnectStart {
+            started: true,
+            remote,
         })
-    {
-        clear_cloud_job(&app, &job);
-        return Err(ApiError::from(format!(
-            "cannot start the rclone connection: {err}"
-        )));
-    }
-    Ok(CloudConnectStart {
-        started: true,
-        remote,
     })
+    .await
 }
 
 #[tauri::command]
@@ -1564,7 +1600,9 @@ fn ssh_probe_error(probe: SshProbe) -> ApiError {
 pub async fn scan_cancel(app: AppHandle, scan_id: String) -> ApiResult<bool> {
     off_thread("scan cancel", move || {
         let state = app.state::<AppState>();
-        let view = state.get_or_load(&scan_id)?;
+        let Some(view) = state.get_loaded(&scan_id) else {
+            return Ok(false);
+        };
         Ok(view.cancel())
     })
     .await
@@ -1573,21 +1611,25 @@ pub async fn scan_cancel(app: AppHandle, scan_id: String) -> ApiResult<bool> {
 /// Drop a completed session-only scan from memory. Saved records and running
 /// scans are left alone.
 #[tauri::command]
-pub fn scan_release(state: State<'_, AppState>, scan_id: String) -> ApiResult<bool> {
-    let Some(view) = state.get_loaded(&scan_id) else {
-        return Ok(false);
-    };
-    if view.status() == ScanStatus::Scanning {
-        return Err(ApiError::from(
-            "cannot release a scan while it is running".to_owned(),
-        ));
-    }
-    let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
-    if saved {
-        return Ok(false);
-    }
-    view.stop_live();
-    Ok(state.remove(&scan_id).is_some())
+pub async fn scan_release(app: AppHandle, scan_id: String) -> ApiResult<bool> {
+    off_thread("scan release", move || {
+        let state = app.state::<AppState>();
+        let Some(view) = state.get_loaded(&scan_id) else {
+            return Ok(false);
+        };
+        if view.status() == ScanStatus::Scanning {
+            return Err(ApiError::from(
+                "cannot release a scan while it is running".to_owned(),
+            ));
+        }
+        let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
+        if saved {
+            return Ok(false);
+        }
+        view.stop_live();
+        Ok(state.remove(&scan_id).is_some())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1809,11 +1851,8 @@ fn children_page(
     // the folder ordered; a filter still has to look at all of them.
     let (ids, total) = match filter {
         Some(filter) => {
-            let needle = filter.to_lowercase();
-            let mut ids = tree.children_sorted(node, sort);
-            ids.retain(|id| tree.name(*id).to_lowercase().contains(&needle));
-            let total = ids.len();
-            (ids, total)
+            let end = offset.saturating_add(limit);
+            tree.filtered_children_page(node, sort, filter, end)
         }
         None => {
             let total = tree.child_count(node);
@@ -2152,20 +2191,25 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
     } else {
         trash_paths(&plan)
     };
-    {
+    let gone_node_ids: Vec<NodeId> = plan
+        .items
+        .iter()
+        .filter(|item| !Path::new(&item.path).exists())
+        .map(|item| item.node_id)
+        .collect();
+    let updated_live = {
         let mut tree = view
             .tree
             .write()
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
         let before = (tree.total_allocated, tree.total_files, tree.total_dirs);
-        for item in &plan.items {
-            if !Path::new(&item.path).exists()
-                && tree
-                    .nodes
-                    .get(item.node_id as usize)
-                    .is_some_and(|node| !node.dead)
+        for node_id in gone_node_ids {
+            if tree
+                .nodes
+                .get(node_id as usize)
+                .is_some_and(|node| !node.dead)
             {
-                tree.remove_subtree(item.node_id);
+                tree.remove_subtree(node_id);
             }
         }
         let removed = (before.1.saturating_sub(tree.total_files)
@@ -2178,9 +2222,23 @@ fn execute_cleanup(state: &AppState, request: CleanupExecuteRequest) -> ApiResul
                 .saturating_add(tree.total_allocated as i64 - before.0 as i64);
             live.updated_at = Some(dustbunny_core::now_rfc3339());
             view.set_live(live.clone());
-            let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
-            if saved && let Err(err) = state.store.persist_live_state(&view.id, &live, Some(&tree))
-            {
+            Some(live)
+        } else {
+            None
+        }
+    };
+    if let Some(live) = updated_live {
+        let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
+        if saved {
+            let persist_result = if state.store.keeps_tree(&view.id) {
+                match view.tree.read() {
+                    Ok(tree) => state.store.persist_live_state(&view.id, &live, Some(&tree)),
+                    Err(_) => Err(dustbunny_core::Error::internal("scan tree lock poisoned")),
+                }
+            } else {
+                state.store.persist_live_state(&view.id, &live, None)
+            };
+            if let Err(err) = persist_result {
                 tracing::warn!(?err, scan_id = %view.id, "cannot persist cleanup result");
             }
         }
@@ -2235,21 +2293,27 @@ pub async fn coverage_get(app: AppHandle, scan_id: String) -> ApiResult<Coverage
 pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
     off_thread("history list", move || {
         let state = app.state::<AppState>();
+        let loaded = state.loaded_live_states();
+        let mut mount_cache = std::collections::HashMap::new();
         Ok(state
             .store
             .list()?
             .into_iter()
             .map(|mut meta| {
-                dustbunny_core::volumes::stamp_read_only_mounts(&mut meta.roots);
-                dustbunny_core::volumes::stamp_read_only_mounts(&mut meta.scope.roots);
-                let view = state.get_loaded(&meta.id);
-                // A loaded run's watcher knows its state; the record on disk
-                // only has what the scan left there when it finished.
-                if let Some(view) = &view {
-                    meta.live = view.live();
+                dustbunny_core::volumes::stamp_read_only_mounts_cached(
+                    &mut meta.roots,
+                    &mut mount_cache,
+                );
+                dustbunny_core::volumes::stamp_read_only_mounts_cached(
+                    &mut meta.scope.roots,
+                    &mut mount_cache,
+                );
+                let live = loaded.get(&meta.id);
+                if let Some(live) = live {
+                    meta.live = live.clone();
                 }
                 HistoryEntry {
-                    available: view.is_some(),
+                    available: live.is_some(),
                     meta,
                 }
             })
@@ -2522,20 +2586,25 @@ fn build_layout_node(
         } else {
             total
         };
-        // Rank only the children the layout draws, so a folder with tens of
-        // thousands of entries only orders the dozen rows that are shown.
         let ranked = tree.top_children(id, sort, capacity.min(*budget).max(1));
-        let mut shown = HashSet::with_capacity(ranked.len());
+        let mut shown_count = 0usize;
+        let mut shown_size = 0u64;
+        let mut shown_allocated = 0u64;
+        let mut shown_files = 0u32;
         for child in ranked {
             if *budget == 0 {
                 *truncated = true;
                 break;
             }
-            if shown.len() >= capacity {
+            if shown_count >= capacity {
                 break;
             }
             *budget -= 1;
-            shown.insert(child);
+            shown_count += 1;
+            let child_node = &tree.nodes[child as usize];
+            shown_size = shown_size.saturating_add(child_node.size);
+            shown_allocated = shown_allocated.saturating_add(child_node.allocated);
+            shown_files = shown_files.saturating_add(child_node.file_count);
             children.push(build_layout_node(
                 tree,
                 child,
@@ -2546,16 +2615,16 @@ fn build_layout_node(
                 truncated,
             ));
         }
-        if total > shown.len() {
-            let hidden = (total - shown.len()) as u32;
-            let mut other = LayoutNode {
+        if total > shown_count {
+            let hidden = (total - shown_count) as u32;
+            let other = LayoutNode {
                 id: u32::MAX - 1,
                 name: String::new(),
                 kind: "other",
-                size: 0,
-                allocated: 0,
+                size: node.size.saturating_sub(shown_size),
+                allocated: node.allocated.saturating_sub(shown_allocated),
                 mtime: 0,
-                file_count: 0,
+                file_count: node.file_count.saturating_sub(shown_files),
                 dir_count: 0,
                 flags: 0,
                 is_dir: false,
@@ -2563,15 +2632,6 @@ fn build_layout_node(
                 other_count: hidden,
                 children: Vec::new(),
             };
-            for child in tree.children(id) {
-                let child_node = &tree.nodes[*child as usize];
-                if child_node.dead || shown.contains(child) {
-                    continue;
-                }
-                other.size = other.size.saturating_add(child_node.size);
-                other.allocated = other.allocated.saturating_add(child_node.allocated);
-                other.file_count = other.file_count.saturating_add(child_node.file_count);
-            }
             children.push(other);
             *truncated = true;
         }

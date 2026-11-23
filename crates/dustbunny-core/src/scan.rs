@@ -13,8 +13,8 @@ use crate::platform::{
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
 use crate::volumes::{
-    VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, mount_points,
-    refresh_volume, skips_mount, snapshot_volumes,
+    VolumeInfo, VolumeSnapshot, containing_volume, is_volume_root, list_volumes, skips_mount,
+    snapshot_volumes,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -209,6 +209,8 @@ struct WorkerEntry {
     nlink: u64,
     child_path: Option<PathBuf>,
     child_device: u64,
+    child_may_contain_app_data: bool,
+    child_may_contain_mount: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -235,6 +237,18 @@ struct Job {
     node_id: NodeId,
     path: PathBuf,
     device: u64,
+    may_contain_app_data: bool,
+    may_contain_mount: bool,
+}
+
+fn dir_may_contain_app_data(dir_key: &[u8], app_key: Option<&[u8]>) -> bool {
+    app_key.is_some_and(|app| dir_key.starts_with(app) || app.starts_with(dir_key))
+}
+
+fn dir_may_contain_mount(dir_key: &[u8], mounts: &HashSet<Vec<u8>>) -> bool {
+    mounts
+        .iter()
+        .any(|mount| mount.len() > dir_key.len() && mount.starts_with(dir_key))
 }
 
 struct ScanAccumulator {
@@ -274,11 +288,25 @@ impl ScanAccumulator {
 /// Validate and prepare a scan. This is cheap enough to call before spawning a
 /// worker thread and gives the UI an immediate tree/roots to display.
 pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
-    prepare_scan_with_mounts(request, mount_points())
+    let volumes = list_volumes();
+    let mount_set = volumes
+        .iter()
+        .map(|volume| path_key(Path::new(&volume.mount)))
+        .collect();
+    prepare_scan_with_volumes(request, volumes, mount_set)
 }
 
+#[cfg(test)]
 fn prepare_scan_with_mounts(
     request: ScanRequest,
+    mount_set: HashSet<Vec<u8>>,
+) -> crate::Result<PreparedScan> {
+    prepare_scan_with_volumes(request, list_volumes(), mount_set)
+}
+
+fn prepare_scan_with_volumes(
+    request: ScanRequest,
+    volumes: Vec<VolumeInfo>,
     mount_set: HashSet<Vec<u8>>,
 ) -> crate::Result<PreparedScan> {
     if request.roots.is_empty() {
@@ -313,7 +341,6 @@ fn prepare_scan_with_mounts(
 
     let mut options = request.options;
     options.workers = options.workers.clamp(1, 32);
-    let volumes = list_volumes();
     let mounts = Arc::new(mount_set);
     let mut tree = Tree::new();
     let mut prepared_roots = Vec::new();
@@ -482,10 +509,18 @@ where
     let mut backlog: VecDeque<Job> = prepared
         .roots
         .iter()
-        .map(|root| Job {
-            node_id: root.node_id,
-            path: root.path.clone(),
-            device: root.device,
+        .map(|root| {
+            let root_key = path_key(&root.path);
+            Job {
+                node_id: root.node_id,
+                path: root.path.clone(),
+                device: root.device,
+                may_contain_app_data: dir_may_contain_app_data(
+                    &root_key,
+                    worker_context.app_key.as_deref(),
+                ),
+                may_contain_mount: dir_may_contain_mount(&root_key, &worker_context.mounts),
+            }
         })
         .collect();
 
@@ -525,12 +560,16 @@ where
             } else {
                 accumulator.progress.errors += 1;
             }
-            accumulator.add_issue(CoverageIssue {
-                path_b64: BASE64.encode(OsBytes::from_path(&issue.path).0),
-                display_path: issue.path.display().to_string(),
-                kind: issue.kind,
-                message: issue.message.clone(),
-            });
+            if accumulator.issues.len() < 500 {
+                accumulator.add_issue(CoverageIssue {
+                    path_b64: BASE64.encode(OsBytes::from_path(&issue.path).0),
+                    display_path: issue.path.display().to_string(),
+                    kind: issue.kind,
+                    message: issue.message.clone(),
+                });
+            } else {
+                accumulator.issue_count += 1;
+            }
         }
         if result.read_error {
             let denied = result
@@ -542,77 +581,90 @@ where
             } else {
                 accumulator.progress.dirs_errored += 1;
             }
-            if let Ok(mut tree) = prepared.tree.write() {
-                tree.set_denied(result.parent_id);
-            }
         } else {
             accumulator.progress.dirs_visited += 1;
         }
 
-        let mut tree = prepared
-            .tree
-            .write()
-            .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
-        let mut new_jobs: Vec<Job> = Vec::new();
-        for entry in result.entries {
-            let mut allocated = entry.allocated;
-            let mut flags = entry.flags;
-            if entry.kind != EntryKind::Directory
-                && entry.nlink > 1
-                && let Some(identity) = entry.identity
-                && !accumulator.hardlinks_seen.insert(identity)
-            {
-                allocated = 0;
-                flags |= FLAG_HARDLINK_DUP;
-                accumulator.progress.hardlinks += 1;
+        if result.read_error || !result.entries.is_empty() {
+            let mut batch: Vec<NewEntry> = Vec::with_capacity(result.entries.len());
+            let mut dir_jobs: Vec<(usize, PathBuf, u64, bool, bool)> = Vec::new();
+            for entry in result.entries {
+                let mut allocated = entry.allocated;
+                let mut flags = entry.flags;
+                if entry.kind != EntryKind::Directory
+                    && entry.nlink > 1
+                    && let Some(identity) = entry.identity
+                    && !accumulator.hardlinks_seen.insert(identity)
+                {
+                    allocated = 0;
+                    flags |= FLAG_HARDLINK_DUP;
+                    accumulator.progress.hardlinks += 1;
+                }
+
+                match entry.kind {
+                    EntryKind::Directory => {
+                        if let Some(child_path) = entry.child_path {
+                            dir_jobs.push((
+                                batch.len(),
+                                child_path,
+                                entry.child_device,
+                                entry.child_may_contain_app_data,
+                                entry.child_may_contain_mount,
+                            ));
+                        }
+                    }
+                    EntryKind::File => {
+                        accumulator.progress.files += 1;
+                        if flags & FLAG_PLACEHOLDER != 0 {
+                            accumulator.progress.placeholders += 1;
+                        }
+                    }
+                    EntryKind::Symlink => accumulator.progress.symlinks += 1,
+                    EntryKind::Other => accumulator.progress.special += 1,
+                }
+
+                batch.push(NewEntry {
+                    name: entry.name,
+                    kind: entry.kind,
+                    flags,
+                    size: entry.size,
+                    allocated,
+                    mtime: entry.mtime,
+                });
             }
 
-            let new_entry = NewEntry {
-                name: entry.name,
-                kind: entry.kind,
-                flags,
-                size: entry.size,
-                allocated,
-                mtime: entry.mtime,
-            };
-            let new_id = match tree.insert_entry(result.parent_id, new_entry) {
-                Some(id) => id,
-                None => continue,
-            };
-
-            match entry.kind {
-                EntryKind::Directory => {
-                    accumulator.progress.total_dirs = tree.total_dirs;
-                    if let Some(child_path) = entry.child_path {
-                        pending += 1;
-                        new_jobs.push(Job {
-                            node_id: new_id,
-                            path: child_path,
-                            device: entry.child_device,
-                        });
-                    }
-                }
-                EntryKind::File => {
-                    accumulator.progress.files += 1;
-                    if flags & FLAG_PLACEHOLDER != 0 {
-                        accumulator.progress.placeholders += 1;
-                    }
-                }
-                EntryKind::Symlink => accumulator.progress.symlinks += 1,
-                EntryKind::Other => accumulator.progress.special += 1,
+            let mut tree = prepared
+                .tree
+                .write()
+                .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+            if result.read_error {
+                tree.set_denied(result.parent_id);
             }
-            if flags & FLAG_PLACEHOLDER != 0 && entry.kind != EntryKind::File {
-                // Placeholders are still worth surfacing even if not regular.
+            let inserted_ids = if batch.is_empty() {
+                Vec::new()
+            } else {
+                tree.insert_entries_batch(result.parent_id, batch)
+            };
+            accumulator.progress.total_files = tree.total_files;
+            accumulator.progress.total_dirs = tree.total_dirs;
+            accumulator.progress.logical = tree.total_logical;
+            accumulator.progress.allocated = tree.total_allocated;
+            drop(tree);
+
+            for (idx, child_path, child_device, may_app, may_mount) in dir_jobs {
+                if let Some(&new_id) = inserted_ids.get(idx) {
+                    pending += 1;
+                    backlog.push_back(Job {
+                        node_id: new_id,
+                        path: child_path,
+                        device: child_device,
+                        may_contain_app_data: may_app,
+                        may_contain_mount: may_mount,
+                    });
+                }
             }
         }
-        accumulator.progress.total_files = tree.total_files;
-        accumulator.progress.total_dirs = tree.total_dirs;
-        accumulator.progress.logical = tree.total_logical;
-        accumulator.progress.allocated = tree.total_allocated;
         accumulator.progress.current_path = result.current_path;
-        drop(tree);
-
-        backlog.extend(new_jobs);
         flush_jobs(&job_tx, &mut backlog)?;
 
         let now = Instant::now();
@@ -678,6 +730,10 @@ where
             }
         }
     }
+    let refreshed_volumes: std::collections::HashMap<Vec<u8>, VolumeInfo> = list_volumes()
+        .into_iter()
+        .map(|volume| (path_key(Path::new(&volume.mount)), volume))
+        .collect();
     let mut scanned_sum = 0u64;
     let mut used_sum = 0u64;
     let mut counted_volume = false;
@@ -688,7 +744,8 @@ where
             .find(|volume| &volume.id == volume_id)
         {
             counted_volume = true;
-            let volume_used = refresh_volume(&volume.mount)
+            let volume_used = refreshed_volumes
+                .get(&path_key(Path::new(&volume.mount)))
                 .map(|refreshed| refreshed.used_bytes)
                 .unwrap_or(volume.used_bytes);
             scanned_sum = scanned_sum.saturating_add(*allocated);
@@ -729,7 +786,7 @@ where
 
     let mut volumes = snapshot_volumes(&prepared.volumes);
     for volume in &mut volumes {
-        if let Some(refreshed) = refresh_volume(&volume.mount) {
+        if let Some(refreshed) = refreshed_volumes.get(&path_key(Path::new(&volume.mount))) {
             volume.total_bytes = refreshed.total_bytes;
             volume.available_bytes = refreshed.available_bytes;
             volume.used_bytes = refreshed.used_bytes;
@@ -835,17 +892,20 @@ fn flush_jobs(tx: &Sender<Job>, backlog: &mut VecDeque<Job>) -> Result<(), crate
 }
 
 fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: WorkerContext) {
+    use os_str_bytes::OsStringBytes;
+
+    let has_globs = !context.globs.is_empty();
     while let Ok(job) = job_rx.recv() {
         if context.cancel.load(Ordering::Relaxed) {
             break;
         }
-        let parent = job.path.clone();
+        let parent = job.path;
         let mut entries = Vec::new();
         let mut issues = Vec::new();
         let mut read_error = false;
         let mut excluded_entries = 0u64;
         let mut mount_aliases = 0u64;
-        let mut current_path = parent.display().to_string();
+        let current_path = parent.display().to_string();
         match fs::read_dir(&parent) {
             Ok(reader) => {
                 for entry in reader {
@@ -865,34 +925,35 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                             continue;
                         }
                     };
-                    let path = entry.path();
-                    let name = entry.file_name();
-                    let name_bytes = OsBytes::from_os(&name).0;
-                    current_path = path.display().to_string();
-                    let key = if context.app_key.is_some() || !context.mounts.is_empty() {
-                        Some(path_key(&path))
-                    } else {
-                        None
-                    };
-                    if let (Some(app_key), Some(key)) = (&context.app_key, &key)
-                        && key.starts_with(app_key)
-                    {
-                        excluded_entries += 1;
-                        continue;
-                    }
-                    if context.globs.is_match(&path) {
-                        excluded_entries += 1;
-                        continue;
-                    }
+                    let name_bytes = entry.file_name().into_raw_vec();
                     if !context.include_hidden && name_bytes.starts_with(b".") {
                         excluded_entries += 1;
                         continue;
+                    }
+                    let mut path: Option<PathBuf> = None;
+                    let mut key: Option<Vec<u8>> = None;
+                    if job.may_contain_app_data
+                        && let Some(app_key) = &context.app_key
+                    {
+                        let p = path.get_or_insert_with(|| entry.path());
+                        let k = key.get_or_insert_with(|| path_key(p));
+                        if k.starts_with(app_key) {
+                            excluded_entries += 1;
+                            continue;
+                        }
+                    }
+                    if has_globs {
+                        let p = path.get_or_insert_with(|| entry.path());
+                        if context.globs.is_match(p) {
+                            excluded_entries += 1;
+                            continue;
+                        }
                     }
                     let metadata = match entry.metadata() {
                         Ok(metadata) => metadata,
                         Err(err) => {
                             issues.push(WorkerIssue {
-                                path: path.clone(),
+                                path: path.unwrap_or_else(|| entry.path()),
                                 kind: classify_io_error(&err),
                                 message: Some(err.to_string()),
                                 is_dir_denied: false,
@@ -902,22 +963,29 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                     };
                     let kind = entry_kind(metadata.file_type());
                     let mut flags = hidden_flag(&name_bytes, &metadata);
-                    let sized: SizedMeta = sized_meta(&metadata, &path);
+                    let sized: SizedMeta = sized_meta(&metadata, &parent);
                     let mut allocated = sized.allocated;
                     let mut size = sized.size;
                     let mut child_path = None;
                     let mut child_device = 0;
+                    let mut child_may_contain_app_data = false;
+                    let mut child_may_contain_mount = false;
                     match kind {
                         EntryKind::Directory => {
+                            let dir_path = path.unwrap_or_else(|| entry.path());
                             let device_changed = crosses_filesystem(job.device, &metadata);
-                            let is_mount =
-                                key.as_ref().is_some_and(|key| context.mounts.contains(key));
+                            let is_mount = if job.may_contain_mount {
+                                let k = key.get_or_insert_with(|| path_key(&dir_path));
+                                context.mounts.contains(k)
+                            } else {
+                                false
+                            };
                             if skips_mount(is_mount, device_changed, context.cross_filesystems) {
                                 if is_mount && !device_changed {
                                     mount_aliases += 1;
                                 } else {
                                     issues.push(WorkerIssue {
-                                        path: path.clone(),
+                                        path: dir_path,
                                         kind: IssueKind::MountSkipped,
                                         message: Some(
                                             "different filesystem, skipped by scan policy"
@@ -928,7 +996,18 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                                 }
                                 continue;
                             }
-                            child_path = Some(path.clone());
+                            if job.may_contain_app_data || job.may_contain_mount {
+                                let k = key.get_or_insert_with(|| path_key(&dir_path));
+                                if job.may_contain_app_data {
+                                    child_may_contain_app_data =
+                                        dir_may_contain_app_data(k, context.app_key.as_deref());
+                                }
+                                if job.may_contain_mount {
+                                    child_may_contain_mount =
+                                        dir_may_contain_mount(k, &context.mounts);
+                                }
+                            }
+                            child_path = Some(dir_path);
                             child_device = device_id(&metadata);
                             allocated = 0;
                             size = 0;
@@ -945,9 +1024,6 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                             if is_cloud_placeholder(&metadata) {
                                 flags |= FLAG_PLACEHOLDER;
                                 allocated = 0;
-                            }
-                            if sized.identity.is_some() {
-                                // Identity is used by the coordinator for hardlink dedupe.
                             }
                         }
                     }
@@ -972,13 +1048,15 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                         nlink: sized.nlink,
                         child_path,
                         child_device,
+                        child_may_contain_app_data,
+                        child_may_contain_mount,
                     });
                 }
             }
             Err(err) => {
                 read_error = true;
                 issues.push(WorkerIssue {
-                    path: parent.clone(),
+                    path: parent,
                     kind: classify_io_error(&err),
                     message: Some(err.to_string()),
                     is_dir_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
