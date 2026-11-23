@@ -181,6 +181,10 @@ const SunburstCanvas = memo(function SunburstCanvas({
   const drawRef = useRef<() => void>(() => {});
   const targetedLayoutRef = useRef<SunburstLayout | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const lastInputRef = useRef<{
+    focus: LayoutNode;
+    metric: ChartMetric;
+  } | null>(null);
   const hatchRef = useRef<CanvasPattern | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -255,6 +259,7 @@ const SunburstCanvas = memo(function SunburstCanvas({
       animator.reset();
       targetedLayoutRef.current = null;
       lastSizeRef.current = null;
+      lastInputRef.current = null;
       nodesRef.current = [];
       setAnimating(false);
       return;
@@ -262,19 +267,28 @@ const SunburstCanvas = memo(function SunburstCanvas({
     if (targetedLayoutRef.current === layout) return;
     // A pane or window resize re-divides the same rings; adopting it keeps the
     // picture attached to the pointer instead of sliding under it.
-    const previous = lastSizeRef.current;
+    const previousSize = lastSizeRef.current;
+    const previousInput = lastInputRef.current;
     lastSizeRef.current = { width: size.width, height: size.height };
+    lastInputRef.current = { focus, metric };
     targetedLayoutRef.current = layout;
     const sizeChanged =
-      previous !== null &&
-      (previous.width !== size.width || previous.height !== size.height);
+      previousSize !== null &&
+      (previousSize.width !== size.width ||
+        previousSize.height !== size.height);
+    const resizeOnly =
+      sizeChanged &&
+      animator.isSettled &&
+      previousInput !== null &&
+      previousInput.focus === focus &&
+      previousInput.metric === metric;
     animator.setTarget(
       wedgeTargets(layout),
-      !reducedMotion && !sizeChanged,
+      !reducedMotion && !resizeOnly,
       !reducedMotion,
     );
     setAnimating(!animator.isSettled);
-  }, [layout, reducedMotion, size]);
+  }, [focus, layout, metric, reducedMotion, size]);
 
   useEffect(() => {
     if (!reducedMotion) return;
