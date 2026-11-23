@@ -205,15 +205,21 @@ export class SunburstAnimator {
       }
     }
 
-    for (const wedge of this.fading) {
-      // Exponential and linear together, so a fade always finishes.
-      wedge.alpha = Math.max(
-        0,
-        wedge.alpha - wedge.alpha * approach * 1.4 - dt * 0.5,
-      );
+    if (this.fading.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.fading.length; i++) {
+        const wedge = this.fading[i]!;
+        wedge.alpha = Math.max(
+          0,
+          wedge.alpha - wedge.alpha * approach * 1.4 - dt * 0.5,
+        );
+        if (wedge.alpha > 0.01) {
+          this.fading[write++] = wedge;
+        }
+      }
+      this.fading.length = write;
+      if (write > 0) moving = true;
     }
-    this.fading = this.fading.filter((wedge) => wedge.alpha > 0.01);
-    if (this.fading.length > 0) moving = true;
 
     if (!moving) {
       // The thresholds above stop inside a hair of the layout; land on it
@@ -260,13 +266,14 @@ export class SunburstAnimator {
    * reveal is never cut in half by a wedge that is about to leave the space.
    */
   private refresh(): void {
-    const arriving: SunburstAnimatedWedge[] = [];
-    const standing: SunburstAnimatedWedge[] = [];
+    this.output.length = 0;
+    for (const wedge of this.fading) this.output.push(wedge);
     for (const wedge of this.alive) {
-      if (wedge.alpha < 0.999 || wedge.grow < 1) arriving.push(wedge);
-      else standing.push(wedge);
+      if (wedge.alpha >= 0.999 && wedge.grow >= 1) this.output.push(wedge);
     }
-    this.output = [...this.fading, ...standing, ...arriving];
+    for (const wedge of this.alive) {
+      if (wedge.alpha < 0.999 || wedge.grow < 1) this.output.push(wedge);
+    }
   }
 }
 

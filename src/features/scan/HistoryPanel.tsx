@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatDate, formatPercent } from "@/lib/format";
-import { locationKey, runsByLocation } from "@/lib/history";
+import { locationKey } from "@/lib/history";
 import CompareDetail from "@/features/history/CompareDetail";
 import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
@@ -33,7 +33,9 @@ export default function HistoryPanel({
       id: currentId,
       roots: roots.length ? roots : recordedRoots,
     });
-    return runsByLocation(scans).get(key) ?? [];
+    return scans
+      .filter((scan) => locationKey(scan) === key)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
   }, [scans, currentId, roots]);
 
   const currentIndex = runs.findIndex((run) => run.id === currentId);

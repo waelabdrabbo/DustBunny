@@ -148,7 +148,7 @@ export default function CleanupItemList({
   );
 }
 
-function GroupRow({
+const GroupRow = memo(function GroupRow({
   row,
   index,
   locale,
@@ -193,7 +193,7 @@ function GroupRow({
       />
     </button>
   );
-}
+});
 
 const CleanupRow = memo(function CleanupRow({
   item,

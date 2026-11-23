@@ -241,18 +241,21 @@
 }
 
 .debloat-posture-fill.is-preview {
+  position: relative;
+  overflow: hidden;
   background-color: color-mix(in srgb, var(--accent) 62%, transparent);
 }
 
-.debloat-posture.is-hovering .debloat-posture-fill.is-preview {
+.debloat-posture.is-hovering .debloat-posture-fill.is-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background-image: linear-gradient(
     90deg,
     transparent 0%,
     color-mix(in srgb, var(--accent-solid-ink) 42%, transparent) 50%,
     transparent 100%
   );
-  background-size: 200% 100%;
-  background-repeat: no-repeat;
   animation: posture-preview-sheen 1.6s var(--ease-standard) infinite;
 }
 
@@ -262,14 +265,16 @@
 
 @keyframes posture-preview-sheen {
   0% {
-    background-position: 150% 0;
+    transform: translateX(-100%);
   }
   100% {
-    background-position: -50% 0;
+    transform: translateX(100%);
   }
 }
 
-[dir="rtl"] .debloat-posture.is-hovering .debloat-posture-fill.is-preview {
+[dir="rtl"]
+  .debloat-posture.is-hovering
+  .debloat-posture-fill.is-preview::after {
   animation-direction: reverse;
 }
 

@@ -60,6 +60,16 @@ export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<T>) => {
       if (event.defaultPrevented) return;
+      const jump = event.metaKey || event.ctrlKey;
+      const isNavKey =
+        event.key === "ArrowDown" ||
+        event.key === "ArrowUp" ||
+        event.key === "Home" ||
+        event.key === "End" ||
+        event.key === "PageDown" ||
+        event.key === "PageUp" ||
+        (!jump && !event.altKey && event.key.length === 1 && event.key !== " ");
+      if (!isNavKey) return;
       const container = containerRef.current;
       if (!container) return;
       const rows = Array.from(
@@ -75,7 +85,6 @@ export function useListNavigation<T extends HTMLElement = HTMLDivElement>({
       if (!Number.isInteger(current) || current < 0) return;
       const total = count ?? rows.length;
 
-      const jump = event.metaKey || event.ctrlKey;
       let next = current;
       if (event.key === "ArrowDown") next = jump ? total - 1 : current + 1;
       else if (event.key === "ArrowUp") next = jump ? 0 : current - 1;

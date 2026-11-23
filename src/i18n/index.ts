@@ -2,7 +2,6 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { dirForLocale } from "@/lib/format";
 import en from "./locales/en.json";
-import ar from "./locales/ar.json";
 
 export interface LocaleOption {
   code: string;
@@ -18,8 +17,24 @@ export const locales: LocaleOption[] = [
 
 const resources = {
   en: { translation: en },
-  ar: { translation: ar },
 };
+
+let arabicBundlePromise: Promise<void> | null = null;
+
+function loadArabicAssets(): Promise<void> {
+  if (!arabicBundlePromise) {
+    arabicBundlePromise = Promise.all([
+      import("./locales/ar.json"),
+      import("@fontsource/ibm-plex-sans-arabic/arabic-400.css"),
+      import("@fontsource/ibm-plex-sans-arabic/arabic-500.css"),
+      import("@fontsource/ibm-plex-sans-arabic/arabic-600.css"),
+      import("@fontsource/ibm-plex-sans-arabic/arabic-700.css"),
+    ]).then(([arModule]) => {
+      i18n.addResourceBundle("ar", "translation", arModule.default, true, true);
+    });
+  }
+  return arabicBundlePromise;
+}
 
 export function normalizeLocale(input: string | null | undefined): string {
   if (!input) return "en";
@@ -37,9 +52,11 @@ export function detectLocale(): string {
   return normalizeLocale(navigator.languages?.[0] ?? navigator.language);
 }
 
+const initialLocale = detectLocale();
+
 i18n.use(initReactI18next).init({
   resources,
-  lng: detectLocale(),
+  lng: initialLocale === "ar" ? "en" : initialLocale,
   fallbackLng: "en",
   interpolation: { escapeValue: false },
   returnNull: false,
@@ -53,10 +70,17 @@ export function applyLocaleToDocument(locale: string): void {
 
 export async function setLanguage(locale: string): Promise<void> {
   const normalized = normalizeLocale(locale);
+  if (normalized === "ar") {
+    await loadArabicAssets();
+  }
   await i18n.changeLanguage(normalized);
   applyLocaleToDocument(normalized);
 }
 
-applyLocaleToDocument(normalizeLocale(i18n.language));
+if (initialLocale === "ar") {
+  void setLanguage("ar");
+} else {
+  applyLocaleToDocument(initialLocale);
+}
 
 export default i18n;

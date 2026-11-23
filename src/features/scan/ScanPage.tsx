@@ -383,16 +383,18 @@ export default function ScanPage() {
     return () => publishChart(false, false);
   }, [hasScan, liveAvailable, publishChart]);
 
+  const toggleLiveMutate = toggleLive.mutate;
+
   useEffect(() => {
     const disposers = [
       registerCommand("sunburst", () => setChart("sunburst")),
       registerCommand("treemap", () => setChart("treemap")),
       registerCommand("live", () => {
-        if (liveAvailable) toggleLive.mutate(livePaused);
+        if (liveAvailable) toggleLiveMutate(livePaused);
       }),
     ];
     return () => disposers.forEach((dispose) => dispose());
-  }, [liveAvailable, livePaused, setChart, toggleLive]);
+  }, [liveAvailable, livePaused, setChart, toggleLiveMutate]);
   const progress = data?.progress;
   const focus = layout.data?.focus;
   const biggest = layout.data?.focus.children?.[0] ?? null;
@@ -565,7 +567,7 @@ export default function ScanPage() {
         liveEnabled
       ) {
         event.preventDefault();
-        toggleLive.mutate(livePaused);
+        toggleLiveMutate(livePaused);
       } else if (event.key === "Backspace") {
         event.preventDefault();
         if (hiddenFocus) setHiddenFocus(false);
@@ -590,7 +592,7 @@ export default function ScanPage() {
     livePaused,
     t,
     toast,
-    toggleLive,
+    toggleLiveMutate,
   ]);
 
   const reveal = async (path: string) => {

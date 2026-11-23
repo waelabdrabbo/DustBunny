@@ -137,9 +137,18 @@ export default function DebloatPage() {
     [tweaks, search, category],
   );
   const pending = pendingCount(selection);
+  const presetSelections = useMemo(() => {
+    const map = new Map<string, DebloatSelection>();
+    for (const preset of data?.presets ?? []) {
+      map.set(preset.id, presetSelection(preset, tweaks));
+    }
+    return map;
+  }, [data?.presets, tweaks]);
+
   const posture = useMemo(() => {
     const previewSelection = hoveredPreset
-      ? presetSelection(hoveredPreset, tweaks)
+      ? (presetSelections.get(hoveredPreset.id) ??
+        presetSelection(hoveredPreset, tweaks))
       : selection;
     const totalAvailable = tweaks.filter((item) => item.available).length;
     const byCategory = categories.map((cat) => {
@@ -189,7 +198,7 @@ export default function DebloatPage() {
       previewing: Boolean(hoveredPreset) || pending > 0,
       byCategory: byCategory.filter((entry) => entry.total > 0),
     };
-  }, [categories, hoveredPreset, pending, selection, tweaks]);
+  }, [categories, hoveredPreset, pending, presetSelections, selection, tweaks]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -233,7 +242,8 @@ export default function DebloatPage() {
   }, [data, tweaksById]);
 
   const presetActive = (preset: DebloatPreset) => {
-    const next = presetSelection(preset, tweaks);
+    const next =
+      presetSelections.get(preset.id) ?? presetSelection(preset, tweaks);
     return pending > 0 && sameSelection(selection, next);
   };
 
@@ -271,13 +281,20 @@ export default function DebloatPage() {
     }
   };
 
+  const wasBusyRef = useRef(false);
+
   useEffect(() => {
+    if (!busy && !wasBusyRef.current) return;
+    wasBusyRef.current = busy;
     void api.setBusy(busy).catch(() => {});
   }, [busy]);
 
   useEffect(
     () => () => {
-      void api.setBusy(false).catch(() => {});
+      if (wasBusyRef.current) {
+        wasBusyRef.current = false;
+        void api.setBusy(false).catch(() => {});
+      }
     },
     [],
   );
@@ -733,7 +750,10 @@ export default function DebloatPage() {
                         onFocus={() => enterPreset(preset)}
                         onBlur={() => leavePreset(preset.id)}
                         onClick={() =>
-                          setSelection(presetSelection(preset, tweaks))
+                          setSelection(
+                            presetSelections.get(preset.id) ??
+                              presetSelection(preset, tweaks),
+                          )
                         }
                       >
                         <span className="debloat-preset-head">

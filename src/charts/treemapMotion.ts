@@ -212,15 +212,21 @@ export class TreemapAnimator {
       }
     }
 
-    for (const tile of this.fading) {
-      // Exponential and linear together, so a fade always finishes.
-      tile.alpha = Math.max(
-        0,
-        tile.alpha - tile.alpha * approach * 1.4 - dt * 0.5,
-      );
+    if (this.fading.length > 0) {
+      let write = 0;
+      for (let i = 0; i < this.fading.length; i++) {
+        const tile = this.fading[i]!;
+        tile.alpha = Math.max(
+          0,
+          tile.alpha - tile.alpha * approach * 1.4 - dt * 0.5,
+        );
+        if (tile.alpha > 0.01) {
+          this.fading[write++] = tile;
+        }
+      }
+      this.fading.length = write;
+      if (write > 0) moving = true;
     }
-    this.fading = this.fading.filter((tile) => tile.alpha > 0.01);
-    if (this.fading.length > 0) moving = true;
 
     if (!moving) {
       // The thresholds above stop inside a hair of the layout; land on it
@@ -260,7 +266,9 @@ export class TreemapAnimator {
 
   /** Fading boxes first so they pass underneath, then the boxes themselves. */
   private refresh(): void {
-    this.output = [...this.fading, ...this.alive];
+    this.output.length = 0;
+    for (const tile of this.fading) this.output.push(tile);
+    for (const tile of this.alive) this.output.push(tile);
   }
 }
 
@@ -335,10 +343,16 @@ export function treemapTargets(
   root: TreemapNode,
   headers?: WeakMap<TreemapNode, number>,
 ): TreemapTarget[] {
+  const childIndex = new Map<TreemapNode, number>();
+  if (root.children) {
+    for (let i = 0; i < root.children.length; i++) {
+      childIndex.set(root.children[i]!, i);
+    }
+  }
   return nodes.map((node) => ({
     key: chartNodeKey(node),
     node,
-    branch: branchIndex(node, root),
+    branch: branchIndex(node, root, childIndex),
     depth: node.depth,
     x0: node.x0,
     y0: node.y0,
@@ -364,11 +378,14 @@ export function treemapHeader(node: TreemapNode): number {
   return TREEMAP_HEADER_HEIGHT;
 }
 
-function branchIndex(node: TreemapNode, root: TreemapNode): number {
+function branchIndex(
+  node: TreemapNode,
+  root: TreemapNode,
+  childIndex: ReadonlyMap<TreemapNode, number>,
+): number {
   let current: TreemapNode = node;
   while (current.parent && current.parent !== root) {
     current = current.parent;
   }
-  if (!root.children) return 0;
-  return Math.max(0, root.children.indexOf(current));
+  return childIndex.get(current) ?? 0;
 }

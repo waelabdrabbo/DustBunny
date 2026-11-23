@@ -5568,7 +5568,7 @@ input[type="radio"]:active:not(:disabled) {
   position: absolute;
   inset-block-start: 0;
   inset-inline: 0;
-  will-change: transform;
+  contain: layout style paint;
 }
 
 .cleanup-item {

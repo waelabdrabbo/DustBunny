@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Check, ShieldCheck, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
@@ -121,6 +129,125 @@ function useAnimatedNumber(
   return value;
 }
 
+function AnimatedFreedBytes({
+  bytes,
+  active,
+  reducedMotion,
+  locale,
+}: {
+  bytes: number;
+  active: boolean;
+  reducedMotion: boolean;
+  locale: string;
+}) {
+  const value = useAnimatedNumber(bytes, active, reducedMotion);
+  return <p className="result-figure">{formatBytes(value, locale)}</p>;
+}
+
+const REVIEW_VIRTUALIZE_THRESHOLD = 80;
+const REVIEW_ROW_HEIGHT = 34;
+
+function CleanupReviewList({
+  items,
+  selectedById,
+  locale,
+}: {
+  items: CleanupPlan["items"];
+  selectedById: ReadonlyMap<number, CleanupItem>;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtualize = items.length > REVIEW_VIRTUALIZE_THRESHOLD;
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: virtualize ? items.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => REVIEW_ROW_HEIGHT,
+    overscan: 10,
+  });
+
+  const renderRow = (item: CleanupPlan["items"][number]) => {
+    const duplicate = selectedById.get(item.node_id)?.duplicate;
+    return (
+      <>
+        <span className={cn("safety-dot", item.safety)} />
+        <Tooltip
+          hint={
+            duplicate && !duplicate.kept
+              ? t("cleanup.duplicateKept", {
+                  name: duplicate.kept_name,
+                })
+              : undefined
+          }
+        >
+          <span className="cleanup-review-path" dir="ltr" tabIndex={0}>
+            {item.path}
+          </span>
+        </Tooltip>
+        {duplicate ? (
+          <Tooltip
+            hint={
+              duplicate.kept ? t("cleanup.duplicateOriginalNote") : undefined
+            }
+          >
+            <span className={cn("cleanup-item-tag", duplicate.kept && "kept")}>
+              {t(
+                duplicate.kept
+                  ? "cleanup.duplicateOriginalBadge"
+                  : "cleanup.duplicateExtraBadge",
+              )}
+            </span>
+          </Tooltip>
+        ) : null}
+        <span>{formatBytes(item.allocated, locale)}</span>
+      </>
+    );
+  };
+
+  if (!virtualize) {
+    return (
+      <div className="cleanup-review-list">
+        {items.map((item) => (
+          <div className="cleanup-review-row" key={item.node_id}>
+            {renderRow(item)}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="cleanup-review-list" ref={scrollRef}>
+      <div
+        style={{
+          position: "relative",
+          blockSize: virtualizer.getTotalSize(),
+        }}
+      >
+        {virtualizer.getVirtualItems().map((slot) => {
+          const item = items[slot.index];
+          if (!item) return null;
+          return (
+            <div
+              className="cleanup-review-row"
+              key={item.node_id}
+              style={{
+                position: "absolute",
+                insetInline: 0,
+                insetBlockStart: 0,
+                transform: `translateY(${slot.start}px)`,
+              }}
+            >
+              {renderRow(item)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -133,6 +260,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [typeFilter, setTypeFilter] = useState<CleanupTypeFilter>("all");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const [mode, setMode] = useState<"trash" | "permanent">("trash");
@@ -143,11 +271,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const reducedMotion = useReducedMotion();
   const reviewFocus = useReturnFocus();
   const resultFocus = useReturnFocus();
-  const animatedFreed = useAnimatedNumber(
-    result?.bytes ?? 0,
-    resultOpen,
-    reducedMotion,
-  );
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -242,22 +365,21 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return [...groups.values()];
   }, [items, keptCopies]);
 
-  const normalizedQuery = search.trim().toLowerCase();
+  const normalizedQuery = deferredSearch.trim().toLowerCase();
 
-  const visibleGroups = useMemo(
-    () =>
-      duplicateGroups.filter((group) => {
-        const children = [group.kept, ...group.extras];
-        return (
-          matchesTypeFilter(group.kept.file_type, typeFilter) &&
-          matchesSearch(normalizedQuery, [
-            group.kept.name,
-            ...children.flatMap((item) => [item.name, item.path]),
-          ])
-        );
-      }),
-    [duplicateGroups, typeFilter, normalizedQuery],
-  );
+  const visibleGroups = useMemo(() => {
+    if (category !== "duplicates") return [];
+    return duplicateGroups.filter((group) => {
+      const children = [group.kept, ...group.extras];
+      return (
+        matchesTypeFilter(group.kept.file_type, typeFilter) &&
+        matchesSearch(normalizedQuery, [
+          group.kept.name,
+          ...children.flatMap((item) => [item.name, item.path]),
+        ])
+      );
+    });
+  }, [category, duplicateGroups, typeFilter, normalizedQuery]);
 
   const categoryItems = useMemo(
     () =>
@@ -298,37 +420,45 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [categoryItems, typeFilter, normalizedQuery],
   );
 
-  const rows = useMemo<CleanupListRow[]>(() => {
-    if (category === "duplicates") {
-      const next: CleanupListRow[] = [];
-      for (const group of visibleGroups) {
-        const expanded = expandedGroups.has(group.key);
-        const children = [group.kept, ...group.extras];
-        const selectedChildren = children.filter((item) =>
-          selected.has(item.node_id),
-        );
-        next.push({
-          kind: "group",
-          key: group.key,
-          name: group.kept.name,
-          copies: group.copies,
-          allocated: selectedChildren.reduce(
-            (sum, item) => sum + item.allocated,
-            0,
-          ),
-          selected: selectedChildren.length,
-          expanded,
-        });
-        if (expanded) {
-          for (const child of children) {
-            next.push({ kind: "item", item: child, nested: true });
-          }
+  const plainRows = useMemo<CleanupListRow[]>(
+    () =>
+      category === "duplicates"
+        ? []
+        : visibleItems.map((item) => ({ kind: "item", item })),
+    [category, visibleItems],
+  );
+
+  const duplicateRows = useMemo<CleanupListRow[]>(() => {
+    if (category !== "duplicates") return [];
+    const next: CleanupListRow[] = [];
+    for (const group of visibleGroups) {
+      const expanded = expandedGroups.has(group.key);
+      const children = [group.kept, ...group.extras];
+      const selectedChildren = children.filter((item) =>
+        selected.has(item.node_id),
+      );
+      next.push({
+        kind: "group",
+        key: group.key,
+        name: group.kept.name,
+        copies: group.copies,
+        allocated: selectedChildren.reduce(
+          (sum, item) => sum + item.allocated,
+          0,
+        ),
+        selected: selectedChildren.length,
+        expanded,
+      });
+      if (expanded) {
+        for (const child of children) {
+          next.push({ kind: "item", item: child, nested: true });
         }
       }
-      return next;
     }
-    return visibleItems.map((item) => ({ kind: "item", item }));
-  }, [category, visibleGroups, visibleItems, expandedGroups, selected]);
+    return next;
+  }, [category, visibleGroups, expandedGroups, selected]);
+
+  const rows = category === "duplicates" ? duplicateRows : plainRows;
 
   const visibleExtras = useMemo(
     () =>
@@ -505,18 +635,21 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     onError: fail,
   });
 
+  const previewMutate = preview.mutate;
+  const previewPending = preview.isPending;
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isModalOpen()) return;
       if (!matchesModifier(event, platform) || event.key !== "Enter") return;
       if (isEditableTarget(event.target)) return;
-      if (selectedItems.length === 0 || preview.isPending) return;
+      if (selectedItems.length === 0 || previewPending) return;
       event.preventDefault();
-      preview.mutate();
+      previewMutate();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [platform, preview, selectedItems.length]);
+  }, [platform, previewMutate, previewPending, selectedItems.length]);
 
   const execute = useMutation({
     mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
@@ -884,58 +1017,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       )}
                     </span>
                   </p>
-                  <div className="cleanup-review-list">
-                    {plan.items.map((item) => {
-                      const duplicate = selectedById.get(
-                        item.node_id,
-                      )?.duplicate;
-                      return (
-                        <div className="cleanup-review-row" key={item.node_id}>
-                          <span className={cn("safety-dot", item.safety)} />
-                          <Tooltip
-                            hint={
-                              duplicate && !duplicate.kept
-                                ? t("cleanup.duplicateKept", {
-                                    name: duplicate.kept_name,
-                                  })
-                                : undefined
-                            }
-                          >
-                            <span
-                              className="cleanup-review-path"
-                              dir="ltr"
-                              tabIndex={0}
-                            >
-                              {item.path}
-                            </span>
-                          </Tooltip>
-                          {duplicate ? (
-                            <Tooltip
-                              hint={
-                                duplicate.kept
-                                  ? t("cleanup.duplicateOriginalNote")
-                                  : undefined
-                              }
-                            >
-                              <span
-                                className={cn(
-                                  "cleanup-item-tag",
-                                  duplicate.kept && "kept",
-                                )}
-                              >
-                                {t(
-                                  duplicate.kept
-                                    ? "cleanup.duplicateOriginalBadge"
-                                    : "cleanup.duplicateExtraBadge",
-                                )}
-                              </span>
-                            </Tooltip>
-                          ) : null}
-                          <span>{formatBytes(item.allocated, locale)}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <CleanupReviewList
+                    items={plan.items}
+                    selectedById={selectedById}
+                    locale={locale}
+                  />
                   {plan.warnings.map((warning) => (
                     <p className="cleanup-warning" key={warning}>
                       <AlertTriangle size={14} /> {warning}
@@ -1035,9 +1121,12 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               {t("cleanup.resultTitle")}
             </Dialog.Title>
             {result ? (
-              <p className="result-figure">
-                {formatBytes(animatedFreed, locale)}
-              </p>
+              <AnimatedFreedBytes
+                bytes={result.bytes}
+                active={resultOpen}
+                reducedMotion={reducedMotion}
+                locale={locale}
+              />
             ) : null}
             {result && result.bytes > 0 ? (
               <div className="result-meter" aria-hidden="true">

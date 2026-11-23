@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -29,7 +30,7 @@ interface Props {
   onExpand: () => void;
 }
 
-export default function DebloatTweakRow({
+const DebloatTweakRow = memo(function DebloatTweakRow({
   tweak,
   categoryLabel,
   desired,
@@ -171,4 +172,6 @@ export default function DebloatTweakRow({
       </div>
     </li>
   );
-}
+});
+
+export default DebloatTweakRow;

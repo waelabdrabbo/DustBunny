@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -287,9 +288,13 @@ export default function Inspector({
     [rows],
   );
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
+  const selectedSet = useMemo(() => new Set(selection.ids), [selection.ids]);
   const externalSelectionToken = useRef(0);
   const focusedId = order[Math.min(activeIndex, order.length - 1)];
-  const actedIds = effectiveIds(selection, order, focusedId);
+  const actedIds = useMemo(
+    () => effectiveIds(selection, order, focusedId),
+    [selection, order, focusedId],
+  );
 
   useEffect(() => {
     setSelection(EMPTY_SELECTION);
@@ -480,7 +485,7 @@ export default function Inspector({
     if (!ghost) return;
     ghost.style.left = `${point.current.x}px`;
     ghost.style.top = `${point.current.y}px`;
-  });
+  }, [carry]);
 
   // Browser delivery of `pointerover` can trail the pointer by a frame, so the
   // release also asks the tray's box where it landed.
@@ -667,9 +672,12 @@ export default function Inspector({
     },
   });
 
+  const trashMutate = trash.mutate;
+  const trashPending = trash.isPending;
+
   const requestTrash = useCallback(
     async (rows: NodeRow[]) => {
-      if (trash.isPending || rows.length === 0) return;
+      if (trashPending || rows.length === 0) return;
       const returnFocus =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
@@ -696,9 +704,9 @@ export default function Inspector({
         cancelLabel: t("common.cancel"),
         returnFocus,
       });
-      if (confirmed) trash.mutate(rows);
+      if (confirmed) trashMutate(rows);
     },
-    [locale, metric, t, trash],
+    [locale, metric, t, trashMutate, trashPending],
   );
 
   useEffect(() => {
@@ -776,7 +784,7 @@ export default function Inspector({
         ) : null}
         {(rows ?? []).map((row, index) => {
           const fraction = percentOf(rowBytes(row, metric), total);
-          const selected = selection.ids.includes(row.id);
+          const selected = selectedSet.has(row.id);
           const menuItems: ContextMenuEntry[] = [];
           if (!readOnly) {
             menuItems.push(
@@ -1032,7 +1040,7 @@ export default function Inspector({
   );
 }
 
-function ChildRow({
+const ChildRow = memo(function ChildRow({
   row,
   bytes,
   itemProps,
@@ -1123,4 +1131,4 @@ function ChildRow({
       </ContextMenu>
     </div>
   );
-}
+});

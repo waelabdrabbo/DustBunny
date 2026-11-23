@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -50,7 +50,9 @@ import {
 import { useStartScan } from "@/features/scan/useStartScan";
 import AccessNotice from "@/features/access/AccessNotice";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
-import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
+const RemoteScanDialog = lazy(
+  () => import("@/features/connections/RemoteScanDialog"),
+);
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
@@ -415,7 +417,11 @@ export default function HomePage() {
           trust={{ icon: ShieldCheck, label: t("home.localOnly") }}
         />
       ) : null}
-      <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
+      {remoteOpen ? (
+        <Suspense fallback={null}>
+          <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
+        </Suspense>
+      ) : null}
     </Page>
   );
 }

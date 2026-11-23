@@ -1,5 +1,5 @@
 import { CheckCircle2, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cn,
@@ -255,10 +255,14 @@ function LedgerSection({
   const [expanded, setExpanded] = useState(false);
   const visible = expanded ? rows : rows.slice(0, VISIBLE_ROWS);
   const hidden = rows.length - visible.length;
-  const largestDelta = Math.max(
-    ...visible.map((row) => Math.abs(row.delta)),
-    1,
-  );
+  const largestDelta = useMemo(() => {
+    let max = 1;
+    for (const row of visible) {
+      const abs = Math.abs(row.delta);
+      if (abs > max) max = abs;
+    }
+    return max;
+  }, [visible]);
   return (
     <section className="compare-changes" aria-label={title}>
       <div className="section-heading">
@@ -327,7 +331,14 @@ function LedgerSection({
 
 function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
   const { t } = useTranslation();
-  const largest = Math.max(...rows.map((row) => Math.abs(row.delta)), 1);
+  const largest = useMemo(() => {
+    let max = 1;
+    for (const row of rows) {
+      const abs = Math.abs(row.delta);
+      if (abs > max) max = abs;
+    }
+    return max;
+  }, [rows]);
   return (
     <section className="compare-changes" aria-label={t("history.byType")}>
       <div className="section-heading">

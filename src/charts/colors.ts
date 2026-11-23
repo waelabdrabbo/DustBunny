@@ -196,25 +196,39 @@ function inGamut(lightness: number, chroma: number, hue: number): boolean {
   return linear.every((value) => value >= -0.002 && value <= 1.002);
 }
 
+const rgbCache = new Map<string, readonly [number, number, number]>();
+const brightenCache = new Map<string, string>();
+const inkCache = new Map<string, string>();
+
 export function hexToRgb(hex: string): [number, number, number] {
+  const cached = rgbCache.get(hex);
+  if (cached) return [cached[0], cached[1], cached[2]];
   const value = hex.replace("#", "");
-  return [
+  const tuple: readonly [number, number, number] = [
     Number.parseInt(value.slice(0, 2), 16),
     Number.parseInt(value.slice(2, 4), 16),
     Number.parseInt(value.slice(4, 6), 16),
   ];
+  rgbCache.set(hex, tuple);
+  return [tuple[0], tuple[1], tuple[2]];
 }
 
 export function rgb(hex: string, alpha = 1): string {
-  const [r, g, b] = hexToRgb(hex);
+  const cached = rgbCache.get(hex);
+  const [r, g, b] = cached ?? hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export function brighten(hex: string, factor = 1.2): string {
+  const key = `${hex}:${factor}`;
+  const cached = brightenCache.get(key);
+  if (cached) return cached;
   const channels = hexToRgb(hex).map((channel) =>
     Math.min(255, Math.round(channel * factor)),
   );
-  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+  const result = `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+  brightenCache.set(key, result);
+  return result;
 }
 
 export function luminance(hex: string): number {
@@ -247,10 +261,14 @@ const CHART_INK_LIGHT = "#FFFFFF";
 
 /** The label ink with the higher contrast on a fill, not a luminance guess. */
 export function inkFor(hex: string): string {
-  return contrastRatio(hex, CHART_INK_DARK) >=
-    contrastRatio(hex, CHART_INK_LIGHT)
-    ? CHART_INK_DARK
-    : CHART_INK_LIGHT;
+  const cached = inkCache.get(hex);
+  if (cached) return cached;
+  const ink =
+    contrastRatio(hex, CHART_INK_DARK) >= contrastRatio(hex, CHART_INK_LIGHT)
+      ? CHART_INK_DARK
+      : CHART_INK_LIGHT;
+  inkCache.set(hex, ink);
+  return ink;
 }
 
 /** Canvas cannot read CSS custom properties; these mirror the theme tokens. */

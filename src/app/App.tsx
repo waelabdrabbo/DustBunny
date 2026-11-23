@@ -154,10 +154,18 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    void queryClient.prefetchQuery({
-      ...debloatOverviewQuery,
-      queryFn: api.debloatOverview,
-    });
+    const warm = () => {
+      void queryClient.prefetchQuery({
+        ...debloatOverviewQuery,
+        queryFn: api.debloatOverview,
+      });
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(warm, { timeout: 2_500 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(warm, 1_500);
+    return () => window.clearTimeout(timer);
   }, [queryClient]);
 
   useEffect(() => {
@@ -306,22 +314,6 @@ export default function App() {
       navigate(saved, { replace: true });
     }
   }, [appInfo.data, navigate]);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    const warm = () => {
-      void import("@/features/settings/SettingsPage");
-      void import("@/features/help/HelpPage");
-      void import("@/features/history/HistoryPage");
-      void import("@/features/cleanup/CleanupPage");
-      void import("@/features/debloat/DebloatPage");
-    };
-    if (typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(warm);
-    } else {
-      window.setTimeout(warm, 1_200);
-    }
-  }, []);
 
   useEffect(() => {
     if (appInfo.data?.startup_search) {

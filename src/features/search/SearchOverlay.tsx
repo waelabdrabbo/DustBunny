@@ -74,9 +74,15 @@ function useDebounced<T>(value: T, delay: number): T {
 }
 
 export default function SearchOverlay() {
+  const open = useAppStore((state) => state.searchOpen);
+  if (!open) return null;
+  return <SearchOverlayContent />;
+}
+
+function SearchOverlayContent() {
   const { t, i18n } = useTranslation();
   const returnFocus = useReturnFocus();
-  const open = useAppStore((state) => state.searchOpen);
+  const open = true;
   const setOpen = useAppStore((state) => state.setSearchOpen);
   const entry = useAppStore((state) => state.searchEntry);
   const activeScanId = useAppStore((state) => state.activeScanId);
@@ -90,6 +96,7 @@ export default function SearchOverlay() {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<string | null>(null);
   const [active, setActive] = useState(0);
+  const navByKeyboardRef = useRef(false);
   const [source, setSource] = useState<SearchSource>("scan");
   const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -378,7 +385,8 @@ export default function SearchOverlay() {
   useEffect(() => setActive(0), [debounced, source]);
 
   useEffect(() => {
-    if (!open || !activeHitId) return;
+    if (!open || !activeHitId || !navByKeyboardRef.current) return;
+    navByKeyboardRef.current = false;
     document.getElementById(activeHitId)?.scrollIntoView({ block: "nearest" });
   }, [activeHitId, open]);
 
@@ -437,21 +445,27 @@ export default function SearchOverlay() {
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive((value) => Math.min(hits.length - 1, value + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive((value) => Math.max(0, value - 1));
     } else if (event.key === "Home") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive(0);
     } else if (event.key === "End") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive(Math.max(0, hits.length - 1));
     } else if (event.key === "PageDown") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive((value) => Math.min(hits.length - 1, value + 5));
     } else if (event.key === "PageUp") {
       event.preventDefault();
+      navByKeyboardRef.current = true;
       setActive((value) => Math.max(0, value - 5));
     } else if (event.key === "Enter" && activeHit) {
       event.preventDefault();
@@ -907,7 +921,10 @@ export default function SearchOverlay() {
                       )}
                       role="option"
                       aria-selected={index === active}
-                      onMouseEnter={() => setActive(index)}
+                      onMouseEnter={() => {
+                        navByKeyboardRef.current = false;
+                        setActive(index);
+                      }}
                       onClick={() => void openHit(hit)}
                     >
                       {hitBarPct > 0 ? (
