@@ -71,17 +71,16 @@ export default function CompareDetail({
         </div>
         <div className="compare-metrics">
           <Metric
-            label={t("common.files")}
+            label={t("history.files")}
             value={formatCount(data.target_totals.files, locale)}
           />
           <Metric
-            label={t("common.folders")}
+            label={t("history.folders")}
             value={formatCount(data.target_totals.dirs, locale)}
           />
           <Metric
             label={t("chart.allocated")}
             value={formatBytes(data.target_totals.allocated, locale)}
-            muted
           />
         </div>
       </section>

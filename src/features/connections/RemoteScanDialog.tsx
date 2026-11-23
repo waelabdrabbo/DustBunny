@@ -715,29 +715,31 @@ function LocalSyncList({
     <div className="cloud-local">
       <h3>{t("connections.localSync")}</h3>
       <p className="field-hint">{t("connections.localSyncHint")}</p>
-      {folders.map((folder) => (
-        <div className="cloud-remote-row" key={folder.path}>
-          <span className="cloud-remote-mark" aria-hidden="true">
-            <HardDrive size={16} />
-          </span>
-          <span className="cloud-remote-copy">
-            <strong dir="ltr">{folder.name}</strong>
-            <small>
-              {providerLabel(folder.provider) === folder.name
-                ? folder.path
-                : providerLabel(folder.provider)}
-            </small>
-          </span>
-          <Button
-            type="button"
-            onClick={() => onScan(folder.path)}
-            variant="ghost"
-            size="sm"
-          >
-            {t("connections.scan")}
-          </Button>
-        </div>
-      ))}
+      <div className="cloud-remotes">
+        {folders.map((folder) => (
+          <div className="cloud-remote-row" key={folder.path}>
+            <span className="cloud-remote-mark" aria-hidden="true">
+              <HardDrive size={16} />
+            </span>
+            <span className="cloud-remote-copy">
+              <strong dir="ltr">{folder.name}</strong>
+              <small>
+                {providerLabel(folder.provider) === folder.name
+                  ? folder.path
+                  : providerLabel(folder.provider)}
+              </small>
+            </span>
+            <Button
+              type="button"
+              onClick={() => onScan(folder.path)}
+              variant="ghost"
+              size="sm"
+            >
+              {t("connections.scan")}
+            </Button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatCount } from "@/lib/format";
-import { sparklineArea, sparklinePath, sparklinePoints } from "./sparkline";
+import { sparklinePath, sparklinePoints } from "./sparkline";
 
 interface Props {
   /** Sizes in bytes, oldest run first. */
@@ -9,8 +9,8 @@ interface Props {
   className?: string;
 }
 
-const WIDTH = 104;
-const HEIGHT = 26;
+const WIDTH = 88;
+const HEIGHT = 16;
 
 /** Space over time for one location, with the newest run marked. */
 export default function TrendSparkline({ values, locale, className }: Props) {
@@ -30,12 +30,8 @@ export default function TrendSparkline({ values, locale, className }: Props) {
         count: formatCount(values.length, locale),
       })}
     >
-      <path
-        className="trend-sparkline-area"
-        d={sparklineArea(points, HEIGHT)}
-      />
       <path className="trend-sparkline-line" d={sparklinePath(points)} />
-      <circle className="trend-sparkline-dot" cx={last.x} cy={last.y} r={2.2} />
+      <circle className="trend-sparkline-dot" cx={last.x} cy={last.y} r={2} />
     </svg>
   );
 }

@@ -181,6 +181,17 @@ describe("CleanupItemList", () => {
     expect(nested).toHaveLength(2);
   });
 
+  it("omits the review tag on rows while keeping safe and risky tags", () => {
+    const items = makeItems(3);
+    items[0]!.safety = "review";
+    items[1]!.safety = "safe";
+    items[2]!.safety = "risky";
+    renderList(items);
+    expect(screen.queryByText("Review")).not.toBeInTheDocument();
+    expect(screen.getByText("Safe to remove")).toBeInTheDocument();
+    expect(screen.getByText("Risky")).toBeInTheDocument();
+  });
+
   it("shows the empty message when there are no items", () => {
     renderList([]);
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);

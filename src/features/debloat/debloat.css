@@ -11,25 +11,26 @@
 .debloat-os {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--space-4);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3-5);
   padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
 }
 
 .debloat-os-side {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-2);
 }
 
 .debloat-os-mark {
-  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
   line-height: 0;
 }
 
@@ -40,36 +41,31 @@
 
 .debloat-os-copy h2 {
   font-family: var(--font-display);
-  font-size: var(--fs-section);
-  letter-spacing: -0.035em;
+  font-size: var(--fs-card);
+  letter-spacing: -0.02em;
   line-height: var(--lh-tight);
 }
 
 .debloat-os-meta {
   margin-block-start: var(--space-1);
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
 }
 
 .debloat-capabilities {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-block-start: var(--space-3);
+  gap: var(--space-1) var(--space-3-5);
+  margin-block-start: var(--space-2-5);
 }
 
 .debloat-capability {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-block-size: 22px;
-  padding-inline: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
   color: var(--text-soft);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
@@ -78,8 +74,7 @@
 }
 
 .debloat-capability.is-protected {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
-  color: var(--accent-text);
+  color: var(--text-soft);
 }
 
 .debloat-capability.is-protected svg {
@@ -96,10 +91,10 @@
 
 .debloat-stats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
 }
@@ -118,17 +113,17 @@
 
 .debloat-stats dt {
   color: var(--muted);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-meta);
   font-weight: var(--fw-medium);
 }
 
 .debloat-stats dd {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--fs-figure);
+  font-size: var(--fs-dialog);
   font-weight: var(--fw-semibold);
-  letter-spacing: -0.04em;
-  line-height: 1;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -201,9 +196,8 @@
 }
 
 .debloat-preset.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
-  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--text-soft);
+  background: var(--active);
 }
 
 .debloat-preset-head {
@@ -261,7 +255,7 @@
   min-block-size: var(--control-sm);
   padding-inline: var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -273,8 +267,8 @@
 
 .debloat-category span {
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
 }
 
 .debloat-category:hover {
@@ -283,13 +277,13 @@
 }
 
 .debloat-category.is-active {
-  border-color: color-mix(in srgb, var(--accent) 64%, var(--border));
-  background: var(--accent-wash);
+  border-color: var(--border-strong);
+  background: var(--active);
   color: var(--text);
 }
 
 .debloat-category.is-active span {
-  color: var(--accent-text);
+  color: var(--text-soft);
 }
 
 .debloat-list {
@@ -330,7 +324,6 @@
 .debloat-tweak.is-pending {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .debloat-switch-slot {
@@ -413,7 +406,7 @@
 }
 
 .debloat-pending-tag {
-  font-size: 10px;
+  font-size: var(--fs-micro);
 }
 
 .debloat-tweak-summary {
@@ -431,17 +424,14 @@
   margin-block-start: var(--space-2);
 }
 
-.debloat-category-label {
+.debloat-tweak-facts {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.02em;
+  font-size: var(--fs-micro);
 }
 
 .debloat-state-label {
   margin-inline-start: auto;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--fs-micro);
   white-space: nowrap;
 }
@@ -470,10 +460,8 @@
 
 .debloat-detail-grid dt {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-micro);
   font-weight: var(--fw-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .debloat-detail-grid dd {
@@ -534,7 +522,7 @@
 
 .debloat-progress-copy span {
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
   white-space: nowrap;
 }
@@ -642,14 +630,14 @@
 
 .debloat-history-time {
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
 
 .debloat-history-counts {
   margin-inline-start: auto;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
   white-space: nowrap;
 }
@@ -679,7 +667,7 @@
 
 .debloat-history-items > li {
   padding-block: var(--space-2);
-  border-block-start: 1px dashed var(--border);
+  border-block-start: 1px solid var(--border);
 }
 
 .debloat-history-item-main {
@@ -700,7 +688,7 @@
   gap: var(--space-1-5);
   margin-block-start: var(--space-0-5);
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
 
@@ -768,7 +756,7 @@
 
 .debloat-review-facts {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -856,7 +844,7 @@
   gap: var(--space-1-5);
   margin-block-start: var(--space-1);
   color: var(--accent-text);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
 

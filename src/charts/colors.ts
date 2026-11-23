@@ -26,8 +26,8 @@ export const chartNeutrals = {
 
 /** The card the chart is painted on; seams close against it, never darken it. */
 export const chartSurfaces = {
-  dark: "#12273f",
-  light: "#fcfdff",
+  dark: "#181b20",
+  light: "#ffffff",
 } as const;
 
 /** Used space no file accounts for is never given a hue of its own. */
@@ -256,15 +256,15 @@ export function inkFor(hex: string): string {
 /** Canvas cannot read CSS custom properties; these mirror the theme tokens. */
 export const chartCenterInks = {
   dark: {
-    disc: "#0b1a2e",
-    title: "#eef3fa",
-    meta: "#9aabc2",
-    ring: "rgba(204, 214, 232, 0.14)",
+    disc: "#111316",
+    title: "#f0f2f5",
+    meta: "#98a0ad",
+    ring: "rgba(240, 242, 245, 0.14)",
   },
   light: {
-    disc: "#f3f6fb",
+    disc: "#f6f7f9",
     title: "#0d203a",
-    meta: "#4a5e76",
+    meta: "#525d6d",
     ring: "rgba(13, 32, 58, 0.12)",
   },
 } as const;

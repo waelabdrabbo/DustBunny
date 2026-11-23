@@ -107,20 +107,23 @@ export default function DebloatTweakRow({
         </div>
         <p className="debloat-tweak-summary">{tweak.summary}</p>
         <div className="debloat-tweak-meta">
-          <span className="debloat-category-label">{categoryLabel}</span>
-          <Tag tone={riskTone[tweak.risk]}>{t(riskKey[tweak.risk])}</Tag>
-          {tweak.preset ? (
-            <Tag tone="neutral">
-              {t(
-                `debloat.preset${tweak.preset.charAt(0).toUpperCase()}${tweak.preset.slice(1)}`,
-              )}
-            </Tag>
-          ) : null}
-          {tweak.requires_admin ? (
-            <Tag tone="quiet">{t("debloat.adminTag")}</Tag>
-          ) : null}
-          {tweak.restart !== "none" ? (
-            <Tag tone="quiet">{t(restartKey[tweak.restart])}</Tag>
+          <span className="debloat-tweak-facts">
+            {[
+              categoryLabel,
+              tweak.risk === "low" ? t(riskKey[tweak.risk]) : null,
+              tweak.preset
+                ? t(
+                    `debloat.preset${tweak.preset.charAt(0).toUpperCase()}${tweak.preset.slice(1)}`,
+                  )
+                : null,
+              tweak.requires_admin ? t("debloat.adminTag") : null,
+              tweak.restart !== "none" ? t(restartKey[tweak.restart]) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          {tweak.risk !== "low" ? (
+            <Tag tone={riskTone[tweak.risk]}>{t(riskKey[tweak.risk])}</Tag>
           ) : null}
           <span className="debloat-state-label">
             {localizedState(t, tweak.state_label)}

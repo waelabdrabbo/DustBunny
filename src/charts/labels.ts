@@ -31,19 +31,26 @@ export function fitsHorizontally(
   const centerY = Math.sin(mid - Math.PI / 2) * radius;
   const halfWidth = width / 2;
   const halfHeight = height / 2;
-  for (const dx of [-halfWidth, halfWidth]) {
-    for (const dy of [-halfHeight, halfHeight]) {
-      const x = centerX + dx;
-      const y = centerY + dy;
-      const r = Math.hypot(x, y);
-      if (r < inner - 1.5 || r > outer + 1.5) return false;
-      let angle = Math.atan2(y, x) + Math.PI / 2;
-      if (angle < 0) angle += Math.PI * 2;
-      let turn = angle - mid;
-      if (turn > Math.PI) turn -= Math.PI * 2;
-      if (turn < -Math.PI) turn += Math.PI * 2;
-      if (Math.abs(turn) > span / 2 + 0.015) return false;
-    }
+  const halfSpan = Math.max(0, span / 2);
+  const samples: Array<[number, number]> = [
+    [-halfWidth, -halfHeight],
+    [0, -halfHeight],
+    [halfWidth, -halfHeight],
+    [-halfWidth, halfHeight],
+    [0, halfHeight],
+    [halfWidth, halfHeight],
+  ];
+  for (const [dx, dy] of samples) {
+    const x = centerX + dx;
+    const y = centerY + dy;
+    const r = Math.hypot(x, y);
+    if (r < inner || r > outer) return false;
+    let angle = Math.atan2(y, x) + Math.PI / 2;
+    if (angle < 0) angle += Math.PI * 2;
+    let turn = angle - mid;
+    if (turn > Math.PI) turn -= Math.PI * 2;
+    if (turn < -Math.PI) turn += Math.PI * 2;
+    if (Math.abs(turn) > halfSpan) return false;
   }
   return true;
 }

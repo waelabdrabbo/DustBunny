@@ -8,7 +8,7 @@ import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
 import Tooltip from "@/components/Tooltip";
 import EmptyState from "@/components/EmptyState";
-import type { CleanupItem, SafetyLevel } from "@/lib/types";
+import type { CleanupItem } from "@/lib/types";
 
 export type CleanupListRow =
   | { kind: "item"; item: CleanupItem; nested?: boolean }
@@ -44,7 +44,7 @@ interface RowProps {
   menuItems: (item: CleanupItem, checked: boolean) => ContextMenuEntry[];
 }
 
-const ROW_HEIGHT = 53;
+const ROW_HEIGHT = 52;
 
 export default function CleanupItemList({
   rows,
@@ -273,9 +273,11 @@ const CleanupRow = memo(function CleanupRow({
               {item.path}
             </span>
           </span>
-          <span className={cn("safety-pill", item.safety)}>
-            {t(`cleanup.${safetyKey(item.safety)}`)}
-          </span>
+          {item.safety !== "review" ? (
+            <span className={cn("safety-pill", item.safety)}>
+              {t(`cleanup.${item.safety}`)}
+            </span>
+          ) : null}
           <span className="cleanup-item-figures">
             <strong>{formatBytes(item.allocated, locale)}</strong>
             <small>
@@ -293,11 +295,3 @@ const CleanupRow = memo(function CleanupRow({
     </ContextMenu>
   );
 });
-
-function safetyKey(safety: SafetyLevel): string {
-  return safety === "safe"
-    ? "safe"
-    : safety === "risky"
-      ? "risky"
-      : "reviewTier";
-}

@@ -8,8 +8,8 @@ import {
   Folder,
   Link2,
   RefreshCw,
+  ScanSearch,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -361,7 +361,7 @@ export default function SearchOverlay() {
                 inputRef.current?.focus();
               }}
             >
-              <Sparkles size={13} /> {scanLabel}
+              <ScanSearch size={13} /> {scanLabel}
             </button>
             <button
               type="button"

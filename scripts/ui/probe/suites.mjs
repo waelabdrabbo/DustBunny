@@ -2237,7 +2237,7 @@ const TYPE_AUDIT_SCRIPT = `(function(){
   }
   var uiFaceLoaded = false;
   document.fonts.forEach(function (f) {
-    if (f.family.indexOf('Geist') === 0 && f.status === 'loaded') uiFaceLoaded = true;
+    if (f.family.indexOf('Inter') === 0 && f.status === 'loaded') uiFaceLoaded = true;
   });
   return {
     sizes: Object.keys(sizes).map(Number).sort(function (a, b) { return b - a; }),
@@ -2426,7 +2426,7 @@ export async function densitySuite(page) {
     }),
     check("density.type-faces", facesLoaded, {
       phase: 5,
-      expected: "at least one loaded Geist face on every route",
+      expected: "at least one loaded Inter face on every route",
       actual: typeAudits.map(
         (a) => `${a.name}:${a.uiFaceLoaded}:${a.bodyFont}`,
       ),

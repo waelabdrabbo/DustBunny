@@ -1,11 +1,4 @@
-import {
-  ChevronRight,
-  Cloud,
-  Download,
-  HardDrive,
-  House,
-  Monitor,
-} from "lucide-react";
+import { Cloud, Download, HardDrive, House, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatBytes } from "@/lib/format";
 import type { CommonDir, VolumeInfo } from "@/lib/types";
@@ -62,11 +55,6 @@ function StartCard({
           <span className="start-card-title">{title}</span>
           <span className="start-card-meta">{meta}</span>
         </span>
-        <ChevronRight
-          size={16}
-          className="start-card-go rtl-flip"
-          aria-hidden="true"
-        />
       </button>
     </li>
   );

@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
@@ -440,8 +439,10 @@ export default function DebloatPage() {
             className={cn("debloat-os", !data.os.supported && "is-unsupported")}
             aria-labelledby="debloat-os-title"
           >
+            <div className="debloat-os-mark" aria-hidden="true">
+              <PlatformMark platform={data.os.platform} size={32} />
+            </div>
             <div className="debloat-os-copy">
-              <p className="micro-label">{t("debloat.detected")}</p>
               <h2 id="debloat-os-title">{data.os.name}</h2>
               <p className="debloat-os-meta">
                 {t("debloat.osMeta", {
@@ -480,14 +481,11 @@ export default function DebloatPage() {
                 })}
               </div>
             </div>
-            <div className="debloat-os-side">
-              {data.os.supported ? null : (
+            {data.os.supported ? null : (
+              <div className="debloat-os-side">
                 <Tag tone="danger">{t("debloat.unsupported")}</Tag>
-              )}
-              <div className="debloat-os-mark" aria-hidden="true">
-                <PlatformMark platform={data.os.platform} size={92} />
               </div>
-            </div>
+            )}
           </section>
 
           {data.os.note ? (
@@ -515,11 +513,6 @@ export default function DebloatPage() {
                   <small>{t("debloat.recommendedHint")}</small>
                 </div>
                 <div>
-                  <dt>{t("debloat.enabledCount")}</dt>
-                  <dd>{data.counts.enabled}</dd>
-                  <small>{t("debloat.enabledHint")}</small>
-                </div>
-                <div>
                   <dt>{t("debloat.disabledCount")}</dt>
                   <dd>{data.counts.disabled}</dd>
                   <small>
@@ -545,7 +538,6 @@ export default function DebloatPage() {
                 <div className="debloat-section-head">
                   <div>
                     <h2 id="debloat-presets-title">
-                      <Sparkles size={16} aria-hidden="true" />
                       {t("debloat.presetsTitle")}
                     </h2>
                     <p>{t("debloat.presetsBody")}</p>
@@ -637,7 +629,7 @@ export default function DebloatPage() {
                   onClick={() => setCategory(null)}
                 >
                   {t("common.all")}
-                  <span>{data.counts.total}</span>
+                  <span>{data.counts.available}</span>
                 </button>
                 {categories.map((item) => (
                   <button

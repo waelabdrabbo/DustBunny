@@ -301,10 +301,44 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         : visibleItems,
     [category, visibleGroups, visibleItems],
   );
+  const visibleSelectable = useMemo(
+    () =>
+      category === "duplicates"
+        ? visibleGroups.flatMap((group) => [group.kept, ...group.extras])
+        : visibleItems,
+    [category, visibleGroups, visibleItems],
+  );
+  const visibleSelectedCount = useMemo(
+    () =>
+      visibleSelectable.reduce(
+        (count, item) => (selected.has(item.node_id) ? count + 1 : count),
+        0,
+      ),
+    [visibleSelectable, selected],
+  );
   const visibleKept = category === "duplicates" ? visibleGroups.length : 0;
   const visibleSafeCount = useMemo(
     () => visibleExtras.filter((item) => item.safety === "safe").length,
     [visibleExtras],
+  );
+  const selectTargetIds = useMemo(() => {
+    if (category === "duplicates") {
+      return visibleExtras.map((item) => item.node_id);
+    }
+    if (visibleSafeCount > 0) {
+      return visibleExtras
+        .filter((item) => item.safety === "safe")
+        .map((item) => item.node_id);
+    }
+    return visibleItems
+      .filter((item) => !item.duplicate?.kept && item.safety !== "risky")
+      .map((item) => item.node_id);
+  }, [category, visibleExtras, visibleSafeCount, visibleItems]);
+  const allTargetsSelected = useMemo(
+    () =>
+      selectTargetIds.length > 0 &&
+      selectTargetIds.every((id) => selected.has(id)),
+    [selectTargetIds, selected],
   );
   const hasCategoryItems = categoryItems.length > 0;
   const listFiltered = typeFilter !== "all" || normalizedQuery !== "";
@@ -565,7 +599,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           <div className="cleanup-rail-head">
             <span className="micro-label">{t("cleanup.suggestions")}</span>
             <strong>{formatBytes(totalBytes, locale)}</strong>
-            <small>{items.length} items</small>
+            <small>
+              {t(
+                pluralize(
+                  items.length,
+                  "cleanup.itemCountOne",
+                  "cleanup.itemCountMany",
+                ),
+                { count: formatCount(items.length, locale) },
+              )}
+            </small>
           </div>
           <div className="cleanup-rail-list">
             {categoryOrder
@@ -619,7 +662,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       extras: visibleExtras.length,
                       kept: visibleKept,
                     })} · ${formatBytes(visibleBytes, locale)}`
-                  : `${visibleExtras.length} items · ${formatBytes(visibleBytes, locale)}`}
+                  : `${t(
+                      pluralize(
+                        visibleExtras.length,
+                        "cleanup.itemCountOne",
+                        "cleanup.itemCountMany",
+                      ),
+                      { count: formatCount(visibleExtras.length, locale) },
+                    )} · ${formatBytes(visibleBytes, locale)}`}
               </p>
               {category ? (
                 <p className="cleanup-cat-def">
@@ -628,49 +678,40 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               ) : null}
             </div>
             <div className="cleanup-ledger-actions">
-              {category === "duplicates" ? (
+              {selectTargetIds.length > 0 ? (
                 <TextButton
                   type="button"
+                  disabled={allTargetsSelected}
                   onClick={() =>
                     setSelected((current) => {
                       const next = new Set(current);
-                      for (const item of visibleExtras) next.add(item.node_id);
+                      for (const id of selectTargetIds) next.add(id);
                       return next;
                     })
                   }
                 >
-                  {t("cleanup.selectDuplicates")}
+                  {category === "duplicates"
+                    ? t("cleanup.selectDuplicates")
+                    : visibleSafeCount > 0
+                      ? t("cleanup.selectSafe")
+                      : t("cleanup.selectAllItems")}
                 </TextButton>
-              ) : visibleSafeCount > 0 ? (
+              ) : null}
+              {visibleSelectable.length > 0 ? (
                 <TextButton
                   type="button"
+                  disabled={visibleSelectedCount === 0}
                   onClick={() =>
                     setSelected((current) => {
                       const next = new Set(current);
-                      for (const item of visibleExtras) {
-                        if (item.safety === "safe") next.add(item.node_id);
+                      for (const item of visibleSelectable) {
+                        next.delete(item.node_id);
                       }
                       return next;
                     })
                   }
                 >
-                  {t("cleanup.selectSafe")}
-                </TextButton>
-              ) : visibleItems.some((item) => item.safety !== "risky") ? (
-                <TextButton
-                  type="button"
-                  onClick={() =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      for (const item of visibleItems) {
-                        if (item.duplicate?.kept) continue;
-                        if (item.safety !== "risky") next.add(item.node_id);
-                      }
-                      return next;
-                    })
-                  }
-                >
-                  {t("cleanup.selectAllItems")}
+                  {t("cleanup.deselectAll")}
                 </TextButton>
               ) : null}
             </div>

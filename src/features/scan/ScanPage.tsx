@@ -11,13 +11,13 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CircleAlert,
+  Eraser,
   FolderOpen,
   MoreHorizontal,
   Pause,
   Play,
   RefreshCw,
   Search,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -601,9 +601,15 @@ export default function ScanPage() {
                 <ArrowLeft size={17} className="rtl-flip" />
               </IconButton>
               <div className="scan-head-heading">
-                <h1 className="display-title scan-head-title" dir="auto">
-                  {rootLabel}
-                </h1>
+                <Tooltip value={rootPaths.join(", ") || undefined}>
+                  <h1
+                    className="display-title scan-head-title"
+                    dir="auto"
+                    tabIndex={0}
+                  >
+                    {rootLabel}
+                  </h1>
+                </Tooltip>
                 <div className="scan-head-status">
                   <Tooltip
                     hint={recordOnly ? t("history.recordOnlyHint") : undefined}
@@ -613,7 +619,7 @@ export default function ScanPage() {
                       data-tone={data.status}
                       tabIndex={0}
                     >
-                      <span className="status-dot" />
+                      {scanning ? <span className="status-dot" /> : null}
                       {headStatusLabel}
                     </span>
                   </Tooltip>
@@ -695,13 +701,13 @@ export default function ScanPage() {
                 >
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </Button>
-              ) : (
+              ) : tab === "cleanup" ? null : (
                 <Button
                   type="button"
                   onClick={() => setTab("cleanup")}
                   variant="primary"
                 >
-                  <Sparkles size={14} aria-hidden="true" />
+                  <Eraser size={14} aria-hidden="true" />
                   {reviewLabel}
                 </Button>
               )}
@@ -967,7 +973,7 @@ export default function ScanPage() {
               {layout.data && focusDisplay ? (
                 focusDisplay.children.length === 0 ? (
                   <div className="chart-empty">
-                    <Sparkles size={22} />
+                    <Eraser size={22} />
                     <h3>{t("chart.empty")}</h3>
                     <p>{t("inspector.noChildren")}</p>
                   </div>

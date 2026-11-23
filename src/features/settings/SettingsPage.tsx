@@ -413,11 +413,8 @@ export default function SettingsPage() {
                   aria-pressed={draft.theme === value}
                   onClick={() => chooseTheme(value)}
                 >
-                  <Icon size={17} />
+                  <Icon size={16} />
                   {t(`settings.${value}`)}
-                  {draft.theme === value ? (
-                    <Check size={14} className="theme-check" />
-                  ) : null}
                 </button>
               ))}
             </div>
@@ -455,7 +452,7 @@ export default function SettingsPage() {
             <p>{t("settings.permanentWarning")}</p>
           </div>
           <div
-            className="segmented wide"
+            className="segmented"
             role="group"
             aria-label={t("settings.cleanup")}
           >
@@ -641,15 +638,16 @@ export default function SettingsPage() {
             <div className="index-build-status">
               <div className="progress-sweep" />
               <span>
-                {formatCount(
-                  indexStatus.data.progress.total_files,
-                  i18n.language,
-                )}{" "}
-                files ·{" "}
-                {formatBytes(
-                  indexStatus.data.progress.allocated,
-                  i18n.language,
-                )}
+                {t("settings.indexProgress", {
+                  files: formatCount(
+                    indexStatus.data.progress.total_files,
+                    i18n.language,
+                  ),
+                  size: formatBytes(
+                    indexStatus.data.progress.allocated,
+                    i18n.language,
+                  ),
+                })}
               </span>
             </div>
           ) : null}
@@ -674,12 +672,6 @@ export default function SettingsPage() {
               <span>{t("settings.platform")}</span>
               <strong>
                 {info.data ? `${info.data.platform} · ${info.data.arch}` : "—"}
-              </strong>
-            </div>
-            <div>
-              <span>{t("settings.dataDir")}</span>
-              <strong className="mono" dir="ltr">
-                {info.data?.data_dir ?? "—"}
               </strong>
             </div>
           </div>

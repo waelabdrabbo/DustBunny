@@ -721,4 +721,28 @@ describe("CleanupPanel result", () => {
       screen.queryByText(/is waiting in the Trash/),
     ).not.toBeInTheDocument();
   });
+
+  it("selects and deselects all visible items from the ledger actions", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(scan());
+    renderPanel();
+
+    const selectAll = await screen.findByRole("button", {
+      name: "Select all items",
+    });
+    const deselectAll = screen.getByRole("button", { name: "Deselect all" });
+
+    expect(selectAll).toBeEnabled();
+    expect(deselectAll).toBeDisabled();
+
+    await user.click(selectAll);
+    expect(selectAll).toBeDisabled();
+    expect(deselectAll).toBeEnabled();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    await user.click(deselectAll);
+    expect(selectAll).toBeEnabled();
+    expect(deselectAll).toBeDisabled();
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
+  });
 });

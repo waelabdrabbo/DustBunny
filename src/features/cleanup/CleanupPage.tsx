@@ -4,8 +4,8 @@ import {
   HardDrive,
   Laptop,
   RefreshCw,
+  ScanLine,
   ShieldCheck,
-  Sparkles,
   Square,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -143,7 +143,7 @@ export default function CleanupPage() {
                 type="button"
                 disabled={busy || infoLoading}
                 loading={busy}
-                icon={<Sparkles size={15} />}
+                icon={<ScanLine size={15} />}
                 onClick={startHome}
                 variant="primary"
               >
@@ -312,7 +312,7 @@ export default function CleanupPage() {
               onClick={rescan}
               variant="primary"
             >
-              <Sparkles size={14} />
+              <RefreshCw size={14} />
               {t("cleanup.startAgain")}
             </Button>
             <TextButton type="button" disabled={busy} onClick={pickAndStart}>
@@ -334,7 +334,7 @@ export default function CleanupPage() {
               onClick={rescan}
               variant="primary"
             >
-              <Sparkles size={14} />
+              <RefreshCw size={14} />
               {t("cleanup.startAgain")}
             </Button>
             <TextButton type="button" disabled={busy} onClick={pickAndStart}>

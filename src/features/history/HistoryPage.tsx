@@ -292,6 +292,7 @@ export default function HistoryPage() {
                         <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
                       ) : null}
                       <span>{formatDate(scan.created_at, locale)}</span>
+                      <span aria-hidden="true">·</span>
                       <span>
                         {t("home.coverageLabel", {
                           percent: formatPercent(

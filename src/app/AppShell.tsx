@@ -2,13 +2,13 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   CircleHelp,
+  Eraser,
   History,
   PanelLeftClose,
   PanelLeftOpen,
   ScanSearch,
   Settings,
   SlidersHorizontal,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
@@ -29,7 +29,7 @@ import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog"
 
 const items = [
   { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
-  { to: "/cleanup", key: "nav.cleanup", icon: Sparkles },
+  { to: "/cleanup", key: "nav.cleanup", icon: Eraser },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontal },
   { to: "/history", key: "nav.history", icon: History },
   { to: "/help", key: "nav.help", icon: CircleHelp },

@@ -382,24 +382,32 @@ export default function SunburstCanvas({
       const mid = (x0 + x1) / 2;
       const radius = (r0 + r1) / 2;
       const thickness = r1 - r0;
+      const gap = Math.min(
+        span * 0.25,
+        Math.min(0.006, Math.max(0.0012, span * 0.035)),
+      );
+      const innerSpan = Math.max(0, span - gap * 2);
       const label =
         wedge.node.data.name ||
         t("chart.otherShort", { count: wedge.node.data.other_count });
       const upright = fitsHorizontally(
         mid,
         radius,
-        span,
-        r0,
-        r1,
-        ctx.measureText(label).width,
-        11,
+        Math.max(0, innerSpan - 0.02),
+        r0 + 2,
+        r1 - 2,
+        ctx.measureText(label).width + 6,
+        12,
       );
-      const room = Math.min(chordWidth(span, radius) * 0.88, 150);
-      if (!upright && room < 40) continue;
-      const maxLines = Math.max(
-        1,
-        Math.min(3, Math.floor((thickness - 6) / lineHeight)),
+      const room = Math.min(
+        chordWidth(innerSpan, r0 + Math.min(6, thickness * 0.25)) * 0.84,
+        148,
       );
+      if (!upright && room < 44) continue;
+      const maxLines =
+        thickness >= 42
+          ? Math.min(2, Math.floor((thickness - 8) / lineHeight))
+          : 1;
       const lines = upright
         ? [label]
         : wrapLines(

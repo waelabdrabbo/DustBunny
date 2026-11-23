@@ -14,7 +14,7 @@ interface Topic {
   id: string;
   title: string;
   body: string;
-  group: "start" | "search" | "cleanup" | "system";
+  group: "start" | "cleanup" | "system";
 }
 
 export default function HelpPage() {
@@ -53,7 +53,7 @@ export default function HelpPage() {
         id: "search",
         title: t("help.search"),
         body: t("help.searchBody"),
-        group: "search",
+        group: "start",
       },
       {
         id: "cleanup",
@@ -97,7 +97,6 @@ export default function HelpPage() {
 
   const groups = [
     { key: "start", label: t("help.groupBasics") },
-    { key: "search", label: t("help.search") },
     { key: "cleanup", label: t("help.groupCleanup") },
     { key: "system", label: t("help.groupSystem") },
   ] as const;

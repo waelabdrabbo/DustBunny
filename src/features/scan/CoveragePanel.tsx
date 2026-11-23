@@ -98,20 +98,47 @@ export default function CoveragePanel({
   return (
     <div className="coverage-panel">
       <div className="coverage-top">
-        <div
-          className={`coverage-gauge confidence-${report.confidence}`}
-          style={
-            {
-              "--coverage-fill": `${Math.max(2, report.scope_completeness * 100)}%`,
-            } as React.CSSProperties
-          }
-          aria-label={`${t("coverage.scopeCompleteness")} ${formatPercent(report.scope_completeness, locale)}`}
-        >
-          <div className="coverage-gauge-inner">
-            <strong>{formatPercent(report.scope_completeness, locale)}</strong>
-            <span>{t("coverage.scopeCompleteness")}</span>
-          </div>
-        </div>
+        {(() => {
+          const radius = 60;
+          const circumference = 2 * Math.PI * radius;
+          const fraction = Math.max(
+            0.02,
+            Math.min(1, report.scope_completeness),
+          );
+          return (
+            <div
+              className={`coverage-gauge confidence-${report.confidence}`}
+              aria-label={`${t("coverage.scopeCompleteness")} ${formatPercent(report.scope_completeness, locale)}`}
+            >
+              <svg
+                className="coverage-gauge-svg"
+                viewBox="0 0 132 132"
+                aria-hidden="true"
+              >
+                <circle
+                  className="coverage-gauge-track"
+                  cx="66"
+                  cy="66"
+                  r={radius}
+                />
+                <circle
+                  className="coverage-gauge-arc"
+                  cx="66"
+                  cy="66"
+                  r={radius}
+                  strokeDasharray={circumference}
+                  strokeDashoffset={circumference * (1 - fraction)}
+                />
+              </svg>
+              <div className="coverage-gauge-inner">
+                <strong>
+                  {formatPercent(report.scope_completeness, locale)}
+                </strong>
+                <span>{t("coverage.scopeCompleteness")}</span>
+              </div>
+            </div>
+          );
+        })()}
         <div>
           <span className={`confidence-pill ${report.confidence}`}>
             <ConfidenceIcon confidence={report.confidence} />

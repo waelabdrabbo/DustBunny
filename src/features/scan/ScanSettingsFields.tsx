@@ -44,7 +44,7 @@ export default function ScanSettingsFields({ settings, update }: Props) {
         <textarea
           className="field textarea"
           dir="ltr"
-          rows={4}
+          rows={3}
           placeholder={"**/node_modules/**\n**/.git/objects/**"}
           value={settings.exclude_patterns.join("\n")}
           onChange={(event) =>
