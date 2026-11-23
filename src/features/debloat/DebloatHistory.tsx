@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, History, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn, formatCount, formatRelative } from "@/lib/format";
 import {
   historyKindKey,
+  historyRestoreStates,
   historyStatusKey,
   itemStatusKey,
   localizedState,
   riskKey,
 } from "@/lib/debloat";
-import type { DebloatHistoryRecord } from "@/lib/types";
+import type { DebloatBaselineView, DebloatHistoryRecord } from "@/lib/types";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
 import Tag, { type TagTone } from "@/components/Tag";
@@ -31,14 +32,16 @@ const itemStatusTone: Record<string, TagTone> = {
 
 interface Props {
   history: DebloatHistoryRecord[];
+  baseline: DebloatBaselineView[];
   busy: boolean;
   locale: string;
-  onRestoreRecord: (record: DebloatHistoryRecord) => void;
+  onRestoreRecord: (record: DebloatHistoryRecord, tweakIds: string[]) => void;
   onRestoreItem: (record: DebloatHistoryRecord, tweakId: string) => void;
 }
 
 export default function DebloatHistory({
   history,
+  baseline,
   busy,
   locale,
   onRestoreRecord,
@@ -47,6 +50,10 @@ export default function DebloatHistory({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const records = history.slice(0, 8);
+  const restoreStates = useMemo(
+    () => historyRestoreStates(history, baseline),
+    [history, baseline],
+  );
 
   const toggle = (id: string) => {
     setExpanded((current) => {
@@ -83,6 +90,9 @@ export default function DebloatHistory({
             const failed = record.items.filter(
               (item) => item.status === "failed",
             ).length;
+            const restoreState = restoreStates.get(record.id);
+            const restorableIds = restoreState?.restorableIds ?? [];
+            const allRestored = restoreState?.allRestored ?? false;
             return (
               <li
                 key={record.id}
@@ -110,6 +120,9 @@ export default function DebloatHistory({
                   <Tag tone={statusTone[record.status] ?? "neutral"}>
                     {t(historyStatusKey(record.status))}
                   </Tag>
+                  {allRestored ? (
+                    <Tag tone="quiet">{t("debloat.restoredTag")}</Tag>
+                  ) : null}
                   <span className="debloat-history-counts">
                     {changed > 0
                       ? t("debloat.historyChanged", {
@@ -133,64 +146,72 @@ export default function DebloatHistory({
                       {record.dry_run ? (
                         <Tag tone="quiet">{t("debloat.dryRun")}</Tag>
                       ) : null}
-                      {record.kind === "apply" && record.items.length > 0 ? (
+                      {restorableIds.length > 0 ? (
                         <Button
                           type="button"
                           variant="subtle"
                           size="sm"
                           disabled={busy}
                           icon={<RotateCcw size={12} />}
-                          onClick={() => onRestoreRecord(record)}
+                          onClick={() => onRestoreRecord(record, restorableIds)}
                         >
                           {t("debloat.restoreThisRun")}
                         </Button>
                       ) : null}
                     </div>
                     <ul className="debloat-history-items">
-                      {record.items.map((item) => (
-                        <li key={`${record.id}-${item.tweak_id}`}>
-                          <div className="debloat-history-item-main">
-                            <div>
-                              <strong>{item.name}</strong>
-                              <p>
-                                <span>
-                                  {localizedState(t, item.before_label)}
-                                </span>
-                                <span aria-hidden="true">→</span>
-                                <span>
-                                  {localizedState(t, item.after_label)}
-                                </span>
-                              </p>
-                            </div>
-                            <div className="debloat-history-item-side">
-                              <Tag
-                                tone={itemStatusTone[item.status] ?? "quiet"}
-                              >
-                                {t(itemStatusKey(item.status))}
-                              </Tag>
-                              <Tag tone="quiet">{t(riskKey[item.risk])}</Tag>
-                              {record.kind === "apply" ? (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    onRestoreItem(record, item.tweak_id)
-                                  }
+                      {record.items.map((item) => {
+                        const itemRestore =
+                          restoreState?.items.get(item.tweak_id) ?? "none";
+                        return (
+                          <li key={`${record.id}-${item.tweak_id}`}>
+                            <div className="debloat-history-item-main">
+                              <div>
+                                <strong>{item.name}</strong>
+                                <p>
+                                  <span>
+                                    {localizedState(t, item.before_label)}
+                                  </span>
+                                  <span aria-hidden="true">→</span>
+                                  <span>
+                                    {localizedState(t, item.after_label)}
+                                  </span>
+                                </p>
+                              </div>
+                              <div className="debloat-history-item-side">
+                                <Tag
+                                  tone={itemStatusTone[item.status] ?? "quiet"}
                                 >
-                                  {t("debloat.restore")}
-                                </Button>
-                              ) : null}
+                                  {t(itemStatusKey(item.status))}
+                                </Tag>
+                                <Tag tone="quiet">{t(riskKey[item.risk])}</Tag>
+                                {itemRestore === "restorable" ? (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      onRestoreItem(record, item.tweak_id)
+                                    }
+                                  >
+                                    {t("debloat.restore")}
+                                  </Button>
+                                ) : itemRestore === "restored" ? (
+                                  <Tag tone="quiet">
+                                    {t("debloat.restoredTag")}
+                                  </Tag>
+                                ) : null}
+                              </div>
                             </div>
-                          </div>
-                          {item.message ? (
-                            <p className="debloat-history-message">
-                              {item.message}
-                            </p>
-                          ) : null}
-                        </li>
-                      ))}
+                            {item.message ? (
+                              <p className="debloat-history-message">
+                                {item.message}
+                              </p>
+                            ) : null}
+                          </li>
+                        );
+                      })}
                     </ul>
                     {record.warnings.length > 0 ? (
                       <ul className="debloat-history-warnings">

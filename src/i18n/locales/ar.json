@@ -151,7 +151,16 @@
     "indexProgress": "الملفات: {{files}} · {{size}}",
     "noScanTitle": "لا يوجد فحص مفتوح",
     "noScanBody": "افتح فحصًا محفوظًا أو ابدأ فحصًا جديدًا، ثم ابحث في كل ملفاته من هنا.",
-    "searchIndexInstead": "ابحث في فهرس Dust بدلًا من ذلك"
+    "searchIndexInstead": "ابحث في فهرس Dust بدلًا من ذلك",
+    "quickActions": "إجراءات سريعة",
+    "commandTip": "اكتب > للأوامر",
+    "actionBadge": "إجراء",
+    "cmdSunburst": "تبديل المخطط إلى الشعاعي",
+    "cmdTreemap": "تبديل المخطط إلى الخريطة الشجرية",
+    "cmdLensAge": "تلوين المخطط حسب عمر الملفات",
+    "cmdLensType": "تلوين المخطط حسب نوع الملفات",
+    "cmdLensReclaimable": "تمييز العناصر القابلة للتنظيف في المخطط",
+    "cmdToggleTheme": "التبديل بين المظهر الفاتح والداكن"
   },
   "home": {
     "subtitle": "اعرف ما الذي يستهلك مساحتك، ثم استرده بأمان.",
@@ -254,7 +263,8 @@
     "moreActions": "إجراءات الفحص الإضافية",
     "saved": "محفوظ في السجل",
     "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}",
-    "locations": "{{count}} من المواقع"
+    "locations": "{{count}} من المواقع",
+    "heaviestSoFar": "الأكبر حتى الآن"
   },
   "chart": {
     "sunburst": "المخطط الشمسي",
@@ -277,7 +287,20 @@
     "legend": "ألوان المخطط",
     "hint": "انقر على شريحة للتكبير · ⁦Backspace⁩ للرجوع",
     "hintDismiss": "إخفاء التلميح",
-    "size": "الحجم"
+    "size": "الحجم",
+    "lens": "عدسة الألوان",
+    "lensStructure": "البنية",
+    "lensAge": "العمر (الغبار)",
+    "lensType": "نوع الملف",
+    "lensReclaimable": "قابل للتنظيف",
+    "ageFresh": "أقل من ٣٠ يوماً",
+    "ageRecent": "١–٦ أشهر",
+    "ageAging": "٦–١٢ شهراً",
+    "ageDusty": "١–٢ سنة",
+    "ageAncient": "أكثر من سنتين",
+    "reclaimableMatch": "قابل للتنظيف",
+    "reclaimableFolder": "يضم عناصر للتنظيف",
+    "reclaimableKeep": "محتفظ به"
   },
   "inspector": {
     "resize": "تغيير حجم لوحة التفاصيل",
@@ -856,6 +879,7 @@
     "restoreItemConfirmTitle": "استعادة هذا التغيير؟",
     "restoreItemConfirmBody": "سيعيد DustBunny «{{name}}» إلى حالته الأصلية المحفوظة.",
     "restore": "استعادة",
+    "restoredTag": "تمت الاستعادة",
     "refresh": "تحديث",
     "unsupportedTitle": "هذا النظام غير مدعوم",
     "unsupportedBody": "يتوفر تحسين النظام على macOS 13 أو أحدث وWindows 11. لا تُعرض أي تغييرات على هذا النظام.",
@@ -974,6 +998,9 @@
       "unverified": "غير متحقق"
     },
     "enabledCount": "مفعّل",
-    "enabledHint": "ميزات مفعّلة الآن"
+    "enabledHint": "ميزات مفعّلة الآن",
+    "postureTitle": "وضع النظام",
+    "postureCurrent": "{{done}} من أصل {{total}} مُحسّنة",
+    "postureProjected": "معاينة التحسين من {{from}}% ← {{to}}%"
   }
 }

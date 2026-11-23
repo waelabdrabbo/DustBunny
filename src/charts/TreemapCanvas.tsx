@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify } from "d3-hierarchy";
 import { useTranslation } from "react-i18next";
-import { cn, formatBytes, formatPercent } from "@/lib/format";
+import { cn, formatBytes } from "@/lib/format";
 import { useReducedMotion } from "@/lib/useReducedMotion";
-import type { ChartMetric, LayoutNode } from "@/lib/types";
+import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import {
   blendOver,
   brighten,
-  chartBase,
   chartSurface,
   familyFill,
   inkFor,
@@ -15,6 +14,8 @@ import {
   REMAINDER_ALPHA,
   rgb,
 } from "./colors";
+import { buildReclaimableIndex, lensFill } from "./lenses";
+import type { ChartCarryDrop, ChartCarryItem } from "./SunburstCanvas";
 import {
   TreemapAnimator,
   treemapHeader,
@@ -37,11 +38,44 @@ const INNER_PADDING = 2;
 interface Props {
   focus: LayoutNode;
   metric: ChartMetric;
+  lens?: ChartLens;
+  reclaimableIds?: ReadonlySet<number>;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
+  selectedIds?: ReadonlySet<number>;
+  onSelect?: (id: number | null) => void;
   locale: string;
   theme: string;
   onFocus: (id: number) => void;
   onReveal?: (id: number) => void;
+  onGroup?: () => void;
+  onCarryStart?: (item: ChartCarryItem, x: number, y: number) => void;
+  onCarryPoint?: (x: number, y: number) => void;
+  onCarryEnd?: (drop: ChartCarryDrop | null) => void;
   className?: string;
+}
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
+const DRAG_THRESHOLD = 9;
+
+function createHatchPattern(
+  ctx: CanvasRenderingContext2D,
+): CanvasPattern | null {
+  if (typeof document === "undefined") return null;
+  const tile = document.createElement("canvas");
+  tile.width = 8;
+  tile.height = 8;
+  const tctx = tile.getContext("2d");
+  if (!tctx) return null;
+  tctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+  tctx.lineWidth = 1.5;
+  tctx.beginPath();
+  tctx.moveTo(-2, 6);
+  tctx.lineTo(6, -2);
+  tctx.moveTo(2, 10);
+  tctx.lineTo(10, 2);
+  tctx.stroke();
+  return ctx.createPattern(tile, "repeat");
 }
 
 interface Hover {
@@ -60,10 +94,20 @@ interface LabelTarget {
 export default function TreemapCanvas({
   focus,
   metric,
+  lens = "structure",
+  reclaimableIds = EMPTY_SET,
+  hoveredId = null,
+  onHoverId,
+  selectedIds = EMPTY_SET,
+  onSelect,
   locale,
   theme,
   onFocus,
   onReveal,
+  onGroup,
+  onCarryStart,
+  onCarryPoint,
+  onCarryEnd,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -78,6 +122,20 @@ export default function TreemapCanvas({
   const drawRef = useRef<() => void>(() => {});
   const targetedLayoutRef = useRef<LaidLayout | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const hatchRef = useRef<CanvasPattern | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+    item: ChartCarryItem;
+  } | null>(null);
+  const suppressClickRef = useRef(0);
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const reclaimable = useMemo(
+    () => buildReclaimableIndex(focus, reclaimableIds),
+    [focus, reclaimableIds],
+  );
 
   const root = useMemo(() => {
     const hierarchyRoot = hierarchy(focus) as ReturnType<
@@ -215,7 +273,11 @@ export default function TreemapCanvas({
 
     const labels: LabelTarget[] = [];
     const hoverKey = hover?.key ?? null;
+    const activeExternalId = hoverKey ? null : hoveredId;
     const inset = 1;
+    if (lens === "reclaimable" && !hatchRef.current) {
+      hatchRef.current = createHatchPattern(ctx);
+    }
     // The canvas is transparent over the chart surface, so a folder's fill is
     // composited with what lies under it; its header ink has to be chosen from
     // that colour, not from the translucent tone alone.
@@ -227,11 +289,28 @@ export default function TreemapCanvas({
       const width = tile.x1 - tile.x0;
       const height = tile.y1 - tile.y0;
       if (width < 0.5 || height < 0.5) continue;
-      const base = chartBase(tile.node.data, tile.branch, palette, theme);
       const level = Math.max(0, tile.depth - 1);
-      const tone = familyFill(base, level, theme);
-      const toneEnd = familyFill(base, level + 1.5, theme);
-      const isHovered = hoverKey === tile.key;
+      const tone = lensFill(
+        tile.node.data,
+        lens,
+        tile.branch,
+        level,
+        palette,
+        theme,
+        reclaimable,
+        nowSec,
+      );
+      const toneEnd =
+        lens === "structure" ? familyFill(tone, 1.1, theme) : tone;
+      const matchesExternal =
+        activeExternalId !== null &&
+        (tile.node.data.id === activeExternalId ||
+          tile.node.ancestors().some((a) => a.data.id === activeExternalId));
+      const isSelected =
+        selectedIds.size > 0 &&
+        (selectedIds.has(tile.node.data.id) ||
+          tile.node.ancestors().some((a) => selectedIds.has(a.data.id)));
+      const isHovered = hoverKey === tile.key || matchesExternal || isSelected;
       const fill = isHovered ? brighten(tone) : tone;
       const fillEnd = isHovered ? brighten(toneEnd) : toneEnd;
       const alpha = tile.node.data.is_other
@@ -242,9 +321,9 @@ export default function TreemapCanvas({
       const parentSurface = tile.node.parent
         ? surfaces.get(tile.node.parent)
         : undefined;
-      // The ink is chosen from the colour the tile reaches at full strength,
-      // so a label does not flip between dark and light as it fades in.
-      const rendered = blendOver(fill, parentSurface ?? backdrop, alpha);
+      // The ink is chosen from the resting fill at full strength, so a label
+      // does not flip between dark and light on hover or fade-in.
+      const rendered = blendOver(tone, parentSurface ?? backdrop, alpha);
       surfaces.set(tile.node, rendered);
       // Inset fills leave the parent fill showing as a 2px seam instead of
       // drawing an outline around every nested box.
@@ -264,6 +343,19 @@ export default function TreemapCanvas({
         Math.max(0, width - inset * 2),
         Math.max(0, height - inset * 2),
       );
+      if (
+        lens === "reclaimable" &&
+        reclaimable.direct.has(tile.node.data.id) &&
+        hatchRef.current
+      ) {
+        ctx.fillStyle = hatchRef.current;
+        ctx.fillRect(
+          tile.x0 + inset,
+          tile.y0 + inset,
+          Math.max(0, width - inset * 2),
+          Math.max(0, height - inset * 2),
+        );
+      }
       ctx.globalAlpha = 1;
 
       if (tile.alpha > 0.5) {
@@ -335,7 +427,80 @@ export default function TreemapCanvas({
       }
       ctx.restore();
     }
-  }, [hover, layout, locale, metric, palette, size, t, theme]);
+  }, [
+    hover,
+    hoveredId,
+    layout,
+    lens,
+    locale,
+    metric,
+    nowSec,
+    palette,
+    reclaimable,
+    selectedIds,
+    size,
+    t,
+    theme,
+  ]);
+
+  useEffect(() => {
+    if (!onCarryStart && !onCarryPoint && !onCarryEnd) return;
+    const cancelDrag = () => {
+      if (!dragRef.current) return;
+      const wasActive = dragRef.current.active;
+      dragRef.current = null;
+      if (wasActive) {
+        suppressClickRef.current = performance.now() + 300;
+        onCarryEnd?.(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !dragRef.current) return;
+      event.preventDefault();
+      cancelDrag();
+    };
+    const onMove = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      if (!current.active) {
+        if (
+          Math.hypot(
+            event.clientX - current.startX,
+            event.clientY - current.startY,
+          ) < DRAG_THRESHOLD
+        ) {
+          return;
+        }
+        current.active = true;
+        setHover(null);
+        onCarryStart?.(current.item, event.clientX, event.clientY);
+      }
+      event.preventDefault();
+      onCarryPoint?.(event.clientX, event.clientY);
+    };
+    const onUp = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      const wasActive = current.active;
+      const item = current.item;
+      dragRef.current = null;
+      if (!wasActive) return;
+      suppressClickRef.current = performance.now() + 300;
+      onCarryEnd?.({ ...item, x: event.clientX, y: event.clientY });
+    };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", cancelDrag);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", cancelDrag);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", cancelDrag);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", cancelDrag);
+    };
+  }, [onCarryEnd, onCarryPoint, onCarryStart]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -368,48 +533,81 @@ export default function TreemapCanvas({
           metric === "logical" ? focus.size : focus.allocated,
           locale,
         )}`}
-        onPointerMove={(event) => setHover(hitTest(event))}
-        onPointerLeave={() => setHover(null)}
+        onPointerDown={(event) => {
+          if (
+            event.button !== 0 ||
+            event.pointerType === "touch" ||
+            (!onCarryStart && !onCarryEnd)
+          ) {
+            return;
+          }
+          const hit = hitTest(event);
+          if (!hit || hit.node.data.is_other || hit.node.data.id < 0) return;
+          dragRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            active: false,
+            item: {
+              id: hit.node.data.id,
+              name: hit.node.data.name,
+              is_dir: hit.node.data.is_dir,
+              bytes:
+                metric === "logical"
+                  ? hit.node.data.size
+                  : hit.node.data.allocated,
+            },
+          };
+        }}
+        onPointerMove={(event) => {
+          if (dragRef.current?.active) return;
+          const hit = hitTest(event);
+          setHover(hit);
+          if (onHoverId) {
+            if (hit?.node.data.is_other && hit.node.depth === 1) {
+              onHoverId(hit.node.data.id);
+            } else {
+              const top = hit?.node
+                .ancestors()
+                .find((entry) => entry.depth === 1)?.data.id;
+              onHoverId(
+                hit && !hit.node.data.is_other && hit.node.data.id >= 0
+                  ? (top ?? hit.node.data.id)
+                  : null,
+              );
+            }
+          }
+        }}
+        onPointerLeave={() => {
+          setHover(null);
+          onHoverId?.(null);
+        }}
         onClick={(event) => {
+          if (performance.now() < suppressClickRef.current) return;
+          const hit = hitTest(event);
+          if (!hit) {
+            onSelect?.(null);
+            return;
+          }
+          if (hit.node.data.is_other) {
+            if (hit.node.depth === 1 && onGroup) onGroup();
+            return;
+          }
+          if (hit.node.data.id < 0) {
+            onFocus(hit.node.data.id);
+            return;
+          }
+          const top = hit.node.ancestors().find((entry) => entry.depth === 1)
+            ?.data.id;
+          onSelect?.(top ?? hit.node.data.id);
+        }}
+        onDoubleClick={(event) => {
           const hit = hitTest(event);
           if (!hit || hit.node.data.is_other) return;
           if (hit.node.data.is_dir) onFocus(hit.node.data.id);
           else onReveal?.(hit.node.data.id);
         }}
       />
-      {hover ? (
-        <div
-          className="chart-tooltip"
-          style={{
-            left: Math.min(Math.max(12, hover.x + 18), size.width - 220),
-            top: Math.min(Math.max(12, hover.y + 18), size.height - 96),
-          }}
-        >
-          <strong dir="auto">
-            {hover.node.data.name ||
-              t("chart.otherShort", { count: hover.node.data.other_count })}
-          </strong>
-          <span>
-            {formatBytes(
-              metric === "logical"
-                ? hover.node.data.size
-                : hover.node.data.allocated,
-              locale,
-            )}
-          </span>
-          <small>
-            {hover.node.parent && hover.node.parent.value
-              ? formatPercent(
-                  (hover.node.value ?? 0) / hover.node.parent.value,
-                  locale,
-                )
-              : ""}
-          </small>
-          {hover.node.data.is_other ? (
-            <em>{t("inspector.otherGroupHint")}</em>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }

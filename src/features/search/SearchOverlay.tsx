@@ -4,14 +4,25 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Database,
+  Eraser,
   File,
   Folder,
+  History,
+  LayoutGrid,
   Link2,
+  PieChart,
   RefreshCw,
   ScanSearch,
   Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  SunMoon,
   X,
 } from "lucide-react";
+import { fileTypeColor, inferFileType } from "@/charts/lenses";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import { useStartScan } from "@/features/scan/useStartScan";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -87,9 +98,161 @@ export default function SearchOverlay() {
   const mod = useModifierLabel();
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
+  const resolvedTheme = useResolvedTheme();
+  const setTheme = useAppStore((state) => state.setTheme);
+  const setChart = useAppStore((state) => state.setChart);
+  const setChartLens = useAppStore((state) => state.setChartLens);
+  const { choose } = useStartScan();
   const typedQuery = query.trim();
+  const isCommandMode = typedQuery.startsWith(">");
+  const commandQuery = (isCommandMode ? typedQuery.slice(1) : typedQuery)
+    .trim()
+    .toLowerCase();
   const settledQuery = useDebounced(typedQuery, 180);
   const debounced = typedQuery === "" ? "" : settledQuery;
+
+  const paletteActions = useMemo(
+    () => [
+      {
+        id: "choose-folder",
+        label: t("common.chooseFolder"),
+        keywords: "scan folder open browse",
+        icon: Folder,
+        run: () => {
+          setOpen(false);
+          void choose();
+        },
+      },
+      {
+        id: "goto-cleanup",
+        label: t("nav.cleanup"),
+        keywords: "cleanup clean junk cache reclaim",
+        icon: Eraser,
+        run: () => {
+          setOpen(false);
+          navigate("/cleanup");
+        },
+      },
+      {
+        id: "goto-debloat",
+        label: t("nav.debloat"),
+        keywords: "debloat tweaks optimize system",
+        icon: SlidersHorizontal,
+        run: () => {
+          setOpen(false);
+          navigate("/debloat");
+        },
+      },
+      {
+        id: "goto-history",
+        label: t("nav.history"),
+        keywords: "history compare trend snapshots",
+        icon: History,
+        run: () => {
+          setOpen(false);
+          navigate("/history");
+        },
+      },
+      {
+        id: "chart-sunburst",
+        label: t("search.cmdSunburst"),
+        keywords: "sunburst ring chart view",
+        icon: PieChart,
+        run: () => {
+          setChart("sunburst");
+          setOpen(false);
+        },
+      },
+      {
+        id: "chart-treemap",
+        label: t("search.cmdTreemap"),
+        keywords: "treemap grid chart view",
+        icon: LayoutGrid,
+        run: () => {
+          setChart("treemap");
+          setOpen(false);
+        },
+      },
+      {
+        id: "lens-age",
+        label: t("search.cmdLensAge"),
+        keywords: "age dust old stale heatmap lens",
+        icon: Sparkles,
+        run: () => {
+          setChartLens("age");
+          setOpen(false);
+        },
+      },
+      {
+        id: "lens-type",
+        label: t("search.cmdLensType"),
+        keywords: "type file extension lens color",
+        icon: Sparkles,
+        run: () => {
+          setChartLens("type");
+          setOpen(false);
+        },
+      },
+      {
+        id: "lens-reclaimable",
+        label: t("search.cmdLensReclaimable"),
+        keywords: "reclaimable cleanup junk lens",
+        icon: Sparkles,
+        run: () => {
+          setChartLens("reclaimable");
+          setOpen(false);
+        },
+      },
+      {
+        id: "toggle-theme",
+        label: t("search.cmdToggleTheme"),
+        keywords: "theme dark light appearance",
+        icon: SunMoon,
+        run: () => {
+          setTheme(resolvedTheme === "dark" ? "light" : "dark");
+          setOpen(false);
+        },
+      },
+      {
+        id: "goto-settings",
+        label: t("nav.settings"),
+        keywords: "settings preferences options",
+        icon: Settings,
+        run: () => {
+          setOpen(false);
+          navigate("/settings");
+        },
+      },
+    ],
+    [
+      choose,
+      navigate,
+      resolvedTheme,
+      setChart,
+      setChartLens,
+      setOpen,
+      setTheme,
+      t,
+    ],
+  );
+  const matchedCommands = useMemo(() => {
+    if (isCommandMode) {
+      if (!commandQuery) return paletteActions;
+      return paletteActions.filter(
+        (action) =>
+          action.label.toLowerCase().includes(commandQuery) ||
+          action.keywords.includes(commandQuery),
+      );
+    }
+    if (commandQuery.length < 2) return [];
+    return paletteActions
+      .filter(
+        (action) =>
+          action.label.toLowerCase().includes(commandQuery) ||
+          action.keywords.includes(commandQuery),
+      )
+      .slice(0, 3);
+  }, [commandQuery, isCommandMode, paletteActions]);
 
   const index = useQuery({
     queryKey: ["indexStatus"],
@@ -150,7 +313,8 @@ export default function SearchOverlay() {
   const searchQuery = scopeFilter
     ? `${scopeFilter} ${debounced}`.trim()
     : debounced;
-  const queryActive = debounced.length >= 2 && sourceAvailable;
+  const queryActive =
+    !isCommandMode && debounced.length >= 2 && sourceAvailable;
   const enabled = open && queryActive;
 
   const search = useQuery({
@@ -200,7 +364,14 @@ export default function SearchOverlay() {
       }),
   });
 
-  const hits = queryActive ? (search.data?.hits ?? []) : [];
+  const hits = useMemo(
+    () => (queryActive ? (search.data?.hits ?? []) : []),
+    [queryActive, search.data?.hits],
+  );
+  const maxHitBytes = useMemo(
+    () => Math.max(...hits.map((hit) => hit.allocated), 1),
+    [hits],
+  );
   const activeHit = hits[Math.min(active, hits.length - 1)];
   const activeHitId = activeHit ? `search-hit-${activeHit.node_id}` : undefined;
 
@@ -516,8 +687,74 @@ export default function SearchOverlay() {
             />
           ) : null}
 
-          {debounced.length === 0 && sourceAvailable ? (
+          {isCommandMode ? (
+            <div
+              className="search-commands"
+              role="listbox"
+              aria-label={t("search.quickActions")}
+            >
+              <div className="search-result-meta">
+                <span>{t("search.quickActions")}</span>
+              </div>
+              {matchedCommands.length > 0 ? (
+                matchedCommands.map((action) => {
+                  const ActionIcon = action.icon;
+                  return (
+                    <button
+                      type="button"
+                      key={action.id}
+                      className="search-command-row"
+                      onClick={action.run}
+                    >
+                      <span className="search-result-icon" aria-hidden="true">
+                        <ActionIcon size={15} />
+                      </span>
+                      <span className="search-command-label">
+                        {action.label}
+                      </span>
+                      <span className="search-command-tag">
+                        {t("search.actionBadge")}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <div className="search-empty compact">
+                  <p>{t("search.noResults")}</p>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {!isCommandMode && debounced.length === 0 && sourceAvailable ? (
             <>
+              <section
+                className="search-quick"
+                aria-labelledby="search-quick-title"
+              >
+                <div className="search-recent-head">
+                  <h4 id="search-quick-title">{t("search.quickActions")}</h4>
+                  <span className="search-quick-hint">
+                    {t("search.commandTip")}
+                  </span>
+                </div>
+                <div className="search-quick-chips">
+                  {paletteActions.slice(0, 6).map((action) => {
+                    const ActionIcon = action.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={action.id}
+                        className="search-quick-chip"
+                        onClick={action.run}
+                      >
+                        <ActionIcon size={13} aria-hidden="true" />
+                        <span>{action.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
               {recent.length > 0 ? (
                 <section
                   className="search-recent"
@@ -563,8 +800,32 @@ export default function SearchOverlay() {
             </>
           ) : null}
 
-          {debounced.length > 0 && debounced.length < 2 ? (
+          {!isCommandMode && debounced.length > 0 && debounced.length < 2 ? (
             <div className="search-hint">{t("search.typeAtLeast")}</div>
+          ) : null}
+
+          {!isCommandMode && matchedCommands.length > 0 ? (
+            <div className="search-command-strip">
+              <span className="search-command-strip-label">
+                {t("search.quickActions")}
+              </span>
+              <div className="search-quick-chips">
+                {matchedCommands.map((action) => {
+                  const ActionIcon = action.icon;
+                  return (
+                    <button
+                      type="button"
+                      key={action.id}
+                      className="search-quick-chip"
+                      onClick={action.run}
+                    >
+                      <ActionIcon size={13} aria-hidden="true" />
+                      <span>{action.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
 
           {queryActive && search.isLoading ? (
@@ -614,6 +875,17 @@ export default function SearchOverlay() {
                   : hit.kind === "symlink"
                     ? Link2
                     : File;
+                const hitBarPct =
+                  hit.allocated > 0
+                    ? Math.max(
+                        2,
+                        Math.round((hit.allocated / maxHitBytes) * 100),
+                      )
+                    : 0;
+                const hitColor = fileTypeColor(
+                  inferFileType(hit.name, hit.is_dir),
+                  resolvedTheme,
+                );
                 const menuItems: ContextMenuEntry[] = [
                   {
                     label: t("common.open"),
@@ -638,6 +910,16 @@ export default function SearchOverlay() {
                       onMouseEnter={() => setActive(index)}
                       onClick={() => void openHit(hit)}
                     >
+                      {hitBarPct > 0 ? (
+                        <span
+                          className="search-result-bar"
+                          style={{
+                            inlineSize: `${hitBarPct}%`,
+                            backgroundColor: hitColor,
+                          }}
+                          aria-hidden="true"
+                        />
+                      ) : null}
                       <span
                         className={cn(
                           "search-result-icon",

@@ -5,10 +5,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
@@ -18,6 +20,7 @@ import {
   Eye,
   File,
   Folder,
+  Layers,
   Link2,
   Search,
   Trash2,
@@ -42,7 +45,6 @@ import {
   type SelectionState,
 } from "@/lib/selection";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useScanActions } from "@/lib/scan-actions";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
@@ -52,6 +54,8 @@ import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
 import TextButton from "@/components/TextButton";
 
+import { DEFAULT_INSPECTOR_ROW_HEIGHT, fitItemCount } from "@/lib/moreGroup";
+import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
 import LoadingState from "@/components/LoadingState";
 interface Props {
   scanId: string;
@@ -61,13 +65,36 @@ interface Props {
   locale: string;
   onFocus: (id: number) => void;
   onReveal: (path: string) => void;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
+  externalSelection?: { id: number | null; token: number } | null;
+  onSelectionIdsChange?: (ids: number[]) => void;
+  swatchById?: ReadonlyMap<number, string>;
+  chartCarrying?: boolean;
+  chartOverTray?: boolean;
+  chartDrop?: (ChartCarryDrop & { token: number }) | null;
   /** Remote scans cannot open, reveal, or delete a remote path. */
   readOnly?: boolean;
   /** Space in use that no child accounts for; only a volume root has it. */
   hiddenSpace?: { bytes: number; onOpen: () => void } | null;
-  revealGroup?: {
-    from: number;
-    token: number;
+  /** Optional external host (e.g. chart corner) to render the trash tray into. */
+  trayContainer?: HTMLElement | null;
+  /** Reports how many rows fit cleanly in the list viewport as window height changes. */
+  onFitCountChange?: (count: number) => void;
+  /** Fixed chart-aligned slice for the current folder or remainder group. */
+  pageSlice?: {
+    nodeId: number;
+    offset: number;
+    limit: number;
+    totalBytes: number;
+    moreGroup: {
+      id: number;
+      count: number;
+      bytes: number;
+      onOpen: () => void;
+    } | null;
+    moreColor?: string;
+    onExitGroup?: () => void;
   } | null;
 }
 
@@ -109,6 +136,9 @@ interface ChildRowProps {
   locale: string;
   menuItems: ContextMenuEntry[];
   selected: boolean;
+  chartHovered: boolean;
+  swatch?: string;
+  onHover?: (hovering: boolean) => void;
   onSelect: (mode: SelectMode) => void;
   onActivate: () => void;
   /** Queuing into the trash tray; absent on a read-only scan. */
@@ -128,25 +158,46 @@ export default function Inspector({
   locale,
   onFocus,
   onReveal,
+  hoveredId = null,
+  onHoverId,
+  externalSelection = null,
+  onSelectionIdsChange,
+  swatchById,
+  chartCarrying = false,
+  chartOverTray = false,
+  chartDrop = null,
   readOnly = false,
   hiddenSpace,
-  revealGroup,
+  trayContainer = null,
+  onFitCountChange,
+  pageSlice = null,
 }: Props) {
   const { t } = useTranslation();
-  const reducedMotion = useReducedMotion();
   const [sort, setSort] = useState<SortOption>(() => {
     const stored = localStorage.getItem("dustbunny.childSort");
     return stored === "name" || stored === "mtime" || stored === "size"
       ? stored
       : "size";
   });
+  const effectiveSort: SortOption =
+    pageSlice && pageSlice.offset > 0 ? "size" : sort;
   const sortParam: SortKey =
-    sort === "size" ? (metric === "logical" ? "size" : "allocated") : sort;
+    effectiveSort === "size"
+      ? metric === "logical"
+        ? "size"
+        : "allocated"
+      : effectiveSort;
   const [limit, setLimit] = useState(120);
   useEffect(() => {
     localStorage.setItem("dustbunny.childSort", sort);
   }, [sort]);
-  const scope = `${scanId}:${focus.id}`;
+  const sliced = Boolean(
+    pageSlice && (pageSlice.offset > 0 || effectiveSort === "size"),
+  );
+  const queryNodeId = pageSlice ? pageSlice.nodeId : focus.id;
+  const queryOffset = sliced ? pageSlice!.offset : 0;
+  const queryLimit = sliced ? pageSlice!.limit : limit;
+  const scope = `${scanId}:${queryNodeId}`;
   const [queue, setQueue] = useState<Queue>({ scope: "", rows: EMPTY_QUEUE });
   /** Queuing is per folder, so another folder never inherits these rows. */
   const queued = queue.scope === scope ? queue.rows : EMPTY_QUEUE;
@@ -162,19 +213,60 @@ export default function Inspector({
   const toast = useAppStore((state) => state.toast);
   const { scan } = useStartScan();
   const children = useQuery({
-    queryKey: ["children", scanId, focus.id, sortParam, limit],
-    queryFn: () => api.scanChildren(scanId, focus.id, sortParam, 0, limit),
+    queryKey: [
+      "children",
+      scanId,
+      queryNodeId,
+      sortParam,
+      queryOffset,
+      queryLimit,
+    ],
+    queryFn: () =>
+      api.scanChildren(scanId, queryNodeId, sortParam, queryOffset, queryLimit),
     staleTime: 3_000,
   });
-  const total = (metric === "logical" ? focus.size : focus.allocated) || 1;
+  const total =
+    (sliced
+      ? pageSlice!.totalBytes
+      : metric === "logical"
+        ? focus.size
+        : focus.allocated) || 1;
   const revealLabel = useRevealLabel();
-  const revealedToken = useRef(0);
+  const droppedToken = useRef(0);
   const platform = useAppStore((state) => state.platform);
   const { containerRef, onKeyDown, getItemProps, activeIndex } =
     useListNavigation<HTMLDivElement>({
       itemSelector: ".child-main",
       roving: true,
     });
+  const hasHiddenRow = Boolean(hiddenSpace);
+
+  useEffect(() => {
+    if (!onFitCountChange) return;
+    const list = containerRef.current;
+    if (!list) return;
+    let lastReported: number | null = null;
+    const measure = () => {
+      const style = window.getComputedStyle(list);
+      const padBottom = Number.parseFloat(style.paddingBottom) || 0;
+      const available = list.clientHeight - padBottom;
+      const sample = list.querySelector<HTMLElement>(".child-row");
+      const rowHeight =
+        sample && sample.offsetHeight >= 28
+          ? sample.offsetHeight
+          : DEFAULT_INSPECTOR_ROW_HEIGHT;
+      const fit = fitItemCount(available, rowHeight, hasHiddenRow ? 1 : 0);
+      if (fit !== null && fit !== lastReported) {
+        lastReported = fit;
+        onFitCountChange(fit);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [containerRef, hasHiddenRow, onFitCountChange]);
   const queuedIds = useMemo(
     () => new Set(queued.map((row) => row.id)),
     [queued],
@@ -195,6 +287,7 @@ export default function Inspector({
     [rows],
   );
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
+  const externalSelectionToken = useRef(0);
   const focusedId = order[Math.min(activeIndex, order.length - 1)];
   const actedIds = effectiveIds(selection, order, focusedId);
 
@@ -205,6 +298,46 @@ export default function Inspector({
   useEffect(() => {
     setSelection((current) => pruneSelection(current, order));
   }, [order]);
+
+  useEffect(() => {
+    if (
+      !externalSelection ||
+      externalSelection.token === externalSelectionToken.current
+    ) {
+      return;
+    }
+    externalSelectionToken.current = externalSelection.token;
+    if (externalSelection.id === null) {
+      setSelection(EMPTY_SELECTION);
+    } else {
+      setSelection({
+        ids: [externalSelection.id],
+        anchor: externalSelection.id,
+      });
+    }
+  }, [externalSelection]);
+
+  useEffect(() => {
+    onSelectionIdsChange?.(selection.ids);
+  }, [onSelectionIdsChange, selection.ids]);
+
+  useEffect(() => {
+    if (selection.ids.length === 0) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (
+        target.closest(
+          ".child-row, .chart-canvas, .inspector-tray, [role='menu'], [role='dialog'], [role='alertdialog']",
+        )
+      ) {
+        return;
+      }
+      setSelection(EMPTY_SELECTION);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [selection.ids.length]);
 
   const activateRow = useCallback(
     (row: NodeRow) => {
@@ -358,6 +491,39 @@ export default function Inspector({
     return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   }, []);
 
+  useEffect(() => {
+    if (!chartDrop || chartDrop.token === droppedToken.current) return;
+    droppedToken.current = chartDrop.token;
+    const box = trayRef.current?.getBoundingClientRect();
+    if (
+      !box ||
+      chartDrop.x < box.left ||
+      chartDrop.x > box.right ||
+      chartDrop.y < box.top ||
+      chartDrop.y > box.bottom
+    ) {
+      return;
+    }
+    const existingRow = rowsById.get(chartDrop.id);
+    const staged: NodeRow = existingRow ?? {
+      id: chartDrop.id,
+      name: chartDrop.name,
+      path: chartDrop.name,
+      kind: chartDrop.is_dir ? "dir" : "file",
+      size: chartDrop.bytes,
+      allocated: chartDrop.bytes,
+      mtime: 0,
+      file_count: chartDrop.is_dir ? 0 : 1,
+      flags: 0,
+      is_dir: chartDrop.is_dir,
+    };
+    setQueue((current) => {
+      const existing = current.scope === scope ? current.rows : EMPTY_QUEUE;
+      if (existing.some((item) => item.id === staged.id)) return current;
+      return { scope, rows: [...existing, staged] };
+    });
+  }, [chartDrop, rowsById, scope]);
+
   const grabRow = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
       if (event.button !== 0 || event.pointerType === "touch") return;
@@ -417,6 +583,9 @@ export default function Inspector({
     };
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      if (press.current?.active) {
+        suppressClick.current = performance.now() + 300;
+      }
       drop();
     };
     const swallowClick = (event: MouseEvent) => {
@@ -559,33 +728,6 @@ export default function Inspector({
     return () => disposers.forEach((dispose) => dispose());
   }, [copyRows, onReveal, previewRow, readOnly, requestTrash, rowsById]);
 
-  useEffect(() => {
-    if (!revealGroup || revealGroup.token === revealedToken.current) return;
-    // The chart's group is the tail in its metric's order; putting the list in
-    // that order first is what makes row `from` the first grouped entry.
-    if (sort !== "size") {
-      setSort("size");
-      return;
-    }
-    const rows =
-      containerRef.current?.querySelectorAll<HTMLElement>(".child-row");
-    const target = rows?.[revealGroup.from];
-    // The list may still be fetching when the group is opened; leave the token
-    // unspent so filling the rows retries the reveal.
-    if (!target) return;
-    revealedToken.current = revealGroup.token;
-    target.scrollIntoView({
-      block: "center",
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
-  }, [
-    children.data?.rows.length,
-    containerRef,
-    reducedMotion,
-    revealGroup,
-    sort,
-  ]);
-
   return (
     <aside
       className={cn("inspector", carry && "is-carrying")}
@@ -602,8 +744,14 @@ export default function Inspector({
           <Select
             id="child-sort"
             className="compact"
-            value={sort}
-            onValueChange={(value) => setSort(value as SortOption)}
+            value={effectiveSort}
+            onValueChange={(value) => {
+              const next = value as SortOption;
+              setSort(next);
+              if (next !== "size" && pageSlice && pageSlice.offset > 0) {
+                pageSlice.onExitGroup?.();
+              }
+            }}
             aria-label={t("inspector.sort")}
             options={[
               { value: "size", label: t("inspector.size") },
@@ -615,7 +763,7 @@ export default function Inspector({
       </div>
 
       <div
-        className="child-list"
+        className={cn("child-list", sliced && "is-sliced")}
         role="list"
         ref={containerRef}
         onKeyDown={handleListKeyDown}
@@ -690,6 +838,13 @@ export default function Inspector({
               locale={locale}
               menuItems={menuItems}
               selected={selected}
+              chartHovered={hoveredId === row.id}
+              swatch={swatchById?.get(row.id)}
+              onHover={
+                onHoverId
+                  ? (hovering) => onHoverId(hovering ? row.id : null)
+                  : undefined
+              }
               onSelect={(mode) => selectRowWith(row, mode)}
               onActivate={() => activateRow(row)}
               stage={
@@ -709,7 +864,7 @@ export default function Inspector({
         !children.isLoading ? (
           <div className="empty-inline">{t("inspector.noChildren")}</div>
         ) : null}
-        {children.data?.has_more ? (
+        {!sliced && children.data?.has_more ? (
           <TextButton
             type="button"
             className="show-more"
@@ -717,6 +872,56 @@ export default function Inspector({
           >
             {t("inspector.showMore")}
           </TextButton>
+        ) : null}
+        {sliced && pageSlice?.moreGroup ? (
+          <div
+            className={cn(
+              "child-row is-more-group",
+              hoveredId === pageSlice.moreGroup.id && "is-chart-hovered",
+            )}
+            style={
+              pageSlice.moreColor
+                ? ({ "--row-swatch": pageSlice.moreColor } as CSSProperties)
+                : undefined
+            }
+            role="listitem"
+            onPointerEnter={() => onHoverId?.(pageSlice.moreGroup!.id)}
+            onPointerLeave={() => onHoverId?.(null)}
+          >
+            <button
+              type="button"
+              className="child-main is-folder"
+              onClick={pageSlice.moreGroup.onOpen}
+            >
+              <span className="child-icon">
+                <Layers size={15} />
+              </span>
+              <span className="child-copy">
+                <span className="child-name">
+                  {t("chart.otherShort", { count: pageSlice.moreGroup.count })}
+                </span>
+              </span>
+              <span className="child-figures">
+                <strong>
+                  {formatBytes(pageSlice.moreGroup.bytes, locale)}
+                </strong>
+                <small>
+                  {formatPercent(
+                    percentOf(pageSlice.moreGroup.bytes, total),
+                    locale,
+                  )}
+                </small>
+              </span>
+              <ChevronRight size={14} className="rtl-flip child-chevron" />
+              <span
+                className="child-bar"
+                style={{
+                  inlineSize: `${Math.max(1.5, percentOf(pageSlice.moreGroup.bytes, total) * 100)}%`,
+                  backgroundColor: pageSlice.moreColor,
+                }}
+              />
+            </button>
+          </div>
         ) : null}
         {hiddenSpace ? (
           <div className="child-row is-hidden-space" role="listitem">
@@ -744,65 +949,75 @@ export default function Inspector({
         ) : null}
       </div>
 
-      {readOnly ? null : (
-        <div
-          ref={trayRef}
-          className={cn(
-            "inspector-tray",
-            queued.length > 0 && "is-filled",
-            carry && "is-ready",
-            carry && overTray && "is-over",
-          )}
-          aria-live="polite"
-          onPointerOver={() => {
-            overTrayRef.current = true;
-            setOverTray(true);
-          }}
-          onPointerOut={(event) => {
-            if (event.currentTarget.contains(event.relatedTarget as Node)) {
-              return;
-            }
-            overTrayRef.current = false;
-            setOverTray(false);
-          }}
-        >
-          {queued.length === 0 ? (
-            <p className="inspector-tray-hint">
-              <Trash2 size={15} aria-hidden="true" />
-              <span>{t("inspector.dropHint")}</span>
-            </p>
-          ) : (
-            <>
-              <div className="inspector-tray-figure">
-                <strong>
-                  {queued.length === 1
-                    ? t("inspector.queuedOne")
-                    : t("inspector.queuedMany", { count: queued.length })}
-                </strong>
-                <span>{formatBytes(queuedBytes, locale)}</span>
+      {readOnly
+        ? null
+        : (() => {
+            const trayNode = (
+              <div
+                ref={trayRef}
+                className={cn(
+                  "inspector-tray",
+                  trayContainer && "is-floating",
+                  queued.length > 0 && "is-filled",
+                  (carry || chartCarrying) && "is-ready",
+                  ((carry && overTray) || chartOverTray) && "is-over",
+                )}
+                aria-live="polite"
+                onPointerOver={() => {
+                  overTrayRef.current = true;
+                  setOverTray(true);
+                }}
+                onPointerOut={(event) => {
+                  if (
+                    event.currentTarget.contains(event.relatedTarget as Node)
+                  ) {
+                    return;
+                  }
+                  overTrayRef.current = false;
+                  setOverTray(false);
+                }}
+              >
+                {queued.length === 0 ? (
+                  <p className="inspector-tray-hint">
+                    <Trash2 size={15} aria-hidden="true" />
+                    <span>{t("inspector.dropHint")}</span>
+                  </p>
+                ) : (
+                  <>
+                    <div className="inspector-tray-figure">
+                      <strong>
+                        {queued.length === 1
+                          ? t("inspector.queuedOne")
+                          : t("inspector.queuedMany", { count: queued.length })}
+                      </strong>
+                      <span>{formatBytes(queuedBytes, locale)}</span>
+                    </div>
+                    <div className="inspector-tray-actions">
+                      <TextButton
+                        type="button"
+                        onClick={() => setQueue({ scope, rows: EMPTY_QUEUE })}
+                        disabled={trash.isPending}
+                      >
+                        {t("common.clear")}
+                      </TextButton>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        icon={<Trash2 size={14} />}
+                        loading={trash.isPending}
+                        onClick={() => void requestTrash(queued)}
+                      >
+                        {t("inspector.trash")}
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="inspector-tray-actions">
-                <TextButton
-                  type="button"
-                  onClick={() => setQueue({ scope, rows: EMPTY_QUEUE })}
-                  disabled={trash.isPending}
-                >
-                  {t("common.clear")}
-                </TextButton>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon={<Trash2 size={14} />}
-                  loading={trash.isPending}
-                  onClick={() => void requestTrash(queued)}
-                >
-                  {t("inspector.trash")}
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+            );
+            return trayContainer
+              ? createPortal(trayNode, trayContainer)
+              : trayNode;
+          })()}
       {carry ? (
         <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
           {carry.rows[0]?.is_dir ? <Folder size={14} /> : <File size={14} />}
@@ -825,6 +1040,9 @@ function ChildRow({
   locale,
   menuItems,
   selected,
+  chartHovered,
+  swatch,
+  onHover,
   onSelect,
   onActivate,
   stage,
@@ -844,12 +1062,16 @@ function ChildRow({
       className={cn(
         "child-row",
         selected && "is-selected",
+        chartHovered && "is-chart-hovered",
         stage?.queued && "is-queued",
         stage?.carried && "is-carried",
       )}
+      style={swatch ? ({ "--row-swatch": swatch } as CSSProperties) : undefined}
       role="listitem"
       data-name={row.name}
       data-selected={selected ? "true" : "false"}
+      onPointerEnter={() => onHover?.(true)}
+      onPointerLeave={() => onHover?.(false)}
     >
       <ContextMenu items={menuItems}>
         <button
@@ -891,7 +1113,10 @@ function ChildRow({
           >
             <span
               className="child-bar"
-              style={{ inlineSize: `${Math.max(1.5, fraction * 100)}%` }}
+              style={{
+                inlineSize: `${Math.max(1.5, fraction * 100)}%`,
+                backgroundColor: swatch,
+              }}
             />
           </Tooltip>
         </button>

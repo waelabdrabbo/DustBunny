@@ -26,6 +26,7 @@ import { categoryIcon } from "./categoryIcons";
 import { useSmartCleanup } from "./useSmartCleanup";
 import AccessNotice from "@/features/access/AccessNotice";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
@@ -136,6 +137,19 @@ export default function CleanupPage() {
           aria-labelledby="cleanup-start-title"
         >
           <div className="cleanup-start-main">
+            {homeDir ? (
+              <div className="cleanup-scope-chip">
+                <FolderOpen size={13} aria-hidden="true" />
+                <span className="cleanup-scope-tag">
+                  {t("cleanup.scopeLabel")}
+                </span>
+                <Tooltip value={homeDir}>
+                  <span className="cleanup-scope-path" dir="ltr" tabIndex={0}>
+                    {compactPath(homeDir, 48)}
+                  </span>
+                </Tooltip>
+              </div>
+            ) : null}
             <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
             <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>
             <div className="cleanup-start-actions">
@@ -160,31 +174,9 @@ export default function CleanupPage() {
               ) : null}
             </div>
           </div>
-          <dl className="cleanup-facts">
-            {homeDir ? (
-              <div className="cleanup-fact">
-                <dt className="cleanup-fact-label">
-                  {t("cleanup.scopeLabel")}
-                </dt>
-                <dd className="cleanup-start-scope">
-                  <Tooltip value={homeDir}>
-                    <span className="cleanup-scope-path" dir="ltr" tabIndex={0}>
-                      {compactPath(homeDir, 48)}
-                    </span>
-                  </Tooltip>
-                </dd>
-              </div>
-            ) : null}
-            <div className="cleanup-fact">
-              <dt className="cleanup-fact-label">
-                {t("cleanup.privacyLabel")}
-              </dt>
-              <dd className="cleanup-privacy">
-                <ShieldCheck size={13} aria-hidden="true" />
-                <span>{t("common.localOnly")}</span>
-              </dd>
-            </div>
-          </dl>
+          <div className="cleanup-start-visual" aria-hidden="true">
+            <BrandIllustration kind="sweep" />
+          </div>
         </section>
       ) : null}
 

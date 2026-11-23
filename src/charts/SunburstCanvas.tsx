@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatBytes, formatPercent, shortName, cn } from "@/lib/format";
+import { formatBytes, shortName, cn } from "@/lib/format";
 import { useReducedMotion } from "@/lib/useReducedMotion";
-import type { ChartMetric, LayoutNode } from "@/lib/types";
+import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import Tooltip from "@/components/Tooltip";
 import {
   brighten,
   centerInks,
-  chartBase,
   chartSurface,
   familyFill,
   inkFor,
@@ -15,6 +14,7 @@ import {
   REMAINDER_ALPHA,
   rgb,
 } from "./colors";
+import { buildReclaimableIndex, lensFill } from "./lenses";
 import { chordWidth, fitsHorizontally, labelAngle, wrapLines } from "./labels";
 import {
   layoutSunburst,
@@ -30,9 +30,27 @@ import {
   type SunburstAnimatedWedge,
 } from "./sunburstMotion";
 
+export interface ChartCarryItem {
+  id: number;
+  name: string;
+  is_dir: boolean;
+  bytes: number;
+}
+
+export interface ChartCarryDrop extends ChartCarryItem {
+  x: number;
+  y: number;
+}
+
 interface Props {
   focus: LayoutNode;
   metric: ChartMetric;
+  lens?: ChartLens;
+  reclaimableIds?: ReadonlySet<number>;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
+  selectedIds?: ReadonlySet<number>;
+  onSelect?: (id: number | null) => void;
   /** Names what the centre figure counts when it is more than the focus itself. */
   centerCaption?: string;
   locale: string;
@@ -40,11 +58,37 @@ interface Props {
   onFocus: (id: number) => void;
   /** Reveal a file in the system file browser instead of drilling into it. */
   onReveal?: (id: number) => void;
-  /** Reveal the entries a remainder stands for, starting at this list row. */
-  onGroup?: (from: number) => void;
+  /** Drill into the folded remainder slice as its own chart and list. */
+  onGroup?: () => void;
   /** Leave the focused folder for its parent; absent at the top of the tree. */
   onUp?: () => void;
+  onCarryStart?: (item: ChartCarryItem, x: number, y: number) => void;
+  onCarryPoint?: (x: number, y: number) => void;
+  onCarryEnd?: (drop: ChartCarryDrop | null) => void;
   className?: string;
+}
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
+const DRAG_THRESHOLD = 9;
+
+function createHatchPattern(
+  ctx: CanvasRenderingContext2D,
+): CanvasPattern | null {
+  if (typeof document === "undefined") return null;
+  const tile = document.createElement("canvas");
+  tile.width = 8;
+  tile.height = 8;
+  const tctx = tile.getContext("2d");
+  if (!tctx) return null;
+  tctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+  tctx.lineWidth = 1.5;
+  tctx.beginPath();
+  tctx.moveTo(-2, 6);
+  tctx.lineTo(6, -2);
+  tctx.moveTo(2, 10);
+  tctx.lineTo(10, 2);
+  tctx.stroke();
+  return ctx.createPattern(tile, "repeat");
 }
 
 interface Hover {
@@ -70,6 +114,12 @@ interface LabelTarget {
 export default function SunburstCanvas({
   focus,
   metric,
+  lens = "structure",
+  reclaimableIds = EMPTY_SET,
+  hoveredId = null,
+  onHoverId,
+  selectedIds = EMPTY_SET,
+  onSelect,
   centerCaption,
   locale,
   theme,
@@ -77,6 +127,9 @@ export default function SunburstCanvas({
   onReveal,
   onGroup,
   onUp,
+  onCarryStart,
+  onCarryPoint,
+  onCarryEnd,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -93,6 +146,20 @@ export default function SunburstCanvas({
   const drawRef = useRef<() => void>(() => {});
   const targetedLayoutRef = useRef<SunburstLayout | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const hatchRef = useRef<CanvasPattern | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+    item: ChartCarryItem;
+  } | null>(null);
+  const suppressClickRef = useRef(0);
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const reclaimable = useMemo(
+    () => buildReclaimableIndex(focus, reclaimableIds),
+    [focus, reclaimableIds],
+  );
 
   const layout = useMemo(
     () => layoutSunburst(focus, metric, size.width, size.height),
@@ -203,6 +270,10 @@ export default function SunburstCanvas({
     const drawn: HitSlice[] = [];
     const labels: LabelTarget[] = [];
     const hoverKey = hover?.key ?? null;
+    const activeExternalId = hoverKey ? null : hoveredId;
+    if (lens === "reclaimable" && !hatchRef.current) {
+      hatchRef.current = createHatchPattern(ctx);
+    }
 
     // Each ring is a conic field of per-slice sheens: a slice stays in its own
     // hue and lightens across its arc, so a wide branch never turns into the
@@ -214,7 +285,11 @@ export default function SunburstCanvas({
       )
       .sort((left, right) => left.x0 - right.x0);
     const ringGradient = (level: number): CanvasGradient | null => {
-      if (topLevel.length < 2 || typeof ctx.createConicGradient !== "function")
+      if (
+        lens !== "structure" ||
+        topLevel.length < 2 ||
+        typeof ctx.createConicGradient !== "function"
+      )
         return null;
       const cached = ringGradients.get(level);
       if (cached !== undefined) return cached;
@@ -266,10 +341,26 @@ export default function SunburstCanvas({
       const r0 = Math.max(innerRadius + 2, wedge.y0 + 1);
       const r1 = Math.max(r0 + 1, outer - 1);
       if (r1 - r0 < 1) continue;
-      const base = chartBase(wedge.node.data, wedge.branch, palette, theme);
       const level = Math.max(0, wedge.depth - 1);
-      const tone = familyFill(base, level, theme);
-      const isHovered = hoverKey === wedge.key;
+      const tone = lensFill(
+        wedge.node.data,
+        lens,
+        wedge.branch,
+        level,
+        palette,
+        theme,
+        reclaimable,
+        nowSec,
+      );
+      const matchesExternal =
+        activeExternalId !== null &&
+        (wedge.node.data.id === activeExternalId ||
+          wedge.node.ancestors().some((a) => a.data.id === activeExternalId));
+      const isSelected =
+        selectedIds.size > 0 &&
+        (selectedIds.has(wedge.node.data.id) ||
+          wedge.node.ancestors().some((a) => selectedIds.has(a.data.id)));
+      const isHovered = hoverKey === wedge.key || matchesExternal || isSelected;
       const neutral = wedge.node.data.id < 0 || wedge.node.data.is_other;
       const settled = wedge.node.data.is_other ? REMAINDER_ALPHA : 1;
       const fill = isHovered ? brighten(tone) : tone;
@@ -294,17 +385,25 @@ export default function SunburstCanvas({
         ctx.fillStyle = gradient;
         ctx.fill();
         if (isHovered) {
-          ctx.fillStyle = "rgba(255,255,255,0.12)";
+          ctx.fillStyle = "rgba(255,255,255,0.14)";
           ctx.fill();
         }
       } else {
         ctx.fillStyle = rgb(fill);
         ctx.fill();
       }
+      if (
+        lens === "reclaimable" &&
+        reclaimable.direct.has(wedge.node.data.id) &&
+        hatchRef.current
+      ) {
+        ctx.fillStyle = hatchRef.current;
+        ctx.fill();
+      }
       ctx.globalAlpha = wedge.alpha;
       // The slices are separated by the angular gap above; the stroke closes
       // that gap with the card colour so a slice has no outline of its own.
-      ctx.lineWidth = 2;
+      ctx.lineWidth = isHovered ? 2.4 : 2;
       ctx.strokeStyle = chartSurface(theme);
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -424,7 +523,7 @@ export default function SunburstCanvas({
       ctx.translate(x, y);
       ctx.rotate(upright ? 0 : labelAngle(mid));
       ctx.globalAlpha = wedge.alpha;
-      ctx.fillStyle = inkFor(hoverKey === wedge.key ? brighten(tone) : tone);
+      ctx.fillStyle = inkFor(tone);
       const top = -((lines.length - 1) * lineHeight) / 2;
       lines.forEach((line, index) => {
         ctx.fillText(line, 0, top + index * lineHeight);
@@ -436,14 +535,78 @@ export default function SunburstCanvas({
     centerCaption,
     focus,
     hover,
+    hoveredId,
     layout,
+    lens,
     locale,
     metric,
+    nowSec,
     palette,
+    reclaimable,
+    selectedIds,
     size,
     t,
     theme,
   ]);
+
+  useEffect(() => {
+    if (!onCarryStart && !onCarryPoint && !onCarryEnd) return;
+    const cancelDrag = () => {
+      if (!dragRef.current) return;
+      const wasActive = dragRef.current.active;
+      dragRef.current = null;
+      if (wasActive) {
+        suppressClickRef.current = performance.now() + 300;
+        onCarryEnd?.(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !dragRef.current) return;
+      event.preventDefault();
+      cancelDrag();
+    };
+    const onMove = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      if (!current.active) {
+        if (
+          Math.hypot(
+            event.clientX - current.startX,
+            event.clientY - current.startY,
+          ) < DRAG_THRESHOLD
+        ) {
+          return;
+        }
+        current.active = true;
+        setHover(null);
+        onCarryStart?.(current.item, event.clientX, event.clientY);
+      }
+      event.preventDefault();
+      onCarryPoint?.(event.clientX, event.clientY);
+    };
+    const onUp = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      const wasActive = current.active;
+      const item = current.item;
+      dragRef.current = null;
+      if (!wasActive) return;
+      suppressClickRef.current = performance.now() + 300;
+      onCarryEnd?.({ ...item, x: event.clientX, y: event.clientY });
+    };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", cancelDrag);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", cancelDrag);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", cancelDrag);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", cancelDrag);
+    };
+  }, [onCarryEnd, onCarryPoint, onCarryStart]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -479,25 +642,77 @@ export default function SunburstCanvas({
           metric === "logical" ? focus.size : focus.allocated,
           locale,
         )}${centerCaption ? ` ${centerCaption}` : ""}`}
-        onPointerMove={(event) => setHover(hitTest(event))}
-        onPointerLeave={() => setHover(null)}
-        onClick={(event) => {
-          // Hit-test the click itself: a pointer that arrives already over the
-          // slice (trackpad tap, accessibility click, a click right after a
-          // redraw) must not depend on an earlier pointermove.
-          const hit = hitTest(event);
-          if (!hit) return;
-          if (hit.node.data.is_other) {
-            // The ring-one group is exactly the tail of the focused folder's
-            // list; the panel can show those entries, so the summary is a
-            // control rather than a slice that does nothing.
-            if (hit.node.depth === 1 && onGroup) {
-              const from =
-                focus.children?.findIndex((child) => child.is_other) ?? -1;
-              if (from >= 0) onGroup(from);
-            }
+        onPointerDown={(event) => {
+          if (
+            event.button !== 0 ||
+            event.pointerType === "touch" ||
+            (!onCarryStart && !onCarryEnd)
+          ) {
             return;
           }
+          const hit = hitTest(event);
+          if (!hit || hit.node.data.is_other || hit.node.data.id < 0) return;
+          dragRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            active: false,
+            item: {
+              id: hit.node.data.id,
+              name: hit.node.data.name,
+              is_dir: hit.node.data.is_dir,
+              bytes:
+                metric === "logical"
+                  ? hit.node.data.size
+                  : hit.node.data.allocated,
+            },
+          };
+        }}
+        onPointerMove={(event) => {
+          if (dragRef.current?.active) return;
+          const hit = hitTest(event);
+          setHover(hit);
+          if (onHoverId) {
+            if (hit?.node.data.is_other && hit.node.depth === 1) {
+              onHoverId(hit.node.data.id);
+            } else {
+              const top = hit?.node
+                .ancestors()
+                .find((entry) => entry.depth === 1)?.data.id;
+              onHoverId(
+                hit && !hit.node.data.is_other && hit.node.data.id >= 0
+                  ? (top ?? hit.node.data.id)
+                  : null,
+              );
+            }
+          }
+        }}
+        onPointerLeave={() => {
+          setHover(null);
+          onHoverId?.(null);
+        }}
+        onClick={(event) => {
+          if (performance.now() < suppressClickRef.current) return;
+          const hit = hitTest(event);
+          if (!hit) {
+            onSelect?.(null);
+            return;
+          }
+          if (hit.node.data.is_other) {
+            if (hit.node.depth === 1 && onGroup) onGroup();
+            return;
+          }
+          if (hit.node.data.id < 0) {
+            onFocus(hit.node.data.id);
+            return;
+          }
+          const top = hit.node.ancestors().find((entry) => entry.depth === 1)
+            ?.data.id;
+          onSelect?.(top ?? hit.node.data.id);
+        }}
+        onDoubleClick={(event) => {
+          const hit = hitTest(event);
+          if (!hit || hit.node.data.is_other) return;
           if (hit.node.data.is_dir) onFocus(hit.node.data.id);
           else onReveal?.(hit.node.data.id);
         }}
@@ -518,45 +733,6 @@ export default function SunburstCanvas({
             }}
           />
         </Tooltip>
-      ) : null}
-      {hover ? (
-        <div
-          className="chart-tooltip"
-          style={{
-            left: Math.min(Math.max(12, hover.x + 18), size.width - 220),
-            top: Math.min(Math.max(12, hover.y + 18), size.height - 96),
-          }}
-        >
-          <strong dir="auto">
-            {hover.node.data.name ||
-              t("chart.otherShort", { count: hover.node.data.other_count })}
-          </strong>
-          <span>
-            {formatBytes(
-              metric === "logical"
-                ? hover.node.data.size
-                : hover.node.data.allocated,
-              locale,
-            )}
-          </span>
-          <small>
-            {hover.node.parent && hover.node.parent.value
-              ? formatPercent(
-                  (hover.node.value ?? 0) / hover.node.parent.value,
-                  locale,
-                )
-              : ""}
-          </small>
-          {hover.node.data.is_other ? (
-            <em>
-              {onGroup &&
-              hover.node.depth === 1 &&
-              focus.children?.some((child) => child.is_other)
-                ? t("chart.otherGroupOpenHint")
-                : t("inspector.otherGroupHint")}
-            </em>
-          ) : null}
-        </div>
       ) : null}
     </div>
   );

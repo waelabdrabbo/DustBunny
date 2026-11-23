@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import type { NodeRow } from "./types";
+import {
+  buildGroupLayoutNode,
+  fitItemCount,
+  groupPageLimit,
+} from "./moreGroup";
+
+function makeRow(id: number, bytes: number, isDir = false): NodeRow {
+  return {
+    id,
+    name: `item-${id}`,
+    path: `/root/item-${id}`,
+    kind: isDir ? "dir" : "file",
+    size: bytes,
+    allocated: bytes,
+    mtime: 1_700_000_000,
+    file_count: isDir ? 2 : 0,
+    flags: 0,
+    is_dir: isDir,
+  };
+}
+
+describe("buildGroupLayoutNode", () => {
+  it("builds a chart node with the page rows and a nested remainder slice", () => {
+    const rows = [makeRow(20, 300), makeRow(21, 200, true)];
+    const node = buildGroupLayoutNode(
+      { offset: 12, count: 50, allocated: 1000, size: 1000 },
+      rows,
+      62,
+      "50 more",
+      "allocated",
+    );
+
+    expect(node.name).toBe("50 more");
+    expect(node.allocated).toBe(1000);
+    expect(node.children).toHaveLength(3);
+    expect(node.children[0]?.id).toBe(20);
+    expect(node.children[1]?.is_dir).toBe(true);
+    expect(node.children[2]?.is_other).toBe(true);
+    expect(node.children[2]?.other_count).toBe(48);
+    expect(node.children[2]?.allocated).toBe(500);
+  });
+
+  it("omits the remainder slice on the final page", () => {
+    const rows = [makeRow(30, 400), makeRow(31, 100)];
+    const node = buildGroupLayoutNode(
+      { offset: 12, count: 2, allocated: 500, size: 500 },
+      rows,
+      14,
+      "2 more",
+      "allocated",
+    );
+
+    expect(node.children).toHaveLength(2);
+    expect(node.children.some((child) => child.is_other)).toBe(false);
+  });
+});
+
+describe("fitItemCount and groupPageLimit", () => {
+  it("adapts row capacity to viewport height and reserves optional rows", () => {
+    expect(fitItemCount(0, 48)).toBeNull();
+    expect(fitItemCount(440, 48)).toBe(9);
+    expect(fitItemCount(970, 48)).toBe(20);
+    expect(fitItemCount(440, 48, 1)).toBe(8);
+    expect(fitItemCount(120, 48)).toBe(4);
+    expect(fitItemCount(4000, 48)).toBe(48);
+  });
+
+  it("reserves one slot for a nested remainder only when more items remain", () => {
+    expect(groupPageLimit(50, 10)).toBe(9);
+    expect(groupPageLimit(10, 10)).toBe(10);
+    expect(groupPageLimit(6, 10)).toBe(10);
+  });
+});

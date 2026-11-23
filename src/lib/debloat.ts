@@ -1,6 +1,8 @@
 import type { TFunction } from "i18next";
 import type {
+  DebloatBaselineView,
   DebloatChangeRequest,
+  DebloatHistoryRecord,
   DebloatPreset,
   DebloatRestart,
   DebloatRisk,
@@ -224,4 +226,70 @@ export function tweakSelectionLabel(
 ): "change" | "none" {
   if (desired === undefined) return "none";
   return desired === tweak.enabled ? "none" : "change";
+}
+
+export type HistoryItemRestoreState = "restorable" | "restored" | "none";
+
+export interface HistoryRecordRestoreState {
+  restorableIds: string[];
+  allRestored: boolean;
+  items: Map<string, HistoryItemRestoreState>;
+}
+
+export function historyRestoreStates(
+  history: DebloatHistoryRecord[],
+  baseline: DebloatBaselineView[],
+): Map<string, HistoryRecordRestoreState> {
+  const baselineIds = new Set(baseline.map((entry) => entry.tweak_id));
+  const latestByTweak = new Map<string, DebloatHistoryRecord["kind"]>();
+  const result = new Map<string, HistoryRecordRestoreState>();
+
+  for (const record of history) {
+    const items = new Map<string, HistoryItemRestoreState>();
+    const restorableIds: string[] = [];
+    let changedCount = 0;
+    let restoredCount = 0;
+
+    for (const item of record.items) {
+      if (
+        record.kind !== "apply" ||
+        record.dry_run ||
+        item.status !== "changed"
+      ) {
+        items.set(item.tweak_id, "none");
+        continue;
+      }
+      changedCount += 1;
+      const newer = latestByTweak.get(item.tweak_id);
+      if (
+        newer === "restore" ||
+        newer === "restore_all" ||
+        !baselineIds.has(item.tweak_id)
+      ) {
+        items.set(item.tweak_id, "restored");
+        restoredCount += 1;
+      } else if (newer === "apply") {
+        items.set(item.tweak_id, "none");
+      } else {
+        items.set(item.tweak_id, "restorable");
+        restorableIds.push(item.tweak_id);
+      }
+    }
+
+    if (!record.dry_run) {
+      for (const item of record.items) {
+        if (item.status === "changed" && !latestByTweak.has(item.tweak_id)) {
+          latestByTweak.set(item.tweak_id, record.kind);
+        }
+      }
+    }
+
+    result.set(record.id, {
+      restorableIds,
+      allRestored: changedCount > 0 && restoredCount === changedCount,
+      items,
+    });
+  }
+
+  return result;
 }

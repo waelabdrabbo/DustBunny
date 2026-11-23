@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   filterTweaks,
+  historyRestoreStates,
   pendingCount,
   presetSelection,
   recommendedSelection,
@@ -9,7 +10,13 @@ import {
   setTweakEnabled,
   toggleTweak,
 } from "./debloat";
-import type { DebloatPreset, DebloatTweak } from "./types";
+import type {
+  DebloatBaselineView,
+  DebloatHistoryItem,
+  DebloatHistoryRecord,
+  DebloatPreset,
+  DebloatTweak,
+} from "./types";
 
 const tweak = (overrides: Partial<DebloatTweak>): DebloatTweak => ({
   id: "tweak",
@@ -132,5 +139,116 @@ describe("debloat selection helpers", () => {
       { id: "siri", enabled: false },
       { id: "diag", enabled: true },
     ]);
+  });
+});
+
+const makeHistoryItem = (
+  tweakId: string,
+  status: DebloatHistoryItem["status"] = "changed",
+): DebloatHistoryItem => ({
+  tweak_id: tweakId,
+  name: tweakId,
+  category: "telemetry",
+  risk: "low",
+  before_label: "Enabled",
+  after_label: "Disabled",
+  status,
+  message: "",
+  tweak: {
+    id: tweakId,
+    platform: "macos",
+    category: "telemetry",
+    name: tweakId,
+    summary: "Summary",
+    description: "Description",
+    benefit: "Benefit",
+    side_effect: "Trade-off",
+    risk: "low",
+    preset: "essential",
+    consent_required: false,
+    requires_admin: false,
+    restart: "none",
+    min_version: null,
+    max_version: null,
+    operation: {},
+  },
+  before_state: {},
+  after_state: null,
+});
+
+const makeRecord = (
+  id: string,
+  kind: DebloatHistoryRecord["kind"],
+  items: DebloatHistoryItem[],
+  dryRun = false,
+): DebloatHistoryRecord => ({
+  id,
+  kind,
+  started_at: "2026-01-01T10:00:00Z",
+  finished_at: "2026-01-01T10:00:05Z",
+  platform: "macos",
+  os_name: "macOS 27.2",
+  dry_run: dryRun,
+  status: "completed",
+  items,
+  warnings: [],
+  requires_restart: "none",
+  requested: items.length,
+});
+
+const makeBaseline = (tweakId: string): DebloatBaselineView => ({
+  tweak_id: tweakId,
+  name: tweakId,
+  captured_at: "2026-01-01T10:00:00Z",
+});
+
+describe("historyRestoreStates", () => {
+  it("marks restored apply items as restored and hides run restore", () => {
+    const restoreRun = makeRecord("r2", "restore", [makeHistoryItem("diag")]);
+    const applyRun = makeRecord("r1", "apply", [makeHistoryItem("diag")]);
+    const states = historyRestoreStates([restoreRun, applyRun], []);
+
+    expect(states.get("r2")?.restorableIds).toEqual([]);
+    expect(states.get("r1")?.restorableIds).toEqual([]);
+    expect(states.get("r1")?.allRestored).toBe(true);
+    expect(states.get("r1")?.items.get("diag")).toBe("restored");
+  });
+
+  it("keeps only unrestored baseline items restorable on a partial restore", () => {
+    const restoreDiag = makeRecord("r2", "restore", [makeHistoryItem("diag")]);
+    const applyBoth = makeRecord("r1", "apply", [
+      makeHistoryItem("diag"),
+      makeHistoryItem("siri"),
+    ]);
+    const states = historyRestoreStates(
+      [restoreDiag, applyBoth],
+      [makeBaseline("siri")],
+    );
+
+    expect(states.get("r1")?.allRestored).toBe(false);
+    expect(states.get("r1")?.restorableIds).toEqual(["siri"]);
+    expect(states.get("r1")?.items.get("diag")).toBe("restored");
+    expect(states.get("r1")?.items.get("siri")).toBe("restorable");
+  });
+
+  it("lets only the newest apply own restore when re-applied and ignores dry runs or failed items", () => {
+    const dryRun = makeRecord("r4", "apply", [makeHistoryItem("diag")], true);
+    const newerApply = makeRecord("r3", "apply", [
+      makeHistoryItem("diag"),
+      makeHistoryItem("siri", "failed"),
+    ]);
+    const restoreDiag = makeRecord("r2", "restore", [makeHistoryItem("diag")]);
+    const olderApply = makeRecord("r1", "apply", [makeHistoryItem("diag")]);
+    const states = historyRestoreStates(
+      [dryRun, newerApply, restoreDiag, olderApply],
+      [makeBaseline("diag")],
+    );
+
+    expect(states.get("r4")?.restorableIds).toEqual([]);
+    expect(states.get("r3")?.restorableIds).toEqual(["diag"]);
+    expect(states.get("r3")?.items.get("diag")).toBe("restorable");
+    expect(states.get("r3")?.items.get("siri")).toBe("none");
+    expect(states.get("r1")?.restorableIds).toEqual([]);
+    expect(states.get("r1")?.items.get("diag")).toBe("none");
   });
 });

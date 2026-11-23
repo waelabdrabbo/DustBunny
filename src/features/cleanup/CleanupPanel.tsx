@@ -19,7 +19,9 @@ import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useReturnFocus } from "@/lib/useReturnFocus";
+import BrandIllustration from "@/components/BrandIllustration";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import type {
   CategorySummary,
@@ -92,6 +94,33 @@ function matchesSearch(query: string, values: string[]): boolean {
   return !query || values.some((value) => value.toLowerCase().includes(query));
 }
 
+function useAnimatedNumber(
+  target: number,
+  active: boolean,
+  reducedMotion: boolean,
+): number {
+  const [value, setValue] = useState(target);
+  useEffect(() => {
+    if (!active || reducedMotion || target <= 0) {
+      setValue(target);
+      return;
+    }
+    let frame = 0;
+    const start = performance.now();
+    const duration = 620;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - (1 - progress) ** 3;
+      setValue(Math.round(target * eased));
+      if (progress < 1) frame = requestAnimationFrame(step);
+    };
+    setValue(0);
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [active, reducedMotion, target]);
+  return value;
+}
+
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -109,9 +138,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [mode, setMode] = useState<"trash" | "permanent">("trash");
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
+  const [resultBeforeBytes, setResultBeforeBytes] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const reducedMotion = useReducedMotion();
   const reviewFocus = useReturnFocus();
   const resultFocus = useReturnFocus();
+  const animatedFreed = useAnimatedNumber(
+    result?.bytes ?? 0,
+    resultOpen,
+    reducedMotion,
+  );
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -485,6 +521,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const execute = useMutation({
     mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
     onSuccess: (next) => {
+      setResultBeforeBytes(totalBytes);
       setResult(next);
       setResultOpen(true);
       setPlan(null);
@@ -569,7 +606,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return (
       <EmptyState
         size="large"
-        icon={ShieldCheck}
+        illustration={<BrandIllustration kind="clean" />}
         level={2}
         title={t("cleanup.emptyTitle")}
         body={t("cleanup.emptyBody")}
@@ -999,8 +1036,43 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </Dialog.Title>
             {result ? (
               <p className="result-figure">
-                {formatBytes(result.bytes, locale)}
+                {formatBytes(animatedFreed, locale)}
               </p>
+            ) : null}
+            {result && result.bytes > 0 ? (
+              <div className="result-meter" aria-hidden="true">
+                <div className="result-meter-track">
+                  <span
+                    className="result-meter-remaining"
+                    style={{
+                      inlineSize: `${Math.max(
+                        6,
+                        Math.round(
+                          (Math.max(0, resultBeforeBytes - result.bytes) /
+                            Math.max(resultBeforeBytes, result.bytes, 1)) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                  <span className="result-meter-freed" />
+                </div>
+                <div className="result-meter-labels">
+                  <span>
+                    {formatBytes(
+                      Math.max(resultBeforeBytes, result.bytes),
+                      locale,
+                    )}
+                  </span>
+                  <span>
+                    →{" "}
+                    {formatBytes(
+                      Math.max(0, resultBeforeBytes - result.bytes),
+                      locale,
+                    )}
+                  </span>
+                </div>
+              </div>
             ) : null}
             <Dialog.Description className="dialog-desc">
               {result

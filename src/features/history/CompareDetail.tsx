@@ -255,6 +255,10 @@ function LedgerSection({
   const [expanded, setExpanded] = useState(false);
   const visible = expanded ? rows : rows.slice(0, VISIBLE_ROWS);
   const hidden = rows.length - visible.length;
+  const largestDelta = Math.max(
+    ...visible.map((row) => Math.abs(row.delta)),
+    1,
+  );
   return (
     <section className="compare-changes" aria-label={title}>
       <div className="section-heading">
@@ -267,25 +271,45 @@ function LedgerSection({
         <div className="empty-inline">{empty}</div>
       ) : (
         <ul className="change-list">
-          {visible.map((row) => (
-            <li className="change-row" key={row.path}>
-              <div className="change-copy">
-                <span className="change-name" dir="auto">
-                  {nameOf(row.path)}
+          {visible.map((row) => {
+            const pct = Math.max(
+              4,
+              Math.round((Math.abs(row.delta) / largestDelta) * 100),
+            );
+            const direction = row.delta > 0 ? "growth" : "shrink";
+            return (
+              <li className="change-row" key={row.path}>
+                <div className="change-copy">
+                  <span className="change-name" dir="auto">
+                    {nameOf(row.path)}
+                  </span>
+                  <span className="change-path">{row.path}</span>
+                </div>
+                <div className="butterfly-track" aria-hidden="true">
+                  <span className="butterfly-half is-shrink">
+                    {direction === "shrink" ? (
+                      <i style={{ inlineSize: `${pct}%` }} />
+                    ) : null}
+                  </span>
+                  <span className="butterfly-axis" />
+                  <span className="butterfly-half is-growth">
+                    {direction === "growth" ? (
+                      <i style={{ inlineSize: `${pct}%` }} />
+                    ) : null}
+                  </span>
+                </div>
+                <span className="change-figures">
+                  <strong className={cn("change-delta", tone(row.delta))}>
+                    {signedBytes(row.delta, locale)}
+                  </strong>
+                  <small>
+                    {formatBytes(row.base_allocated, locale)} →{" "}
+                    {formatBytes(row.target_allocated, locale)}
+                  </small>
                 </span>
-                <span className="change-path">{row.path}</span>
-              </div>
-              <span className="change-figures">
-                <strong className={cn("change-delta", tone(row.delta))}>
-                  {signedBytes(row.delta, locale)}
-                </strong>
-                <small>
-                  {formatBytes(row.base_allocated, locale)} →{" "}
-                  {formatBytes(row.target_allocated, locale)}
-                </small>
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
       {hidden > 0 ? (
@@ -313,26 +337,33 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
         <div className="empty-inline">{t("history.noTypeChanges")}</div>
       ) : (
         <div className="compare-bars">
-          {rows.map((row) => (
-            <div className="compare-bar-row" key={row.file_type}>
-              <span>{t(`types.${row.file_type}`)}</span>
-              <div
-                className={cn(
-                  "compare-bar-track",
-                  row.delta > 0 ? "added" : "removed",
-                )}
-              >
-                <i
-                  style={{
-                    inlineSize: `${Math.round((Math.abs(row.delta) / largest) * 100)}%`,
-                  }}
-                />
+          {rows.map((row) => {
+            const pct = Math.max(
+              4,
+              Math.round((Math.abs(row.delta) / largest) * 100),
+            );
+            return (
+              <div className="compare-bar-row" key={row.file_type}>
+                <span>{t(`types.${row.file_type}`)}</span>
+                <div className="butterfly-track" aria-hidden="true">
+                  <span className="butterfly-half is-shrink">
+                    {row.delta < 0 ? (
+                      <i style={{ inlineSize: `${pct}%` }} />
+                    ) : null}
+                  </span>
+                  <span className="butterfly-axis" />
+                  <span className="butterfly-half is-growth">
+                    {row.delta > 0 ? (
+                      <i style={{ inlineSize: `${pct}%` }} />
+                    ) : null}
+                  </span>
+                </div>
+                <strong className={tone(row.delta)}>
+                  {signedBytes(row.delta, locale)}
+                </strong>
               </div>
-              <strong className={tone(row.delta)}>
-                {signedBytes(row.delta, locale)}
-              </strong>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

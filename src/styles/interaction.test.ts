@@ -26,7 +26,7 @@ describe("button skin", () => {
         /\.(?:icon-button(?:\.[a-z-]+)*|segmented button|select-trigger):hover([^{]*)\{/g,
       ),
       ...debloatCss.matchAll(
-        /\.(?:debloat-preset|debloat-category|debloat-switch(?:\.is-on)?):hover([^{]*)\{/g,
+        /\.(?:debloat-preset|debloat-posture-item|debloat-switch(?:\.is-on)?):hover([^{]*)\{/g,
       ),
     ];
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -75,6 +75,36 @@ export default function DebloatPage() {
   const [category, setCategory] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<DebloatSelection>({});
+  const [hoveredPreset, setHoveredPreset] = useState<DebloatPreset | null>(
+    null,
+  );
+  const hoverClearTimer = useRef<number | null>(null);
+  const enterPreset = (preset: DebloatPreset) => {
+    if (hoverClearTimer.current !== null) {
+      window.clearTimeout(hoverClearTimer.current);
+      hoverClearTimer.current = null;
+    }
+    setHoveredPreset(preset);
+  };
+  const leavePreset = (presetId: string) => {
+    if (hoverClearTimer.current !== null) {
+      window.clearTimeout(hoverClearTimer.current);
+    }
+    hoverClearTimer.current = window.setTimeout(() => {
+      hoverClearTimer.current = null;
+      setHoveredPreset((current) =>
+        current?.id === presetId ? null : current,
+      );
+    }, 120);
+  };
+  useEffect(
+    () => () => {
+      if (hoverClearTimer.current !== null) {
+        window.clearTimeout(hoverClearTimer.current);
+      }
+    },
+    [],
+  );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [plan, setPlan] = useState<DebloatPlan | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -107,6 +137,59 @@ export default function DebloatPage() {
     [tweaks, search, category],
   );
   const pending = pendingCount(selection);
+  const posture = useMemo(() => {
+    const previewSelection = hoveredPreset
+      ? presetSelection(hoveredPreset, tweaks)
+      : selection;
+    const totalAvailable = tweaks.filter((item) => item.available).length;
+    const byCategory = categories.map((cat) => {
+      const catTweaks = tweaks.filter(
+        (item) => item.category === cat.id && item.available,
+      );
+      let current = 0;
+      let projected = 0;
+      for (const item of catTweaks) {
+        const isDisabled = item.enabled === false;
+        const target = previewSelection[item.id];
+        const nextDisabled =
+          target !== undefined ? target === false : isDisabled;
+        if (isDisabled) current += 1;
+        if (nextDisabled) projected += 1;
+      }
+      return {
+        id: cat.id,
+        label: cat.label,
+        total: catTweaks.length,
+        current,
+        projected,
+      };
+    });
+    const currentHardened = byCategory.reduce(
+      (sum, entry) => sum + entry.current,
+      0,
+    );
+    const projectedHardened = byCategory.reduce(
+      (sum, entry) => sum + entry.projected,
+      0,
+    );
+    const currentPct =
+      totalAvailable > 0
+        ? Math.round((currentHardened / totalAvailable) * 100)
+        : 0;
+    const projectedPct =
+      totalAvailable > 0
+        ? Math.round((projectedHardened / totalAvailable) * 100)
+        : 0;
+    return {
+      totalAvailable,
+      currentHardened,
+      projectedHardened,
+      currentPct,
+      projectedPct,
+      previewing: Boolean(hoveredPreset) || pending > 0,
+      byCategory: byCategory.filter((entry) => entry.total > 0),
+    };
+  }, [categories, hoveredPreset, pending, selection, tweaks]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -291,10 +374,14 @@ export default function DebloatPage() {
     }
   };
 
-  const restoreRecord = async (record: DebloatHistoryRecord) => {
+  const restoreRecord = async (
+    record: DebloatHistoryRecord,
+    tweakIds: string[],
+  ) => {
+    const count = tweakIds.length || record.items.length;
     const confirmed = await confirmDestructive({
       title: t("debloat.restoreConfirmTitle"),
-      message: t("debloat.restoreConfirmBody", { count: record.items.length }),
+      message: t("debloat.restoreConfirmBody", { count }),
       okLabel: t("debloat.restoreThisRun"),
       cancelLabel: t("common.cancel"),
       tone: "primary",
@@ -302,7 +389,7 @@ export default function DebloatPage() {
     if (!confirmed) return;
     setBusy(true);
     try {
-      const restored = await api.debloatRestore(record.id, [], true);
+      const restored = await api.debloatRestore(record.id, tweakIds, true);
       const counts = recordCounts(restored);
       await queryClient.invalidateQueries({ queryKey: ["debloat"] });
       toast({
@@ -499,37 +586,124 @@ export default function DebloatPage() {
 
           {data.os.supported ? (
             <>
-              <dl className="debloat-stats">
-                <div>
-                  <dt>{t("debloat.available")}</dt>
-                  <dd>{data.counts.available}</dd>
-                  <small>
-                    {t("debloat.ofTotal", { count: data.counts.total })}
-                  </small>
+              <section
+                className={cn(
+                  "debloat-posture",
+                  hoveredPreset && "is-hovering",
+                )}
+                aria-label={t("debloat.postureTitle")}
+              >
+                <div className="debloat-posture-head">
+                  <div>
+                    <strong>{t("debloat.postureTitle")}</strong>
+                    <span className="debloat-posture-sub">
+                      {posture.previewing &&
+                      posture.projectedPct !== posture.currentPct
+                        ? t("debloat.postureProjected", {
+                            from: posture.currentPct,
+                            to: posture.projectedPct,
+                          })
+                        : t("debloat.postureCurrent", {
+                            done: posture.currentHardened,
+                            total: posture.totalAvailable,
+                          })}
+                    </span>
+                    <span className="debloat-posture-sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="debloat-posture-sub">
+                      {data.counts.disabled === 0
+                        ? t("debloat.disabledNone")
+                        : t("debloat.disabledHint", {
+                            managed: data.counts.disabled_managed,
+                            preexisting: data.counts.disabled_preexisting,
+                          })}
+                    </span>
+                  </div>
+                  <span
+                    className={cn(
+                      "debloat-posture-figure",
+                      posture.previewing &&
+                        posture.projectedPct !== posture.currentPct &&
+                        "is-preview",
+                      !posture.previewing &&
+                        posture.currentPct === 100 &&
+                        "is-complete",
+                    )}
+                  >
+                    {posture.projectedPct}%
+                  </span>
                 </div>
-                <div>
-                  <dt>{t("debloat.recommended")}</dt>
-                  <dd>{data.counts.recommended}</dd>
-                  <small>{t("debloat.recommendedHint")}</small>
-                </div>
-                <div>
-                  <dt>{t("debloat.disabledCount")}</dt>
-                  <dd>{data.counts.disabled}</dd>
-                  <small>
-                    {data.counts.disabled === 0
-                      ? t("debloat.disabledNone")
-                      : t("debloat.disabledHint", {
-                          managed: data.counts.disabled_managed,
-                          preexisting: data.counts.disabled_preexisting,
-                        })}
-                  </small>
-                </div>
-                <div>
-                  <dt>{t("debloat.managed")}</dt>
-                  <dd>{data.counts.managed}</dd>
-                  <small>{t("debloat.managedHint")}</small>
-                </div>
-              </dl>
+                {posture.byCategory.length > 0 ? (
+                  <div
+                    className="debloat-posture-grid"
+                    role="group"
+                    aria-label={t("debloat.categoriesLabel")}
+                  >
+                    {posture.byCategory.map((item) => {
+                      const catKey = categoryLabelKey(item.id);
+                      const label = t(catKey, { defaultValue: item.label });
+                      const changed = item.projected !== item.current;
+                      const active = category === item.id;
+                      const kept = Math.min(item.current, item.projected);
+                      const added = Math.max(0, item.projected - item.current);
+                      const reverted = Math.max(
+                        0,
+                        item.current - item.projected,
+                      );
+                      const keptPct = (kept / item.total) * 100;
+                      const addedPct = (added / item.total) * 100;
+                      const revertedPct = (reverted / item.total) * 100;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={cn(
+                            "debloat-posture-item",
+                            changed && "is-changed",
+                            active && "is-active",
+                            !changed &&
+                              item.current === item.total &&
+                              "is-complete",
+                          )}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setCategory((current) =>
+                              current === item.id ? null : item.id,
+                            )
+                          }
+                        >
+                          <span className="debloat-posture-item-head">
+                            <span className="debloat-posture-label">
+                              {label}
+                            </span>
+                            <strong className="debloat-posture-count">
+                              {item.projected}/{item.total}
+                            </strong>
+                          </span>
+                          <span
+                            className="debloat-posture-track"
+                            aria-hidden="true"
+                          >
+                            <span
+                              className="debloat-posture-fill is-current"
+                              style={{ inlineSize: `${keptPct}%` }}
+                            />
+                            <span
+                              className="debloat-posture-fill is-preview"
+                              style={{ inlineSize: `${addedPct}%` }}
+                            />
+                            <span
+                              className="debloat-posture-fill is-revert"
+                              style={{ inlineSize: `${revertedPct}%` }}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </section>
 
               <section
                 className="debloat-presets"
@@ -554,6 +728,10 @@ export default function DebloatPage() {
                         type="button"
                         className={cn("debloat-preset", active && "is-active")}
                         aria-pressed={active}
+                        onPointerEnter={() => enterPreset(preset)}
+                        onPointerLeave={() => leavePreset(preset.id)}
+                        onFocus={() => enterPreset(preset)}
+                        onBlur={() => leavePreset(preset.id)}
                         onClick={() =>
                           setSelection(presetSelection(preset, tweaks))
                         }
@@ -612,42 +790,6 @@ export default function DebloatPage() {
                     {t("debloat.clearSelection")}
                   </TextButton>
                 </div>
-              </div>
-
-              <div
-                className="debloat-categories"
-                role="group"
-                aria-label={t("debloat.categoriesLabel")}
-              >
-                <button
-                  type="button"
-                  className={cn(
-                    "debloat-category",
-                    category === null && "is-active",
-                  )}
-                  aria-pressed={category === null}
-                  onClick={() => setCategory(null)}
-                >
-                  {t("common.all")}
-                  <span>{data.counts.available}</span>
-                </button>
-                {categories.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={cn(
-                      "debloat-category",
-                      category === item.id && "is-active",
-                    )}
-                    aria-pressed={category === item.id}
-                    onClick={() => setCategory(item.id)}
-                  >
-                    {t(categoryLabelKey(item.id), {
-                      defaultValue: item.label,
-                    })}
-                    <span>{item.available}</span>
-                  </button>
-                ))}
               </div>
 
               {visible.length === 0 ? (
@@ -741,9 +883,12 @@ export default function DebloatPage() {
 
               <DebloatHistory
                 history={data.history}
+                baseline={data.baseline}
                 busy={busy}
                 locale={locale}
-                onRestoreRecord={(record) => void restoreRecord(record)}
+                onRestoreRecord={(record, tweakIds) =>
+                  void restoreRecord(record, tweakIds)
+                }
                 onRestoreItem={(record, tweakId) =>
                   void restoreItem(record, tweakId)
                 }

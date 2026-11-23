@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,8 +25,19 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import SunburstCanvas from "@/charts/SunburstCanvas";
+import SunburstCanvas, {
+  type ChartCarryDrop,
+  type ChartCarryItem,
+} from "@/charts/SunburstCanvas";
 import TreemapCanvas from "@/charts/TreemapCanvas";
+import { neutralFill, paletteFor } from "@/charts/colors";
+import { buildReclaimableIndex, lensFill, lensLegend } from "@/charts/lenses";
+import {
+  buildGroupLayoutNode,
+  groupPageLimit,
+  type MoreGroupFrame,
+} from "@/lib/moreGroup";
+import { File, Folder } from "lucide-react";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -50,7 +63,7 @@ import { usePresence } from "@/lib/usePresence";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
-import type { ChartMetric, LayoutNode } from "@/lib/types";
+import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
@@ -83,6 +96,8 @@ export default function ScanPage() {
   const theme = useResolvedTheme();
   const chart = useAppStore((state) => state.chart);
   const setChart = useAppStore((state) => state.setChart);
+  const chartLens = useAppStore((state) => state.chartLens);
+  const setChartLens = useAppStore((state) => state.setChartLens);
   const chartDepth = useAppStore((state) => state.chartDepth);
   const setChartDepth = useAppStore((state) => state.setChartDepth);
   const maxChildren = useAppStore((state) => state.chartMaxChildren);
@@ -94,10 +109,78 @@ export default function ScanPage() {
   const [hintDismissed, setHintDismissed] = useState(false);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
-  const [groupReveal, setGroupReveal] = useState<{
-    from: number;
+  const [groupStack, setGroupStack] = useState<MoreGroupFrame[]>([]);
+  const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [chartSelection, setChartSelection] = useState<{
+    id: number | null;
     token: number;
   } | null>(null);
+  const [chartCarry, setChartCarry] = useState<ChartCarryItem | null>(null);
+  const [chartOverTray, setChartOverTray] = useState(false);
+  const [chartDrop, setChartDrop] = useState<
+    (ChartCarryDrop & { token: number }) | null
+  >(null);
+  const [trayHost, setTrayHost] = useState<HTMLDivElement | null>(null);
+  const [fitCount, setFitCount] = useState<number | null>(null);
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const chartGhostRef = useRef<HTMLDivElement>(null);
+  const chartPointRef = useRef({ x: 0, y: 0 });
+  const chartOverTrayRef = useRef(false);
+  const effectiveMaxChildren = fitCount ?? maxChildren;
+  const handleChartSelect = useCallback((id: number | null) => {
+    setChartSelection({ id, token: Date.now() });
+    setSelectedIds(id === null ? [] : [id]);
+  }, []);
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  useLayoutEffect(() => {
+    const ghost = chartGhostRef.current;
+    if (!ghost) return;
+    ghost.style.left = `${chartPointRef.current.x}px`;
+    ghost.style.top = `${chartPointRef.current.y}px`;
+  }, [chartCarry]);
+
+  const handleChartCarryStart = useCallback(
+    (item: ChartCarryItem, x: number, y: number) => {
+      chartPointRef.current = { x, y };
+      chartOverTrayRef.current = false;
+      setChartOverTray(false);
+      setChartCarry(item);
+    },
+    [],
+  );
+
+  const handleChartCarryPoint = useCallback(
+    (x: number, y: number) => {
+      chartPointRef.current = { x, y };
+      const ghost = chartGhostRef.current;
+      if (ghost) {
+        ghost.style.left = `${x}px`;
+        ghost.style.top = `${y}px`;
+      }
+      const box = trayHost?.getBoundingClientRect();
+      const over = Boolean(
+        box &&
+        x >= box.left &&
+        x <= box.right &&
+        y >= box.top &&
+        y <= box.bottom,
+      );
+      if (over !== chartOverTrayRef.current) {
+        chartOverTrayRef.current = over;
+        setChartOverTray(over);
+      }
+    },
+    [trayHost],
+  );
+
+  const handleChartCarryEnd = useCallback((drop: ChartCarryDrop | null) => {
+    chartOverTrayRef.current = false;
+    setChartOverTray(false);
+    setChartCarry(null);
+    if (drop) setChartDrop({ ...drop, token: Date.now() });
+  }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
   const [inspectorWidth, setInspectorWidth] = useState(() => {
@@ -122,7 +205,7 @@ export default function ScanPage() {
   useEffect(() => {
     const view = scanId ? useScanViews.getState().views[scanId] : undefined;
     setFocusId(view?.focusId ?? null);
-    setGroupReveal(null);
+    setGroupStack([]);
     setTab(view?.tab === "cleanup" ? "cleanup" : "results");
   }, [scanId]);
 
@@ -132,8 +215,11 @@ export default function ScanPage() {
   }, [scanId, focusId, tab, rememberView]);
 
   useEffect(() => {
-    setGroupReveal(null);
-  }, [focusId]);
+    setGroupStack([]);
+    setHoveredNodeId(null);
+    setSelectedIds([]);
+    setChartSelection(null);
+  }, [focusId, chartMetric]);
 
   useEffect(() => {
     const focus = Number(searchParams.get("focus"));
@@ -209,9 +295,22 @@ export default function ScanPage() {
   }, [coverageReport.data, chartMetric, t]);
 
   const layout = useQuery({
-    queryKey: ["layout", scanId, focusId, chartDepth, maxChildren, chartMetric],
+    queryKey: [
+      "layout",
+      scanId,
+      focusId,
+      chartDepth,
+      effectiveMaxChildren,
+      chartMetric,
+    ],
     queryFn: () =>
-      api.scanLayout(scanId!, focusId, chartDepth, maxChildren, chartMetric),
+      api.scanLayout(
+        scanId!,
+        focusId,
+        chartDepth,
+        effectiveMaxChildren,
+        chartMetric,
+      ),
     enabled: Boolean(scanId) && summary.isSuccess,
     // A drill keeps the chart mounted on the layout it is leaving, so the new
     // focus morphs out of it instead of arriving as a fresh entrance.
@@ -298,6 +397,98 @@ export default function ScanPage() {
   const focus = layout.data?.focus;
   const biggest = layout.data?.focus.children?.[0] ?? null;
   const ancestors = layout.data?.ancestors ?? [];
+  const activeGroup = groupStack[groupStack.length - 1] ?? null;
+  const activeGroupLimit = activeGroup
+    ? groupPageLimit(activeGroup.count, effectiveMaxChildren)
+    : effectiveMaxChildren;
+  const metricSortKey = chartMetric === "logical" ? "size" : "allocated";
+  const groupChildren = useQuery({
+    queryKey: [
+      "children",
+      scanId,
+      focus?.id ?? 0,
+      metricSortKey,
+      activeGroup?.offset ?? 0,
+      activeGroupLimit,
+    ],
+    queryFn: () =>
+      api.scanChildren(
+        scanId!,
+        focus!.id,
+        metricSortKey,
+        activeGroup!.offset,
+        activeGroupLimit,
+      ),
+    enabled: Boolean(scanId && focus && activeGroup),
+    placeholderData: keepPreviousData,
+    staleTime: 3_000,
+  });
+  const groupLayout = useMemo(() => {
+    if (!activeGroup) return null;
+    return buildGroupLayoutNode(
+      activeGroup,
+      groupChildren.data?.rows ?? [],
+      groupChildren.data?.total ?? 0,
+      t("chart.otherShort", { count: activeGroup.count }),
+      chartMetric,
+    );
+  }, [
+    activeGroup,
+    chartMetric,
+    groupChildren.data?.rows,
+    groupChildren.data?.total,
+    t,
+  ]);
+  const activeFocusForPalette = groupLayout ?? focus;
+
+  const reclaimableIds = useMemo(
+    () => new Set((cleanup.data?.items ?? []).map((item) => item.node_id)),
+    [cleanup.data?.items],
+  );
+  const activeLens: ChartLens =
+    (remote || readOnlyVolume) && chartLens === "reclaimable"
+      ? "structure"
+      : chartLens;
+  const legendItems = useMemo(
+    () => lensLegend(activeLens, theme),
+    [activeLens, theme],
+  );
+  const swatchById = useMemo(() => {
+    const map = new Map<number, string>();
+    const children = activeFocusForPalette?.children;
+    if (!children?.length) return map;
+    const palette = paletteFor(theme, children.length);
+    const reclaimableIndex = buildReclaimableIndex(
+      activeFocusForPalette,
+      reclaimableIds,
+    );
+    children.forEach((child, index) => {
+      if (child.is_other || child.id < 0) return;
+      map.set(
+        child.id,
+        lensFill(
+          child,
+          activeLens,
+          index,
+          0,
+          palette,
+          theme,
+          reclaimableIndex,
+          nowSec,
+        ),
+      );
+    });
+    return map;
+  }, [activeFocusForPalette, activeLens, nowSec, reclaimableIds, theme]);
+  const heavyFinds = useMemo(
+    () =>
+      (layout.data?.focus.children ?? [])
+        .filter(
+          (child) => !child.is_other && child.id >= 0 && child.allocated > 0,
+        )
+        .slice(0, 4),
+    [layout.data?.focus.children],
+  );
   const parentId =
     ancestors.length > 0 ? ancestors[ancestors.length - 1]!.id : null;
 
@@ -377,13 +568,18 @@ export default function ScanPage() {
         toggleLive.mutate(livePaused);
       } else if (event.key === "Backspace") {
         event.preventDefault();
-        setFocusId(parentId);
+        if (hiddenFocus) setHiddenFocus(false);
+        else if (groupStack.length > 0)
+          setGroupStack((stack) => stack.slice(0, -1));
+        else setFocusId(parentId);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [
     focus,
+    groupStack.length,
+    hiddenFocus,
     parentId,
     platform,
     scanId,
@@ -475,25 +671,60 @@ export default function ScanPage() {
   const foldsHidden =
     Boolean(hiddenSlice) &&
     !hiddenFocus &&
+    groupStack.length === 0 &&
     ancestors.length === 0 &&
     Boolean(focusDisplay);
   const chartFocus =
     hiddenFocus && hiddenSlice
       ? hiddenSlice
-      : foldsHidden && hiddenSlice && focusDisplay
-        ? {
-            ...focusDisplay,
-            size: focusDisplay.size + hiddenSlice.size,
-            allocated: focusDisplay.allocated + hiddenSlice.allocated,
-            children: [...focusDisplay.children, hiddenSlice],
-          }
-        : focusDisplay;
+      : activeGroup && groupLayout
+        ? groupLayout
+        : foldsHidden && hiddenSlice && focusDisplay
+          ? {
+              ...focusDisplay,
+              size: focusDisplay.size + hiddenSlice.size,
+              allocated: focusDisplay.allocated + hiddenSlice.allocated,
+              children: [...focusDisplay.children, hiddenSlice],
+            }
+          : focusDisplay;
+  const activeOther =
+    !hiddenFocus && chartFocus
+      ? (chartFocus.children.find((child) => child.is_other) ?? null)
+      : null;
+  const openMoreGroup = () => {
+    if (!activeOther || !focusDisplay) return;
+    const nextOffset = activeGroup
+      ? activeGroup.offset +
+        (groupChildren.data?.rows.length ?? activeGroupLimit)
+      : focusDisplay.children.filter(
+          (child) => !child.is_other && child.id >= 0,
+        ).length;
+    setHoveredNodeId(null);
+    setGroupStack((stack) => [
+      ...stack,
+      {
+        offset: nextOffset,
+        count: activeOther.other_count,
+        allocated: activeOther.allocated,
+        size: activeOther.size,
+      },
+    ]);
+  };
+  const stepUp = () => {
+    if (hiddenFocus) setHiddenFocus(false);
+    else if (groupStack.length > 0)
+      setGroupStack((stack) => stack.slice(0, -1));
+    else if (parentId !== null) setFocusId(parentId);
+  };
+  const canStepUp = hiddenFocus || groupStack.length > 0 || parentId !== null;
   const centerCaption = foldsHidden ? t("chart.inUse") : undefined;
   const focusChartNode = (id: number) => {
     if (id === HIDDEN_NODE_ID) {
+      setGroupStack([]);
       setHiddenFocus(true);
       return;
     }
+    setGroupStack([]);
     setFocusId(id);
   };
   const statusLabel = t(`scan.${data.status}`);
@@ -798,15 +1029,43 @@ export default function ScanPage() {
                   </span>
                 ))}
             {hiddenFocus ? null : (
-              <button
-                type="button"
-                className="crumb current"
-                onClick={() => setFocusId(focus?.id ?? null)}
-                dir="auto"
-              >
-                {focusLabel}
-              </button>
+              <span className="crumb-wrap">
+                <button
+                  type="button"
+                  className={cn("crumb", groupStack.length === 0 && "current")}
+                  onClick={() => {
+                    setGroupStack([]);
+                    setFocusId(focus?.id ?? null);
+                  }}
+                  dir="auto"
+                >
+                  {focusLabel}
+                </button>
+                {groupStack.length > 0 ? (
+                  <span className="crumb-sep">/</span>
+                ) : null}
+              </span>
             )}
+            {hiddenFocus
+              ? null
+              : groupStack.map((frame, index) => {
+                  const isCurrent = index === groupStack.length - 1;
+                  return (
+                    <span className="crumb-wrap" key={frame.offset}>
+                      <button
+                        type="button"
+                        className={cn("crumb", isCurrent && "current")}
+                        onClick={() =>
+                          setGroupStack((stack) => stack.slice(0, index + 1))
+                        }
+                        dir="auto"
+                      >
+                        {t("chart.otherShort", { count: frame.count })}
+                      </button>
+                      {!isCurrent ? <span className="crumb-sep">/</span> : null}
+                    </span>
+                  );
+                })}
           </nav>
           <div className="explorer-controls">
             {focus && !hiddenFocus ? (
@@ -820,13 +1079,11 @@ export default function ScanPage() {
                 {t("search.here")}
               </Button>
             ) : null}
-            {hiddenFocus || parentId !== null ? (
+            {canStepUp ? (
               <Tooltip hint={t("chart.backToParent")}>
                 <IconButton
                   type="button"
-                  onClick={() =>
-                    hiddenFocus ? setHiddenFocus(false) : setFocusId(parentId!)
-                  }
+                  onClick={stepUp}
                   label={t("chart.backToParent")}
                 >
                   <ArrowUpRight size={16} className="back-up-icon" />
@@ -855,6 +1112,25 @@ export default function ScanPage() {
                 {t("chart.treemap")}
               </button>
             </div>
+            <Select
+              className="compact"
+              value={activeLens}
+              onValueChange={(value) => setChartLens(value as ChartLens)}
+              aria-label={t("chart.lens")}
+              options={[
+                { value: "structure", label: t("chart.lensStructure") },
+                { value: "age", label: t("chart.lensAge") },
+                { value: "type", label: t("chart.lensType") },
+                ...(!remote && !readOnlyVolume
+                  ? [
+                      {
+                        value: "reclaimable",
+                        label: t("chart.lensReclaimable"),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
             <Select
               className="compact"
               value={String(chartDepth)}
@@ -887,7 +1163,7 @@ export default function ScanPage() {
             { "--inspector-width": `${inspectorWidth}px` } as CSSProperties
           }
         >
-          <section className="chart-stage">
+          <section className="chart-stage" data-lens={activeLens}>
             {data.error ? (
               <div className="chart-scan-overlay is-error">
                 <CircleAlert size={16} />
@@ -896,7 +1172,7 @@ export default function ScanPage() {
             ) : scanning && progress ? (
               <div className="chart-scan-overlay">
                 <div className="scan-progress-top">
-                  <span className="progress-pulse" />
+                  <span className="scan-radar" aria-hidden="true" />
                   <span>
                     {t("scan.currentPath", {
                       path: progress.current_path || "…",
@@ -904,7 +1180,9 @@ export default function ScanPage() {
                   </span>
                   <span className="progress-meta">
                     {formatDuration(progress.elapsed_ms)} ·{" "}
-                    {formatSpeed(progress.files_per_sec, locale)}
+                    <strong className="scan-speed-accent">
+                      {formatSpeed(progress.files_per_sec, locale)}
+                    </strong>
                   </span>
                 </div>
                 <div className="progress-sweep" />
@@ -933,6 +1211,21 @@ export default function ScanPage() {
                       size: formatBytes(biggest.allocated, locale),
                     })}
                   </p>
+                ) : null}
+                {heavyFinds.length > 1 ? (
+                  <div className="scan-heavy-finds">
+                    <span className="scan-heavy-label">
+                      {t("scan.heaviestSoFar")}
+                    </span>
+                    {heavyFinds.map((item) => (
+                      <span className="scan-heavy-chip" key={item.id}>
+                        <span className="scan-heavy-name" dir="auto">
+                          {shortName(item.name)}
+                        </span>
+                        <strong>{formatBytes(item.allocated, locale)}</strong>
+                      </span>
+                    ))}
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -981,32 +1274,92 @@ export default function ScanPage() {
                   <SunburstCanvas
                     focus={chartFocus ?? focusDisplay}
                     metric={chartMetric}
+                    lens={activeLens}
+                    reclaimableIds={reclaimableIds}
+                    hoveredId={hoveredNodeId}
+                    onHoverId={setHoveredNodeId}
+                    selectedIds={selectedIdSet}
+                    onSelect={handleChartSelect}
                     centerCaption={centerCaption}
                     locale={locale}
                     theme={theme}
                     onFocus={focusChartNode}
                     onReveal={remote ? undefined : revealNode}
-                    onUp={
-                      hiddenFocus
-                        ? () => setHiddenFocus(false)
-                        : parentId === null
-                          ? undefined
-                          : () => setFocusId(parentId)
+                    onUp={canStepUp ? stepUp : undefined}
+                    onGroup={activeOther ? openMoreGroup : undefined}
+                    onCarryStart={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryStart
                     }
-                    onGroup={(from) =>
-                      setGroupReveal({ from, token: Date.now() })
+                    onCarryPoint={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryPoint
+                    }
+                    onCarryEnd={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryEnd
                     }
                   />
                 ) : (
                   <TreemapCanvas
                     focus={chartFocus ?? focusDisplay}
                     metric={chartMetric}
+                    lens={activeLens}
+                    reclaimableIds={reclaimableIds}
+                    hoveredId={hoveredNodeId}
+                    onHoverId={setHoveredNodeId}
+                    selectedIds={selectedIdSet}
+                    onSelect={handleChartSelect}
                     locale={locale}
                     theme={theme}
                     onFocus={focusChartNode}
                     onReveal={revealNode}
+                    onGroup={activeOther ? openMoreGroup : undefined}
+                    onCarryStart={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryStart
+                    }
+                    onCarryPoint={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryPoint
+                    }
+                    onCarryEnd={
+                      remote || readOnlyVolume || hiddenFocus
+                        ? undefined
+                        : handleChartCarryEnd
+                    }
                   />
                 )
+              ) : null}
+              {legendItems.length > 0 ? (
+                <div
+                  className="chart-lens-legend"
+                  role="list"
+                  aria-label={t("chart.lens")}
+                >
+                  {legendItems.map((item) => (
+                    <span
+                      className="chart-lens-pill"
+                      role="listitem"
+                      key={item.id}
+                    >
+                      <span
+                        className={cn(
+                          "chart-lens-swatch",
+                          item.hatched && "is-hatched",
+                        )}
+                        style={{ backgroundColor: item.color }}
+                        aria-hidden="true"
+                      />
+                      <span>{t(item.labelKey)}</span>
+                    </span>
+                  ))}
+                </div>
               ) : null}
             </div>
             <footer className="chart-stage-totals">
@@ -1028,12 +1381,15 @@ export default function ScanPage() {
                 label={t("inspector.folders")}
                 value={formatCount(data.totals.dirs, locale)}
               />
-              {footerFigure ? (
-                <div className="chart-stage-figures">
-                  <span>{footerFigure.value}</span>
-                  <small>{footerFigure.label}</small>
-                </div>
-              ) : null}
+              <div className="chart-stage-footer-end">
+                {footerFigure ? (
+                  <div className="chart-stage-figures">
+                    <span>{footerFigure.value}</span>
+                    <small>{footerFigure.label}</small>
+                  </div>
+                ) : null}
+                <div className="chart-tray-slot" ref={setTrayHost} />
+              </div>
             </footer>
           </section>
           {focusDisplay ? (
@@ -1055,11 +1411,24 @@ export default function ScanPage() {
               ) : (
                 <Inspector
                   scanId={scanId}
-                  focus={focusDisplay}
+                  focus={
+                    activeGroup && groupLayout ? groupLayout : focusDisplay
+                  }
                   metric={chartMetric}
                   locale={locale}
-                  onFocus={setFocusId}
+                  onFocus={focusChartNode}
                   onReveal={reveal}
+                  readOnly={remote || readOnlyVolume}
+                  hoveredId={hoveredNodeId}
+                  onHoverId={setHoveredNodeId}
+                  externalSelection={chartSelection}
+                  onSelectionIdsChange={setSelectedIds}
+                  swatchById={swatchById}
+                  chartCarrying={Boolean(chartCarry)}
+                  chartOverTray={chartOverTray}
+                  chartDrop={chartDrop}
+                  trayContainer={trayHost}
+                  onFitCountChange={setFitCount}
                   hiddenSpace={
                     foldsHidden && hiddenSlice
                       ? {
@@ -1068,12 +1437,54 @@ export default function ScanPage() {
                         }
                       : null
                   }
-                  revealGroup={groupReveal}
+                  pageSlice={{
+                    nodeId: focusDisplay.id,
+                    offset: activeGroup?.offset ?? 0,
+                    limit: activeGroup
+                      ? activeGroupLimit
+                      : Math.max(
+                          1,
+                          focusDisplay.children.filter(
+                            (child) => !child.is_other && child.id >= 0,
+                          ).length || effectiveMaxChildren,
+                        ),
+                    totalBytes: activeGroup
+                      ? chartMetric === "logical"
+                        ? activeGroup.size
+                        : activeGroup.allocated
+                      : chartMetric === "logical"
+                        ? focusDisplay.size
+                        : focusDisplay.allocated,
+                    moreGroup: activeOther
+                      ? {
+                          id: activeOther.id,
+                          count: activeOther.other_count,
+                          bytes:
+                            chartMetric === "logical"
+                              ? activeOther.size
+                              : activeOther.allocated,
+                          onOpen: openMoreGroup,
+                        }
+                      : null,
+                    moreColor: neutralFill(theme, "other"),
+                    onExitGroup: () => setGroupStack([]),
+                  }}
                 />
               )}
             </>
           ) : null}
         </div>
+        {chartCarry ? (
+          <div
+            ref={chartGhostRef}
+            className="carry-ghost is-chart-carry"
+            aria-hidden="true"
+          >
+            {chartCarry.is_dir ? <Folder size={14} /> : <File size={14} />}
+            <span dir="auto">{shortName(chartCarry.name)}</span>
+            <strong>{formatBytes(chartCarry.bytes, locale)}</strong>
+          </div>
+        ) : null}
       </TabPanel>
 
       <TabPanel

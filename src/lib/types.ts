@@ -1,6 +1,7 @@
 export type Theme = "system" | "dark" | "light";
 export type ChartKind = "sunburst" | "treemap";
 export type ChartMetric = "allocated" | "logical";
+export type ChartLens = "structure" | "age" | "type" | "reclaimable";
 export type DeleteMode = "trash" | "permanent";
 export type ScanStatus = "scanning" | "complete" | "canceled" | "failed";
 export type Confidence = "high" | "medium" | "low" | "unknown";

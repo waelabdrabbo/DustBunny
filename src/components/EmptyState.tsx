@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
 import Button from "./Button";
@@ -14,6 +15,7 @@ interface Action {
 
 interface Props {
   icon?: LucideIcon;
+  illustration?: ReactNode;
   title: string;
   body?: string;
   /** The technical message under a human body, e.g. a command error. */
@@ -33,6 +35,7 @@ interface Props {
  */
 export default function EmptyState({
   icon: Icon,
+  illustration,
   title,
   body,
   detail,
@@ -49,7 +52,11 @@ export default function EmptyState({
     <div
       className={cn("empty-state", size === "large" && "is-large", className)}
     >
-      {Icon ? (
+      {illustration ? (
+        <span className="empty-state-illustration" aria-hidden="true">
+          {illustration}
+        </span>
+      ) : Icon ? (
         <span className="empty-state-mark" aria-hidden="true">
           <Icon size={19} strokeWidth={1.7} />
         </span>

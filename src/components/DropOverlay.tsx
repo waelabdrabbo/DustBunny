@@ -1,7 +1,7 @@
-import { FolderDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
 import { usePresence } from "@/lib/usePresence";
+import BrandIllustration from "./BrandIllustration";
 
 export default function DropOverlay({ active }: { active: boolean }) {
   const { t } = useTranslation();
@@ -13,7 +13,7 @@ export default function DropOverlay({ active }: { active: boolean }) {
       aria-hidden="true"
     >
       <div className="drop-card">
-        <FolderDown size={30} />
+        <BrandIllustration kind="drop" />
         <strong>{t("drop.title")}</strong>
         <span>{t("drop.body")}</span>
       </div>

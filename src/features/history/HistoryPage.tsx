@@ -29,6 +29,7 @@ import { isRemoteSummary, rootLabel, sourceLabel } from "@/lib/remote";
 import TrendSparkline from "./TrendSparkline";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Page from "@/app/Page";
+import BrandIllustration from "@/components/BrandIllustration";
 import EmptyState from "@/components/EmptyState";
 import ContextMenu, {
   MenuEntries,
@@ -180,7 +181,7 @@ export default function HistoryPage() {
         <EmptyState
           size="large"
           level={2}
-          icon={Clock}
+          illustration={<BrandIllustration kind="history" />}
           title={t("history.empty")}
           body={t("history.emptyBody")}
           action={{
@@ -321,6 +322,13 @@ export default function HistoryPage() {
                           .slice(0, 12)
                           .reverse()
                           .map((run) => run.totals.allocated)}
+                        entries={runs
+                          .slice(0, 12)
+                          .reverse()
+                          .map((run) => ({
+                            bytes: run.totals.allocated,
+                            date: run.created_at,
+                          }))}
                         locale={locale}
                       />
                     ) : null}

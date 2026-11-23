@@ -3,6 +3,7 @@ import { setLanguage } from "@/i18n";
 import { detectOs, type Os } from "./platform";
 import type {
   ChartKind,
+  ChartLens,
   ChartMetric,
   ScanOrigin,
   SearchSource,
@@ -24,6 +25,7 @@ interface AppUiState {
   platform: Os;
   railCollapsed: boolean;
   chart: ChartKind;
+  chartLens: ChartLens;
   chartDepth: number;
   chartMaxChildren: number;
   chartMetric: ChartMetric;
@@ -43,6 +45,7 @@ interface AppUiState {
   setPlatform: (platform: Os) => void;
   setRailCollapsed: (collapsed: boolean) => void;
   setChart: (chart: ChartKind) => void;
+  setChartLens: (lens: ChartLens) => void;
   setChartDepth: (depth: number) => void;
   setChartMaxChildren: (count: number) => void;
   setChartMetric: (metric: ChartMetric) => void;
@@ -71,6 +74,9 @@ const storedRailCollapsed =
   localStorage.getItem("dustbunny.railCollapsed") === "true";
 const storedChart =
   (localStorage.getItem("dustbunny.chart") as ChartKind | null) ?? "sunburst";
+const storedLens =
+  (localStorage.getItem("dustbunny.chartLens") as ChartLens | null) ??
+  "structure";
 
 export function resolveTheme(theme: Theme): "dark" | "light" {
   if (theme === "dark") return "dark";
@@ -96,6 +102,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   platform: detectOs(),
   railCollapsed: storedRailCollapsed,
   chart: storedChart,
+  chartLens: storedLens,
   chartDepth: 4,
   chartMaxChildren: 12,
   chartMetric: "allocated",
@@ -130,6 +137,10 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setChart: (chart) => {
     localStorage.setItem("dustbunny.chart", chart);
     set({ chart });
+  },
+  setChartLens: (chartLens) => {
+    localStorage.setItem("dustbunny.chartLens", chartLens);
+    set({ chartLens });
   },
   setChartDepth: (chartDepth) => set({ chartDepth }),
   setChartMaxChildren: (chartMaxChildren) => set({ chartMaxChildren }),

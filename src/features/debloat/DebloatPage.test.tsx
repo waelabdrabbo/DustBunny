@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -321,11 +321,20 @@ describe("DebloatPage", () => {
     expect(screen.queryByText("Diagnostic reporting")).not.toBeInTheDocument();
     expect(screen.getByText("Siri agent")).toBeInTheDocument();
     await user.clear(search);
+    const posture = screen.getByRole("region", { name: /system posture/i });
     await user.click(
-      screen.getByRole("button", { name: /Telemetry and diagnostics/ }),
+      within(posture).getByRole("button", {
+        name: /Telemetry and diagnostics/,
+      }),
     );
     expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
     expect(screen.queryByText("Siri agent")).not.toBeInTheDocument();
+    await user.click(
+      within(posture).getByRole("button", {
+        name: /Telemetry and diagnostics/,
+      }),
+    );
+    expect(screen.getByText("Siri agent")).toBeInTheDocument();
   });
 
   it("selects a preset and reviews the pending changes", async () => {
@@ -405,6 +414,45 @@ describe("DebloatPage", () => {
     });
     expect(restoreAll.length).toBeGreaterThan(0);
     expect(restoreAll[0]).toBeEnabled();
+  });
+
+  it("hides restore actions on history items that have already been restored", async () => {
+    const user = userEvent.setup();
+    const restoreRun: DebloatHistoryRecord = {
+      ...record,
+      id: "run-2",
+      kind: "restore",
+      started_at: "2026-01-01T11:00:00Z",
+      finished_at: "2026-01-01T11:00:05Z",
+      items: [
+        {
+          ...historyItem,
+          before_label: "Disabled",
+          after_label: "Enabled",
+        },
+      ],
+    };
+    feed.overview = {
+      ...overview,
+      baseline: [],
+      history: [restoreRun, record],
+    };
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    const historyRegion = screen.getByRole("region", {
+      name: "Change history",
+    });
+    const applyRow = within(historyRegion).getByRole("button", {
+      name: /Apply/i,
+    });
+    expect(within(applyRow).getByText("Restored")).toBeInTheDocument();
+    await user.click(applyRow);
+    expect(
+      within(historyRegion).queryByRole("button", { name: "Restore this run" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(historyRegion).queryByRole("button", { name: "Restore" }),
+    ).not.toBeInTheDocument();
   });
 
   it("separates features DustBunny turned off from those already off", async () => {

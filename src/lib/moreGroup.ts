@@ -1,0 +1,108 @@
+import type { ChartMetric, LayoutNode, NodeRow } from "./types";
+
+export const DEFAULT_INSPECTOR_ROW_HEIGHT = 48;
+export const MIN_ADAPTIVE_ITEMS = 4;
+export const MAX_ADAPTIVE_ITEMS = 48;
+
+export interface MoreGroupFrame {
+  /** Starting index in the folder's metric-sorted children for this page. */
+  offset: number;
+  /** Number of entries folded into this remainder group. */
+  count: number;
+  /** Allocated bytes of this remainder group. */
+  allocated: number;
+  /** Logical bytes of this remainder group. */
+  size: number;
+}
+
+/**
+ * Total rows (items plus an optional remainder row) that fit inside the
+ * inspector list without scrolling. Returns null when layout height is zero.
+ */
+export function fitItemCount(
+  listHeight: number,
+  rowHeight = DEFAULT_INSPECTOR_ROW_HEIGHT,
+  reservedRows = 0,
+): number | null {
+  if (!Number.isFinite(listHeight) || listHeight <= 0) return null;
+  const step = Math.max(28, rowHeight);
+  const available = Math.floor(listHeight / step) - Math.max(0, reservedRows);
+  return Math.max(MIN_ADAPTIVE_ITEMS, Math.min(MAX_ADAPTIVE_ITEMS, available));
+}
+
+/** How many real rows to fetch for a drilled remainder group so total rows fit. */
+export function groupPageLimit(groupCount: number, totalSlots: number): number {
+  const slots = Math.max(2, totalSlots);
+  return groupCount > slots ? slots - 1 : slots;
+}
+
+export function buildGroupLayoutNode(
+  frame: MoreGroupFrame,
+  rows: readonly NodeRow[],
+  total: number,
+  label: string,
+  metric: ChartMetric,
+): LayoutNode {
+  const rowNodes: LayoutNode[] = rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    size: row.size,
+    allocated: row.allocated,
+    mtime: row.mtime,
+    file_count: row.file_count,
+    dir_count: 0,
+    flags: row.flags,
+    is_dir: row.is_dir,
+    is_other: false,
+    other_count: 0,
+    children: [],
+  }));
+
+  const shownAllocated = rows.reduce((sum, row) => sum + row.allocated, 0);
+  const shownSize = rows.reduce((sum, row) => sum + row.size, 0);
+  const remainingByTotal = total > 0 ? total - frame.offset - rows.length : 0;
+  const remainingCount = Math.max(
+    0,
+    total > 0 ? remainingByTotal : frame.count - rows.length,
+  );
+  const remainingAllocated = Math.max(0, frame.allocated - shownAllocated);
+  const remainingSize = Math.max(0, frame.size - shownSize);
+  const hasRemainingMetric =
+    metric === "logical" ? remainingSize > 0 : remainingAllocated > 0;
+
+  const children = [...rowNodes];
+  if (remainingCount > 0 && hasRemainingMetric) {
+    children.push({
+      id: -(frame.offset + rows.length + 100),
+      name: "",
+      kind: "other",
+      size: remainingSize,
+      allocated: remainingAllocated,
+      mtime: 0,
+      file_count: remainingCount,
+      dir_count: 0,
+      flags: 0,
+      is_dir: false,
+      is_other: true,
+      other_count: remainingCount,
+      children: [],
+    });
+  }
+
+  return {
+    id: -(frame.offset + 10),
+    name: label,
+    kind: "dir",
+    size: Math.max(frame.size, shownSize),
+    allocated: Math.max(frame.allocated, shownAllocated),
+    mtime: 0,
+    file_count: frame.count,
+    dir_count: 0,
+    flags: 0,
+    is_dir: true,
+    is_other: false,
+    other_count: 0,
+    children,
+  };
+}

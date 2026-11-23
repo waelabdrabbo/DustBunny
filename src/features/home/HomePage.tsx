@@ -60,6 +60,9 @@ import { StartPanel } from "./HomeHero";
 import "./home.css";
 import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
 
+import { fileTypeColor } from "@/charts/lenses";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import Tooltip from "@/components/Tooltip";
 import Button from "@/components/Button";
 import TextButton from "@/components/TextButton";
 import RetryAction from "@/components/RetryAction";
@@ -96,6 +99,7 @@ export default function HomePage() {
     enabled: isTauri(),
   });
   const locale = i18n.language;
+  const theme = useResolvedTheme();
   const rescan = useRescan();
   const { openOrigin } = useRemoteScan();
   const { scan, choose, choosing } = useStartScan();
@@ -255,6 +259,7 @@ export default function HomePage() {
             key={group.id}
             group={group}
             locale={locale}
+            theme={theme}
             onScan={scanVolume}
             onOpen={openScan}
             runs={runsByPath}
@@ -414,12 +419,14 @@ export default function HomePage() {
 function DiskCard({
   group,
   locale,
+  theme,
   onScan,
   onOpen,
   runs,
 }: {
   group: VolumeGroup;
   locale: string;
+  theme: string;
   onScan: (volume: VolumeInfo) => void;
   onOpen: (scan: HistoryEntry) => void;
   runs: Map<string, HistoryEntry[]>;
@@ -456,6 +463,7 @@ function DiskCard({
               key={volume.id}
               volume={volume}
               locale={locale}
+              theme={theme}
               run={recorded?.[0]}
               onScan={() => onScan(volume)}
               onOpen={onOpen}
@@ -470,12 +478,14 @@ function DiskCard({
 function VolumeRow({
   volume,
   locale,
+  theme,
   run,
   onScan,
   onOpen,
 }: {
   volume: VolumeInfo;
   locale: string;
+  theme: string;
   run?: HistoryEntry;
   onScan: () => void;
   onOpen: (scan: HistoryEntry) => void;
@@ -483,6 +493,50 @@ function VolumeRow({
   const { t } = useTranslation();
   const usage = volumeUsage(volume);
   const level = usageLevel(usage);
+  const segments = useMemo(() => {
+    const types = run?.catalog?.types;
+    if (!types || types.length === 0 || usage.totalBytes <= 0) return [];
+    const sorted = [...types]
+      .filter((entry) => entry.bytes > 0)
+      .sort((a, b) => b.bytes - a.bytes);
+    const catalogTotal = sorted.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (catalogTotal <= 0) return [];
+    const scale = Math.min(1, catalogTotal / usage.totalBytes);
+    const top = sorted.slice(0, 4).map((entry) => ({
+      id: entry.file_type,
+      label: t(`types.${entry.file_type}`),
+      bytes: entry.bytes,
+      color: fileTypeColor(entry.file_type, theme),
+      pct: (entry.bytes / catalogTotal) * scale * 100,
+    }));
+    const accounted = top.reduce((sum, entry) => sum + entry.pct, 0);
+    const remainingUsedPct = Math.max(0, usage.usedFraction * 100 - accounted);
+    if (remainingUsedPct >= 1.5) {
+      top.push({
+        id: "other",
+        label: t("types.other"),
+        bytes: Math.max(
+          0,
+          usage.usedBytes - top.reduce((sum, entry) => sum + entry.bytes, 0),
+        ),
+        color: fileTypeColor("other", theme),
+        pct: remainingUsedPct,
+      });
+    }
+    return top;
+  }, [
+    run?.catalog?.types,
+    t,
+    theme,
+    usage.totalBytes,
+    usage.usedBytes,
+    usage.usedFraction,
+  ]);
+  const segmentTooltip = segments.length
+    ? segments
+        .map((seg) => `${seg.label} ${formatBytes(seg.bytes, locale)}`)
+        .join(" · ")
+    : undefined;
   const name = volume.name || volume.mount;
   const tone = volume.network
     ? "network"
@@ -544,13 +598,32 @@ function VolumeRow({
         </div>
       </div>
       <div className="disk-usage">
-        <div className="disk-usage-track" aria-hidden="true">
-          <span
-            className="disk-usage-fill"
-            data-level={level}
-            style={{ inlineSize: `${usage.usedFraction * 100}%` }}
-          />
-        </div>
+        {segments.length > 0 ? (
+          <Tooltip hint={segmentTooltip}>
+            <div className="disk-usage-track" tabIndex={0}>
+              <div className="disk-usage-segments">
+                {segments.map((segment) => (
+                  <span
+                    key={segment.id}
+                    className="disk-usage-segment"
+                    style={{
+                      inlineSize: `${segment.pct}%`,
+                      backgroundColor: segment.color,
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </Tooltip>
+        ) : (
+          <div className="disk-usage-track" aria-hidden="true">
+            <span
+              className="disk-usage-fill"
+              data-level={level}
+              style={{ inlineSize: `${usage.usedFraction * 100}%` }}
+            />
+          </div>
+        )}
         <div className="disk-usage-legend">
           <span>
             {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
@@ -567,6 +640,19 @@ function VolumeRow({
                 })}
           </span>
         </div>
+        {segments.length > 1 ? (
+          <div className="disk-usage-types" aria-hidden="true">
+            {segments.slice(0, 3).map((segment) => (
+              <span key={segment.id} className="disk-usage-type">
+                <span
+                  className="disk-usage-type-dot"
+                  style={{ backgroundColor: segment.color }}
+                />
+                {segment.label}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
       <Button
         type="button"

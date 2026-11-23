@@ -84,6 +84,51 @@
   white-space: nowrap;
 }
 
+.disk-usage-segments {
+  display: flex;
+  block-size: 100%;
+  gap: 1px;
+}
+
+.disk-usage-segment {
+  display: block;
+  block-size: 100%;
+  min-inline-size: 3px;
+}
+
+.disk-usage-segment:first-child {
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
+}
+
+.disk-usage-segment:last-child {
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+}
+
+.disk-usage-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2-5);
+  margin-block-start: var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-micro);
+}
+
+.disk-usage-type {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.disk-usage-type-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
 @media (max-width: 1100px) {
   .start-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));

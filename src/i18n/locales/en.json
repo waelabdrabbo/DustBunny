@@ -151,7 +151,16 @@
     "indexProgress": "{{files}} files · {{size}}",
     "noScanTitle": "No scan is open",
     "noScanBody": "Open a saved scan or start a new one, then search every file in it from here.",
-    "searchIndexInstead": "Search the Dust Index instead"
+    "searchIndexInstead": "Search the Dust Index instead",
+    "quickActions": "Quick actions",
+    "commandTip": "Type > for commands",
+    "actionBadge": "Action",
+    "cmdSunburst": "Switch chart to Sunburst",
+    "cmdTreemap": "Switch chart to Treemap",
+    "cmdLensAge": "Color chart by file age (dust)",
+    "cmdLensType": "Color chart by file type",
+    "cmdLensReclaimable": "Highlight reclaimable items on chart",
+    "cmdToggleTheme": "Switch light and dark theme"
   },
   "home": {
     "subtitle": "Find what is using your storage, then reclaim it safely.",
@@ -254,7 +263,8 @@
     "moreActions": "More scan actions",
     "saved": "Saved to history",
     "biggestSoFar": "Largest so far: {{name}} · {{size}}",
-    "locations": "{{count}} locations"
+    "locations": "{{count}} locations",
+    "heaviestSoFar": "Heaviest so far"
   },
   "chart": {
     "sunburst": "Sunburst",
@@ -277,7 +287,20 @@
     "legend": "Chart colors",
     "hint": "Click a slice to zoom · Backspace to go up",
     "hintDismiss": "Hide tip",
-    "size": "Size"
+    "size": "Size",
+    "lens": "Color lens",
+    "lensStructure": "Structure",
+    "lensAge": "Age (dust)",
+    "lensType": "File type",
+    "lensReclaimable": "Reclaimable",
+    "ageFresh": "Under 30 days",
+    "ageRecent": "1–6 months",
+    "ageAging": "6–12 months",
+    "ageDusty": "1–2 years",
+    "ageAncient": "Over 2 years",
+    "reclaimableMatch": "Reclaimable",
+    "reclaimableFolder": "Contains reclaimable",
+    "reclaimableKeep": "Keep"
   },
   "inspector": {
     "resize": "Resize details panel",
@@ -856,6 +879,7 @@
     "restoreItemConfirmTitle": "Restore this change?",
     "restoreItemConfirmBody": "DustBunny will restore “{{name}}” to its saved original state.",
     "restore": "Restore",
+    "restoredTag": "Restored",
     "refresh": "Refresh",
     "unsupportedTitle": "This system is not supported",
     "unsupportedBody": "Debloating is available on macOS 13 or later and Windows 11. No changes are offered on this system.",
@@ -974,6 +998,9 @@
       "unverified": "Unverified"
     },
     "enabledCount": "Enabled",
-    "enabledHint": "Features currently on"
+    "enabledHint": "Features currently on",
+    "postureTitle": "System posture",
+    "postureCurrent": "{{done}} of {{total}} hardened",
+    "postureProjected": "Previewing {{from}}% → {{to}}% hardened"
   }
 }
