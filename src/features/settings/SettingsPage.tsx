@@ -15,6 +15,7 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   FolderOpen,
   FolderPlus,
   HardDrive,
@@ -26,6 +27,7 @@ import {
   ScanSearch,
   Settings2,
   Shield,
+  ShieldCheck,
   Sun,
   Trash2,
   X,
@@ -59,10 +61,15 @@ import Tag from "@/components/Tag";
 import Tabs, { type TabItem } from "@/components/Tabs";
 import Tooltip from "@/components/Tooltip";
 import Spinner from "@/components/Spinner";
+import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 
 type SettingsTab = "general" | "scanning" | "cleanup" | "index" | "about";
+
+const AUTHOR_NAME = "Wael Abdrabbo";
+const AUTHOR_GITHUB_DISPLAY = "github.com/waelabdrabbo";
+const AUTHOR_GITHUB_URL = "https://github.com/waelabdrabbo";
 
 function tabFromHash(hash: string): SettingsTab {
   const id = hash.replace(/^#/, "").toLowerCase();
@@ -574,6 +581,20 @@ export default function SettingsPage() {
     );
   };
 
+  const openExternalUrl = (url: string) => {
+    if (!isTauri()) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    void api.openUrl(url).catch((error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
+  };
+
   return (
     <Page
       className="settings-page"
@@ -616,6 +637,13 @@ export default function SettingsPage() {
             controlsId={(value) => `settings-panel-${value}`}
           />
         </div>
+      }
+      footer={
+        <PageFooter
+          icon={Settings2}
+          note={t("settings.footerNote")}
+          trust={{ icon: ShieldCheck, label: t("common.localOnly") }}
+        />
       }
     >
       <div
@@ -1426,6 +1454,28 @@ export default function SettingsPage() {
                 <p className="field-hint settings-check-hint">
                   {t("settings.updateNote")}
                 </p>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-copy">
+                  <span className="settings-row-title">
+                    {t("settings.developedBy", { name: AUTHOR_NAME })}
+                  </span>
+                  <p className="field-hint">
+                    <span dir="ltr">{AUTHOR_GITHUB_DISPLAY}</span>
+                  </p>
+                </div>
+                <div className="settings-action-row">
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    icon={<ExternalLink size={14} />}
+                    onClick={() => openExternalUrl(AUTHOR_GITHUB_URL)}
+                  >
+                    {t("settings.githubProfile")}
+                  </Button>
+                </div>
               </div>
             </div>
             <p className="card-note">{t("settings.privacy")}</p>

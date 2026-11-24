@@ -659,6 +659,15 @@ export default function DebloatPage() {
           actions={headerActions}
         />
       }
+      footer={
+        desktop && data ? (
+          <PageFooter
+            icon={ShieldCheck}
+            note={t("debloat.footer")}
+            trust={{ icon: ShieldCheck, label: t("debloat.footerTrust") }}
+          />
+        ) : undefined
+      }
     >
       {!desktop ? (
         <EmptyState
@@ -1210,12 +1219,6 @@ export default function DebloatPage() {
               <p>{t("debloat.unsupportedBody")}</p>
             </section>
           )}
-
-          <PageFooter
-            icon={ShieldCheck}
-            note={t("debloat.footer")}
-            trust={{ icon: ShieldCheck, label: t("debloat.footerTrust") }}
-          />
         </>
       ) : null}
 

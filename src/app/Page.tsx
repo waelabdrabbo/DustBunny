@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useLocation } from "react-router-dom";
 import { cn } from "@/lib/format";
 
@@ -8,6 +14,7 @@ const scrollPositions = new Map<string, number>();
 interface Props {
   className?: string;
   header?: ReactNode;
+  footer?: ReactNode;
   /**
    * `scroll` gives the page one body scroller under a fixed header. `fill`
    * removes the body scroller so the page's own panes own the scrollbars.
@@ -17,18 +24,37 @@ interface Props {
 }
 
 /**
- * Desktop page frame: a header that stays on screen and a body that scrolls
- * below it. Every route shares this so the header never leaves the window.
+ * Desktop page frame: a header and optional footer that stay on screen with a
+ * body that scrolls between them.
  */
 export default function Page({
   className,
   header,
+  footer,
   mode = "scroll",
   children,
 }: Props) {
   const location = useLocation();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+
+  const syncScrollEdges = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || mode !== "scroll") {
+      setScrolled(false);
+      setHasMore(false);
+      return;
+    }
+    const { scrollTop, clientHeight, scrollHeight } = scroller;
+    const nextScrolled = scrollTop > 0;
+    const nextHasMore = scrollTop + clientHeight < scrollHeight - 1;
+    setScrolled((current) =>
+      current === nextScrolled ? current : nextScrolled,
+    );
+    setHasMore((current) => (current === nextHasMore ? current : nextHasMore));
+  }, [mode]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -36,8 +62,19 @@ export default function Page({
     const saved = scrollPositions.get(location.pathname) ?? 0;
     scroller.scrollTop = saved;
     scroller.scrollLeft = 0;
-    setScrolled(saved > 0);
-  }, [location.pathname, mode]);
+    syncScrollEdges();
+  }, [location.pathname, mode, syncScrollEdges]);
+
+  useEffect(() => {
+    if (mode !== "scroll" || typeof ResizeObserver === "undefined") return;
+    const scroller = scrollRef.current;
+    const body = bodyRef.current;
+    if (!scroller) return;
+    const observer = new ResizeObserver(syncScrollEdges);
+    observer.observe(scroller);
+    if (body) observer.observe(body);
+    return () => observer.disconnect();
+  }, [mode, syncScrollEdges]);
 
   useEffect(() => {
     if (!location.hash) return;
@@ -47,8 +84,14 @@ export default function Page({
 
   return (
     <div
-      className={cn("page", `page-mode-${mode}`, className)}
+      className={cn(
+        "page",
+        `page-mode-${mode}`,
+        footer ? "page-has-footer" : null,
+        className,
+      )}
       data-scrolled={scrolled}
+      data-has-more={hasMore}
     >
       {header}
       <div
@@ -56,14 +99,15 @@ export default function Page({
         ref={scrollRef}
         onScroll={(event) => {
           if (mode !== "scroll") return;
-          const { scrollTop } = event.currentTarget;
-          scrollPositions.set(location.pathname, scrollTop);
-          const next = scrollTop > 0;
-          setScrolled((current) => (current === next ? current : next));
+          scrollPositions.set(location.pathname, event.currentTarget.scrollTop);
+          syncScrollEdges();
         }}
       >
-        <div className="page-body">{children}</div>
+        <div className="page-body" ref={bodyRef}>
+          {children}
+        </div>
       </div>
+      {footer}
     </div>
   );
 }

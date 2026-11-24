@@ -8,12 +8,6 @@
   gap: var(--space-3);
 }
 
-.debloat-page.page-mode-fill .page-footer {
-  flex: 0 0 auto;
-  margin-block-start: 0;
-  padding-block-start: var(--space-1);
-}
-
 .debloat-page .page-subtitle {
   max-inline-size: none;
 }

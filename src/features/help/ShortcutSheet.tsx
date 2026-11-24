@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
@@ -7,45 +7,78 @@ import { useModifierLabel } from "@/lib/useNativeLabels";
 
 import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
-function buildGroups(mod: string) {
+
+export interface ShortcutItem {
+  chords: string[][];
+  key: string;
+}
+
+export interface ShortcutGroup {
+  titleKey: string;
+  items: ShortcutItem[];
+}
+
+export function buildShortcutGroups(mod: string): ShortcutGroup[] {
   return [
     {
       titleKey: "help.shortcutGlobal",
       items: [
-        { keys: [mod, "K"], key: "shortcuts.search" },
-        { keys: [mod, "N"], key: "shortcuts.newScan" },
-        { keys: [mod, "O"], key: "shortcuts.openFolder" },
-        { keys: [mod, ","], key: "shortcuts.settings" },
-        { keys: ["F1"], key: "shortcuts.help" },
-        { keys: ["?"], key: "shortcuts.shortcutSheet" },
-        { keys: [mod, "/"], key: "shortcuts.shortcutSheet" },
-        { keys: ["Esc"], key: "shortcuts.close" },
+        { chords: [[mod, "K"]], key: "shortcuts.search" },
+        { chords: [[mod, "N"]], key: "shortcuts.newScan" },
+        { chords: [[mod, "O"]], key: "shortcuts.openFolder" },
+        { chords: [[mod, ","]], key: "shortcuts.settings" },
+        { chords: [["F1"]], key: "shortcuts.help" },
+        { chords: [["?"], [mod, "/"]], key: "shortcuts.shortcutSheet" },
+        { chords: [["Esc"]], key: "shortcuts.close" },
       ],
     },
     {
       titleKey: "help.shortcutScan",
       items: [
-        { keys: ["S"], key: "shortcuts.sunburst" },
-        { keys: ["T"], key: "shortcuts.treemap" },
-        { keys: ["L"], key: "shortcuts.live" },
-        { keys: ["Backspace"], key: "shortcuts.zoomOut" },
-        { keys: [mod, "Shift", "C"], key: "shortcuts.copyPath" },
-        { keys: ["Delete"], key: "shortcuts.trashRow" },
+        { chords: [["S"]], key: "shortcuts.sunburst" },
+        { chords: [["T"]], key: "shortcuts.treemap" },
+        { chords: [["L"]], key: "shortcuts.live" },
+        { chords: [["Backspace"]], key: "shortcuts.zoomOut" },
+        { chords: [[mod, "Shift", "C"]], key: "shortcuts.copyPath" },
+        { chords: [["Delete"]], key: "shortcuts.trashRow" },
       ],
     },
     {
       titleKey: "help.shortcutSearch",
       items: [
-        { keys: ["↑", "↓"], key: "shortcuts.navigateResults" },
-        { keys: ["Enter"], key: "shortcuts.openResult" },
-        { keys: ["Esc"], key: "shortcuts.close" },
+        { chords: [["↑", "↓"]], key: "shortcuts.navigateResults" },
+        { chords: [["Enter"]], key: "shortcuts.openResult" },
+        { chords: [["Esc"]], key: "shortcuts.close" },
       ],
     },
     {
       titleKey: "help.shortcutCleanup",
-      items: [{ keys: [mod, "Enter"], key: "shortcuts.reviewCleanup" }],
+      items: [{ chords: [[mod, "Enter"]], key: "shortcuts.reviewCleanup" }],
     },
   ];
+}
+
+export function ShortcutChords({ chords }: { chords: string[][] }) {
+  return (
+    <span className="shortcut-keys">
+      {chords.map((keys, index) => (
+        <Fragment key={keys.join("+")}>
+          {index > 0 ? (
+            <span className="shortcut-or" aria-hidden="true">
+              /
+            </span>
+          ) : null}
+          <span className="shortcut-chord">
+            {keys.map((key) => (
+              <kbd className="kbd" key={key}>
+                {key}
+              </kbd>
+            ))}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 export default function ShortcutSheet() {
@@ -54,7 +87,7 @@ export default function ShortcutSheet() {
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
   const mod = useModifierLabel();
-  const groups = useMemo(() => buildGroups(mod), [mod]);
+  const groups = useMemo(() => buildShortcutGroups(mod), [mod]);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
@@ -75,13 +108,7 @@ export default function ShortcutSheet() {
                 {group.items.map((item) => (
                   <div className="shortcut-row" key={item.key}>
                     <span>{t(item.key)}</span>
-                    <span className="shortcut-keys">
-                      {item.keys.map((key) => (
-                        <kbd className="kbd" key={key}>
-                          {key}
-                        </kbd>
-                      ))}
-                    </span>
+                    <ShortcutChords chords={item.chords} />
                   </div>
                 ))}
               </section>

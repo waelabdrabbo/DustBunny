@@ -11,6 +11,7 @@ import SettingsPage from "./SettingsPage";
 const feed = vi.hoisted(() => ({
   settingsFails: true,
   savedSettings: [] as Settings[],
+  openedUrls: [] as string[],
   access: {
     platform: "macos",
     full_disk_access: true,
@@ -90,6 +91,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
       appInfo: async () => appInfo,
       accessStatus: async () => feed.access,
       indexStatus: async () => feed.index,
+      openUrl: async (url: string) => {
+        feed.openedUrls.push(url);
+      },
     },
   };
 });
@@ -343,5 +347,20 @@ describe("SettingsPage", () => {
 
     await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
     expect(feed.savedSettings[0]?.index_auto_sync).toBe(false);
+  });
+
+  it("shows developer attribution and opens the GitHub profile in About", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.openedUrls = [];
+    renderPage("/settings#about");
+
+    expect(
+      await screen.findByText("Developed by Wael Abdrabbo"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("github.com/waelabdrabbo")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "GitHub" }));
+    expect(feed.openedUrls).toEqual(["https://github.com/waelabdrabbo"]);
   });
 });
