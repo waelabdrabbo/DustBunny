@@ -23,18 +23,51 @@ const flatten = (value, prefix = "", out = new Map()) => {
   return out;
 };
 
-const placeholders = (value) =>
+const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
+const COUNT_PLACEHOLDERS = new Set(["count", "formatted"]);
+
+const placeholderList = (value) =>
   [...value.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)]
     .map((match) => match[1].trim())
-    .sort()
-    .join(",");
+    .sort();
+
+const placeholders = (value) => placeholderList(value).join(",");
+
+const pluralCategories = (localeCode) =>
+  new Intl.PluralRules(localeCode).resolvedOptions().pluralCategories;
 
 const base = flatten(JSON.parse(readFileSync(join(dir, "en.json"), "utf8")));
+const basePlain = new Map();
+const pluralBases = new Map();
+for (const [key, value] of base) {
+  const match = key.match(PLURAL_SUFFIX);
+  if (match) {
+    const stem = key.slice(0, -match[0].length);
+    if (!pluralBases.has(stem)) pluralBases.set(stem, new Map());
+    pluralBases.get(stem).set(match[1], value);
+  } else {
+    basePlain.set(key, value);
+  }
+}
+
 let failed = false;
+const enCategories = pluralCategories("en");
+for (const [stem, forms] of pluralBases) {
+  for (const cat of enCategories) {
+    if (!forms.has(cat)) {
+      console.error(`en.json: missing plural form ${stem}_${cat}`);
+      failed = true;
+    }
+  }
+}
+
 for (const file of files) {
   if (file === "en.json") continue;
+  const localeCode = file.replace(/\.json$/, "");
   const locale = flatten(JSON.parse(readFileSync(join(dir, file), "utf8")));
-  for (const [key, value] of base) {
+  const expectedKeys = new Set(basePlain.keys());
+
+  for (const [key, value] of basePlain) {
     if (!locale.has(key)) {
       console.error(`${file}: missing key ${key}`);
       failed = true;
@@ -43,8 +76,43 @@ for (const file of files) {
       failed = true;
     }
   }
+
+  const categories = pluralCategories(localeCode);
+  for (const [stem, enForms] of pluralBases) {
+    const refPlaceholders = new Set(
+      placeholderList(enForms.get("other") ?? ""),
+    );
+    const requiredPlaceholders = [...refPlaceholders].filter(
+      (name) => !COUNT_PLACEHOLDERS.has(name),
+    );
+    for (const cat of categories) {
+      const key = `${stem}_${cat}`;
+      expectedKeys.add(key);
+      if (!locale.has(key)) {
+        console.error(`${file}: missing plural form ${key}`);
+        failed = true;
+        continue;
+      }
+      const actual = new Set(placeholderList(locale.get(key)));
+      for (const name of actual) {
+        if (!refPlaceholders.has(name)) {
+          console.error(
+            `${file}: unexpected placeholder {{${name}}} in ${key}`,
+          );
+          failed = true;
+        }
+      }
+      for (const name of requiredPlaceholders) {
+        if (!actual.has(name)) {
+          console.error(`${file}: missing placeholder {{${name}}} in ${key}`);
+          failed = true;
+        }
+      }
+    }
+  }
+
   for (const key of locale.keys()) {
-    if (!base.has(key)) {
+    if (!expectedKeys.has(key)) {
       console.error(`${file}: extra key ${key}`);
       failed = true;
     }
@@ -61,8 +129,10 @@ const englishRules = [
     /\bthis Mac\b/,
     'say "this computer" — only macOS-specific advice may name macOS',
   ],
+  [/\bcentre\b/, 'use American spelling ("center")'],
   [/\bbackend\b/, "no developer vocabulary"],
   [/\bin this build\b/, "no developer vocabulary"],
+  [/\bnetwork callers\b/, "no developer vocabulary"],
   [/\bguesswork\b/, "no freeware vocabulary"],
   [/\bsafety net\b/, "no freeware vocabulary"],
   [/^\s|\s$/, "no leading or trailing whitespace"],
@@ -71,7 +141,7 @@ const englishRules = [
 ];
 
 // Arabic copy standard: MSA, one term per concept, Arabic punctuation.
-const arabicIdenticalAllowed = new Set(["app.name", "cleanup.confirmWord"]);
+const arabicIdenticalAllowed = new Set(["app.name"]);
 const sharedRules = [
   [/\.\.\./, "use an ellipsis character (…) instead of three dots"],
   [/!/, "no exclamation marks"],
@@ -81,10 +151,12 @@ const sharedRules = [
 ];
 const arabicRules = [
   [/,/, 'use the Arabic comma (،) instead of ","'],
+  [/[٠-٩]/, "use Western digits (0-9) consistently"],
   ...sharedRules,
 ];
 const arabicForbidden = [
   "سلة التنظيف",
+  "سلة المحذوفات",
   "وحدات تحميل متجاوزة",
   "صلاحية مرفوضة",
   "قياسات استخدام",
@@ -97,6 +169,8 @@ const arabicForbidden = [
   "قبل مسحك",
   "استرجعت",
   "لا يغادر شيء",
+  "هذا الكمبيوتر",
+  "المجلدات المزارة",
 ];
 
 const runRules = (file, values, rules, forbidden = []) => {
@@ -145,4 +219,6 @@ for (const file of files) {
 }
 
 if (failed) process.exit(1);
-console.log(`i18n OK — ${files.length} locales, ${base.size} keys each.`);
+console.log(
+  `i18n OK — ${files.length} locales, ${basePlain.size} keys + ${pluralBases.size} plural groups.`,
+);

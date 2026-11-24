@@ -63,7 +63,7 @@ export default function DebloatReviewDialog({
           {...returnFocus}
         >
           <DialogHeader
-            title={t("debloat.reviewTitle")}
+            title={t("debloat.review")}
             description={t("debloat.reviewSubtitle", {
               os: plan?.os_name ?? "",
             })}
@@ -74,13 +74,9 @@ export default function DebloatReviewDialog({
               <dl className="debloat-review-facts">
                 <div>
                   <dt>
-                    {plan.changes.length === 1
-                      ? t("debloat.reviewChangeOne", {
-                          count: plan.changes.length,
-                        })
-                      : t("debloat.reviewChanges", {
-                          count: plan.changes.length,
-                        })}
+                    {t("debloat.changeCount", {
+                      count: plan.changes.length,
+                    })}
                   </dt>
                   <dd>{t("debloat.reviewChangesHint")}</dd>
                 </div>
@@ -182,7 +178,7 @@ export default function DebloatReviewDialog({
                 <div className="debloat-preview-result" role="status">
                   <p className="debloat-preview-title">
                     <Check size={14} aria-hidden="true" />
-                    {t("debloat.previewTitle")}
+                    {t("debloat.previewOnly")}
                   </p>
                   <ul>
                     {preview.items.map((item) => (

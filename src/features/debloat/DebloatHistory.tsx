@@ -126,12 +126,14 @@ export default function DebloatHistory({
                   <span className="debloat-history-counts">
                     {changed > 0
                       ? t("debloat.historyChanged", {
-                          count: formatCount(changed, locale),
+                          count: changed,
+                          formatted: formatCount(changed, locale),
                         })
                       : null}
                     {failed > 0
                       ? ` · ${t("debloat.historyFailed", {
-                          count: formatCount(failed, locale),
+                          count: failed,
+                          formatted: formatCount(failed, locale),
                         })}`
                       : null}
                   </span>

@@ -421,7 +421,7 @@ describe("CleanupPanel", () => {
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
     expect(
-      await screen.findByText(/Duplicate scanning stopped at its size budget/),
+      await screen.findByText(/Duplicate scanning reached its size limit/),
     ).toBeInTheDocument();
   });
 
@@ -479,7 +479,7 @@ describe("CleanupPanel", () => {
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
     expect(
-      await screen.findByText(/Duplicate scanning stopped at its size budget/),
+      await screen.findByText(/Duplicate scanning reached its size limit/),
     ).toBeInTheDocument();
     expect(
       screen.getByText("No reclaimable items in this category."),

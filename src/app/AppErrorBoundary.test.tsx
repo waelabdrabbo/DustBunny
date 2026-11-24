@@ -20,7 +20,7 @@ describe("AppErrorBoundary", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "DustBunny hit an unexpected error",
+        name: "DustBunny encountered an unexpected error",
       }),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("boom");

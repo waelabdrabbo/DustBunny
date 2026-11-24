@@ -661,7 +661,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setReviewOpen(false);
       setSelected(new Set());
       if (isInBackground()) {
-        void signalBackgroundCompletion(t("cleanup.finishedTitle"));
+        void signalBackgroundCompletion(t("cleanup.resultTitle"));
       }
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
@@ -977,7 +977,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             {...reviewFocus}
           >
             <DialogHeader
-              title={t("cleanup.reviewTitle")}
+              title={t("cleanup.review")}
               description={t("cleanup.reviewSubtitle")}
               actions={<DialogCloseButton />}
             />

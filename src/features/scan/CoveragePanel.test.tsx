@@ -170,7 +170,7 @@ describe("CoveragePanel accounting", () => {
 
     expect(await screen.findByText("Not recorded")).toBeInTheDocument();
     expect(
-      screen.getByText(/volume usage is not recorded/),
+      screen.getByText(/total volume usage is unavailable/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Not applicable to a partial folder scan"),

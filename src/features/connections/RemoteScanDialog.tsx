@@ -598,7 +598,7 @@ export default function RemoteScanDialog({
                           size="sm"
                         >
                           <Cloud size={15} />
-                          {t("connections.connectProviderShort", {
+                          {t("connections.connectProvider", {
                             provider: provider.label,
                           })}
                         </Button>

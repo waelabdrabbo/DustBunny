@@ -761,13 +761,9 @@ export default function DebloatPage() {
                             {t(`debloat.preset${capitalization}`)}
                           </strong>
                           <Tag tone={active ? "live" : "quiet"}>
-                            {preset.available_count === 1
-                              ? t("debloat.presetCountOne", {
-                                  count: preset.available_count,
-                                })
-                              : t("debloat.presetCount", {
-                                  count: preset.available_count,
-                                })}
+                            {t("debloat.changeCount", {
+                              count: preset.available_count,
+                            })}
                           </Tag>
                         </span>
                         <span className="debloat-preset-body">
@@ -882,11 +878,7 @@ export default function DebloatPage() {
               {pending > 0 ? (
                 <SelectionBar
                   sticky
-                  label={
-                    pending === 1
-                      ? t("debloat.pendingOne", { count: pending })
-                      : t("debloat.pendingSummary", { count: pending })
-                  }
+                  label={t("debloat.pendingSummary", { count: pending })}
                 >
                   <Button
                     type="button"

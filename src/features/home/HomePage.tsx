@@ -22,7 +22,6 @@ import {
   formatCount,
   formatDate,
   formatRelative,
-  pluralize,
   signedText,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
@@ -348,7 +347,7 @@ export default function HomePage() {
       header={
         <PageHeader
           className="home-head"
-          title={t("home.scanTitle")}
+          title={t("nav.scan")}
           subtitle={subtitle}
           actions={
             <>
@@ -445,9 +444,7 @@ function DiskCard({
         ? t("home.network")
         : t("home.disk"));
   const meta = grouped
-    ? t(pluralize(group.volumes.length, "home.volumeOne", "home.volumeMany"), {
-        count: formatCount(group.volumes.length, locale),
-      })
+    ? t("home.volume", { count: group.volumes.length })
     : null;
 
   return (
