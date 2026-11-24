@@ -11,6 +11,8 @@ import type {
 
 export type DebloatSelection = Record<string, boolean>;
 
+export type DebloatStatusFilter = "all" | "enabled" | "optimized" | "pending";
+
 /** The overview query the page and the startup prefetch share. */
 export const debloatOverviewQuery = {
   queryKey: ["debloat"],
@@ -99,6 +101,23 @@ export function filterTweaks(
   category: string | null,
 ): DebloatTweak[] {
   return tweaks.filter((tweak) => matchesTweak(tweak, query, category));
+}
+
+export function matchesStatus(
+  tweak: DebloatTweak,
+  status: DebloatStatusFilter,
+  selection: DebloatSelection,
+): boolean {
+  switch (status) {
+    case "enabled":
+      return tweak.available && tweak.enabled === true;
+    case "optimized":
+      return tweak.available && tweak.enabled === false;
+    case "pending":
+      return tweak.id in selection;
+    default:
+      return true;
+  }
 }
 
 export function selectionRequests(

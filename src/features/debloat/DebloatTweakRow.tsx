@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type MouseEvent } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -23,6 +23,7 @@ const riskTone: Record<DebloatTweak["risk"], TagTone> = {
 interface Props {
   tweak: DebloatTweak;
   categoryLabel: string;
+  showCategory?: boolean;
   desired: boolean;
   pending: boolean;
   expanded: boolean;
@@ -33,6 +34,7 @@ interface Props {
 const DebloatTweakRow = memo(function DebloatTweakRow({
   tweak,
   categoryLabel,
+  showCategory = false,
   desired,
   pending,
   expanded,
@@ -49,6 +51,26 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
       ? (tweak.enable_blocked_reason ?? t("debloat.enableBlocked"))
       : undefined;
   const detailsId = `debloat-details-${tweak.id}`;
+
+  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, input")) return;
+    onExpand();
+  };
+
+  const detailFacts = [
+    categoryLabel,
+    t(riskKey[tweak.risk]),
+    tweak.preset
+      ? t(
+          `debloat.preset${tweak.preset.charAt(0).toUpperCase()}${tweak.preset.slice(1)}`,
+        )
+      : null,
+    tweak.requires_admin ? t("debloat.adminTag") : null,
+    tweak.restart !== "none" ? t(restartKey[tweak.restart]) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <li
@@ -75,60 +97,60 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
         </span>
       </Tooltip>
       <div className="debloat-tweak-main">
-        <div className="debloat-tweak-head">
-          <div className="debloat-tweak-title">
-            <strong>{tweak.name}</strong>
-            {pending ? (
-              <Tag tone="neutral" className="debloat-pending-tag">
-                {t("debloat.pending")}
-              </Tag>
-            ) : null}
-            {!tweak.available ? (
-              <Tag tone="quiet">{t("debloat.unavailable")}</Tag>
-            ) : null}
-            {tweak.enabled === false && !tweak.managed ? (
-              <Tag tone="quiet">{t("debloat.offBeforeTag")}</Tag>
-            ) : null}
+        <div className="debloat-tweak-surface" onClick={onBodyClick}>
+          <div className="debloat-tweak-head">
+            <div className="debloat-tweak-title">
+              <strong>{tweak.name}</strong>
+              {pending ? (
+                <Tag tone="neutral" className="debloat-pending-tag">
+                  {t("debloat.pending")}
+                </Tag>
+              ) : null}
+              {tweak.risk !== "low" ? (
+                <Tag tone={riskTone[tweak.risk]}>{t(riskKey[tweak.risk])}</Tag>
+              ) : null}
+              {tweak.requires_admin ? (
+                <Tag tone="quiet">{t("debloat.adminTag")}</Tag>
+              ) : null}
+              {tweak.restart !== "none" ? (
+                <Tag tone="quiet">{t(restartKey[tweak.restart])}</Tag>
+              ) : null}
+              {!tweak.available ? (
+                <Tag tone="quiet">{t("debloat.unavailable")}</Tag>
+              ) : null}
+              {tweak.enabled === false && !tweak.managed ? (
+                <Tag tone="quiet">{t("debloat.offBeforeTag")}</Tag>
+              ) : null}
+            </div>
+            <div className="debloat-tweak-end">
+              {showCategory ? (
+                <span className="debloat-tweak-cat">{categoryLabel}</span>
+              ) : null}
+              <span className="debloat-state-label">
+                {localizedState(t, tweak.state_label)}
+              </span>
+              <IconButton
+                type="button"
+                className="borderless"
+                size="sm"
+                aria-expanded={expanded}
+                aria-controls={detailsId}
+                label={
+                  expanded
+                    ? t("debloat.hideDetails", { name: tweak.name })
+                    : t("debloat.showDetails", { name: tweak.name })
+                }
+                onClick={onExpand}
+              >
+                {expanded ? (
+                  <ChevronDown size={15} />
+                ) : (
+                  <ChevronRight size={15} />
+                )}
+              </IconButton>
+            </div>
           </div>
-          <IconButton
-            type="button"
-            className="borderless"
-            size="sm"
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            label={
-              expanded
-                ? t("debloat.hideDetails", { name: tweak.name })
-                : t("debloat.showDetails", { name: tweak.name })
-            }
-            onClick={onExpand}
-          >
-            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          </IconButton>
-        </div>
-        <p className="debloat-tweak-summary">{tweak.summary}</p>
-        <div className="debloat-tweak-meta">
-          <span className="debloat-tweak-facts">
-            {[
-              categoryLabel,
-              tweak.risk === "low" ? t(riskKey[tweak.risk]) : null,
-              tweak.preset
-                ? t(
-                    `debloat.preset${tweak.preset.charAt(0).toUpperCase()}${tweak.preset.slice(1)}`,
-                  )
-                : null,
-              tweak.requires_admin ? t("debloat.adminTag") : null,
-              tweak.restart !== "none" ? t(restartKey[tweak.restart]) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-          {tweak.risk !== "low" ? (
-            <Tag tone={riskTone[tweak.risk]}>{t(riskKey[tweak.risk])}</Tag>
-          ) : null}
-          <span className="debloat-state-label">
-            {localizedState(t, tweak.state_label)}
-          </span>
+          <p className="debloat-tweak-summary">{tweak.summary}</p>
         </div>
         <Collapse open={expanded} className="debloat-collapse">
           <div className="debloat-details" id={detailsId}>
@@ -143,6 +165,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 <dd>{tweak.side_effect}</dd>
               </div>
             </dl>
+            <p className="debloat-tweak-facts">{detailFacts}</p>
             {tweak.partial ? (
               <p className="debloat-note">
                 <ShieldAlert size={14} aria-hidden="true" />

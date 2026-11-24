@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   filterTweaks,
   historyRestoreStates,
+  matchesStatus,
   pendingCount,
   presetSelection,
   recommendedSelection,
@@ -139,6 +140,19 @@ describe("debloat selection helpers", () => {
       { id: "siri", enabled: false },
       { id: "diag", enabled: true },
     ]);
+  });
+
+  it("filters tweaks by live or pending status", () => {
+    const selection = { diag: false };
+    expect(matchesStatus(diagnostic, "all", selection)).toBe(true);
+    expect(matchesStatus(diagnostic, "enabled", selection)).toBe(true);
+    expect(matchesStatus(diagnostic, "optimized", selection)).toBe(false);
+    expect(matchesStatus(diagnostic, "pending", selection)).toBe(true);
+    expect(matchesStatus(alreadyDisabled, "optimized", selection)).toBe(true);
+    expect(matchesStatus(alreadyDisabled, "enabled", selection)).toBe(false);
+    expect(matchesStatus(unavailable, "enabled", selection)).toBe(false);
+    expect(matchesStatus(unavailable, "optimized", selection)).toBe(false);
+    expect(matchesStatus(unavailable, "pending", selection)).toBe(false);
   });
 });
 

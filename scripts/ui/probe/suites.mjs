@@ -7566,6 +7566,149 @@ export async function desktopSuite(page) {
   return checks;
 }
 
+export async function debloatSuite(page) {
+  const checks = [];
+  await goRoute(page, "#/debloat", ".debloat-page");
+  await page
+    .waitForSelector(".debloat-layout .debloat-tweak", 6000)
+    .catch(() => {});
+  await sleep(150);
+
+  const layout = await page.evaluate(`(function(){
+    var pageEl = document.querySelector('.debloat-page');
+    var pageScroll = document.querySelector('.debloat-page .page-scroll');
+    var rail = document.querySelector('.debloat-rail');
+    var ledger = document.querySelector('.debloat-ledger');
+    var ledgerScroll = document.querySelector('.debloat-ledger-scroll');
+    var firstTweak = document.querySelector('.debloat-tweak');
+    var heading = document.querySelector('.debloat-ledger-title-row h2');
+    var railButtons = Array.from(document.querySelectorAll('.debloat-rail-list .debloat-posture-item'));
+    var tweaks = document.querySelectorAll('.debloat-tweak');
+    var railRect = rail ? rail.getBoundingClientRect() : null;
+    var ledgerRect = ledger ? ledger.getBoundingClientRect() : null;
+    var firstRect = firstTweak ? firstTweak.getBoundingClientRect() : null;
+    return {
+      isFill: pageEl ? pageEl.classList.contains('page-mode-fill') : false,
+      pageOverflow: pageScroll ? Math.round(pageScroll.scrollHeight - pageScroll.clientHeight) : null,
+      railRect: railRect ? { left: Math.round(railRect.left), right: Math.round(railRect.right), top: Math.round(railRect.top), bottom: Math.round(railRect.bottom), width: Math.round(railRect.width) } : null,
+      ledgerRect: ledgerRect ? { left: Math.round(ledgerRect.left), right: Math.round(ledgerRect.right), top: Math.round(ledgerRect.top), bottom: Math.round(ledgerRect.bottom), width: Math.round(ledgerRect.width) } : null,
+      ledgerOverflowY: ledgerScroll ? getComputedStyle(ledgerScroll).overflowY : null,
+      firstTweakTop: firstRect ? Math.round(firstRect.top) : null,
+      firstTweakHeight: firstRect ? Math.round(firstRect.height) : null,
+      initialHeading: heading ? heading.textContent.trim() : null,
+      initialRows: tweaks.length,
+      railCount: railButtons.length,
+    };
+  })()`);
+
+  const sideBySide =
+    Boolean(layout.railRect && layout.ledgerRect) &&
+    layout.railRect.right <= layout.ledgerRect.left + 1 &&
+    Math.abs(layout.railRect.top - layout.ledgerRect.top) <= 2;
+
+  checks.push(
+    check(
+      "debloat.split-layout",
+      layout.isFill && sideBySide && (layout.pageOverflow ?? 99) <= 2,
+      {
+        phase: 5,
+        expected:
+          "fill mode with non-overlapping rail + ledger and no outer page scroll",
+        actual: layout,
+        selector: ".debloat-layout",
+        target: "src/features/debloat/debloat.css",
+      },
+    ),
+    check(
+      "debloat.above-fold-density",
+      (layout.ledgerOverflowY === "auto" ||
+        layout.ledgerOverflowY === "scroll") &&
+        layout.firstTweakTop != null &&
+        layout.firstTweakTop < 420 &&
+        layout.firstTweakHeight != null &&
+        layout.firstTweakHeight <= 80,
+      {
+        phase: 5,
+        expected:
+          "ledger owns scroll, first tweak starts < 420px from top, compact row <= 80px",
+        actual: {
+          ledgerOverflowY: layout.ledgerOverflowY,
+          firstTweakTop: layout.firstTweakTop,
+          firstTweakHeight: layout.firstTweakHeight,
+        },
+        selector: ".debloat-ledger-scroll",
+        target: "src/features/debloat/DebloatPage.tsx",
+      },
+    ),
+  );
+
+  // Switch to another category in the rail and confirm the ledger updates.
+  const switched = await page.evaluate(`(function(){
+    var buttons = Array.from(document.querySelectorAll('.debloat-rail-list .debloat-posture-item:not(.debloat-rail-all)'));
+    var next = buttons.find(function(b){ return !b.classList.contains('is-active'); });
+    if (!next) return { skipped: true };
+    next.click();
+    return { skipped: false };
+  })()`);
+  if (!switched.skipped) {
+    await sleep(100);
+    const afterSwitch = await page.evaluate(`(function(){
+      var heading = document.querySelector('.debloat-ledger-title-row h2');
+      var tweaks = document.querySelectorAll('.debloat-tweak');
+      return {
+        heading: heading ? heading.textContent.trim() : null,
+        rows: tweaks.length,
+      };
+    })()`);
+    checks.push(
+      check(
+        "debloat.category-switch",
+        Boolean(afterSwitch.heading) &&
+          afterSwitch.heading !== layout.initialHeading &&
+          afterSwitch.rows > 0,
+        {
+          phase: 5,
+          expected: "clicking another rail category updates the ledger",
+          actual: { before: layout.initialHeading, after: afterSwitch },
+          selector: ".debloat-rail-list",
+          target: "src/features/debloat/DebloatPage.tsx",
+        },
+      ),
+    );
+  }
+
+  // Open History dialog from header and close with Escape.
+  const openedHistory = await page.evaluate(`(function(){
+    var buttons = Array.from(document.querySelectorAll('.debloat-page header button'));
+    var btn = buttons.find(function(b){ return /history|السجل/i.test(b.textContent || ''); });
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  await sleep(180);
+  const dialogOpen = await page.evaluate(`(function(){
+    var dialog = document.querySelector('.debloat-history-dialog');
+    if (!dialog) return false;
+    var r = dialog.getBoundingClientRect();
+    return r.width > 200 && r.height > 100;
+  })()`);
+  if (dialogOpen) {
+    await page.keyboard.press("Escape");
+    await sleep(150);
+  }
+  checks.push(
+    check("debloat.history-dialog", openedHistory && dialogOpen, {
+      phase: 5,
+      expected: "History header button opens the change history dialog",
+      actual: { openedHistory, dialogOpen },
+      selector: ".debloat-history-dialog",
+      target: "src/features/debloat/DebloatHistory.tsx",
+    }),
+  );
+
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -7578,4 +7721,5 @@ export const SUITES = {
   motion: motionSuite,
   controls: controlsSuite,
   desktop: desktopSuite,
+  debloat: debloatSuite,
 };

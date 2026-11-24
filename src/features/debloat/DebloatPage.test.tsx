@@ -302,47 +302,61 @@ beforeEach(async () => {
 });
 
 describe("DebloatPage", () => {
-  it("identifies the OS and lists available changes", async () => {
+  it("identifies the OS and scopes to the first category by default", async () => {
     renderPage();
     expect(await screen.findByText("macOS 27.2")).toBeInTheDocument();
     expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
-    expect(screen.getByText("Siri agent")).toBeInTheDocument();
-    expect(screen.getByText("Absent service")).toBeInTheDocument();
-    expect(screen.getAllByRole("switch")).toHaveLength(4);
+    expect(screen.queryByText("Siri agent")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
     expect(screen.getByText("Nothing is off")).toBeInTheDocument();
   });
 
-  it("filters by search and category", async () => {
+  it("switches categories, searches across all categories, and collapses unavailable items", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Diagnostic reporting");
+
     const search = screen.getByRole("textbox", { name: /search changes/i });
     await user.type(search, "Siri");
     expect(screen.queryByText("Diagnostic reporting")).not.toBeInTheDocument();
     expect(screen.getByText("Siri agent")).toBeInTheDocument();
     await user.clear(search);
-    const posture = screen.getByRole("region", { name: /system posture/i });
+
+    const rail = screen.getByRole("complementary", { name: /system posture/i });
     await user.click(
-      within(posture).getByRole("button", {
-        name: /Telemetry and diagnostics/,
-      }),
-    );
-    expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
-    expect(screen.queryByText("Siri agent")).not.toBeInTheDocument();
-    await user.click(
-      within(posture).getByRole("button", {
-        name: /Telemetry and diagnostics/,
+      within(rail).getByRole("button", {
+        name: /Siri and Apple Intelligence/,
       }),
     );
     expect(screen.getByText("Siri agent")).toBeInTheDocument();
+    expect(screen.queryByText("Diagnostic reporting")).not.toBeInTheDocument();
+    const unavailableToggle = screen.getByRole("button", {
+      name: /Unavailable on this system \(1\)/i,
+    });
+    expect(unavailableToggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(unavailableToggle);
+    expect(unavailableToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Absent service")).toBeInTheDocument();
+
+    await user.click(
+      within(rail).getByRole("button", { name: /All categories/i }),
+    );
+    expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
+    expect(screen.getByText("Siri agent")).toBeInTheDocument();
+    expect(screen.getByText("Spotlight file index")).toBeInTheDocument();
   });
 
-  it("selects a preset and reviews the pending changes", async () => {
+  it("selects a preset, filters to pending changes, and reviews them", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Diagnostic reporting");
     await user.click(screen.getByRole("button", { name: /Balanced/ }));
     expect(screen.getByText("2 pending changes")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Pending \(2\)/ }));
+    expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
+    expect(screen.getByText("Siri agent")).toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "Review changes" }));
     await waitFor(() =>
       expect(feed.debloatPlan).toHaveBeenCalledWith([
@@ -371,6 +385,13 @@ describe("DebloatPage", () => {
       requires_admin: true,
     });
     renderPage();
+    await screen.findByText("Diagnostic reporting");
+    const rail = screen.getByRole("complementary", { name: /system posture/i });
+    await user.click(
+      within(rail).getByRole("button", {
+        name: /Unwanted system features and integrations/,
+      }),
+    );
     await screen.findByText("Spotlight file index");
     await user.click(
       screen.getByRole("switch", { name: "Toggle Spotlight file index" }),
@@ -405,15 +426,23 @@ describe("DebloatPage", () => {
     expect(screen.queryByText("1 pending changes")).not.toBeInTheDocument();
   });
 
-  it("shows history controls and the saved baseline", async () => {
+  it("opens the change history dialog from the header and shows saved baseline", async () => {
+    const user = userEvent.setup();
     renderPage();
     await screen.findByText("Diagnostic reporting");
-    expect(screen.getByText("Change history")).toBeInTheDocument();
     const restoreAll = screen.getAllByRole("button", {
       name: /Restore all \(1\)/,
     });
     expect(restoreAll.length).toBeGreaterThan(0);
     expect(restoreAll[0]).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: /History \(1\)/ }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change history",
+    });
+    expect(
+      within(dialog).getByRole("button", { name: /Apply/i }),
+    ).toBeInTheDocument();
   });
 
   it("hides restore actions on history items that have already been restored", async () => {
@@ -439,19 +468,20 @@ describe("DebloatPage", () => {
     };
     renderPage();
     await screen.findByText("Diagnostic reporting");
-    const historyRegion = screen.getByRole("region", {
+    await user.click(screen.getByRole("button", { name: /History \(2\)/ }));
+    const historyDialog = await screen.findByRole("dialog", {
       name: "Change history",
     });
-    const applyRow = within(historyRegion).getByRole("button", {
+    const applyRow = within(historyDialog).getByRole("button", {
       name: /Apply/i,
     });
     expect(within(applyRow).getByText("Restored")).toBeInTheDocument();
     await user.click(applyRow);
     expect(
-      within(historyRegion).queryByRole("button", { name: "Restore this run" }),
+      within(historyDialog).queryByRole("button", { name: "Restore this run" }),
     ).not.toBeInTheDocument();
     expect(
-      within(historyRegion).queryByRole("button", { name: "Restore" }),
+      within(historyDialog).queryByRole("button", { name: "Restore" }),
     ).not.toBeInTheDocument();
   });
 
