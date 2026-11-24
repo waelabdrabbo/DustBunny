@@ -387,8 +387,14 @@ export default function ScanPage() {
 
   useEffect(() => {
     const disposers = [
-      registerCommand("sunburst", () => setChart("sunburst")),
-      registerCommand("treemap", () => setChart("treemap")),
+      registerCommand("sunburst", () => {
+        setChart("sunburst");
+        setTab("results");
+      }),
+      registerCommand("treemap", () => {
+        setChart("treemap");
+        setTab("results");
+      }),
       registerCommand("live", () => {
         if (liveAvailable) toggleLiveMutate(livePaused);
       }),

@@ -1,13 +1,16 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useAppStore } from "@/lib/store";
 import type { AppInfo, IndexStatus, Settings } from "@/lib/types";
 import SettingsPage from "./SettingsPage";
 
 const feed = vi.hoisted(() => ({
   settingsFails: true,
+  savedSettings: [] as Settings[],
   index: {
     state: "ready",
     enabled: true,
@@ -73,7 +76,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
         if (feed.settingsFails) throw new Error("settings unreadable");
         return settings;
       },
-      settingsSet: async (next: Settings) => next,
+      settingsSet: async (next: Settings) => {
+        feed.savedSettings.push(next);
+        return next;
+      },
       appInfo: async () => appInfo,
       indexStatus: async () => feed.index,
     },
@@ -100,6 +106,8 @@ describe("SettingsPage", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.settingsFails = true;
+    feed.savedSettings = [];
+    useAppStore.getState().setChart("sunburst");
     feed.index = {
       state: "ready",
       enabled: true,
@@ -149,5 +157,26 @@ describe("SettingsPage", () => {
         screen.queryByText(/New files may be missing/),
       ).not.toBeInTheDocument(),
     );
+  });
+
+  it("saves the default chart immediately and updates the store", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const group = await screen.findByRole("group", { name: "Default chart" });
+    const sunburst = within(group).getByRole("button", { name: "Sunburst" });
+    const treemap = within(group).getByRole("button", { name: "Treemap" });
+    expect(sunburst).toHaveAttribute("aria-pressed", "true");
+    expect(treemap).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(treemap);
+
+    expect(treemap).toHaveAttribute("aria-pressed", "true");
+    expect(sunburst).toHaveAttribute("aria-pressed", "false");
+    expect(useAppStore.getState().chart).toBe("treemap");
+    expect(localStorage.getItem("dustbunny.chart")).toBe("treemap");
+    await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
+    expect(feed.savedSettings[0]?.chart).toBe("treemap");
   });
 });

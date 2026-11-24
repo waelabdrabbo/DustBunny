@@ -36,7 +36,7 @@ import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import { AccessSettings } from "@/features/access/AccessNotice";
-import type { Settings, Theme } from "@/lib/types";
+import type { ChartKind, Settings, Theme } from "@/lib/types";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
@@ -51,6 +51,7 @@ export default function SettingsPage() {
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
   const setTheme = useAppStore((state) => state.setTheme);
   const setLocale = useAppStore((state) => state.setLocale);
+  const setChart = useAppStore((state) => state.setChart);
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settingsGet });
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
   const indexStatus = useQuery({
@@ -351,6 +352,13 @@ export default function SettingsPage() {
     setLocale(value);
   };
 
+  const chooseChart = (value: ChartKind) => {
+    const current = draftRef.current;
+    if (!current) return;
+    commit({ ...current, chart: value }, true);
+    setChart(value);
+  };
+
   return (
     <Page
       className="settings-page"
@@ -439,6 +447,34 @@ export default function SettingsPage() {
                     : `${locale.label} — ${locale.nativeLabel}`,
               }))}
             />
+          </FormField>
+          <FormField
+            as="div"
+            label={t("settings.defaultChart")}
+            hint={t("settings.defaultChartHint")}
+          >
+            <div
+              className="segmented"
+              role="group"
+              aria-label={t("settings.defaultChart")}
+            >
+              <button
+                type="button"
+                className={draft.chart === "sunburst" ? "is-active" : ""}
+                aria-pressed={draft.chart === "sunburst"}
+                onClick={() => chooseChart("sunburst")}
+              >
+                {t("chart.sunburst")}
+              </button>
+              <button
+                type="button"
+                className={draft.chart === "treemap" ? "is-active" : ""}
+                aria-pressed={draft.chart === "treemap"}
+                onClick={() => chooseChart("treemap")}
+              >
+                {t("chart.treemap")}
+              </button>
+            </div>
           </FormField>
         </section>
 

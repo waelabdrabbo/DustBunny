@@ -83,11 +83,11 @@ export default function App() {
   const { t } = useTranslation();
   const { choose } = useStartScan();
 
-  const menuRef = useRef<NativeMenuController | null>(null);
   const restoredRoute = useRef(false);
   const readySentRef = useRef(false);
   const tRef = useRef(t);
-  const [menuReady, setMenuReady] = useState(false);
+  const [menuController, setMenuController] =
+    useState<NativeMenuController | null>(null);
   const platform = useAppStore((state) => state.platform);
   const menuRows = useScanActions((state) => state.rows);
   const menuReadOnly = useScanActions((state) => state.readOnly);
@@ -216,11 +216,13 @@ export default function App() {
   useEffect(() => {
     if (!appPlatform || !settingsQuery.isFetched) return;
     let cancelled = false;
+    const { chart, live } = useScanActions.getState();
     void installApplicationMenu({
       platform: normalizeOs(appPlatform),
       t,
       run: runCommand,
       recent: recentRef.current,
+      scanView: { chart, live },
       openRecent: (scanId) => {
         const entries = queryClient.getQueryData<
           Awaited<ReturnType<typeof api.historyList>>
@@ -239,8 +241,7 @@ export default function App() {
           void controller?.close();
           return;
         }
-        menuRef.current = controller;
-        setMenuReady(controller !== null);
+        setMenuController(controller);
       })
       .catch((error) => console.warn("native menu unavailable", error));
     return () => {
@@ -257,18 +258,19 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    const menu = menuRef.current;
-    if (!menu || !menuReady) return;
-    void menu.setEnabled({
+    if (!menuController) return;
+    void menuController.setScanView({ chart: menuChart, live: menuLive });
+  }, [menuController, menuChart, menuLive]);
+
+  useEffect(() => {
+    if (!menuController) return;
+    void menuController.setEnabled({
       "quick-look": menuRows && platform === "macos",
       reveal: menuRows && !menuReadOnly,
       "copy-path": menuRows,
       "move-to-trash": menuRows && !menuReadOnly,
-      sunburst: menuChart,
-      treemap: menuChart,
-      live: menuLive,
     });
-  }, [menuReady, menuRows, menuReadOnly, menuChart, menuLive, platform]);
+  }, [menuController, menuRows, menuReadOnly, platform]);
 
   useEffect(() => {
     const settings = settingsQuery.data;

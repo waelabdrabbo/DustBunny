@@ -4185,6 +4185,14 @@ input[type="radio"]:active:not(:disabled) {
   gap: var(--space-4-5);
 }
 
+.settings-section .field-group:has(.textarea) {
+  flex: 1;
+}
+
+.settings-section .field-group > .textarea {
+  flex: 1;
+}
+
 .settings-section-head p {
   color: var(--muted);
   font-size: var(--fs-read);

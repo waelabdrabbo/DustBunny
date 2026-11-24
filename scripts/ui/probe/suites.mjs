@@ -1973,6 +1973,42 @@ export async function interactionsSuite(page) {
     ),
   );
 
+  // Default chart choice persists immediately and selects the chosen view.
+  const chartBefore = await appCommand(page, "settings_get");
+  const chartClicked = await page.evaluate(`(function(){
+    var group = document.querySelector('.settings-page [role="group"][aria-label="Default chart"]');
+    if (!group) return null;
+    var buttons = Array.prototype.slice.call(group.querySelectorAll('button'));
+    var treemap = buttons.find(function (b) { return b.textContent.trim() === 'Treemap'; });
+    if (!treemap) return null;
+    treemap.click();
+    return {
+      labels: buttons.map(function (b) { return b.textContent.trim(); }),
+      pressed: treemap.getAttribute('aria-pressed')
+    };
+  })()`);
+  await sleep(300);
+  const chartAfter = await appCommand(page, "settings_get");
+  await appCommand(page, "settings_set", { settings: chartBefore });
+  await sleep(200);
+  checks.push(
+    check(
+      "settings.default-chart",
+      chartClicked != null &&
+        chartClicked.labels.includes("Sunburst") &&
+        chartClicked.labels.includes("Treemap") &&
+        chartAfter.chart === "treemap",
+      {
+        phase: 5,
+        expected:
+          "Default chart offers Sunburst and Treemap and persists Treemap immediately",
+        actual: { chartClicked, persistedChart: chartAfter.chart },
+        selector: '.settings-page [role="group"][aria-label="Default chart"]',
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+  );
+
   return checks;
 }
 
@@ -5405,6 +5441,74 @@ export async function nativeSuite(page) {
       },
     ),
   );
+
+  // Scan-only View commands (Sunburst, Treemap, Live updates) must only appear
+  // while a scan is open, and disappear again when navigating away.
+  const scanViewIds = ["sunburst", "treemap", "live"];
+  const readViewIds = async () =>
+    page.evaluate(`(function(){
+      var menu = window.__DUSTBUNNY_E2E__ ? window.__DUSTBUNNY_E2E__.menu : null;
+      var sections = menu && Array.isArray(menu.sections) ? menu.sections : [];
+      var view = sections.find(function (section) {
+        return (section.items || []).some(function (item) { return item.id === "scan"; });
+      });
+      return (view && view.items ? view.items : []).map(function (item) { return item.id; });
+    })()`);
+  const waitViewMatch = async (wantPresent, timeout = 5000) => {
+    const deadline = Date.now() + timeout;
+    let ids = [];
+    while (Date.now() < deadline) {
+      ids = await readViewIds();
+      const ok = wantPresent
+        ? scanViewIds.every((id) => ids.includes(id))
+        : scanViewIds.every((id) => !ids.includes(id));
+      if (ok) return ids;
+      await sleep(150);
+    }
+    return ids;
+  };
+  try {
+    await goRoute(page, "#/", ".home-page");
+    const homeViewIds = await waitViewMatch(false);
+    const seededScanId = await ensureScan(page);
+    if (seededScanId) {
+      const scanOpenViewIds = await waitViewMatch(true);
+      await goRoute(page, "#/", ".home-page");
+      const closedViewIds = await waitViewMatch(false);
+      checks.push(
+        check(
+          "native.menu-view-scope",
+          scanViewIds.every((id) => !homeViewIds.includes(id)) &&
+            scanViewIds.every((id) => scanOpenViewIds.includes(id)) &&
+            scanViewIds.every((id) => !closedViewIds.includes(id)),
+          {
+            phase: 3,
+            expected:
+              "sunburst, treemap, and live only appear in View while a scan is open",
+            actual: { homeViewIds, scanOpenViewIds, closedViewIds },
+            selector: "native",
+            target: "src/lib/native-menu.ts",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("native.menu-view-scope", {
+          phase: 3,
+          detail: "no seeded scan available",
+          target: "src/lib/native-menu.ts",
+        }),
+      );
+    }
+  } catch (error) {
+    checks.push(
+      skipped("native.menu-view-scope", {
+        phase: 3,
+        detail: String(error),
+        target: "src/lib/native-menu.ts",
+      }),
+    );
+  }
 
   // Theme sync: app theme must reach the native window.
   try {

@@ -2,8 +2,8 @@ import { create } from "zustand";
 
 /**
  * What the menu bar can offer right now. The scan surfaces publish this while
- * they are mounted; the app menu reads it to enable and disable its items
- * instead of listing commands that quietly do nothing.
+ * they are mounted; the app menu reads it to show scan-only view items and
+ * enable row actions instead of offering commands that quietly do nothing.
  */
 interface ScanActions {
   /** A row list is on screen, so row actions can act on the focused row. */

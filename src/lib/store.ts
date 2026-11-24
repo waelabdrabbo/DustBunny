@@ -171,6 +171,9 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     if (locale !== current.locale) {
       void setLanguage(locale);
     }
+    if (settings.chart !== current.chart) {
+      localStorage.setItem("dustbunny.chart", settings.chart);
+    }
     if (
       settings.theme === current.theme &&
       locale === current.locale &&

@@ -14,6 +14,11 @@ export interface RecentScan {
   label: string;
 }
 
+export interface ScanViewMenuState {
+  chart: boolean;
+  live: boolean;
+}
+
 interface InstallOptions {
   platform: Os;
   t: (key: string) => string;
@@ -21,11 +26,15 @@ interface InstallOptions {
   /** Recorded locations the File menu can reopen. */
   recent?: RecentScan[];
   openRecent?: (id: string) => void;
+  /** Initial visibility of scan-only items in the View menu. */
+  scanView?: ScanViewMenuState;
 }
 
 export interface NativeMenuController {
   /** Greys out commands the current surface cannot run. */
   setEnabled(entries: Partial<Record<CommandId, boolean>>): Promise<void>;
+  /** Shows or hides scan-only items at the top of the View menu. */
+  setScanView(state: ScanViewMenuState): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -73,6 +82,7 @@ export async function installApplicationMenu({
   run,
   recent = [],
   openRecent,
+  scanView = { chart: false, live: false },
 }: InstallOptions): Promise<NativeMenuController | null> {
   if (platform !== "macos" || !isTauri()) return null;
 
@@ -214,6 +224,43 @@ export async function installApplicationMenu({
         })
       : null;
 
+  const scanViewItemsFor = ({
+    chart,
+    live,
+  }: ScanViewMenuState): (MenuItem | PredefinedMenuItem)[] => {
+    const next: (MenuItem | PredefinedMenuItem)[] = [];
+    if (chart) next.push(itemSunburst, itemTreemap);
+    if (live) next.push(itemLive);
+    if (next.length > 0) next.push(sepView1);
+    return next;
+  };
+
+  const viewModelItemsFor = ({ chart, live }: ScanViewMenuState) => [
+    ...(chart
+      ? [
+          { id: "sunburst", label: t("chart.sunburst") },
+          { id: "treemap", label: t("chart.treemap") },
+        ]
+      : []),
+    ...(live ? [{ id: "live", label: t("scan.liveUpdates") }] : []),
+    { id: "scan", label: t("nav.scan") },
+    { id: "cleanup", label: t("nav.cleanup") },
+    { id: "debloat", label: t("nav.debloat") },
+    { id: "history", label: t("nav.history") },
+    {
+      id: "search",
+      label: t("common.search"),
+      accelerator: "CmdOrCtrl+K",
+    },
+    {
+      id: "shortcuts",
+      label: t("menu.keyboardShortcuts"),
+      accelerator: "CmdOrCtrl+/",
+    },
+  ];
+
+  let attachedScanView = scanViewItemsFor(scanView);
+
   const [appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu] =
     await Promise.all([
       Submenu.new({
@@ -254,10 +301,7 @@ export async function installApplicationMenu({
       Submenu.new({
         text: t("menu.view"),
         items: [
-          itemSunburst,
-          itemTreemap,
-          itemLive,
-          sepView1,
+          ...attachedScanView,
           itemScan,
           itemCleanup,
           itemDebloat,
@@ -293,8 +337,9 @@ export async function installApplicationMenu({
   currentMenu = menu;
 
   const state = e2eState();
+  let model: MenuModel | null = null;
   if (state) {
-    const model: MenuModel = {
+    model = {
       sections: [
         {
           title: t("app.name"),
@@ -353,25 +398,7 @@ export async function installApplicationMenu({
         },
         {
           title: t("menu.view"),
-          items: [
-            { id: "sunburst", label: t("chart.sunburst") },
-            { id: "treemap", label: t("chart.treemap") },
-            { id: "live", label: t("scan.liveUpdates") },
-            { id: "scan", label: t("nav.scan") },
-            { id: "cleanup", label: t("nav.cleanup") },
-            { id: "debloat", label: t("nav.debloat") },
-            { id: "history", label: t("nav.history") },
-            {
-              id: "search",
-              label: t("common.search"),
-              accelerator: "CmdOrCtrl+K",
-            },
-            {
-              id: "shortcuts",
-              label: t("menu.keyboardShortcuts"),
-              accelerator: "CmdOrCtrl+/",
-            },
-          ],
+          items: viewModelItemsFor(scanView),
         },
         {
           title: t("menu.window"),
@@ -390,8 +417,12 @@ export async function installApplicationMenu({
     state.menu = model;
   }
 
+  let closed = false;
+  let viewQueue: Promise<void> = Promise.resolve();
+
   return {
     async setEnabled(entries) {
+      if (closed) return;
       await Promise.all(
         Object.entries(entries).map(([id, enabled]) => {
           const item = items.get(id);
@@ -400,7 +431,31 @@ export async function installApplicationMenu({
         }),
       );
     },
+    setScanView(next) {
+      const update = async () => {
+        if (closed) return;
+        const desired = scanViewItemsFor(next);
+        const unchanged =
+          desired.length === attachedScanView.length &&
+          desired.every((item, index) => item === attachedScanView[index]);
+        if (unchanged) return;
+        for (const item of attachedScanView) {
+          await viewMenu.remove(item).catch(() => {});
+        }
+        if (desired.length > 0) {
+          await viewMenu.insert(desired, 0).catch(() => {});
+        }
+        attachedScanView = desired;
+        if (model && state?.menu === model) {
+          const viewSection = model.sections[3];
+          if (viewSection) viewSection.items = viewModelItemsFor(next);
+        }
+      };
+      viewQueue = viewQueue.then(update, update);
+      return viewQueue;
+    },
     async close() {
+      closed = true;
       try {
         await menu.close();
       } catch {

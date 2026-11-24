@@ -600,6 +600,8 @@
     "languageHint": "Changing the language also updates text direction.",
     "themeHint": "System follows your computer's appearance setting.",
     "localeFormatHint": "Sizes, percentages, and dates follow the chosen language.",
+    "defaultChart": "Default chart",
+    "defaultChartHint": "Chart shown first when opening a scan.",
     "scanning": "Scanning",
     "includeHidden": "Include hidden files",
     "crossFilesystems": "Cross filesystem boundaries",
