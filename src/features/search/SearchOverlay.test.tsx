@@ -192,6 +192,11 @@ describe("SearchOverlay", () => {
         "The index was built 8 days ago. New files may be missing.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/built 8 days ago/i, {
+        selector: ".search-index-note *",
+      }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Refresh index" }));
     await waitFor(() =>
       expect(apiMock.indexBuild).toHaveBeenCalledWith(["/Users/me/Documents"]),

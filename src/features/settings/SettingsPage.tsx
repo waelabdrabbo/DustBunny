@@ -642,7 +642,11 @@ export default function SettingsPage() {
         <PageFooter
           icon={Settings2}
           note={t("settings.footerNote")}
-          trust={{ icon: ShieldCheck, label: t("common.localOnly") }}
+          trust={
+            activeTab === "about"
+              ? undefined
+              : { icon: ShieldCheck, label: t("common.localOnly") }
+          }
         />
       }
     >
@@ -759,7 +763,6 @@ export default function SettingsPage() {
             <section className="settings-section" id="integration">
               <div className="settings-section-head">
                 <h2>{t("settings.integrationTitle")}</h2>
-                <p>{t("settings.integrationSubtitle")}</p>
               </div>
               <div className="settings-group-card">
                 <div className="settings-row is-stacked">
@@ -1161,7 +1164,11 @@ export default function SettingsPage() {
                         })}
                       </span>
                     ) : null}
-                    {indexTimestamp ? (
+                    {indexTimestamp &&
+                    !(
+                      isIndexStatusStale(indexStatus.data) &&
+                      indexStatus.data?.live_state !== "out_of_sync"
+                    ) ? (
                       <span className="index-counts">
                         {indexStatus.data?.updated_at &&
                         indexStatus.data.updated_at !==
@@ -1303,13 +1310,12 @@ export default function SettingsPage() {
                   ))}
                   {indexRoots.length === 0 ? (
                     <div className="empty-inline">
-                      {t("settings.notBuilt")} — {t("settings.indexRoots")}
+                      {t("settings.indexRootsEmpty")}
                     </div>
                   ) : null}
                 </div>
               </div>
             </div>
-            <p className="card-note">{t("settings.indexPrivacy")}</p>
           </section>
         ) : null}
 

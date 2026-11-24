@@ -48,7 +48,6 @@ export function buildShortcutGroups(mod: string): ShortcutGroup[] {
       items: [
         { chords: [["↑", "↓"]], key: "shortcuts.navigateResults" },
         { chords: [["Enter"]], key: "shortcuts.openResult" },
-        { chords: [["Esc"]], key: "shortcuts.close" },
       ],
     },
     {
@@ -98,7 +97,7 @@ export default function ShortcutSheet() {
         >
           <DialogHeader
             title={t("help.shortcutsTitle")}
-            description={t("shortcuts.shortcutSheet")}
+            description={t("help.shortcutsSubtitle")}
             actions={<DialogCloseButton />}
           />
           <div className="shortcut-groups">

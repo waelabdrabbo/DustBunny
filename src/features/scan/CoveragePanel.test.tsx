@@ -190,13 +190,16 @@ describe("CoveragePanel access advice", () => {
   it("names macOS and offers System Settings when folders are denied", async () => {
     useAppStore.setState({ platform: "macos" });
     feed.report = report({
-      counts: { ...report().counts, dirs_denied: 4 },
+      counts: { ...report().counts, dirs_denied: 4, errors: 2 },
     });
     renderPanel();
 
     expect(
       await screen.findByText(/On macOS, grant DustBunny Full Disk Access/),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Some folders are protected by the operating system/),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Open System Settings" }),
     ).toBeInTheDocument();

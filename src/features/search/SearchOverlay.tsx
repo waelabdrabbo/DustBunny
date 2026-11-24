@@ -649,7 +649,11 @@ function SearchOverlayContent() {
                         {t("search.indexSyncing")}
                       </span>
                     </>
-                  ) : indexTimestamp ? (
+                  ) : indexTimestamp &&
+                    !(
+                      isIndexStatusStale(index.data) &&
+                      index.data?.live_state !== "out_of_sync"
+                    ) ? (
                     ` · ${t("search.builtAt", {
                       when: formatRelative(indexTimestamp, i18n.language),
                     })}`

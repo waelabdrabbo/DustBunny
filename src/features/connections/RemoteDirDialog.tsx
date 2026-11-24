@@ -60,8 +60,13 @@ export default function RemoteDirDialog({
             actions={<DialogCloseButton />}
           />
           <div className="dialog-body">
-            <div className="remote-dir-path">
-              <code dir="ltr">{path || "/"}</code>
+            <form
+              className="remote-dir-manual"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (manual.trim()) onNavigate(manual.trim());
+              }}
+            >
               {parent != null ? (
                 <Button
                   type="button"
@@ -73,18 +78,11 @@ export default function RemoteDirDialog({
                   {t("connections.up")}
                 </Button>
               ) : null}
-            </div>
-            <form
-              className="remote-dir-manual"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (manual.trim()) onNavigate(manual.trim());
-              }}
-            >
               <input
                 className="field"
                 dir="ltr"
                 value={manual}
+                placeholder="/"
                 aria-label={t("connections.folderPath")}
                 onChange={(event) => setManual(event.target.value)}
               />

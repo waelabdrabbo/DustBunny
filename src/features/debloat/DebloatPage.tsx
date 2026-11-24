@@ -122,7 +122,6 @@ export default function DebloatPage() {
   const [plan, setPlan] = useState<DebloatPlan | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [consent, setConsent] = useState(false);
-  const [preview, setPreview] = useState<DebloatHistoryRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -345,7 +344,6 @@ export default function DebloatPage() {
     try {
       const next = await api.debloatPlan(selectionRequests(selection));
       setPlan(next);
-      setPreview(null);
       setConsent(false);
       setReviewOpen(true);
     } catch (error) {
@@ -377,20 +375,15 @@ export default function DebloatPage() {
     [],
   );
 
-  const applyPlan = async (dryRun: boolean) => {
+  const applyPlan = async () => {
     if (!plan) return;
     setBusy(true);
     setApplyError(null);
-    if (!dryRun) setProgress(null);
+    setProgress(null);
     try {
-      const record = await api.debloatApply(plan.token, consent, dryRun);
-      if (dryRun) {
-        setPreview(record);
-        return;
-      }
+      const record = await api.debloatApply(plan.token, consent, false);
       setReviewOpen(false);
       setPlan(null);
-      setPreview(null);
       setConsent(false);
       setSelection({});
       if (isInBackground()) {
@@ -428,7 +421,6 @@ export default function DebloatPage() {
   const closeReview = () => {
     setReviewOpen(false);
     setPlan(null);
-    setPreview(null);
     setApplyError(null);
     setConsent(false);
   };
@@ -589,11 +581,6 @@ export default function DebloatPage() {
     </>
   ) : null;
 
-  const activeCategoryMeta =
-    activeCategory !== ALL_CATEGORIES
-      ? posture.byCategory.find((item) => item.id === activeCategory)
-      : null;
-
   const ledgerTitle = hasSearch
     ? t("debloat.searchResultsTitle")
     : effectiveStatus === "pending"
@@ -609,17 +596,7 @@ export default function DebloatPage() {
         count: visible.length,
         formatted: formatCount(visible.length, locale),
       })
-    : effectiveStatus === "pending"
-      ? t("debloat.pendingSummary", { count: pending })
-      : activeCategoryMeta
-        ? t("debloat.postureCurrent", {
-            done: activeCategoryMeta.current,
-            total: activeCategoryMeta.total,
-          })
-        : t("debloat.postureCurrent", {
-            done: posture.currentHardened,
-            total: posture.totalAvailable,
-          });
+    : null;
 
   const presetHintTarget = hoveredPreset ?? activePreset;
   const presetHint = presetHintTarget
@@ -628,7 +605,7 @@ export default function DebloatPage() {
       )
     : t("debloat.presetsBody");
 
-  const renderTweakRow = (tweak: DebloatTweak) => {
+  const renderTweakRow = (tweak: DebloatTweak, inUnavailableGroup = false) => {
     const desired = selection[tweak.id] ?? tweak.enabled ?? false;
     const itemCategory = categoryById.get(tweak.category);
     return (
@@ -639,6 +616,7 @@ export default function DebloatPage() {
           defaultValue: itemCategory?.label ?? tweak.category,
         })}
         showCategory={crossCategory}
+        inUnavailableGroup={inUnavailableGroup}
         desired={desired}
         pending={tweak.id in selection}
         expanded={expanded.has(tweak.id)}
@@ -774,11 +752,8 @@ export default function DebloatPage() {
             </section>
           )}
 
-          {data.os.note ? (
-            <Notice
-              tone={data.os.supported ? "neutral" : "warning"}
-              icon={AlertTriangle}
-            >
+          {data.os.supported && data.os.note ? (
+            <Notice tone="neutral" icon={AlertTriangle}>
               {data.os.note}
             </Notice>
           ) : null}
@@ -1015,7 +990,11 @@ export default function DebloatPage() {
                   <div className="debloat-ledger-head">
                     <div className="debloat-ledger-title-row">
                       <h2>{ledgerTitle}</h2>
-                      <span className="debloat-ledger-count">{ledgerMeta}</span>
+                      {ledgerMeta ? (
+                        <span className="debloat-ledger-count">
+                          {ledgerMeta}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="debloat-toolbar">
                       <SearchField
@@ -1105,7 +1084,9 @@ export default function DebloatPage() {
                       <>
                         {availableVisible.length > 0 ? (
                           <ul className="debloat-list">
-                            {availableVisible.map(renderTweakRow)}
+                            {availableVisible.map((item) =>
+                              renderTweakRow(item),
+                            )}
                           </ul>
                         ) : null}
 
@@ -1132,7 +1113,9 @@ export default function DebloatPage() {
                             </button>
                             <Collapse open={unavailableExpanded}>
                               <ul className="debloat-list is-unavailable-list">
-                                {unavailableVisible.map(renderTweakRow)}
+                                {unavailableVisible.map((item) =>
+                                  renderTweakRow(item, true),
+                                )}
                               </ul>
                             </Collapse>
                           </div>
@@ -1216,7 +1199,7 @@ export default function DebloatPage() {
             <section className="debloat-unsupported">
               <AlertTriangle size={22} aria-hidden="true" />
               <h2>{t("debloat.unsupportedTitle")}</h2>
-              <p>{t("debloat.unsupportedBody")}</p>
+              <p>{data.os.note ?? t("debloat.unsupportedBody")}</p>
             </section>
           )}
         </>
@@ -1241,13 +1224,12 @@ export default function DebloatPage() {
       <DebloatReviewDialog
         open={reviewOpen}
         plan={plan}
-        preview={preview}
         consent={consent}
         busy={busy}
         error={applyError}
         onConsentChange={setConsent}
         onClose={closeReview}
-        onApply={(dryRun) => void applyPlan(dryRun)}
+        onApply={() => void applyPlan()}
       />
     </Page>
   );

@@ -7655,6 +7655,64 @@ export async function debloatSuite(page) {
     }),
   );
 
+  // Select the largest preset and open the review dialog to verify the facts
+  // strip is never squished/clipped when many changes are listed.
+  const reviewOpened = await page.evaluate(`(function(){
+    var presets = Array.from(document.querySelectorAll('.debloat-preset-chip'));
+    var last = presets[presets.length - 1];
+    if (!last) return false;
+    last.click();
+    return true;
+  })()`);
+  if (reviewOpened) {
+    await sleep(120);
+    await page.evaluate(`(function(){
+      var btn = document.querySelector('.debloat-selection-bar .button.primary');
+      if (btn) btn.click();
+    })()`);
+    await page.waitForSelector(".debloat-review-dialog", 6000).catch(() => {});
+    await sleep(180);
+    const review = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.debloat-review-dialog');
+      var facts = dialog ? dialog.querySelector('.debloat-review-facts') : null;
+      var actions = dialog ? Array.from(dialog.querySelectorAll('.debloat-review-actions button')) : [];
+      var fr = facts ? facts.getBoundingClientRect() : null;
+      return {
+        open: Boolean(dialog),
+        factsHeight: fr ? Math.round(fr.height) : 0,
+        factsScrollHeight: facts ? Math.round(facts.scrollHeight) : 0,
+        factsClientHeight: facts ? Math.round(facts.clientHeight) : 0,
+        actionCount: actions.length,
+        hasPreviewButton: actions.some(function(b){ return /preview only|معاينة فقط/i.test(b.textContent || ''); }),
+      };
+    })()`);
+    if (review.open) {
+      await page.keyboard.press("Escape");
+      await sleep(150);
+    }
+    await page.evaluate(`(function(){
+      var clear = document.querySelector('.debloat-clear-btn');
+      if (clear) clear.click();
+    })()`);
+    checks.push(
+      check(
+        "debloat.review-dialog",
+        review.open &&
+          review.factsHeight >= 48 &&
+          review.factsScrollHeight <= review.factsClientHeight + 1 &&
+          !review.hasPreviewButton,
+        {
+          phase: 5,
+          expected:
+            "review dialog facts bar renders unclipped at full height with no Preview only button",
+          actual: review,
+          selector: ".debloat-review-facts",
+          target: "src/features/debloat/debloat.css",
+        },
+      ),
+    );
+  }
+
   return checks;
 }
 

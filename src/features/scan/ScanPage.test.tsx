@@ -597,6 +597,11 @@ describe("ScanPage header", () => {
         /[\u2066\u2069]/g,
         "",
       ),
+    ).not.toContain("4 files");
+    expect(
+      (
+        document.querySelector(".chart-scan-overlay")?.textContent ?? ""
+      ).replace(/[\u2066\u2069]/g, ""),
     ).toContain("4 files");
   });
 
@@ -881,6 +886,22 @@ describe("ScanPage discovery", () => {
     const line = await screen.findByText(/Largest so far/);
     expect(bare(line)).toContain("bulk");
     expect(bare(line)).toContain("2.05 KB");
+  });
+
+  it("renders Largest so far once when multiple heavy items are found", async () => {
+    const layout = makeLayout("scanning");
+    layout.focus.children.push({
+      ...layout.focus.children[0]!,
+      id: 3,
+      name: "media",
+      allocated: 1024,
+      size: 1024,
+    });
+    feed.layout = layout;
+    mountScanPage();
+
+    expect(await screen.findAllByText(/Largest so far/)).toHaveLength(1);
+    expect(screen.getByText("media")).toBeInTheDocument();
   });
 
   it("teaches the chart once and stops after the first drill", async () => {

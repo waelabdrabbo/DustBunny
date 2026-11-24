@@ -58,7 +58,7 @@ export default function CompareDetail({
     <>
       <section className="compare-hero">
         <div className="compare-delta">
-          <span>{t("history.trend")}</span>
+          <span>{t("chart.allocated")}</span>
           <strong className={net === 0 ? "" : positive ? "growth" : "shrink"}>
             {signedText(
               net === 0 ? "" : positive ? "+" : "−",
@@ -69,20 +69,6 @@ export default function CompareDetail({
             {formatBytes(data.base_totals.allocated, locale)} →{" "}
             {formatBytes(data.target_totals.allocated, locale)}
           </small>
-        </div>
-        <div className="compare-metrics">
-          <Metric
-            label={t("history.files")}
-            value={formatCount(data.target_totals.files, locale)}
-          />
-          <Metric
-            label={t("history.folders")}
-            value={formatCount(data.target_totals.dirs, locale)}
-          />
-          <Metric
-            label={t("chart.allocated")}
-            value={formatBytes(data.target_totals.allocated, locale)}
-          />
         </div>
       </section>
 
@@ -110,13 +96,6 @@ export default function CompareDetail({
           ) : null}
         </div>
         <div className="compare-counts">
-          <DeltaRow
-            label={t("chart.allocated")}
-            base={formatBytes(data.base_totals.allocated, locale)}
-            target={formatBytes(data.target_totals.allocated, locale)}
-            delta={signedBytes(net, locale)}
-            tone={tone(net)}
-          />
           <DeltaRow
             label={t("inspector.logical")}
             base={formatBytes(data.base_totals.logical, locale)}
@@ -190,23 +169,6 @@ export default function CompareDetail({
         <p className="compare-note">{t("history.detailMissing")}</p>
       )}
     </>
-  );
-}
-
-function Metric({
-  label,
-  value,
-  muted,
-}: {
-  label: string;
-  value: string;
-  muted?: boolean;
-}) {
-  return (
-    <div className={cn("compare-metric", muted && "muted")}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
   );
 }
 

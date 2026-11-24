@@ -24,6 +24,7 @@ interface Props {
   tweak: DebloatTweak;
   categoryLabel: string;
   showCategory?: boolean;
+  inUnavailableGroup?: boolean;
   desired: boolean;
   pending: boolean;
   expanded: boolean;
@@ -35,6 +36,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
   tweak,
   categoryLabel,
   showCategory = false,
+  inUnavailableGroup = false,
   desired,
   pending,
   expanded,
@@ -59,15 +61,12 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
   };
 
   const detailFacts = [
-    categoryLabel,
-    t(riskKey[tweak.risk]),
+    tweak.risk === "low" ? t(riskKey[tweak.risk]) : null,
     tweak.preset
       ? t(
           `debloat.preset${tweak.preset.charAt(0).toUpperCase()}${tweak.preset.slice(1)}`,
         )
       : null,
-    tweak.requires_admin ? t("debloat.adminTag") : null,
-    tweak.restart !== "none" ? t(restartKey[tweak.restart]) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -115,7 +114,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               {tweak.restart !== "none" ? (
                 <Tag tone="quiet">{t(restartKey[tweak.restart])}</Tag>
               ) : null}
-              {!tweak.available ? (
+              {!tweak.available && !inUnavailableGroup ? (
                 <Tag tone="quiet">{t("debloat.unavailable")}</Tag>
               ) : null}
               {tweak.enabled === false && !tweak.managed ? (
@@ -165,7 +164,9 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 <dd>{tweak.side_effect}</dd>
               </div>
             </dl>
-            <p className="debloat-tweak-facts">{detailFacts}</p>
+            {detailFacts ? (
+              <p className="debloat-tweak-facts">{detailFacts}</p>
+            ) : null}
             {tweak.partial ? (
               <p className="debloat-note">
                 <ShieldAlert size={14} aria-hidden="true" />

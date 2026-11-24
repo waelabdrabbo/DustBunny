@@ -128,8 +128,10 @@ describe("HelpPage", () => {
     useAppStore.setState({ shortcutsOpen: true });
     renderPage();
 
-    const rows = screen.getAllByText("Show keyboard shortcuts");
-    expect(rows.length).toBe(2);
+    expect(screen.getAllByText("Show keyboard shortcuts")).toHaveLength(1);
+    expect(screen.getAllByText("Close current dialog or panel")).toHaveLength(
+      1,
+    );
   });
 
   it("glides through bottom topics in order and activates the last topic at scroll end", () => {

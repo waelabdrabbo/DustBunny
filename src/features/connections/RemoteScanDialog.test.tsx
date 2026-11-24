@@ -103,6 +103,9 @@ describe("RemoteScanDialog", () => {
       await within(cloud).findByText(/rclone is not installed/i),
     ).toBeInTheDocument();
     expect(within(cloud).getByText(/install rclone/)).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: /check again/i }),
+    ).toHaveLength(1);
   });
 
   it("copies the install command and confirms it", async () => {

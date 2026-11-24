@@ -233,7 +233,7 @@ export default function HomePage() {
     >
       <div className="section-heading">
         <h2 id="home-disks-heading">{t("home.disks")}</h2>
-        {totals.totalBytes ? (
+        {allVolumes.length > 1 && totals.totalBytes ? (
           <span className="disk-total">
             {t("home.totalUsed", {
               used: formatBytes(totals.usedBytes, locale),
@@ -588,10 +588,14 @@ function VolumeRow({
           </div>
           <span className="disk-volume-meta">
             <span>{details}</span>
-            <span aria-hidden="true">·</span>
-            <span className="disk-volume-mount" dir="ltr">
-              {volume.mount}
-            </span>
+            {volume.name && volume.name !== volume.mount ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="disk-volume-mount" dir="ltr">
+                  {volume.mount}
+                </span>
+              </>
+            ) : null}
             {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
             {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
             {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}

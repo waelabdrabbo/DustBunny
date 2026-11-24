@@ -1063,6 +1063,7 @@
 
 .debloat-review-facts {
   display: grid;
+  flex: 0 0 auto;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border: 1px solid var(--border);
@@ -1094,6 +1095,7 @@
 
 .debloat-review-warnings {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-1-5);
   margin: 0;
@@ -1119,8 +1121,10 @@
 
 .debloat-review-list {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-1-5);
+  min-block-size: 160px;
   margin: 0;
   padding: 0;
   overflow: auto;
@@ -1163,6 +1167,7 @@
 }
 
 .debloat-review-skipped {
+  flex: 0 0 auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -1201,12 +1206,14 @@
 }
 
 .debloat-review-empty {
+  flex: 0 0 auto;
   color: var(--muted);
   font-size: var(--fs-meta);
 }
 
 .debloat-consent {
   display: flex;
+  flex: 0 0 auto;
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-2-5) var(--space-3);
@@ -1239,47 +1246,6 @@
 .debloat-consent strong {
   color: var(--text);
   font-weight: var(--fw-semibold);
-}
-
-.debloat-preview-result {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-}
-
-.debloat-preview-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--accent-text);
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-semibold);
-}
-
-.debloat-preview-result ul {
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.debloat-preview-result li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding-block: var(--space-1);
-  color: var(--text-soft);
-  font-size: var(--fs-micro);
-}
-
-.debloat-preview-result li.is-failed {
-  color: var(--negative);
-}
-
-.debloat-preview-note {
-  margin-block-start: var(--space-2);
-  color: var(--muted);
-  font-size: var(--fs-micro);
 }
 
 .debloat-review-actions {
@@ -1339,6 +1305,10 @@
 
   .debloat-review-facts > div:nth-child(3) {
     border-inline-start: 0;
+  }
+
+  .debloat-review-facts > div:nth-child(n + 3) {
+    border-block-start: 1px solid var(--border);
   }
 
   .debloat-tweak-cat {

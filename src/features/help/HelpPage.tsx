@@ -8,7 +8,6 @@ import {
   Copy,
   ExternalLink,
   Search,
-  ShieldCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -483,13 +482,7 @@ export default function HelpPage() {
           }
         />
       }
-      footer={
-        <PageFooter
-          icon={BookOpenText}
-          note={t("help.footerNote")}
-          trust={{ icon: ShieldCheck, label: t("common.localOnly") }}
-        />
-      }
+      footer={<PageFooter icon={BookOpenText} note={t("help.footerNote")} />}
     >
       <div className="help-layout">
         <div className="help-toolbar">

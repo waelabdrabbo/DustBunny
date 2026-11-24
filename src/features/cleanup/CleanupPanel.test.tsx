@@ -748,9 +748,8 @@ describe("CleanupPanel result", () => {
 
     expect(screen.getByText("1 item moved to Trash")).toBeInTheDocument();
     expect(
-      screen.getByText(i18n.t("cleanup.trashReassurance")),
+      screen.getByText(i18n.t("cleanup.resultTrashNote")),
     ).toBeInTheDocument();
-    expect(screen.getByText(/is waiting in the Trash/)).toBeInTheDocument();
     expect(screen.queryByText(/reclaimed/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Show Trash" }));
@@ -798,12 +797,9 @@ describe("CleanupPanel result", () => {
     });
     await execute("permanent");
 
-    const note = screen.getByText(/permanently deleted in this run/);
-    expect((note.textContent ?? "").replace(/[\u2066\u2069]/g, "")).toContain(
-      "12 B permanently deleted in this run.",
-    );
+    expect(screen.getByText("1 item deleted permanently")).toBeInTheDocument();
     expect(
-      screen.queryByText(/is waiting in the Trash/),
+      screen.queryByText(i18n.t("cleanup.resultTrashNote")),
     ).not.toBeInTheDocument();
   });
 

@@ -365,6 +365,9 @@ describe("DebloatPage", () => {
       ]),
     );
     expect(await screen.findByText("Apply changes")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /preview only/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("requires consent before applying a high-risk change", async () => {
@@ -532,6 +535,9 @@ describe("DebloatPage", () => {
     expect(
       await screen.findByText("This system is not supported"),
     ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Windows build 19045 is not Windows 11."),
+    ).toHaveLength(1);
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
   });
 

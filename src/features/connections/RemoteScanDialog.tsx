@@ -307,7 +307,7 @@ export default function RemoteScanDialog({
             description={t("connections.subtitle")}
             actions={
               <div className="remote-scan-head-actions">
-                {mode === "cloud" ? (
+                {mode === "cloud" && cloud.data?.installed !== false ? (
                   <Button
                     onClick={() => void cloud.refetch()}
                     variant="ghost"

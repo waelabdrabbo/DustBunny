@@ -113,11 +113,7 @@ export default function DebloatHistory({
           />
           <div className="dialog-body debloat-history-body">
             {records.length === 0 ? (
-              <EmptyState
-                icon={History}
-                title={t("debloat.historyTitle")}
-                body={t("debloat.historyEmpty")}
-              />
+              <EmptyState icon={History} title={t("debloat.historyEmpty")} />
             ) : (
               <ul className="debloat-history-list">
                 {records.map((record) => {
@@ -191,7 +187,7 @@ export default function DebloatHistory({
                                 {t("debloat.restartNeeded")}
                               </Tag>
                             ) : null}
-                            {record.dry_run ? (
+                            {record.dry_run && record.status !== "preview" ? (
                               <Tag tone="quiet">{t("debloat.dryRun")}</Tag>
                             ) : null}
                             {restorableIds.length > 0 ? (

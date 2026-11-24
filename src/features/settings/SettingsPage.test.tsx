@@ -217,6 +217,7 @@ describe("SettingsPage", () => {
         "The index was built 8 days ago. New files may be missing.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Last built/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Rebuild index" }),
     ).toBeInTheDocument();

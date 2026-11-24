@@ -56,7 +56,6 @@ import type {
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
-import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
@@ -973,21 +972,26 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   ? t(`cleanup.${cleanupCategoryKey[category]}`)
                   : t("cleanup.items")}
               </h2>
-              <p>
-                {category === "duplicates"
-                  ? `${t("cleanup.duplicateSummary", {
-                      extras: visibleExtras.length,
-                      kept: visibleKept,
-                    })} · ${formatBytes(visibleBytes, locale)}`
-                  : `${t(
-                      pluralize(
-                        visibleExtras.length,
-                        "cleanup.itemCountOne",
-                        "cleanup.itemCountMany",
-                      ),
-                      { count: formatCount(visibleExtras.length, locale) },
-                    )} · ${formatBytes(visibleBytes, locale)}`}
-              </p>
+              {category === "trash" &&
+              trashInfo.data?.supported &&
+              !trashInfo.data.restricted &&
+              !listFiltered ? null : (
+                <p>
+                  {category === "duplicates"
+                    ? `${t("cleanup.duplicateSummary", {
+                        extras: visibleExtras.length,
+                        kept: visibleKept,
+                      })} · ${formatBytes(visibleBytes, locale)}`
+                    : `${t(
+                        pluralize(
+                          visibleExtras.length,
+                          "cleanup.itemCountOne",
+                          "cleanup.itemCountMany",
+                        ),
+                        { count: formatCount(visibleExtras.length, locale) },
+                      )} · ${formatBytes(visibleBytes, locale)}`}
+                </p>
+              )}
               {category ? (
                 <p className="cleanup-cat-def">
                   {t(`cleanup.${cleanupDefinitionKey[category]}`)}
@@ -1206,19 +1210,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             {plan ? (
               <>
                 <div className="dialog-body">
-                  <div className="cleanup-review-summary">
-                    <div>
-                      <span>
-                        {t("cleanup.selectedCount", {
-                          count: plan.items.length,
-                        })}
-                      </span>
-                      <strong>
-                        {formatBytes(plan.total_allocated, locale)}
-                      </strong>
-                    </div>
-                    <Tag>{t("cleanup.reviewNote")}</Tag>
-                  </div>
                   <p className="cleanup-review-ledger">
                     <ShieldCheck size={14} aria-hidden="true" />
                     <span>
@@ -1403,12 +1394,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </Dialog.Description>
             {result && mode === "trash" && result.removed > 0 ? (
               <>
-                <p className="result-note">{t("cleanup.trashReassurance")}</p>
-                <p className="result-note">
-                  {t("cleanup.resultTrashWaiting", {
-                    size: formatBytes(result.bytes, locale),
-                  })}
-                </p>
+                <p className="result-note">{t("cleanup.resultTrashNote")}</p>
                 <TextButton
                   type="button"
                   className="result-note-action"
@@ -1417,13 +1403,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   {t("cleanup.showTrash")}
                 </TextButton>
               </>
-            ) : null}
-            {result && mode === "permanent" && result.removed > 0 ? (
-              <p className="result-note">
-                {t("cleanup.resultDeletedNote", {
-                  size: formatBytes(result.bytes, locale),
-                })}
-              </p>
             ) : null}
             {result && result.failed > 0 ? (
               <div className="cleanup-result-errors">

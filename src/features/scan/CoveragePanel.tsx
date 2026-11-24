@@ -86,7 +86,9 @@ export default function CoveragePanel({
         ? t("coverage.adviceFda")
         : t("coverage.advicePermissions")
       : null,
-    report.counts.errors > 0 ? t("coverage.advicePermissions") : null,
+    report.counts.errors > 0 && !(denied && macos)
+      ? t("coverage.advicePermissions")
+      : null,
     report.counts.skipped_mounts > 0 ? t("coverage.adviceMounts") : null,
     report.canceled ? t("coverage.adviceCanceled") : null,
   ].filter((item): item is string => Boolean(item));

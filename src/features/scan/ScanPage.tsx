@@ -1015,7 +1015,7 @@ export default function ScanPage() {
                       })}
                     </span>
                   ) : null}
-                  {scanning && progress ? (
+                  {scanning && progress && tab !== "results" ? (
                     <span className="scan-updated">
                       {t("scan.filesScanned", {
                         count: formatCount(progress.total_files, locale),
@@ -1396,14 +1396,6 @@ export default function ScanPage() {
                     </span>
                   ) : null}
                 </div>
-                {biggest ? (
-                  <p className="scan-progress-find">
-                    {t("scan.biggestSoFar", {
-                      name: biggest.name,
-                      size: formatBytes(biggest.allocated, locale),
-                    })}
-                  </p>
-                ) : null}
                 {heavyFinds.length > 1 ? (
                   <div className="scan-heavy-finds">
                     <span className="scan-heavy-label">
@@ -1418,6 +1410,13 @@ export default function ScanPage() {
                       </span>
                     ))}
                   </div>
+                ) : biggest ? (
+                  <p className="scan-progress-find">
+                    {t("scan.biggestSoFar", {
+                      name: biggest.name,
+                      size: formatBytes(biggest.allocated, locale),
+                    })}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -1460,7 +1459,6 @@ export default function ScanPage() {
                   <div className="chart-empty">
                     <Eraser size={22} />
                     <h3>{t("chart.empty")}</h3>
-                    <p>{t("inspector.noChildren")}</p>
                   </div>
                 ) : chart === "sunburst" ? (
                   <SunburstCanvas

@@ -84,14 +84,14 @@ pub fn unsupported_info() -> OsInfo {
         build: String::new(),
         arch: arch.to_owned(),
         note: Some(
-            "Debloating is available on macOS 13 or later and Windows 11. No changes are offered on this system."
+            "System optimization is available on macOS 13 or later and Windows 11. No changes are offered on this system."
                 .to_owned(),
         ),
         capabilities: vec![Capability {
             id: "platform".to_owned(),
             label: "Supported platform".to_owned(),
             available: false,
-            detail: "DustBunny debloating supports macOS and Windows 11.".to_owned(),
+            detail: "DustBunny system optimization supports macOS and Windows 11.".to_owned(),
             protected: false,
         }],
     }

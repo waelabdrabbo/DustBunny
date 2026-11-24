@@ -2,14 +2,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
-import { cn } from "@/lib/format";
-import {
-  itemStatusKey,
-  localizedState,
-  restartKey,
-  riskKey,
-} from "@/lib/debloat";
-import type { DebloatHistoryRecord, DebloatPlan } from "@/lib/types";
+import { localizedState, restartKey, riskKey } from "@/lib/debloat";
+import type { DebloatPlan } from "@/lib/types";
 import Button from "@/components/Button";
 import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
@@ -24,19 +18,17 @@ const riskTone: Record<string, TagTone> = {
 interface Props {
   open: boolean;
   plan: DebloatPlan | null;
-  preview: DebloatHistoryRecord | null;
   consent: boolean;
   busy: boolean;
   error: string | null;
   onConsentChange: (value: boolean) => void;
   onClose: () => void;
-  onApply: (dryRun: boolean) => void;
+  onApply: () => void;
 }
 
 export default function DebloatReviewDialog({
   open,
   plan,
-  preview,
   consent,
   busy,
   error,
@@ -174,29 +166,6 @@ export default function DebloatReviewDialog({
                 </label>
               ) : null}
 
-              {preview ? (
-                <div className="debloat-preview-result" role="status">
-                  <p className="debloat-preview-title">
-                    <Check size={14} aria-hidden="true" />
-                    {t("debloat.previewOnly")}
-                  </p>
-                  <ul>
-                    {preview.items.map((item) => (
-                      <li
-                        key={item.tweak_id}
-                        className={cn(`is-${item.status}`)}
-                      >
-                        <span>{item.name}</span>
-                        <span>{t(itemStatusKey(item.status))}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="debloat-preview-note">
-                    {t("debloat.previewNote")}
-                  </p>
-                </div>
-              ) : null}
-
               {error ? (
                 <p className="form-error" role="alert">
                   {error}
@@ -215,19 +184,11 @@ export default function DebloatReviewDialog({
             </Button>
             <Button
               type="button"
-              variant="subtle"
-              disabled={busy || !plan || plan.changes.length === 0}
-              onClick={() => onApply(true)}
-            >
-              {t("debloat.previewOnly")}
-            </Button>
-            <Button
-              type="button"
               variant="primary"
               disabled={!canApply || busy}
               loading={busy}
               icon={<Check size={14} />}
-              onClick={() => onApply(false)}
+              onClick={onApply}
             >
               {busy ? t("debloat.applying") : t("debloat.applyChanges")}
             </Button>
