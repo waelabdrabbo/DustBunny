@@ -289,14 +289,13 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     const data = cleanup.data;
     if (!data || initializedScan.current === data.scan_id) return;
     initializedScan.current = data.scan_id;
-    setSelected(
-      new Set(
-        data.items
-          .filter((item) => item.safety === "safe")
-          .map((item) => item.node_id),
-      ),
+    setSelected(new Set());
+    const available = new Set(data.categories.map((entry) => entry.category));
+    setCategory(
+      categoryOrder.find((value) => available.has(value)) ??
+        data.categories[0]?.category ??
+        null,
     );
-    setCategory(data.categories[0]?.category ?? null);
   }, [cleanup.data]);
 
   const summaries = useMemo(() => {
@@ -929,6 +928,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             selected={selected}
             locale={locale}
             truncated={Boolean(cleanup.data?.truncated)}
+            resetKey={category}
             emptyLabel={
               listFiltered && hasCategoryItems
                 ? t("cleanup.noMatches")

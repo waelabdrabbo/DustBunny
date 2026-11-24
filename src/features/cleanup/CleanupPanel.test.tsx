@@ -187,6 +187,85 @@ describe("CleanupPanel", () => {
     vi.restoreAllMocks();
   });
 
+  it("selects the first rail category and leaves safe items unchecked by default", async () => {
+    const artifact = item({
+      node_id: 30,
+      category: "developer_artifacts",
+      name: "node_modules",
+      path: "/fixture/project/node_modules",
+      safety: "review",
+      allocated: 40_000,
+      size: 40_000,
+    });
+    const cache = item({
+      node_id: 31,
+      category: "caches",
+      name: "app-cache",
+      path: "/fixture/Library/Caches/app-cache",
+      safety: "safe",
+      allocated: 4_000,
+      size: 4_000,
+    });
+    const log = item({
+      node_id: 32,
+      category: "logs",
+      name: "old.log",
+      path: "/fixture/Library/Logs/old.log",
+      safety: "safe",
+      allocated: 1_000,
+      size: 1_000,
+    });
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "developer_artifacts",
+            label: "Developer artifacts",
+            count: 1,
+            bytes: 40_000,
+            safe_bytes: 0,
+          },
+          {
+            category: "caches",
+            label: "Application caches",
+            count: 1,
+            bytes: 4_000,
+            safe_bytes: 4_000,
+          },
+          {
+            category: "logs",
+            label: "Old logs",
+            count: 1,
+            bytes: 1_000,
+            safe_bytes: 1_000,
+          },
+        ],
+        items: [artifact, cache, log],
+      }),
+    );
+
+    renderPanel();
+
+    const cachesButton = await screen.findByRole("button", {
+      name: /Application caches/,
+    });
+    const devButton = screen.getByRole("button", {
+      name: /Developer artifacts/,
+    });
+    expect(cachesButton).toHaveAttribute("aria-pressed", "true");
+    expect(devButton).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByRole("heading", { name: "Application caches" }),
+    ).toBeInTheDocument();
+
+    const cacheCheckbox = screen.getByLabelText("Select for cleanup app-cache");
+    expect(cacheCheckbox).not.toBeChecked();
+    expect(screen.queryByText("Safe to remove")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Review cleanup" }),
+    ).toBeDisabled();
+  });
+
   it("groups the copies, leaves them unselected, and expands on click", async () => {
     renderPanel();
     fireEvent.click(
@@ -626,7 +705,10 @@ describe("CleanupPanel result", () => {
     renderPanel();
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Review cleanup" }),
+      await screen.findByRole("button", { name: "Select safe items" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review cleanup" }),
     );
 
     const ledger = await screen.findByText(/re-checked/);
@@ -637,7 +719,10 @@ describe("CleanupPanel result", () => {
   async function execute(mode: "trash" | "permanent") {
     renderPanel();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Review cleanup" }),
+      await screen.findByRole("button", { name: "Select safe items" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review cleanup" }),
     );
     if (mode === "permanent") {
       await userEvent.click(

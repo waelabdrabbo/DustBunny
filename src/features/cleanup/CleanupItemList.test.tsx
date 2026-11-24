@@ -181,14 +181,14 @@ describe("CleanupItemList", () => {
     expect(nested).toHaveLength(2);
   });
 
-  it("omits the review tag on rows while keeping safe and risky tags", () => {
+  it("omits safe and review tags on rows while keeping risky tags", () => {
     const items = makeItems(3);
     items[0]!.safety = "review";
     items[1]!.safety = "safe";
     items[2]!.safety = "risky";
     renderList(items);
     expect(screen.queryByText("Review")).not.toBeInTheDocument();
-    expect(screen.getByText("Safe to remove")).toBeInTheDocument();
+    expect(screen.queryByText("Safe to remove")).not.toBeInTheDocument();
     expect(screen.getByText("Risky")).toBeInTheDocument();
   });
 
@@ -198,5 +198,61 @@ describe("CleanupItemList", () => {
     expect(
       screen.getByText("No reclaimable items in this category."),
     ).toBeInTheDocument();
+  });
+
+  it("resets scroll position when resetKey changes while preserving it on re-renders", () => {
+    const items = makeItems(100);
+    const rows: CleanupListRow[] = items.map((item) => ({
+      kind: "item",
+      item,
+    }));
+    const onToggle = vi.fn();
+    const onToggleGroup = vi.fn();
+    const menuItems = vi.fn(() => []);
+
+    const { rerender } = render(
+      <CleanupItemList
+        rows={rows}
+        selected={new Set()}
+        locale="en"
+        truncated={false}
+        resetKey="caches"
+        onToggle={onToggle}
+        onToggleGroup={onToggleGroup}
+        menuItems={menuItems}
+      />,
+    );
+
+    const list = screen.getByRole("list");
+    list.scrollTop = 640;
+    fireEvent.scroll(list);
+
+    rerender(
+      <CleanupItemList
+        rows={rows}
+        selected={new Set([1])}
+        locale="en"
+        truncated={false}
+        resetKey="caches"
+        onToggle={onToggle}
+        onToggleGroup={onToggleGroup}
+        menuItems={menuItems}
+      />,
+    );
+    expect(list.scrollTop).toBe(640);
+
+    rerender(
+      <CleanupItemList
+        rows={rows}
+        selected={new Set([1])}
+        locale="en"
+        truncated={false}
+        resetKey="logs"
+        onToggle={onToggle}
+        onToggleGroup={onToggleGroup}
+        menuItems={menuItems}
+      />,
+    );
+    expect(list.scrollTop).toBe(0);
   });
 });

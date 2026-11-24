@@ -1436,6 +1436,38 @@ export async function interactionsSuite(page) {
   // Cleanup review shortcut advertised in the sheet.
   if (scanId) {
     await goRoute(page, `#/scan/${scanId}?tab=cleanup`, ".cleanup-cat", 8000);
+    await sleep(250);
+    const cleanupDefaults = await page.evaluate(`(function(){
+      var cats = Array.prototype.slice.call(document.querySelectorAll('.cleanup-cat'));
+      var first = cats[0] || null;
+      var active = cats.find(function (c) { return c.classList.contains('is-active'); }) || null;
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('.cleanup-item input[type=checkbox]'));
+      var checked = boxes.filter(function (b) { return b.checked; }).length;
+      var safePills = document.querySelectorAll('.safety-pill.safe').length;
+      return {
+        firstCat: first ? first.getAttribute('data-cleanup-category') : null,
+        activeCat: active ? active.getAttribute('data-cleanup-category') : null,
+        checked: checked,
+        safePills: safePills
+      };
+    })()`);
+    checks.push(
+      check(
+        "cleanup.defaults",
+        cleanupDefaults.firstCat != null &&
+          cleanupDefaults.activeCat === cleanupDefaults.firstCat &&
+          cleanupDefaults.checked === 0 &&
+          cleanupDefaults.safePills === 0,
+        {
+          phase: 2,
+          expected:
+            "first rail category is selected, nothing is checked by default, and no safe-to-remove pill renders",
+          actual: cleanupDefaults,
+          selector: ".cleanup-cat",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
     await page.evaluate(`(function(){
       var target = document.querySelector('.cleanup-cat[data-cleanup-category="developer_artifacts"]');
       if (target) target.click();

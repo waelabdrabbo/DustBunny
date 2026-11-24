@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, Copy, FileWarning, Folder, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -27,6 +27,7 @@ interface Props {
   selected: Set<number>;
   locale: string;
   truncated: boolean;
+  resetKey?: string | null;
   emptyLabel?: string;
   emptyAction?: { label: string; onClick: () => void };
   onToggle: (nodeId: number) => void;
@@ -51,6 +52,7 @@ export default function CleanupItemList({
   selected,
   locale,
   truncated,
+  resetKey,
   emptyLabel,
   emptyAction,
   onToggle,
@@ -85,6 +87,15 @@ export default function CleanupItemList({
     scrollToIndex.current = (index) =>
       virtualizer.scrollToIndex(index, { align: "auto" });
   }, [virtualizer]);
+
+  const prevResetKey = useRef(resetKey);
+  useLayoutEffect(() => {
+    if (prevResetKey.current === resetKey) return;
+    prevResetKey.current = resetKey;
+    const container = containerRef.current;
+    if (container) container.scrollTop = 0;
+    virtualizer.scrollToOffset(0);
+  }, [resetKey, containerRef, virtualizer]);
 
   const virtualRows = virtualizer.getVirtualItems();
 
@@ -273,7 +284,7 @@ const CleanupRow = memo(function CleanupRow({
               {item.path}
             </span>
           </span>
-          {item.safety !== "review" ? (
+          {item.safety === "risky" ? (
             <span className={cn("safety-pill", item.safety)}>
               {t(`cleanup.${item.safety}`)}
             </span>

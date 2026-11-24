@@ -5704,11 +5704,6 @@ input[type="radio"]:active:not(:disabled) {
   flex: 0 0 auto;
 }
 
-.safety-pill.safe {
-  color: var(--positive);
-  border-color: color-mix(in srgb, var(--positive) 30%, var(--border));
-}
-
 .safety-pill.risky {
   color: var(--negative);
   border-color: color-mix(in srgb, var(--negative) 30%, var(--border));
