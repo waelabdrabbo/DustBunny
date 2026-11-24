@@ -6,6 +6,7 @@ import { useReducedMotion } from "@/lib/useReducedMotion";
 import { cn } from "@/lib/format";
 
 import IconButton from "@/components/IconButton";
+import TextButton from "@/components/TextButton";
 
 type RenderedToast = Toast & { leaving: boolean };
 
@@ -102,6 +103,18 @@ export default function ToastViewport() {
               <strong>{toast.title}</strong>
               {toast.message ? <span>{toast.message}</span> : null}
             </div>
+            {toast.action ? (
+              <TextButton
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  toast.action?.onClick();
+                  dismiss(toast.id);
+                }}
+              >
+                {toast.action.label}
+              </TextButton>
+            ) : null}
             <IconButton
               type="button"
               size="sm"

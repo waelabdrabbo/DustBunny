@@ -563,20 +563,21 @@ const SunburstCanvas = memo(function SunburstCanvas({
       const label =
         wedge.node.data.name ||
         t("chart.otherShort", { count: wedge.node.data.other_count });
+      const labelWidth = ctx.measureText(label).width;
       const upright = fitsHorizontally(
         mid,
         radius,
         Math.max(0, innerSpan - 0.02),
         r0 + 2,
         r1 - 2,
-        ctx.measureText(label).width + 6,
+        labelWidth + 6,
         12,
       );
       const room = Math.min(
         chordWidth(innerSpan, r0 + Math.min(6, thickness * 0.25)) * 0.84,
         148,
       );
-      if (!upright && room < 44) continue;
+      if (!upright && room < Math.min(44, labelWidth + 4)) continue;
       const maxLines =
         thickness >= 42
           ? Math.min(2, Math.floor((thickness - 8) / lineHeight))
@@ -590,7 +591,10 @@ const SunburstCanvas = memo(function SunburstCanvas({
             maxLines,
           );
       if (lines.length === 0) continue;
-      if (lines.join(" ").replace(/…/g, "").length < 5) continue;
+      const rendered = lines.join(" ");
+      if (rendered.includes("…") && rendered.replace(/…/g, "").length < 5) {
+        continue;
+      }
       const x = cx + Math.cos(mid - Math.PI / 2) * radius;
       const y = cy + Math.sin(mid - Math.PI / 2) * radius;
       ctx.save();
@@ -725,7 +729,14 @@ const SunburstCanvas = memo(function SunburstCanvas({
             return;
           }
           const hit = hitTest(event);
-          if (!hit || hit.node.data.is_other || hit.node.data.id < 0) return;
+          if (
+            !hit ||
+            hit.node.data.is_other ||
+            hit.node.data.id < 0 ||
+            hit.node.data.ext_group !== undefined
+          ) {
+            return;
+          }
           dragRef.current = {
             pointerId: event.pointerId,
             startX: event.clientX,
@@ -781,7 +792,7 @@ const SunburstCanvas = memo(function SunburstCanvas({
             if (hit.node.depth === 1 && onGroup) onGroup();
             return;
           }
-          if (hit.node.data.id < 0) {
+          if (hit.node.data.id < 0 || hit.node.data.ext_group !== undefined) {
             onFocus(hit.node.data.id);
             return;
           }

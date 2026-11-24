@@ -52,6 +52,12 @@ export const api = {
   pickFolder: (title?: string) =>
     invoke<string | null>("pick_folder", { title }),
   pickFile: (title?: string) => invoke<string | null>("pick_file", { title }),
+  pickSaveFile: (title?: string, defaultName?: string, extension?: string) =>
+    invoke<string | null>("pick_save_file", {
+      title,
+      defaultName,
+      extension,
+    }),
   openUrl: (url: string) => invoke<void>("url_open", { url }),
   sshTest: (request: SshTestRequest) =>
     invoke<SshProbeResponse>("remote_ssh_test", { request }),
@@ -85,6 +91,8 @@ export const api = {
     depth: number,
     maxChildren: number,
     metric: string,
+    extFilter?: string | null,
+    groupBy?: "extension" | null,
   ) =>
     invoke<LayoutResponse>("scan_get_layout", {
       scanId,
@@ -92,6 +100,40 @@ export const api = {
       depth,
       maxChildren,
       metric,
+      ...(extFilter !== undefined && extFilter !== null ? { extFilter } : {}),
+      ...(groupBy ? { groupBy } : {}),
+    }),
+  scanExtensions: (
+    scanId: string,
+    focus: number | null,
+    metric: string,
+    limit = 200,
+  ) =>
+    invoke<import("./types").ExtensionBreakdown>("scan_get_extensions", {
+      scanId,
+      focus,
+      metric,
+      limit,
+    }),
+  scanExtensionFiles: (
+    scanId: string,
+    focus: number | null,
+    ext: string,
+    sort: "size" | "name" | "mtime",
+    metric: string,
+    offset = 0,
+    limit = 100,
+    filter = "",
+  ) =>
+    invoke<import("./types").ExtensionFilesPage>("scan_get_extension_files", {
+      scanId,
+      focus,
+      ext,
+      sort,
+      metric,
+      offset,
+      limit,
+      filter,
     }),
   scanChildren: (
     scanId: string,
@@ -111,6 +153,26 @@ export const api = {
     }),
   scanNode: (scanId: string, node: number) =>
     invoke<NodeSummary>("scan_get_node", { scanId, node }),
+  scanExport: (
+    scanId: string,
+    destPath: string,
+    options: import("./types").ExportOptions,
+  ) =>
+    invoke<import("./types").ExportStats>("scan_export", {
+      scanId,
+      destPath,
+      options,
+    }),
+  cleanupExport: (
+    scanId: string,
+    destPath: string,
+    format: import("./types").ExportFormat,
+  ) =>
+    invoke<import("./types").ExportStats>("cleanup_export", {
+      scanId,
+      destPath,
+      format,
+    }),
   searchScan: (scanId: string, query: string, limit = 100) =>
     invoke<import("./types").SearchResponse>("search_scan", {
       scanId,
@@ -134,6 +196,15 @@ export const api = {
     ),
   cleanupActivity: () =>
     invoke<import("./types").CleanupActivity>("cleanup_activity"),
+  cleanupJournal: (offset = 0, limit = 30) =>
+    invoke<import("./types").CleanupJournalPage>("cleanup_journal", {
+      offset,
+      limit,
+    }),
+  cleanupIgnoreAdd: (path: string) =>
+    invoke<Settings>("cleanup_ignore_add", { path }),
+  cleanupIgnoreRemove: (path: string) =>
+    invoke<Settings>("cleanup_ignore_remove", { path }),
   cleanupPreview: (
     scanId: string,
     items: Array<{
@@ -160,6 +231,8 @@ export const api = {
   historyClear: () => invoke<number>("history_clear"),
   historyPin: (scanId: string, pinned: boolean) =>
     invoke<SnapshotMeta>("history_pin", { scanId, pinned }),
+  historyKeepTree: (scanId: string, keep: boolean) =>
+    invoke<SnapshotMeta>("history_keep_tree", { scanId, keep }),
   historyCompare: (baseId: string, targetId: string) =>
     invoke<import("./types").HistoryComparison>("history_compare", {
       baseId,
@@ -168,6 +241,18 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) =>
     invoke<Settings>("settings_set", { settings }),
+  shortcutStatus: () =>
+    invoke<import("./types").ShortcutStatus>("shortcut_status"),
+  shortcutSet: (chord: string | null) =>
+    invoke<import("./types").ShortcutStatus>("shortcut_set", { chord }),
+  shellIntegrationStatus: () =>
+    invoke<import("./types").ShellIntegrationStatus>(
+      "shell_integration_status",
+    ),
+  shellIntegrationSet: (enabled: boolean) =>
+    invoke<import("./types").ShellIntegrationStatus>("shell_integration_set", {
+      enabled,
+    }),
   updateCheck: () =>
     invoke<import("./types").UpdateInfo | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
@@ -179,6 +264,9 @@ export const api = {
   setBusy: (busy: boolean) => invoke<void>("set_busy", { busy }),
   quitNow: () => invoke<void>("quit_now"),
   openTrash: () => invoke<void>("trash_open"),
+  trashInfo: () => invoke<import("./types").TrashInfo>("trash_info"),
+  trashEmpty: (confirmed: boolean) =>
+    invoke<import("./types").TrashEmptyResult>("trash_empty", { confirmed }),
   debloatOverview: () =>
     invoke<import("./types").DebloatOverview>("debloat_overview"),
   debloatPlan: (selection: import("./types").DebloatChangeRequest[]) =>
@@ -265,6 +353,10 @@ export function onOpenPath(
   handler: (path: string) => void,
 ): Promise<() => void> {
   return listenEvent<string>("open-path", handler);
+}
+
+export function onOpenGlobalSearch(handler: () => void): Promise<() => void> {
+  return listenEvent<void>("open-global-search", () => handler());
 }
 
 export type IndexStatusEvent = import("./types").IndexStatus;

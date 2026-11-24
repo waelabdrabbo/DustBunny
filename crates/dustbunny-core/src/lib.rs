@@ -11,6 +11,7 @@ pub mod coverage;
 pub mod debloat;
 pub mod diff;
 pub mod error;
+pub mod export;
 pub mod filetypes;
 pub mod index;
 pub mod paths;
@@ -21,6 +22,7 @@ pub mod search;
 pub mod settings;
 pub mod source;
 pub mod store;
+pub mod trash_ops;
 pub mod tree;
 pub mod volumes;
 

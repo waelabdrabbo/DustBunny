@@ -199,15 +199,55 @@ pub struct CleanupActivity {
     pub last_at: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CleanupJournalItem {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub category: Option<CleanupCategory>,
+    #[serde(default)]
+    pub allocated: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CleanupJournalEntry {
+    pub at: String,
+    #[serde(default)]
+    pub scan_id: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub removed: usize,
+    #[serde(default)]
+    pub failed: usize,
+    #[serde(default)]
+    pub items: Vec<CleanupJournalItem>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CleanupJournalPage {
+    pub entries: Vec<CleanupJournalEntry>,
+    pub total: usize,
+    pub has_more: bool,
+}
+
 #[derive(Deserialize)]
 struct JournalEntry {
     at: String,
+    #[serde(default)]
+    scan_id: String,
     #[serde(default)]
     bytes: u64,
     #[serde(default)]
     removed: usize,
     #[serde(default)]
+    failed: usize,
+    #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    items: Vec<CleanupJournalItem>,
 }
 
 /// Fold the journal into totals, skipping any line that is not an entry.
@@ -223,7 +263,7 @@ pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
                 activity.trashed_bytes = activity.trashed_bytes.saturating_add(entry.bytes);
                 activity.trashed_removed = activity.trashed_removed.saturating_add(entry.removed);
             }
-            Some("permanent") => {
+            Some("permanent") | Some("trash_empty") => {
                 activity.deleted_bytes = activity.deleted_bytes.saturating_add(entry.bytes);
                 activity.deleted_removed = activity.deleted_removed.saturating_add(entry.removed);
             }
@@ -238,6 +278,40 @@ pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
         activity.last_at = Some(entry.at);
     }
     activity
+}
+
+/// Read journal sessions in reverse chronological order (newest first),
+/// skipping malformed lines.
+pub fn read_journal_page(reader: impl BufRead, offset: usize, limit: usize) -> CleanupJournalPage {
+    let mut parsed: Vec<CleanupJournalEntry> = Vec::new();
+    for line in reader.lines().map_while(std::result::Result::ok) {
+        let Ok(entry) = serde_json::from_str::<JournalEntry>(&line) else {
+            continue;
+        };
+        parsed.push(CleanupJournalEntry {
+            at: entry.at,
+            scan_id: entry.scan_id,
+            mode: entry.mode.unwrap_or_else(|| "unknown".to_owned()),
+            bytes: entry.bytes,
+            removed: entry.removed,
+            failed: entry.failed,
+            items: entry.items,
+        });
+    }
+    parsed.reverse();
+    let total = parsed.len();
+    let limit = limit.clamp(1, 200);
+    let end = offset.saturating_add(limit).min(total);
+    let entries = if offset >= total {
+        Vec::new()
+    } else {
+        parsed[offset..end].to_vec()
+    };
+    CleanupJournalPage {
+        entries,
+        total,
+        has_more: end < total,
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -281,6 +355,38 @@ const LARGE_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const OLD_SECONDS: i64 = 30 * 24 * 60 * 60;
 const OLD_FILE_SECONDS: i64 = 365 * 24 * 60 * 60;
 const OLD_FILE_MIN_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CleanupThresholds {
+    pub large_file_bytes: u64,
+    pub old_file_seconds: i64,
+    pub old_download_seconds: i64,
+}
+
+impl Default for CleanupThresholds {
+    fn default() -> Self {
+        Self {
+            large_file_bytes: LARGE_FILE_BYTES,
+            old_file_seconds: OLD_FILE_SECONDS,
+            old_download_seconds: OLD_SECONDS,
+        }
+    }
+}
+
+impl CleanupThresholds {
+    pub fn from_settings(settings: &crate::settings::Settings) -> Self {
+        Self {
+            large_file_bytes: settings
+                .cleanup_large_file_mb
+                .clamp(10, 100_000)
+                .saturating_mul(1024 * 1024),
+            old_file_seconds: i64::from(settings.cleanup_old_file_days.clamp(30, 3650))
+                .saturating_mul(86_400),
+            old_download_seconds: i64::from(settings.cleanup_old_download_days.clamp(7, 3650))
+                .saturating_mul(86_400),
+        }
+    }
+}
 const DUPLICATE_MIN_BYTES: u64 = 64 * 1024;
 const DUPLICATE_MAX_FILES: usize = 2000;
 const DUPLICATE_MAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -458,6 +564,15 @@ pub fn scan_tree_for_cleanup(
     scan_id: &str,
     environment: &CleanupEnvironment,
 ) -> CleanupScan {
+    scan_tree_for_cleanup_with_thresholds(tree, scan_id, environment, CleanupThresholds::default())
+}
+
+pub fn scan_tree_for_cleanup_with_thresholds(
+    tree: &Tree,
+    scan_id: &str,
+    environment: &CleanupEnvironment,
+    thresholds: CleanupThresholds,
+) -> CleanupScan {
     let mut accumulator = Accumulator::new(tree, scan_id, environment);
     let mut stack: Vec<(NodeId, Trail)> = tree
         .scan_roots()
@@ -515,12 +630,13 @@ pub fn scan_tree_for_cleanup(
             }
             At::LogsChild => {
                 if !is_scan_root
-                    && let Some((category, safety, reason)) = classify_existing(
+                    && let Some((category, safety, reason)) = classify_existing_with_thresholds(
                         name_bytes,
                         trail.in_downloads,
                         node.kind,
                         node.allocated,
                         age,
+                        thresholds,
                     )
                 {
                     accumulator.push(id, category, safety, reason);
@@ -561,12 +677,13 @@ pub fn scan_tree_for_cleanup(
                         }
                         continue;
                     }
-                    if let Some((category, safety, reason)) = classify_existing(
+                    if let Some((category, safety, reason)) = classify_existing_with_thresholds(
                         name_bytes,
                         trail.in_downloads,
                         node.kind,
                         node.allocated,
                         age,
+                        thresholds,
                     ) {
                         accumulator.push(id, category, safety, reason);
                         continue;
@@ -594,13 +711,16 @@ pub fn scan_tree_for_cleanup(
                                 REASON_AI_CACHE,
                             );
                         }
-                    } else if let Some((category, safety, reason)) = classify_existing(
-                        child_name,
-                        trail.in_downloads || child_name == b"Downloads".as_slice(),
-                        child_node.kind,
-                        child_node.allocated,
-                        now.saturating_sub(child_node.mtime),
-                    ) {
+                    } else if let Some((category, safety, reason)) =
+                        classify_existing_with_thresholds(
+                            child_name,
+                            trail.in_downloads || child_name == b"Downloads".as_slice(),
+                            child_node.kind,
+                            child_node.allocated,
+                            now.saturating_sub(child_node.mtime),
+                            thresholds,
+                        )
+                    {
                         accumulator.push(child, category, safety, reason);
                     }
                     continue;
@@ -901,6 +1021,24 @@ fn classify_existing(
     allocated: u64,
     age_seconds: i64,
 ) -> Option<(CleanupCategory, SafetyLevel, &'static str)> {
+    classify_existing_with_thresholds(
+        name,
+        in_downloads,
+        kind,
+        allocated,
+        age_seconds,
+        CleanupThresholds::default(),
+    )
+}
+
+fn classify_existing_with_thresholds(
+    name: &[u8],
+    in_downloads: bool,
+    kind: EntryKind,
+    allocated: u64,
+    age_seconds: i64,
+    thresholds: CleanupThresholds,
+) -> Option<(CleanupCategory, SafetyLevel, &'static str)> {
     if kind == EntryKind::Directory {
         if is_trash_name(name) {
             return Some((
@@ -931,11 +1069,11 @@ fn classify_existing(
             ));
         }
     } else {
-        if in_downloads && age_seconds > OLD_SECONDS {
+        if in_downloads && age_seconds > thresholds.old_download_seconds {
             return Some((
                 CleanupCategory::OldDownloads,
                 SafetyLevel::Review,
-                "This download is older than 30 days. Check it before removing.",
+                "This download is older than your threshold. Check it before removing.",
             ));
         }
         if age_seconds > OLD_SECONDS && has_log_name(name) {
@@ -945,14 +1083,14 @@ fn classify_existing(
                 "This log is older than 30 days.",
             ));
         }
-        if allocated >= OLD_FILE_MIN_BYTES && age_seconds > OLD_FILE_SECONDS {
+        if allocated >= OLD_FILE_MIN_BYTES && age_seconds > thresholds.old_file_seconds {
             return Some((
                 CleanupCategory::OldFiles,
                 SafetyLevel::Review,
-                "This file has not changed in over a year.",
+                "This file has not changed past your old-file threshold.",
             ));
         }
-        if allocated >= LARGE_FILE_BYTES {
+        if allocated >= thresholds.large_file_bytes {
             return Some((
                 CleanupCategory::LargeFiles,
                 SafetyLevel::Review,
@@ -1111,6 +1249,17 @@ pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<Duplicat
         }
     }
     candidates
+}
+
+pub fn collect_duplicate_candidates_for_env(
+    tree: &Tree,
+    min_bytes: u64,
+    environment: &CleanupEnvironment,
+) -> Vec<DuplicateCandidate> {
+    collect_duplicate_candidates(tree, min_bytes)
+        .into_iter()
+        .filter(|candidate| !environment.is_excluded(&candidate.path))
+        .collect()
 }
 
 /// Compare file contents and report every copy except the oldest one in each
@@ -1815,6 +1964,63 @@ mod tests {
         assert_eq!(activity.deleted_bytes, 0);
         assert_eq!(activity.session_count, 2);
         assert_eq!(activity.last_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+    }
+
+    #[test]
+    fn journal_page_returns_newest_first_and_paginates() {
+        let journal = concat!(
+            "{\"at\":\"2026-01-01T00:00:00Z\",\"mode\":\"trash\",\"bytes\":100,\"removed\":1}\n",
+            "bad json\n",
+            "{\"at\":\"2026-01-02T00:00:00Z\",\"mode\":\"permanent\",\"bytes\":200,\"removed\":2}\n",
+            "{\"at\":\"2026-01-03T00:00:00Z\",\"mode\":\"trash_empty\",\"bytes\":300,\"removed\":3}\n",
+        );
+        let page1 = read_journal_page(journal.as_bytes(), 0, 2);
+        assert_eq!(page1.total, 3);
+        assert!(page1.has_more);
+        assert_eq!(page1.entries.len(), 2);
+        assert_eq!(page1.entries[0].at, "2026-01-03T00:00:00Z");
+        assert_eq!(page1.entries[0].mode, "trash_empty");
+        assert_eq!(page1.entries[1].at, "2026-01-02T00:00:00Z");
+
+        let page2 = read_journal_page(journal.as_bytes(), 2, 2);
+        assert!(!page2.has_more);
+        assert_eq!(page2.entries.len(), 1);
+        assert_eq!(page2.entries[0].at, "2026-01-01T00:00:00Z");
+
+        let activity = summarize_journal(journal.as_bytes());
+        assert_eq!(activity.trashed_bytes, 100);
+        assert_eq!(activity.deleted_bytes, 500);
+    }
+
+    #[test]
+    fn custom_thresholds_adjust_large_file_detection() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/custom-thresh"), 0, 0, 0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        tree.insert_entry(
+            root,
+            NewEntry {
+                name: b"medium.bin".to_vec(),
+                kind: EntryKind::File,
+                size: 120 * 1024 * 1024,
+                allocated: 120 * 1024 * 1024,
+                mtime: now,
+                flags: 0,
+            },
+        );
+        let default_scan = scan_tree_for_cleanup(&tree, "s1", &structural());
+        assert!(default_scan.items.is_empty());
+
+        let custom = CleanupThresholds {
+            large_file_bytes: 100 * 1024 * 1024,
+            ..CleanupThresholds::default()
+        };
+        let custom_scan = scan_tree_for_cleanup_with_thresholds(&tree, "s1", &structural(), custom);
+        assert_eq!(custom_scan.items.len(), 1);
+        assert_eq!(custom_scan.items[0].category, CleanupCategory::LargeFiles);
     }
 
     #[test]

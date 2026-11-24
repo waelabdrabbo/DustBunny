@@ -54,6 +54,9 @@ pub struct Settings {
     pub auto_update_check: bool,
     pub delete_mode: DeleteMode,
     pub protect_user_paths: Vec<String>,
+    pub cleanup_large_file_mb: u64,
+    pub cleanup_old_file_days: u32,
+    pub cleanup_old_download_days: u32,
     pub index_enabled: bool,
     pub index_auto_sync: bool,
     pub index_roots: Vec<String>,
@@ -61,6 +64,8 @@ pub struct Settings {
     pub last_scan_root: Option<String>,
     pub max_snapshots: u32,
     pub max_snapshot_age_days: u32,
+    pub global_search_shortcut: Option<String>,
+    pub os_context_menu_enabled: bool,
 }
 
 impl Default for Settings {
@@ -80,6 +85,9 @@ impl Default for Settings {
             auto_update_check: true,
             delete_mode: DeleteMode::Trash,
             protect_user_paths: Vec::new(),
+            cleanup_large_file_mb: 500,
+            cleanup_old_file_days: 365,
+            cleanup_old_download_days: 30,
             index_enabled: false,
             index_auto_sync: true,
             index_roots: Vec::new(),
@@ -87,6 +95,8 @@ impl Default for Settings {
             last_scan_root: None,
             max_snapshots: 25,
             max_snapshot_age_days: 180,
+            global_search_shortcut: None,
+            os_context_menu_enabled: false,
         }
     }
 }
@@ -136,6 +146,14 @@ impl Settings {
         self.chart_max_children = self.chart_max_children.clamp(3, 60);
         self.max_snapshots = self.max_snapshots.clamp(1, 500);
         self.max_snapshot_age_days = self.max_snapshot_age_days.clamp(1, 3650);
+        self.cleanup_large_file_mb = self.cleanup_large_file_mb.clamp(10, 100_000);
+        self.cleanup_old_file_days = self.cleanup_old_file_days.clamp(30, 3650);
+        self.cleanup_old_download_days = self.cleanup_old_download_days.clamp(7, 3650);
+        let mut seen_protected = std::collections::HashSet::new();
+        self.protect_user_paths.retain(|path| {
+            let trimmed = path.trim();
+            !trimmed.is_empty() && seen_protected.insert(trimmed.to_owned())
+        });
         self.exclude_patterns
             .retain(|pattern| !pattern.trim().is_empty());
         self.index_exclude_patterns
@@ -144,6 +162,9 @@ impl Settings {
             && locale.trim().is_empty()
         {
             self.locale = None;
+        }
+        if let Some(chord) = &self.global_search_shortcut {
+            self.global_search_shortcut = normalize_shortcut_chord(chord).ok();
         }
     }
 
@@ -158,6 +179,80 @@ impl Settings {
             live_updates: self.live_updates,
         }
     }
+}
+
+/// Validate and normalize a global shortcut chord such as
+/// `"CommandOrControl+Shift+Space"` or `"Alt+Space"`. Rejects bare keys without
+/// at least one modifier so a global hotkey never hijacks normal typing.
+pub fn normalize_shortcut_chord(raw: &str) -> Result<String> {
+    let mut has_cmd_ctrl = false;
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut key: Option<String> = None;
+
+    for part in raw.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_ascii_lowercase().as_str() {
+            "commandorcontrol" | "cmdorctrl" | "cmd" | "command" | "meta" | "super" => {
+                has_cmd_ctrl = true;
+            }
+            "ctrl" | "control" => has_ctrl = true,
+            "alt" | "option" | "opt" => has_alt = true,
+            "shift" => has_shift = true,
+            other => {
+                if key.is_some() {
+                    return Err(Error::InvalidPath(
+                        "shortcut may only include one primary key".to_owned(),
+                    ));
+                }
+                let normalized = match other {
+                    "space" | " " => "Space".to_owned(),
+                    "slash" | "/" => "/".to_owned(),
+                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+                        k.to_ascii_uppercase()
+                    }
+                    k if k.starts_with('f')
+                        && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) =>
+                    {
+                        k.to_ascii_uppercase()
+                    }
+                    _ => {
+                        return Err(Error::InvalidPath(format!(
+                            "unsupported shortcut key: {part}"
+                        )));
+                    }
+                };
+                key = Some(normalized);
+            }
+        }
+    }
+
+    let Some(primary) = key else {
+        return Err(Error::InvalidPath(
+            "shortcut must include a key alongside a modifier".to_owned(),
+        ));
+    };
+    if !(has_cmd_ctrl || has_ctrl || has_alt || has_shift) {
+        return Err(Error::InvalidPath(
+            "shortcut must include at least one modifier (Cmd/Ctrl/Alt/Shift)".to_owned(),
+        ));
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    if has_cmd_ctrl {
+        parts.push("CommandOrControl".to_owned());
+    }
+    if has_ctrl {
+        parts.push("Control".to_owned());
+    }
+    if has_alt {
+        parts.push("Alt".to_owned());
+    }
+    if has_shift {
+        parts.push("Shift".to_owned());
+    }
+    parts.push(primary);
+    Ok(parts.join("+"))
 }
 
 #[cfg(test)]
@@ -206,5 +301,37 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.locale.as_deref(), Some("ar"));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn sanitizes_cleanup_thresholds_and_protected_paths() {
+        let mut settings = Settings {
+            cleanup_large_file_mb: 1,
+            cleanup_old_file_days: 5,
+            cleanup_old_download_days: 9999,
+            protect_user_paths: vec![
+                "/Users/me/keep".to_owned(),
+                " ".to_owned(),
+                "/Users/me/keep".to_owned(),
+            ],
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.cleanup_large_file_mb, 10);
+        assert_eq!(settings.cleanup_old_file_days, 30);
+        assert_eq!(settings.cleanup_old_download_days, 3650);
+        assert_eq!(settings.protect_user_paths, vec!["/Users/me/keep"]);
+    }
+
+    #[test]
+    fn normalizes_and_validates_shortcut_chords() {
+        assert_eq!(
+            normalize_shortcut_chord("cmd+shift+space").unwrap(),
+            "CommandOrControl+Shift+Space"
+        );
+        assert_eq!(normalize_shortcut_chord("alt+k").unwrap(), "Alt+K");
+        assert!(normalize_shortcut_chord("k").is_err());
+        assert!(normalize_shortcut_chord("Shift").is_err());
+        assert!(normalize_shortcut_chord("Ctrl+Enter").is_err());
     }
 }

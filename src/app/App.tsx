@@ -13,6 +13,7 @@ import {
   api,
   isTauri,
   onIndexStatus,
+  onOpenGlobalSearch,
   onOpenPath,
   onOpenScan,
   onQuitBlocked,
@@ -430,6 +431,12 @@ export default function App() {
           });
           if (quit) void api.quitNow();
         })();
+      }),
+      onOpenGlobalSearch(() => {
+        if (disposed) return;
+        const store = useAppStore.getState();
+        store.setSearchSeed("", "index");
+        store.setSearchOpen(true, "keyboard");
       }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;

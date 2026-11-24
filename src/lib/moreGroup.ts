@@ -1,4 +1,4 @@
-import type { ChartMetric, LayoutNode, NodeRow } from "./types";
+import type { ChartMetric, ExtensionStat, LayoutNode, NodeRow } from "./types";
 
 export const DEFAULT_INSPECTOR_ROW_HEIGHT = 48;
 export const MIN_ADAPTIVE_ITEMS = 4;
@@ -75,6 +75,85 @@ export function buildGroupLayoutNode(
   if (remainingCount > 0 && hasRemainingMetric) {
     children.push({
       id: -(frame.offset + rows.length + 100),
+      name: "",
+      kind: "other",
+      size: remainingSize,
+      allocated: remainingAllocated,
+      mtime: 0,
+      file_count: remainingCount,
+      dir_count: 0,
+      flags: 0,
+      is_dir: false,
+      is_other: true,
+      other_count: remainingCount,
+      children: [],
+    });
+  }
+
+  return {
+    id: -(frame.offset + 10),
+    name: label,
+    kind: "dir",
+    size: Math.max(frame.size, shownSize),
+    allocated: Math.max(frame.allocated, shownAllocated),
+    mtime: 0,
+    file_count: frame.count,
+    dir_count: 0,
+    flags: 0,
+    is_dir: true,
+    is_other: false,
+    other_count: 0,
+    children,
+  };
+}
+
+const EXT_GROUP_ID_BASE = 0x7000_0000;
+
+export function buildExtensionGroupLayoutNode(
+  frame: MoreGroupFrame,
+  entries: readonly ExtensionStat[],
+  total: number,
+  label: string,
+  metric: ChartMetric,
+  noExtensionLabel: string,
+): LayoutNode {
+  const rowNodes: LayoutNode[] = entries.map((entry, index) => ({
+    id: EXT_GROUP_ID_BASE + frame.offset + index,
+    name: entry.ext ? `.${entry.ext}` : noExtensionLabel,
+    kind: "dir",
+    size: entry.logical,
+    allocated: entry.allocated,
+    mtime: 0,
+    file_count: entry.files,
+    dir_count: 0,
+    flags: 0,
+    is_dir: true,
+    is_other: false,
+    other_count: 0,
+    ext_group: entry.ext,
+    children: [],
+  }));
+
+  const shownAllocated = entries.reduce(
+    (sum, entry) => sum + entry.allocated,
+    0,
+  );
+  const shownSize = entries.reduce((sum, entry) => sum + entry.logical, 0);
+  const remainingByTotal =
+    total > 0 ? total - frame.offset - entries.length : 0;
+  const remainingCount = Math.max(
+    0,
+    total > 0 ? remainingByTotal : frame.count - entries.length,
+  );
+  const remainingAllocated = Math.max(0, frame.allocated - shownAllocated);
+  const remainingSize = Math.max(0, frame.size - shownSize);
+  const hasRemainingMetric =
+    metric === "logical" ? remainingSize > 0 : remainingAllocated > 0;
+
+  const children = [...rowNodes];
+  if (remainingCount > 0 && hasRemainingMetric) {
+    children.push({
+      id: -(frame.offset + entries.length + 100),
       name: "",
       kind: "other",
       size: remainingSize,

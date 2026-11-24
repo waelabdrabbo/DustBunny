@@ -100,6 +100,11 @@ describe("wrapLines", () => {
     expect(measure(lines[0]!)).toBeLessThanOrEqual(72);
   });
 
+  it("preserves leading dots on extension and dotfile labels", () => {
+    expect(wrapLines(measure, ".iso", 72, 1)).toEqual([".iso"]);
+    expect(wrapLines(measure, ".gitignore", 72, 1)).toEqual([".gitignore"]);
+  });
+
   it("returns nothing for an empty label or no room", () => {
     expect(wrapLines(measure, "  ", 72, 2)).toEqual([]);
     expect(wrapLines(measure, "Rugby", 72, 0)).toEqual([]);

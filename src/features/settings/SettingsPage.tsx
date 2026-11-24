@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +24,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { api, onUpdateProgress } from "@/lib/api";
+import { api, isTauri, onUpdateProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
@@ -62,6 +63,88 @@ export default function SettingsPage() {
     queryKey: ["indexStatus"],
     queryFn: api.indexStatus,
   });
+  const shortcutStatus = useQuery({
+    queryKey: ["shortcutStatus"],
+    queryFn: api.shortcutStatus,
+    enabled: isTauri(),
+  });
+  const shellIntegration = useQuery({
+    queryKey: ["shellIntegrationStatus"],
+    queryFn: api.shellIntegrationStatus,
+    enabled: isTauri(),
+  });
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
+
+  const setGlobalShortcut = useMutation({
+    mutationFn: (chord: string | null) => api.shortcutSet(chord),
+    onSuccess: (status) => {
+      queryClient.setQueryData(["shortcutStatus"], status);
+      setShortcutError(status.error);
+      setRecordingShortcut(false);
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+    },
+    onError: (error) => {
+      setShortcutError(errorMessage(error));
+      setRecordingShortcut(false);
+    },
+  });
+
+  const setShellIntegration = useMutation({
+    mutationFn: (enabled: boolean) => api.shellIntegrationSet(enabled),
+    onSuccess: (status) => {
+      queryClient.setQueryData(["shellIntegrationStatus"], status);
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      toast({
+        title: status.enabled
+          ? t("settings.contextMenuEnabled")
+          : t("settings.contextMenuDisabled"),
+        tone: "success",
+      });
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const handleShortcutKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (!recordingShortcut) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      setRecordingShortcut(false);
+      return;
+    }
+    if (
+      event.key === "Meta" ||
+      event.key === "Control" ||
+      event.key === "Alt" ||
+      event.key === "Shift"
+    ) {
+      return;
+    }
+    const parts: string[] = [];
+    if (event.metaKey) parts.push("CommandOrControl");
+    if (event.ctrlKey) parts.push("Control");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (parts.length === 0) {
+      setShortcutError(t("settings.shortcutNeedsModifier"));
+      return;
+    }
+    const primary =
+      event.code === "Space" || event.key === " "
+        ? "Space"
+        : event.key.length === 1
+          ? event.key.toUpperCase()
+          : event.key;
+    setGlobalShortcut.mutate([...parts, primary].join("+"));
+  };
   const [draft, setDraft] = useState<Settings | null>(null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
   const [, setRelativeTick] = useState(0);
@@ -562,6 +645,75 @@ export default function SettingsPage() {
               }
             />
           </div>
+          <div className="protected-paths-block">
+            <span className="field-label">{t("settings.protectedPaths")}</span>
+            <p className="field-hint">{t("settings.protectedPathsHint")}</p>
+            <div className="root-picker">
+              {draft.protect_user_paths.map((path) => (
+                <div className="root-row" key={path}>
+                  <span className="root-path" dir="ltr">
+                    {path}
+                  </span>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      const current = draftRef.current;
+                      if (!current) return;
+                      commit(
+                        {
+                          ...current,
+                          protect_user_paths: current.protect_user_paths.filter(
+                            (item) => item !== path,
+                          ),
+                        },
+                        true,
+                      );
+                    }}
+                    label={t("settings.removeProtectedPath")}
+                  >
+                    <X size={13} />
+                  </IconButton>
+                </div>
+              ))}
+              {draft.protect_user_paths.length === 0 ? (
+                <div className="empty-inline">
+                  {t("settings.protectedPathsEmpty")}
+                </div>
+              ) : null}
+            </div>
+            <div className="settings-action-row">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  const folder = await api.pickFolder(
+                    t("settings.addProtectedPath"),
+                  );
+                  const current = draftRef.current;
+                  if (
+                    folder &&
+                    current &&
+                    !current.protect_user_paths.includes(folder)
+                  ) {
+                    commit(
+                      {
+                        ...current,
+                        protect_user_paths: [
+                          ...current.protect_user_paths,
+                          folder,
+                        ],
+                      },
+                      true,
+                    );
+                  }
+                }}
+              >
+                <FolderPlus size={14} /> {t("settings.addProtectedPath")}
+              </Button>
+            </div>
+          </div>
         </section>
 
         <section className="settings-section">
@@ -759,6 +911,85 @@ export default function SettingsPage() {
             <p className="form-error">{indexStatus.data.error}</p>
           ) : null}
           <p className="card-note">{t("settings.indexPrivacy")}</p>
+        </section>
+
+        <section className="settings-section" id="integration">
+          <div className="settings-section-head">
+            <h2>{t("settings.integrationTitle")}</h2>
+            <p>{t("settings.integrationSubtitle")}</p>
+          </div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={Boolean(
+                shellIntegration.data?.enabled ?? draft.os_context_menu_enabled,
+              )}
+              disabled={
+                !isTauri() ||
+                setShellIntegration.isPending ||
+                shellIntegration.data?.supported === false
+              }
+              onChange={(event) =>
+                setShellIntegration.mutate(event.target.checked)
+              }
+            />
+            <span>{t("settings.contextMenuLabel")}</span>
+          </label>
+          <p className="field-hint">
+            {shellIntegration.data
+              ? `${shellIntegration.data.platform_label} · ${shellIntegration.data.detail}`
+              : t("settings.contextMenuHint")}
+          </p>
+
+          <div className="shortcut-setting-block">
+            <span className="field-label">
+              {t("settings.globalShortcutLabel")}
+            </span>
+            <p className="field-hint">{t("settings.globalShortcutHint")}</p>
+            <div className="settings-action-row">
+              <button
+                type="button"
+                className={cn(
+                  "shortcut-recorder",
+                  recordingShortcut && "is-recording",
+                )}
+                disabled={
+                  !isTauri() ||
+                  setGlobalShortcut.isPending ||
+                  shortcutStatus.data?.supported === false
+                }
+                onClick={() => {
+                  setShortcutError(null);
+                  setRecordingShortcut((current) => !current);
+                }}
+                onKeyDown={handleShortcutKeyDown}
+                onBlur={() => setRecordingShortcut(false)}
+              >
+                {recordingShortcut
+                  ? t("settings.shortcutPressKeys")
+                  : (shortcutStatus.data?.chord ??
+                      draft.global_search_shortcut) ||
+                    t("settings.shortcutUnset")}
+              </button>
+              {shortcutStatus.data?.chord || draft.global_search_shortcut ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={setGlobalShortcut.isPending}
+                  onClick={() => setGlobalShortcut.mutate(null)}
+                >
+                  {t("common.clear")}
+                </Button>
+              ) : null}
+            </div>
+            {shortcutStatus.data?.supported === false ? (
+              <p className="field-hint">{t("settings.shortcutUnsupported")}</p>
+            ) : null}
+            {shortcutError ? (
+              <p className="form-error">{shortcutError}</p>
+            ) : null}
+          </div>
         </section>
 
         <AccessSettings />

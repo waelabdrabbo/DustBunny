@@ -425,15 +425,25 @@ impl AppState {
             if let Some(environment) = slot.as_ref() {
                 return Arc::clone(environment);
             }
-            let environment = Arc::new(CleanupEnvironment::discover(vec![
-                self.store.paths.root.clone(),
-            ]));
+            let mut excluded = vec![self.store.paths.root.clone()];
+            for path in self.settings().protect_user_paths {
+                let trimmed = path.trim();
+                if !trimmed.is_empty() {
+                    excluded.push(std::path::PathBuf::from(trimmed));
+                }
+            }
+            let environment = Arc::new(CleanupEnvironment::discover(excluded));
             *slot = Some(Arc::clone(&environment));
             return environment;
         }
-        Arc::new(CleanupEnvironment::discover(vec![
-            self.store.paths.root.clone(),
-        ]))
+        let mut excluded = vec![self.store.paths.root.clone()];
+        for path in self.settings().protect_user_paths {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                excluded.push(std::path::PathBuf::from(trimmed));
+            }
+        }
+        Arc::new(CleanupEnvironment::discover(excluded))
     }
 
     pub fn invalidate_cleanup_caches(&self) {

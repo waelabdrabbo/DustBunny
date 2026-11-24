@@ -9,7 +9,17 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AlertTriangle, Check, ShieldCheck, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Download,
+  ExternalLink,
+  History,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
@@ -31,6 +41,9 @@ import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import BrandIllustration from "@/components/BrandIllustration";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
+import CleanupHistory from "./CleanupHistory";
+import ExportDialog from "@/components/ExportDialog";
+import Select from "@/components/Select";
 import type {
   CategorySummary,
   CleanupCategory,
@@ -268,9 +281,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [resultOpen, setResultOpen] = useState(false);
   const [resultBeforeBytes, setResultBeforeBytes] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(new Set());
   const reducedMotion = useReducedMotion();
   const reviewFocus = useReturnFocus();
   const resultFocus = useReturnFocus();
+  const rulesFocus = useReturnFocus();
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -282,7 +300,24 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryKey: ["cleanupActivity"],
     queryFn: api.cleanupActivity,
   });
-  const items = cleanup.data?.items ?? NO_ITEMS;
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settingsGet,
+    enabled: rulesOpen,
+  });
+  const trashInfo = useQuery({
+    queryKey: ["trashInfo"],
+    queryFn: api.trashInfo,
+    enabled: category === "trash",
+  });
+  const rawItems = cleanup.data?.items ?? NO_ITEMS;
+  const items = useMemo(
+    () =>
+      ignoredPaths.size === 0
+        ? rawItems
+        : rawItems.filter((item) => !ignoredPaths.has(item.path)),
+    [ignoredPaths, rawItems],
+  );
   const initializedScan = useRef<string | null>(null);
 
   useEffect(() => {
@@ -599,20 +634,131 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     });
   }, [t, toast]);
 
+  const ignorePath = useMutation({
+    mutationFn: (path: string) => api.cleanupIgnoreAdd(path),
+    onMutate: (path) => {
+      setIgnoredPaths((current) => {
+        const next = new Set(current);
+        next.add(path);
+        return next;
+      });
+    },
+    onSuccess: (_settings, path) => {
+      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      toast({
+        title: t("cleanup.ignoredToast"),
+        message: path,
+        tone: "neutral",
+        action: {
+          label: t("cleanup.undo"),
+          onClick: () => {
+            setIgnoredPaths((current) => {
+              const next = new Set(current);
+              next.delete(path);
+              return next;
+            });
+            void api.cleanupIgnoreRemove(path).then(() => {
+              void queryClient.invalidateQueries({
+                queryKey: ["cleanupScan", scanId],
+              });
+              void queryClient.invalidateQueries({ queryKey: ["settings"] });
+            });
+          },
+        },
+      });
+    },
+    onError: (err, path) => {
+      setIgnoredPaths((current) => {
+        const next = new Set(current);
+        next.delete(path);
+        return next;
+      });
+      fail(err);
+    },
+  });
+
+  const saveThresholds = useMutation({
+    mutationFn: async (patch: {
+      cleanup_large_file_mb?: number;
+      cleanup_old_file_days?: number;
+      cleanup_old_download_days?: number;
+    }) => {
+      const current = settingsQuery.data ?? (await api.settingsGet());
+      return api.settingsSet({ ...current, ...patch });
+    },
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
+    },
+    onError: fail,
+  });
+
+  const emptyTrash = useMutation({
+    mutationFn: () => api.trashEmpty(true),
+    onSuccess: (res) => {
+      toast({
+        title: t("cleanup.trashEmptiedTitle"),
+        message: t("cleanup.trashEmptiedBody", {
+          count: formatCount(res.removed, locale),
+          size: formatBytes(res.bytes, locale),
+        }),
+        tone: "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    },
+    onError: fail,
+  });
+
+  const requestEmptyTrash = async () => {
+    if (emptyTrash.isPending) return;
+    const returnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const info = trashInfo.data;
+    const confirmed = await confirmDestructive({
+      title: t("cleanup.emptyTrashConfirmTitle"),
+      message: t("cleanup.emptyTrashConfirmBody", {
+        count: formatCount(info?.items ?? 0, locale),
+        size: formatBytes(info?.bytes ?? 0, locale),
+      }),
+      okLabel: t("cleanup.emptyTrash"),
+      cancelLabel: t("common.cancel"),
+      tone: "danger",
+      returnFocus,
+    });
+    if (confirmed) emptyTrash.mutate();
+  };
+
   const menuItems = useCallback(
-    (item: CleanupItem, checked: boolean): ContextMenuEntry[] => [
-      { label: revealLabel, onSelect: () => reveal(item.path) },
-      {
-        label: t("shortcuts.copyPath"),
-        onSelect: () => void copyPath(item.path),
-      },
-      { separator: true },
-      {
-        label: checked ? t("cleanup.deselect") : t("cleanup.select"),
-        onSelect: () => toggle(item.node_id),
-      },
-    ],
-    [reveal, revealLabel, t, toggle],
+    (item: CleanupItem, checked: boolean): ContextMenuEntry[] => {
+      const entries: ContextMenuEntry[] = [
+        { label: revealLabel, onSelect: () => reveal(item.path) },
+        {
+          label: t("shortcuts.copyPath"),
+          onSelect: () => void copyPath(item.path),
+        },
+        { separator: true },
+        {
+          label: checked ? t("cleanup.deselect") : t("cleanup.select"),
+          onSelect: () => toggle(item.node_id),
+        },
+      ];
+      if (item.category !== "trash") {
+        entries.push({
+          label: t("cleanup.ignorePath"),
+          onSelect: () => ignorePath.mutate(item.path),
+        });
+      }
+      return entries;
+    },
+    [ignorePath, reveal, revealLabel, t, toggle],
   );
 
   const preview = useMutation({
@@ -669,6 +815,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: fail,
@@ -846,43 +994,77 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 </p>
               ) : null}
             </div>
-            <div className="cleanup-ledger-actions">
-              {selectTargetIds.length > 0 ? (
-                <TextButton
+            <div className="cleanup-ledger-end">
+              <div className="cleanup-ledger-tools">
+                <Button
                   type="button"
-                  disabled={allTargetsSelected}
-                  onClick={() =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      for (const id of selectTargetIds) next.add(id);
-                      return next;
-                    })
-                  }
+                  size="sm"
+                  variant="ghost"
+                  icon={<SlidersHorizontal size={13} />}
+                  onClick={() => setRulesOpen(true)}
+                  aria-label={t("cleanup.rulesTitle")}
                 >
-                  {category === "duplicates"
-                    ? t("cleanup.selectDuplicates")
-                    : visibleSafeCount > 0
-                      ? t("cleanup.selectSafe")
-                      : t("cleanup.selectAllItems")}
-                </TextButton>
-              ) : null}
-              {visibleSelectable.length > 0 ? (
-                <TextButton
+                  {t("cleanup.rulesAction")}
+                </Button>
+                <Button
                   type="button"
-                  disabled={visibleSelectedCount === 0}
-                  onClick={() =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      for (const item of visibleSelectable) {
-                        next.delete(item.node_id);
-                      }
-                      return next;
-                    })
-                  }
+                  size="sm"
+                  variant="ghost"
+                  icon={<History size={13} />}
+                  onClick={() => setHistoryOpen(true)}
+                  aria-label={t("cleanup.historyTitle")}
                 >
-                  {t("cleanup.deselectAll")}
-                </TextButton>
-              ) : null}
+                  {t("cleanup.historyAction")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={<Download size={13} />}
+                  onClick={() => setExportOpen(true)}
+                  aria-label={t("export.menuAction")}
+                >
+                  {t("export.shortAction")}
+                </Button>
+              </div>
+              <div className="cleanup-ledger-actions">
+                {selectTargetIds.length > 0 ? (
+                  <TextButton
+                    type="button"
+                    disabled={allTargetsSelected}
+                    onClick={() =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        for (const id of selectTargetIds) next.add(id);
+                        return next;
+                      })
+                    }
+                  >
+                    {category === "duplicates"
+                      ? t("cleanup.selectDuplicates")
+                      : visibleSafeCount > 0
+                        ? t("cleanup.selectSafe")
+                        : t("cleanup.selectAllItems")}
+                  </TextButton>
+                ) : null}
+                {visibleSelectable.length > 0 ? (
+                  <TextButton
+                    type="button"
+                    disabled={visibleSelectedCount === 0}
+                    onClick={() =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        for (const item of visibleSelectable) {
+                          next.delete(item.node_id);
+                        }
+                        return next;
+                      })
+                    }
+                  >
+                    {t("cleanup.deselectAll")}
+                  </TextButton>
+                ) : null}
+              </div>
             </div>
           </div>
 
@@ -890,6 +1072,46 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <Notice variant="note" className="cleanup-scan-note">
               {t("cleanup.duplicatesPartial")}
             </Notice>
+          ) : null}
+
+          {category === "trash" && trashInfo.data?.supported ? (
+            <div className="cleanup-trash-bar">
+              <div className="cleanup-trash-copy">
+                <strong>
+                  {trashInfo.data.restricted
+                    ? t("cleanup.trashRestricted")
+                    : t("cleanup.trashStats", {
+                        count: formatCount(trashInfo.data.items, locale),
+                        size: formatBytes(trashInfo.data.bytes, locale),
+                      })}
+                </strong>
+              </div>
+              <div className="cleanup-trash-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={<ExternalLink size={13} />}
+                  onClick={() => void api.openTrash().catch(fail)}
+                >
+                  {t("cleanup.openTrash")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger-ghost"
+                  disabled={
+                    emptyTrash.isPending ||
+                    (!trashInfo.data.restricted && trashInfo.data.items === 0)
+                  }
+                  loading={emptyTrash.isPending}
+                  icon={<Trash2 size={13} />}
+                  onClick={() => void requestEmptyTrash()}
+                >
+                  {t("cleanup.emptyTrash")}
+                </Button>
+              </div>
+            </div>
           ) : null}
 
           <div className="cleanup-list-tools">
@@ -1242,6 +1464,133 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <Dialog.Root open={rulesOpen} onOpenChange={setRulesOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content
+            className="dialog-content cleanup-rules-dialog"
+            {...rulesFocus}
+          >
+            <DialogHeader
+              title={t("cleanup.rulesTitle")}
+              description={t("cleanup.rulesSubtitle")}
+              actions={<DialogCloseButton />}
+            />
+            <div className="dialog-body cleanup-rules-body">
+              <div className="cleanup-rule-row">
+                <span>{t("cleanup.ruleLargeFiles")}</span>
+                <Select
+                  aria-label={t("cleanup.ruleLargeFiles")}
+                  value={String(
+                    settingsQuery.data?.cleanup_large_file_mb ?? 500,
+                  )}
+                  onValueChange={(value) =>
+                    saveThresholds.mutate({
+                      cleanup_large_file_mb: Number(value),
+                    })
+                  }
+                  options={[
+                    { value: "100", label: "100 MB" },
+                    { value: "250", label: "250 MB" },
+                    { value: "500", label: "500 MB" },
+                    { value: "1024", label: "1 GB" },
+                    { value: "2048", label: "2 GB" },
+                  ]}
+                />
+              </div>
+              <div className="cleanup-rule-row">
+                <span>{t("cleanup.ruleOldFiles")}</span>
+                <Select
+                  aria-label={t("cleanup.ruleOldFiles")}
+                  value={String(
+                    settingsQuery.data?.cleanup_old_file_days ?? 365,
+                  )}
+                  onValueChange={(value) =>
+                    saveThresholds.mutate({
+                      cleanup_old_file_days: Number(value),
+                    })
+                  }
+                  options={[
+                    {
+                      value: "90",
+                      label: t("cleanup.daysCount", { count: 90 }),
+                    },
+                    {
+                      value: "180",
+                      label: t("cleanup.daysCount", { count: 180 }),
+                    },
+                    {
+                      value: "365",
+                      label: t("cleanup.daysCount", { count: 365 }),
+                    },
+                    {
+                      value: "730",
+                      label: t("cleanup.daysCount", { count: 730 }),
+                    },
+                  ]}
+                />
+              </div>
+              <div className="cleanup-rule-row">
+                <span>{t("cleanup.ruleOldDownloads")}</span>
+                <Select
+                  aria-label={t("cleanup.ruleOldDownloads")}
+                  value={String(
+                    settingsQuery.data?.cleanup_old_download_days ?? 30,
+                  )}
+                  onValueChange={(value) =>
+                    saveThresholds.mutate({
+                      cleanup_old_download_days: Number(value),
+                    })
+                  }
+                  options={[
+                    {
+                      value: "14",
+                      label: t("cleanup.daysCount", { count: 14 }),
+                    },
+                    {
+                      value: "30",
+                      label: t("cleanup.daysCount", { count: 30 }),
+                    },
+                    {
+                      value: "90",
+                      label: t("cleanup.daysCount", { count: 90 }),
+                    },
+                    {
+                      value: "180",
+                      label: t("cleanup.daysCount", { count: 180 }),
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="dialog-actions">
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => setRulesOpen(false)}
+              >
+                {t("cleanup.done")}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <CleanupHistory
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        locale={locale}
+      />
+
+      <ExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        scanId={scanId}
+        target="cleanup"
+        defaultStem="dustbunny-cleanup"
+        locale={locale}
+      />
     </div>
   );
 }

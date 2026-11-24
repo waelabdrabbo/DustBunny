@@ -51,6 +51,8 @@ pub enum Command {
     Coverage(commands::coverage::CoverageArgs),
     /// Compare two saved scans.
     Diff(commands::diff::DiffArgs),
+    /// Export a saved scan to CSV, JSON, or Markdown.
+    Export(commands::export::ExportArgs),
     /// Search a saved scan.
     Search(commands::search::SearchArgs),
     /// Remove scans or selected files with safety checks.
@@ -83,6 +85,7 @@ pub fn should_run_cli(args: &[OsString]) -> bool {
             | "history"
             | "coverage"
             | "diff"
+            | "export"
             | "search"
             | "clean"
             | "index"
@@ -121,6 +124,7 @@ fn run(cli: Cli) -> dustbunny_core::Result<i32> {
         Command::History(args) => commands::history::run(&store, args),
         Command::Coverage(args) => commands::coverage::run(&store, args),
         Command::Diff(args) => commands::diff::run(&store, args),
+        Command::Export(args) => commands::export::run(&store, args),
         Command::Search(args) => commands::search::run(&store, args),
         Command::Clean(args) => commands::clean::run(&store, args),
         Command::Index(args) => commands::index::run(&store, args),

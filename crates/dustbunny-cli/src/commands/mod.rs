@@ -2,6 +2,7 @@ pub mod clean;
 pub mod completions;
 pub mod coverage;
 pub mod diff;
+pub mod export;
 pub mod history;
 pub mod index;
 pub mod info;

@@ -1,19 +1,28 @@
+use crate::hotkey::{self, ShortcutStatus};
 use crate::open;
 #[cfg(target_os = "macos")]
 use crate::quick_look;
+use crate::shell_integration::{self, ShellIntegrationStatus};
 use crate::state::{
     AppState, CleanupCache, CloudConnectJob, IndexData, IndexStatus, ScanView, SshChallenge,
 };
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::cleanup::{
-    CleanupActivity, CleanupCategory, CleanupPlan, CleanupResult, CleanupScan,
-    CleanupSummaryRecord, DuplicateOptions, SafetyLevel, apply_duplicates, clear_summary,
-    collect_duplicate_candidates, delete_paths_permanently, find_duplicates, plan_from_nodes,
-    read_summary, scan_tree_for_cleanup, summarize_journal, trash_paths, validate_path_for_cleanup,
-    write_summary,
+    CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
+    CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
+    clear_summary, collect_duplicate_candidates_for_env, delete_paths_permanently, find_duplicates,
+    plan_from_nodes, read_journal_page, read_summary, scan_tree_for_cleanup_with_thresholds,
+    summarize_journal, trash_paths, validate_path_for_cleanup, write_summary,
 };
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
+use dustbunny_core::export::{
+    ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_scan_tree,
+};
+use dustbunny_core::filetypes::{
+    ExtSubtreeTotals, ExtensionBreakdown, ExtensionFilesPage, compute_ext_subtree_totals,
+    group_files_by_extension, list_extension_files, summarize_extensions,
+};
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
 use dustbunny_core::remote::rclone;
@@ -26,6 +35,7 @@ use dustbunny_core::source::{
     CloudTarget, RemoteSpec, ScanOrigin, SshAuthKind, SshConnect, SshSecret,
 };
 use dustbunny_core::store::{CoverageSummary, LiveStateMeta, SnapshotMeta, SnapshotTotals};
+use dustbunny_core::trash_ops::{self, TrashEmptyResult, TrashInfo};
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
@@ -174,6 +184,8 @@ pub struct LayoutNode {
     pub is_dir: bool,
     pub is_other: bool,
     pub other_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_group: Option<String>,
     pub children: Vec<LayoutNode>,
 }
 
@@ -890,6 +902,35 @@ pub async fn pick_file(app: AppHandle, title: Option<String>) -> Option<String> 
             .file()
             .set_title(title.unwrap_or_else(|| "Choose a private key".to_owned()))
             .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+pub async fn pick_save_file(
+    app: AppHandle,
+    title: Option<String>,
+    default_name: Option<String>,
+    extension: Option<String>,
+) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title(title.unwrap_or_else(|| "Export report".to_owned()));
+        if let Some(name) = default_name {
+            builder = builder.set_file_name(name);
+        }
+        if let Some(ext) = extension {
+            builder = builder.add_filter(ext.to_uppercase(), &[ext.as_str()]);
+        }
+        builder
+            .blocking_save_file()
             .and_then(|path| path.into_path().ok())
             .map(|path| path.display().to_string())
     })
@@ -1705,6 +1746,7 @@ pub async fn scan_get(app: AppHandle, scan_id: String) -> ApiResult<ScanSummary>
 static LAYOUT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn scan_get_layout(
     app: AppHandle,
     scan_id: String,
@@ -1712,12 +1754,88 @@ pub async fn scan_get_layout(
     depth: Option<u32>,
     max_children: Option<u32>,
     metric: Option<String>,
+    ext_filter: Option<String>,
+    group_by: Option<String>,
 ) -> ApiResult<LayoutResponse> {
     #[cfg(feature = "e2e-testing")]
     LAYOUT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     off_thread("scan layout", move || {
         let state = app.state::<AppState>();
-        scan_layout(&state, scan_id, focus, depth, max_children, metric)
+        scan_layout(
+            &state,
+            scan_id,
+            focus,
+            depth,
+            max_children,
+            metric,
+            ext_filter,
+            group_by,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn scan_get_extensions(
+    app: AppHandle,
+    scan_id: String,
+    focus: Option<NodeId>,
+    metric: Option<String>,
+    limit: Option<usize>,
+) -> ApiResult<ExtensionBreakdown> {
+    off_thread("scan extensions", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let focus = tree.fit_to_root(focus);
+        let by_logical = metric.as_deref() == Some("logical");
+        Ok(summarize_extensions(
+            &tree,
+            focus,
+            by_logical,
+            limit.unwrap_or(200),
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn scan_get_extension_files(
+    app: AppHandle,
+    scan_id: String,
+    focus: Option<NodeId>,
+    ext: String,
+    sort: Option<String>,
+    metric: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    filter: Option<String>,
+) -> ApiResult<ExtensionFilesPage> {
+    off_thread("scan extension files", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let posix = view.is_remote();
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let focus = tree.fit_to_root(focus);
+        let by_logical = metric.as_deref() == Some("logical");
+        Ok(list_extension_files(
+            &tree,
+            focus,
+            &ext,
+            sort.as_deref().unwrap_or("size"),
+            by_logical,
+            offset.unwrap_or(0),
+            limit.unwrap_or(100),
+            filter.as_deref(),
+            posix,
+        ))
     })
     .await
 }
@@ -1743,6 +1861,7 @@ pub fn dev_layout_calls() -> ApiResult<u64> {
 const SCANNING_LAYOUT_BUDGET: usize = 800;
 const FULL_LAYOUT_BUDGET: usize = 5000;
 
+#[allow(clippy::too_many_arguments)]
 fn scan_layout(
     state: &AppState,
     scan_id: String,
@@ -1750,6 +1869,8 @@ fn scan_layout(
     depth: Option<u32>,
     max_children: Option<u32>,
     metric: Option<String>,
+    ext_filter: Option<String>,
+    group_by: Option<String>,
 ) -> ApiResult<LayoutResponse> {
     let view = state.get_or_load(&scan_id)?;
     let tree = view
@@ -1773,15 +1894,39 @@ fn scan_layout(
         FULL_LAYOUT_BUDGET
     };
     let mut truncated = false;
-    let focus_node = build_layout_node(
-        &tree,
-        focus,
-        depth,
-        max_children,
-        sort,
-        &mut budget,
-        &mut truncated,
-    );
+    let focus_node = if let Some(ext) = ext_filter.as_deref() {
+        let ext_totals = compute_ext_subtree_totals(&tree, focus, ext);
+        build_ext_layout_node(
+            &tree,
+            focus,
+            depth,
+            max_children,
+            by_logical,
+            &mut budget,
+            &mut truncated,
+            &ext_totals,
+        )
+    } else if group_by.as_deref() == Some("extension") {
+        build_extensions_overview_layout_node(
+            &tree,
+            focus,
+            depth,
+            max_children,
+            by_logical,
+            &mut budget,
+            &mut truncated,
+        )
+    } else {
+        build_layout_node(
+            &tree,
+            focus,
+            depth,
+            max_children,
+            sort,
+            &mut budget,
+            &mut truncated,
+        )
+    };
     let mut ancestors = Vec::new();
     let mut current = tree
         .nodes
@@ -1955,11 +2100,103 @@ pub async fn history_compare(
         let state = app.state::<AppState>();
         let base = state.store.load_meta(&base_id)?;
         let target = state.store.load_meta(&target_id)?;
+        let base_view = state.get_loaded(&base_id);
+        let target_view = state.get_loaded(&target_id);
+        let base_disk = if base_view.is_none() && state.store.keeps_tree(&base_id) {
+            state.store.load(&base_id).ok().map(|snap| snap.tree)
+        } else {
+            None
+        };
+        let target_disk = if target_view.is_none() && state.store.keeps_tree(&target_id) {
+            state.store.load(&target_id).ok().map(|snap| snap.tree)
+        } else {
+            None
+        };
+
+        let comparison = match (&base_view, &base_disk, &target_view, &target_disk) {
+            (Some(bv), _, Some(tv), _) => match (bv.tree.read(), tv.tree.read()) {
+                (Ok(bt), Ok(tt)) => {
+                    dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, &tt)
+                }
+                _ => dustbunny_core::diff::compare_history(&base, &target),
+            },
+            (Some(bv), _, None, Some(tt)) => match bv.tree.read() {
+                Ok(bt) => dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, tt),
+                _ => dustbunny_core::diff::compare_history(&base, &target),
+            },
+            (None, Some(bt), Some(tv), _) => match tv.tree.read() {
+                Ok(tt) => dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, &tt),
+                _ => dustbunny_core::diff::compare_history(&base, &target),
+            },
+            (None, Some(bt), None, Some(tt)) => {
+                dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, tt)
+            }
+            _ => dustbunny_core::diff::compare_history(&base, &target),
+        };
+
         Ok(HistoryComparisonResponse {
-            comparison: dustbunny_core::diff::compare_history(&base, &target),
-            base_available: state.get_loaded(&base_id).is_some(),
-            target_available: state.get_loaded(&target_id).is_some(),
+            comparison,
+            base_available: base_view.is_some() || base_disk.is_some(),
+            target_available: target_view.is_some() || target_disk.is_some(),
         })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn scan_export(
+    app: AppHandle,
+    scan_id: String,
+    dest_path: String,
+    options: ExportOptions,
+) -> ApiResult<ExportStats> {
+    off_thread("scan export", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let meta = view.meta.lock().ok().and_then(|slot| slot.clone());
+        let posix = view.is_remote();
+        let file =
+            std::fs::File::create(&dest_path).map_err(|err| ApiError::from(Error::Io(err)))?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        export_scan_tree(&tree, meta.as_ref(), posix, &options, file, &dest_path)
+            .map_err(ApiError::from)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_export(
+    app: AppHandle,
+    scan_id: String,
+    dest_path: String,
+    format: ExportFormat,
+) -> ApiResult<ExportStats> {
+    off_thread("cleanup export", move || {
+        let state = app.state::<AppState>();
+        let cached = state
+            .cleanup_cache
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .filter(|cache| cache.scan_id == scan_id);
+        let scan = if let Some(cache) = cached {
+            cache.scan.clone()
+        } else {
+            let view = state.get_or_load(&scan_id)?;
+            let thresholds = CleanupThresholds::from_settings(&state.settings());
+            let environment = state.cleanup_environment();
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds)
+        };
+        let file =
+            std::fs::File::create(&dest_path).map_err(|err| ApiError::from(Error::Io(err)))?;
+        export_cleanup_report(&scan, format, file, &dest_path).map_err(ApiError::from)
     })
     .await
 }
@@ -1999,6 +2236,7 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
             return Ok(cached.scan.clone());
         }
         let options = DuplicateOptions::default();
+        let thresholds = CleanupThresholds::from_settings(&state.settings());
         let environment = state.cleanup_environment();
         let (mut scan, candidates) = {
             let tree = view
@@ -2006,8 +2244,8 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
                 .read()
                 .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
             (
-                scan_tree_for_cleanup(&tree, &view.id, &environment),
-                collect_duplicate_candidates(&tree, options.min_bytes),
+                scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds),
+                collect_duplicate_candidates_for_env(&tree, options.min_bytes, &environment),
             )
         };
         let duplicates = find_duplicates(candidates, &view.id, &options);
@@ -2057,6 +2295,77 @@ pub async fn cleanup_activity(app: AppHandle) -> ApiResult<CleanupActivity> {
     off_thread("cleanup activity", move || {
         let state = app.state::<AppState>();
         Ok(read_activity(&state))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_journal(
+    app: AppHandle,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> ApiResult<CleanupJournalPage> {
+    off_thread("cleanup journal", move || {
+        let state = app.state::<AppState>();
+        let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
+        let Ok(file) = std::fs::File::open(path) else {
+            return Ok(CleanupJournalPage::default());
+        };
+        Ok(read_journal_page(
+            std::io::BufReader::new(file),
+            offset.unwrap_or(0),
+            limit.unwrap_or(30),
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_ignore_add(app: AppHandle, path: String) -> ApiResult<Settings> {
+    off_thread("cleanup ignore add", move || {
+        let state = app.state::<AppState>();
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(ApiError {
+                code: "invalid_input".to_owned(),
+                message: "path cannot be empty".to_owned(),
+            });
+        }
+        let mut settings = state.settings();
+        if !settings
+            .protect_user_paths
+            .iter()
+            .any(|existing| existing == trimmed)
+        {
+            settings.protect_user_paths.push(trimmed.to_owned());
+        }
+        settings.sanitize();
+        settings.save(&state.store.paths.settings_file)?;
+        if let Ok(mut slot) = state.settings.write() {
+            *slot = settings.clone();
+        }
+        state.invalidate_cleanup_caches();
+        Ok(settings)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_ignore_remove(app: AppHandle, path: String) -> ApiResult<Settings> {
+    off_thread("cleanup ignore remove", move || {
+        let state = app.state::<AppState>();
+        let trimmed = path.trim();
+        let mut settings = state.settings();
+        settings
+            .protect_user_paths
+            .retain(|existing| existing != trimmed);
+        settings.sanitize();
+        settings.save(&state.store.paths.settings_file)?;
+        if let Ok(mut slot) = state.settings.write() {
+            *slot = settings.clone();
+        }
+        state.invalidate_cleanup_caches();
+        Ok(settings)
     })
     .await
 }
@@ -2413,6 +2722,36 @@ pub async fn history_pin(app: AppHandle, scan_id: String, pinned: bool) -> ApiRe
 }
 
 #[tauri::command]
+pub async fn history_keep_tree(
+    app: AppHandle,
+    scan_id: String,
+    keep: bool,
+) -> ApiResult<SnapshotMeta> {
+    off_thread("history keep tree", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_loaded(&scan_id);
+        let meta = if keep {
+            if let Some(view) = &view {
+                let tree = view
+                    .tree
+                    .read()
+                    .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+                state.store.set_keep_tree(&scan_id, true, Some(&tree))?
+            } else {
+                state.store.set_keep_tree(&scan_id, true, None)?
+            }
+        } else {
+            state.store.set_keep_tree(&scan_id, false, None)?
+        };
+        if let Some(view) = view {
+            view.set_meta(meta.clone());
+        }
+        Ok(meta)
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn settings_get(state: State<'_, AppState>) -> Settings {
     state.settings()
 }
@@ -2421,14 +2760,21 @@ pub fn settings_get(state: State<'_, AppState>) -> Settings {
 pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Settings> {
     off_thread("settings save", move || {
         let state = app.state::<AppState>();
-        let prev_auto_sync = state.settings().index_auto_sync;
+        let prev = state.settings();
         let mut settings = settings;
         settings.sanitize();
         settings.save(&state.store.paths.settings_file)?;
         if let Ok(mut slot) = state.settings.write() {
             *slot = settings.clone();
         }
-        if prev_auto_sync != settings.index_auto_sync {
+        if prev.protect_user_paths != settings.protect_user_paths
+            || prev.cleanup_large_file_mb != settings.cleanup_large_file_mb
+            || prev.cleanup_old_file_days != settings.cleanup_old_file_days
+            || prev.cleanup_old_download_days != settings.cleanup_old_download_days
+        {
+            state.invalidate_cleanup_caches();
+        }
+        if prev.index_auto_sync != settings.index_auto_sync {
             if settings.index_auto_sync {
                 crate::index_live::start(app.clone());
             } else {
@@ -2442,6 +2788,63 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
             }
         }
         Ok(settings)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shortcut_status(app: AppHandle) -> ApiResult<ShortcutStatus> {
+    off_thread("shortcut status", move || {
+        let state = app.state::<AppState>();
+        Ok(hotkey::current_status(
+            state.settings().global_search_shortcut,
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shortcut_set(app: AppHandle, chord: Option<String>) -> ApiResult<ShortcutStatus> {
+    off_thread("shortcut set", move || {
+        let status = hotkey::apply_shortcut(&app, chord);
+        if status.error.is_none() {
+            let state = app.state::<AppState>();
+            let mut settings = state.settings();
+            settings.global_search_shortcut = status.chord.clone();
+            settings.sanitize();
+            settings.save(&state.store.paths.settings_file)?;
+            if let Ok(mut slot) = state.settings.write() {
+                *slot = settings;
+            }
+        }
+        Ok(status)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shell_integration_status() -> ApiResult<ShellIntegrationStatus> {
+    off_thread("shell integration status", move || {
+        Ok(shell_integration::status())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shell_integration_set(
+    app: AppHandle,
+    enabled: bool,
+) -> ApiResult<ShellIntegrationStatus> {
+    off_thread("shell integration set", move || {
+        let status = shell_integration::set_enabled(enabled)?;
+        let state = app.state::<AppState>();
+        let mut settings = state.settings();
+        settings.os_context_menu_enabled = status.enabled;
+        settings.save(&state.store.paths.settings_file)?;
+        if let Ok(mut slot) = state.settings.write() {
+            *slot = settings;
+        }
+        Ok(status)
     })
     .await
 }
@@ -2496,6 +2899,55 @@ pub async fn trash_open() -> ApiResult<()> {
         open::open_trash().map_err(ApiError::from)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn trash_info() -> ApiResult<TrashInfo> {
+    off_thread("trash info", move || Ok(trash_ops::inspect_trash())).await
+}
+
+#[tauri::command]
+pub async fn trash_empty(app: AppHandle, confirmed: bool) -> ApiResult<TrashEmptyResult> {
+    off_thread("empty trash", move || {
+        if !confirmed {
+            return Err(ApiError {
+                code: "confirmation_required".to_owned(),
+                message: "emptying Trash requires explicit confirmation".to_owned(),
+            });
+        }
+        let result = trash_ops::empty_trash()?;
+        let state = app.state::<AppState>();
+        if let Err(err) = append_trash_empty_journal(&state.store.paths.root, &result) {
+            tracing::warn!(?err, "cannot write trash empty journal entry");
+        }
+        state.invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+fn append_trash_empty_journal(data_root: &Path, result: &TrashEmptyResult) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = data_root.join("cleanup");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("journal.jsonl");
+    let entry = json!({
+        "at": result.finished_at,
+        "scan_id": "",
+        "token": "",
+        "items": [],
+        "mode": "trash_empty",
+        "removed": result.removed,
+        "failed": 0,
+        "bytes": result.bytes,
+        "errors": [],
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{entry}")?;
+    Ok(())
 }
 
 fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
@@ -2678,6 +3130,7 @@ fn build_layout_node(
                 is_dir: false,
                 is_other: true,
                 other_count: hidden,
+                ext_group: None,
                 children: Vec::new(),
             };
             children.push(other);
@@ -2701,6 +3154,294 @@ fn build_layout_node(
         is_dir: node.kind == EntryKind::Directory,
         is_other: false,
         other_count: 0,
+        ext_group: None,
+        children,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_ext_layout_node(
+    tree: &Tree,
+    id: NodeId,
+    depth: u32,
+    max_children: usize,
+    by_logical: bool,
+    budget: &mut usize,
+    truncated: &mut bool,
+    ext_totals: &std::collections::HashMap<NodeId, ExtSubtreeTotals>,
+) -> LayoutNode {
+    let node = &tree.nodes[id as usize];
+    let totals = ext_totals.get(&id).copied().unwrap_or_default();
+    let mut children = Vec::new();
+    if depth > 0 && node.kind == EntryKind::Directory && *budget > 0 {
+        let mut ranked: Vec<NodeId> = tree
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|child| !tree.nodes[*child as usize].dead && ext_totals.contains_key(child))
+            .collect();
+        ranked.sort_by(|left, right| {
+            let a = ext_totals.get(left).copied().unwrap_or_default();
+            let b = ext_totals.get(right).copied().unwrap_or_default();
+            let a_key = if by_logical { a.logical } else { a.allocated };
+            let b_key = if by_logical { b.logical } else { b.allocated };
+            b_key
+                .cmp(&a_key)
+                .then_with(|| b.files.cmp(&a.files))
+                .then_with(|| tree.name(*left).cmp(&tree.name(*right)))
+        });
+        let total = ranked.len();
+        let capacity = if total > max_children {
+            max_children.saturating_sub(1)
+        } else {
+            total
+        };
+        let mut shown_count = 0usize;
+        let mut shown_size = 0u64;
+        let mut shown_allocated = 0u64;
+        let mut shown_files = 0u32;
+        for child in ranked {
+            if *budget == 0 {
+                *truncated = true;
+                break;
+            }
+            if shown_count >= capacity {
+                break;
+            }
+            *budget -= 1;
+            shown_count += 1;
+            let child_totals = ext_totals.get(&child).copied().unwrap_or_default();
+            shown_size = shown_size.saturating_add(child_totals.logical);
+            shown_allocated = shown_allocated.saturating_add(child_totals.allocated);
+            shown_files = shown_files.saturating_add(child_totals.files);
+            children.push(build_ext_layout_node(
+                tree,
+                child,
+                depth - 1,
+                max_children,
+                by_logical,
+                budget,
+                truncated,
+                ext_totals,
+            ));
+        }
+        if total > shown_count {
+            let hidden = (total - shown_count) as u32;
+            children.push(LayoutNode {
+                id: u32::MAX - 1,
+                name: String::new(),
+                kind: "other",
+                size: totals.logical.saturating_sub(shown_size),
+                allocated: totals.allocated.saturating_sub(shown_allocated),
+                mtime: 0,
+                file_count: totals.files.saturating_sub(shown_files),
+                dir_count: 0,
+                flags: 0,
+                is_dir: false,
+                is_other: true,
+                other_count: hidden,
+                ext_group: None,
+                children: Vec::new(),
+            });
+            *truncated = true;
+        }
+    }
+    LayoutNode {
+        id,
+        name: if id == tree.root_id {
+            String::new()
+        } else {
+            tree.name(id)
+        },
+        kind: kind_label(node.kind),
+        size: totals.logical,
+        allocated: totals.allocated,
+        mtime: node.mtime,
+        file_count: totals.files,
+        dir_count: totals.dirs,
+        flags: node.flags,
+        is_dir: node.kind == EntryKind::Directory,
+        is_other: false,
+        other_count: 0,
+        ext_group: None,
+        children,
+    }
+}
+
+const EXT_GROUP_ID_BASE: NodeId = 0x7000_0000;
+
+#[allow(clippy::too_many_arguments)]
+fn build_extensions_overview_layout_node(
+    tree: &Tree,
+    focus_id: NodeId,
+    depth: u32,
+    max_children: usize,
+    by_logical: bool,
+    budget: &mut usize,
+    truncated: &mut bool,
+) -> LayoutNode {
+    let focus_node = &tree.nodes[focus_id as usize];
+    let groups = group_files_by_extension(tree, focus_id, by_logical);
+    let mut total_size = 0u64;
+    let mut total_allocated = 0u64;
+    let mut total_files = 0u32;
+    for group in &groups {
+        total_size = total_size.saturating_add(group.logical);
+        total_allocated = total_allocated.saturating_add(group.allocated);
+        total_files = total_files.saturating_add(group.files.len() as u32);
+    }
+
+    let mut children = Vec::new();
+    if depth > 0 && *budget > 0 {
+        let total_groups = groups.len();
+        let capacity = if total_groups > max_children {
+            max_children.saturating_sub(1)
+        } else {
+            total_groups
+        };
+        let mut shown_groups = 0usize;
+        let mut shown_size = 0u64;
+        let mut shown_allocated = 0u64;
+        let mut shown_files = 0u32;
+
+        for (index, group) in groups.iter().enumerate() {
+            if *budget == 0 {
+                *truncated = true;
+                break;
+            }
+            if shown_groups >= capacity {
+                break;
+            }
+            *budget -= 1;
+            shown_groups += 1;
+            shown_size = shown_size.saturating_add(group.logical);
+            shown_allocated = shown_allocated.saturating_add(group.allocated);
+            shown_files = shown_files.saturating_add(group.files.len() as u32);
+
+            let mut file_children = Vec::new();
+            if depth >= 2 && *budget > 0 {
+                let file_total = group.files.len();
+                let file_cap = if file_total > max_children {
+                    max_children.saturating_sub(1)
+                } else {
+                    file_total
+                };
+                let mut shown_file_count = 0usize;
+                let mut shown_file_size = 0u64;
+                let mut shown_file_allocated = 0u64;
+                for &file_id in &group.files {
+                    if *budget == 0 {
+                        *truncated = true;
+                        break;
+                    }
+                    if shown_file_count >= file_cap {
+                        break;
+                    }
+                    *budget -= 1;
+                    shown_file_count += 1;
+                    let file_node = &tree.nodes[file_id as usize];
+                    shown_file_size = shown_file_size.saturating_add(file_node.size);
+                    shown_file_allocated = shown_file_allocated.saturating_add(file_node.allocated);
+                    file_children.push(LayoutNode {
+                        id: file_id,
+                        name: tree.name(file_id),
+                        kind: kind_label(file_node.kind),
+                        size: file_node.size,
+                        allocated: file_node.allocated,
+                        mtime: file_node.mtime,
+                        file_count: 1,
+                        dir_count: 0,
+                        flags: file_node.flags,
+                        is_dir: false,
+                        is_other: false,
+                        other_count: 0,
+                        ext_group: None,
+                        children: Vec::new(),
+                    });
+                }
+                if file_total > shown_file_count {
+                    file_children.push(LayoutNode {
+                        id: u32::MAX - 1,
+                        name: String::new(),
+                        kind: "other",
+                        size: group.logical.saturating_sub(shown_file_size),
+                        allocated: group.allocated.saturating_sub(shown_file_allocated),
+                        mtime: 0,
+                        file_count: (file_total - shown_file_count) as u32,
+                        dir_count: 0,
+                        flags: 0,
+                        is_dir: false,
+                        is_other: true,
+                        other_count: (file_total - shown_file_count) as u32,
+                        ext_group: None,
+                        children: Vec::new(),
+                    });
+                    *truncated = true;
+                }
+            }
+
+            children.push(LayoutNode {
+                id: EXT_GROUP_ID_BASE.saturating_add(index as u32),
+                name: if group.ext.is_empty() {
+                    "(no extension)".to_owned()
+                } else {
+                    format!(".{}", group.ext)
+                },
+                kind: "dir",
+                size: group.logical,
+                allocated: group.allocated,
+                mtime: 0,
+                file_count: group.files.len() as u32,
+                dir_count: 0,
+                flags: 0,
+                is_dir: true,
+                is_other: false,
+                other_count: 0,
+                ext_group: Some(group.ext.clone()),
+                children: file_children,
+            });
+        }
+
+        if total_groups > shown_groups {
+            let hidden = (total_groups - shown_groups) as u32;
+            children.push(LayoutNode {
+                id: u32::MAX - 1,
+                name: String::new(),
+                kind: "other",
+                size: total_size.saturating_sub(shown_size),
+                allocated: total_allocated.saturating_sub(shown_allocated),
+                mtime: 0,
+                file_count: total_files.saturating_sub(shown_files),
+                dir_count: 0,
+                flags: 0,
+                is_dir: false,
+                is_other: true,
+                other_count: hidden,
+                ext_group: None,
+                children: Vec::new(),
+            });
+            *truncated = true;
+        }
+    }
+
+    LayoutNode {
+        id: focus_id,
+        name: if focus_id == tree.root_id {
+            String::new()
+        } else {
+            tree.name(focus_id)
+        },
+        kind: kind_label(focus_node.kind),
+        size: total_size,
+        allocated: total_allocated,
+        mtime: focus_node.mtime,
+        file_count: total_files,
+        dir_count: focus_node.dir_count,
+        flags: focus_node.flags,
+        is_dir: focus_node.kind == EntryKind::Directory,
+        is_other: false,
+        other_count: 0,
+        ext_group: None,
         children,
     }
 }
@@ -3141,6 +3882,73 @@ mod tests {
             &mut truncated,
         );
         assert!(node.name.is_empty());
+    }
+
+    #[test]
+    fn extensions_overview_layout_groups_by_extension_on_level_one() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/ext-layout"), 0, 0, 0);
+        let sub = tree
+            .insert_entry(
+                root,
+                dustbunny_core::tree::NewEntry {
+                    name: b"nested".to_vec(),
+                    kind: EntryKind::Directory,
+                    size: 0,
+                    allocated: 0,
+                    mtime: 0,
+                    flags: 0,
+                },
+            )
+            .unwrap();
+        let iso = tree
+            .insert_entry(
+                sub,
+                dustbunny_core::tree::NewEntry {
+                    name: b"ubuntu.iso".to_vec(),
+                    kind: EntryKind::File,
+                    size: 5000,
+                    allocated: 8192,
+                    mtime: 0,
+                    flags: 0,
+                },
+            )
+            .unwrap();
+        let pdf = tree
+            .insert_entry(
+                root,
+                dustbunny_core::tree::NewEntry {
+                    name: b"doc.pdf".to_vec(),
+                    kind: EntryKind::File,
+                    size: 1000,
+                    allocated: 4096,
+                    mtime: 0,
+                    flags: 0,
+                },
+            )
+            .unwrap();
+
+        let mut budget = 500;
+        let mut truncated = false;
+        let layout = build_extensions_overview_layout_node(
+            &tree,
+            root,
+            2,
+            12,
+            false,
+            &mut budget,
+            &mut truncated,
+        );
+        assert!(!truncated);
+        assert_eq!(layout.allocated, 8192 + 4096);
+        assert_eq!(layout.children.len(), 2);
+        assert_eq!(layout.children[0].name, ".iso");
+        assert_eq!(layout.children[0].ext_group.as_deref(), Some("iso"));
+        assert_eq!(layout.children[0].children.len(), 1);
+        assert_eq!(layout.children[0].children[0].id, iso);
+        assert_eq!(layout.children[1].name, ".pdf");
+        assert_eq!(layout.children[1].ext_group.as_deref(), Some("pdf"));
+        assert_eq!(layout.children[1].children[0].id, pdf);
     }
 
     #[test]

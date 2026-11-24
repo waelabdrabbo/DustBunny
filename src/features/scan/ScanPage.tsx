@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CircleAlert,
+  Download,
   Eraser,
   FolderOpen,
   MoreHorizontal,
@@ -31,8 +32,14 @@ import SunburstCanvas, {
 } from "@/charts/SunburstCanvas";
 import TreemapCanvas from "@/charts/TreemapCanvas";
 import { neutralFill, paletteFor } from "@/charts/colors";
-import { buildReclaimableIndex, lensFill, lensLegend } from "@/charts/lenses";
 import {
+  buildDominantTypeIndex,
+  buildReclaimableIndex,
+  lensFill,
+  lensLegend,
+} from "@/charts/lenses";
+import {
+  buildExtensionGroupLayoutNode,
   buildGroupLayoutNode,
   groupPageLimit,
   type MoreGroupFrame,
@@ -65,6 +72,7 @@ import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
+import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
 import SplitResizer from "@/components/SplitResizer";
@@ -76,6 +84,7 @@ import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
+import ExportDialog from "@/components/ExportDialog";
 import PageHeader from "@/components/PageHeader";
 import RetryAction from "@/components/RetryAction";
 import Tabs from "@/components/Tabs";
@@ -112,6 +121,9 @@ export default function ScanPage() {
   const [groupStack, setGroupStack] = useState<MoreGroupFrame[]>([]);
   const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [rightPane, setRightPane] = useState<"items" | "types">("items");
+  const [activeExt, setActiveExt] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [chartSelection, setChartSelection] = useState<{
     id: number | null;
     token: number;
@@ -206,6 +218,8 @@ export default function ScanPage() {
     const view = scanId ? useScanViews.getState().views[scanId] : undefined;
     setFocusId(view?.focusId ?? null);
     setGroupStack([]);
+    setActiveExt(null);
+    setRightPane("items");
     setTab(view?.tab === "cleanup" ? "cleanup" : "results");
   }, [scanId]);
 
@@ -294,6 +308,9 @@ export default function ScanPage() {
     );
   }, [coverageReport.data, chartMetric, t]);
 
+  const layoutGroupBy =
+    rightPane === "types" && activeExt === null ? "extension" : null;
+
   const layout = useQuery({
     queryKey: [
       "layout",
@@ -302,6 +319,8 @@ export default function ScanPage() {
       chartDepth,
       effectiveMaxChildren,
       chartMetric,
+      activeExt,
+      layoutGroupBy,
     ],
     queryFn: () =>
       api.scanLayout(
@@ -310,6 +329,8 @@ export default function ScanPage() {
         chartDepth,
         effectiveMaxChildren,
         chartMetric,
+        activeExt,
+        layoutGroupBy,
       ),
     enabled: Boolean(scanId) && summary.isSuccess,
     // A drill keeps the chart mounted on the layout it is leaving, so the new
@@ -427,12 +448,42 @@ export default function ScanPage() {
         activeGroup!.offset,
         activeGroupLimit,
       ),
-    enabled: Boolean(scanId && focus && activeGroup),
+    enabled: Boolean(scanId && focus && activeGroup && rightPane === "items"),
+    placeholderData: keepPreviousData,
+    staleTime: 3_000,
+  });
+  const extGroupEntries = useQuery({
+    queryKey: [
+      "extensions",
+      scanId,
+      focusId,
+      chartMetric,
+      layout.data?.revision ?? 0,
+    ],
+    queryFn: () => api.scanExtensions(scanId!, focusId, chartMetric, 500),
+    enabled: Boolean(
+      scanId && activeGroup && rightPane === "types" && activeExt === null,
+    ),
     placeholderData: keepPreviousData,
     staleTime: 3_000,
   });
   const groupLayout = useMemo(() => {
     if (!activeGroup) return null;
+    if (rightPane === "types" && activeExt === null) {
+      const entries = extGroupEntries.data?.entries ?? [];
+      const slice = entries.slice(
+        activeGroup.offset,
+        activeGroup.offset + activeGroupLimit,
+      );
+      return buildExtensionGroupLayoutNode(
+        activeGroup,
+        slice,
+        entries.length,
+        t("chart.otherShort", { count: activeGroup.count }),
+        chartMetric,
+        t("extensions.noExtension"),
+      );
+    }
     return buildGroupLayoutNode(
       activeGroup,
       groupChildren.data?.rows ?? [],
@@ -441,10 +492,14 @@ export default function ScanPage() {
       chartMetric,
     );
   }, [
+    activeExt,
     activeGroup,
+    activeGroupLimit,
     chartMetric,
+    extGroupEntries.data?.entries,
     groupChildren.data?.rows,
     groupChildren.data?.total,
+    rightPane,
     t,
   ]);
   const activeFocusForPalette = groupLayout ?? focus;
@@ -470,22 +525,31 @@ export default function ScanPage() {
       activeFocusForPalette,
       reclaimableIds,
     );
-    children.forEach((child, index) => {
-      if (child.is_other || child.id < 0) return;
+    const dominantTypes =
+      activeLens === "type"
+        ? buildDominantTypeIndex(activeFocusForPalette)
+        : undefined;
+    const walk = (node: LayoutNode, branch: number, level: number) => {
+      if (node.is_other || node.id < 0) return;
       map.set(
-        child.id,
+        node.id,
         lensFill(
-          child,
+          node,
           activeLens,
-          index,
-          0,
+          branch,
+          level,
           palette,
           theme,
           reclaimableIndex,
           nowSec,
+          dominantTypes,
         ),
       );
-    });
+      for (const child of node.children ?? []) {
+        walk(child, branch, level + 1);
+      }
+    };
+    children.forEach((child, index) => walk(child, index, 0));
     return map;
   }, [activeFocusForPalette, activeLens, nowSec, reclaimableIds, theme]);
   const heavyFinds = useMemo(
@@ -579,12 +643,14 @@ export default function ScanPage() {
         if (hiddenFocus) setHiddenFocus(false);
         else if (groupStack.length > 0)
           setGroupStack((stack) => stack.slice(0, -1));
+        else if (activeExt !== null) setActiveExt(null);
         else setFocusId(parentId);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [
+    activeExt,
     focus,
     groupStack.length,
     hiddenFocus,
@@ -617,14 +683,38 @@ export default function ScanPage() {
   const volumeLabel = singleRoot?.is_volume_root
     ? volumeName(volumes.data, singleRoot.display_path)
     : undefined;
-  const focusDisplay = useMemo(
-    () =>
-      focus && volumeLabel && ancestors.length === 0
+  const focusDisplay = useMemo(() => {
+    if (!focus) return focus;
+    let next =
+      volumeLabel && ancestors.length === 0
         ? { ...focus, name: volumeLabel }
-        : focus,
-    [focus, volumeLabel, ancestors.length],
-  );
+        : focus;
+    if (next.children.some((child) => child.ext_group === "")) {
+      next = {
+        ...next,
+        children: next.children.map((child) =>
+          child.ext_group === ""
+            ? { ...child, name: t("extensions.noExtension") }
+            : child,
+        ),
+      };
+    }
+    return next;
+  }, [focus, volumeLabel, ancestors.length, t]);
+  const { extGroupById, extIdByExt } = useMemo(() => {
+    const byId = new Map<number, string>();
+    const byExt = new Map<string, number>();
+    const source = activeGroup && groupLayout ? groupLayout : focusDisplay;
+    for (const child of source?.children ?? []) {
+      if (child.ext_group !== undefined) {
+        byId.set(child.id, child.ext_group);
+        byExt.set(child.ext_group, child.id);
+      }
+    }
+    return { extGroupById: byId, extIdByExt: byExt };
+  }, [activeGroup, focusDisplay, groupLayout]);
   const foldsHidden =
+    rightPane === "items" &&
     Boolean(hiddenSlice) &&
     !hiddenFocus &&
     groupStack.length === 0 &&
@@ -713,7 +803,11 @@ export default function ScanPage() {
     if (!activeOther || !focusDisplay) return;
     const nextOffset = activeGroup
       ? activeGroup.offset +
-        (groupChildren.data?.rows.length ?? activeGroupLimit)
+        (groupLayout
+          ? groupLayout.children.filter(
+              (child) => !child.is_other && child.id >= 0,
+            ).length
+          : activeGroupLimit)
       : focusDisplay.children.filter(
           (child) => !child.is_other && child.id >= 0,
         ).length;
@@ -728,18 +822,42 @@ export default function ScanPage() {
       },
     ]);
   };
+  const activeExtLabel =
+    activeExt === null
+      ? null
+      : activeExt
+        ? `.${activeExt}`
+        : t("extensions.noExtension");
   const stepUp = () => {
     if (hiddenFocus) setHiddenFocus(false);
     else if (groupStack.length > 0)
       setGroupStack((stack) => stack.slice(0, -1));
+    else if (activeExt !== null) setActiveExt(null);
     else if (parentId !== null) setFocusId(parentId);
   };
-  const canStepUp = hiddenFocus || groupStack.length > 0 || parentId !== null;
-  const centerCaption = foldsHidden ? t("chart.inUse") : undefined;
+  const canStepUp =
+    hiddenFocus ||
+    groupStack.length > 0 ||
+    activeExt !== null ||
+    parentId !== null;
+  const centerCaption =
+    activeExtLabel ??
+    (rightPane === "types"
+      ? t("extensions.title")
+      : foldsHidden
+        ? t("chart.inUse")
+        : undefined);
   const focusChartNode = (id: number) => {
     if (id === HIDDEN_NODE_ID) {
       setGroupStack([]);
       setHiddenFocus(true);
+      return;
+    }
+    const extGroup = extGroupById.get(id);
+    if (extGroup !== undefined) {
+      setGroupStack([]);
+      setHoveredNodeId(null);
+      setActiveExt(extGroup);
       return;
     }
     setGroupStack([]);
@@ -827,6 +945,12 @@ export default function ScanPage() {
       icon: <RefreshCw size={15} />,
       onSelect: rescanAction,
       disabled: scanning || rescan.isPending,
+    },
+    {
+      label: t("export.menuAction"),
+      icon: <Download size={15} />,
+      onSelect: () => setExportOpen(true),
+      disabled: scanning || data.status !== "complete",
     },
   ];
   const liveHint = scanning
@@ -1050,20 +1174,39 @@ export default function ScanPage() {
               <span className="crumb-wrap">
                 <button
                   type="button"
-                  className={cn("crumb", groupStack.length === 0 && "current")}
+                  className={cn(
+                    "crumb",
+                    groupStack.length === 0 && activeExt === null && "current",
+                  )}
                   onClick={() => {
                     setGroupStack([]);
+                    setActiveExt(null);
                     setFocusId(focus?.id ?? null);
                   }}
                   dir="auto"
                 >
                   {focusLabel}
                 </button>
-                {groupStack.length > 0 ? (
+                {groupStack.length > 0 || activeExt !== null ? (
                   <span className="crumb-sep">/</span>
                 ) : null}
               </span>
             )}
+            {!hiddenFocus && activeExtLabel !== null ? (
+              <span className="crumb-wrap">
+                <button
+                  type="button"
+                  className={cn("crumb", groupStack.length === 0 && "current")}
+                  onClick={() => setGroupStack([])}
+                  dir="ltr"
+                >
+                  {activeExtLabel}
+                </button>
+                {groupStack.length > 0 ? (
+                  <span className="crumb-sep">/</span>
+                ) : null}
+              </span>
+            ) : null}
             {hiddenFocus
               ? null
               : groupStack.map((frame, index) => {
@@ -1172,6 +1315,37 @@ export default function ScanPage() {
                 { value: "logical", label: t("chart.logical") },
               ]}
             />
+            <div
+              className="segmented compact"
+              role="group"
+              aria-label={t("extensions.paneToggle")}
+            >
+              <button
+                type="button"
+                className={rightPane === "items" ? "is-active" : ""}
+                aria-pressed={rightPane === "items"}
+                onClick={() => {
+                  setRightPane("items");
+                  setActiveExt(null);
+                  setGroupStack([]);
+                  setHoveredNodeId(null);
+                }}
+              >
+                {t("extensions.itemsTab")}
+              </button>
+              <button
+                type="button"
+                className={rightPane === "types" ? "is-active" : ""}
+                aria-pressed={rightPane === "types"}
+                onClick={() => {
+                  setRightPane("types");
+                  setGroupStack([]);
+                  setHoveredNodeId(null);
+                }}
+              >
+                {t("extensions.typesTab")}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1304,7 +1478,11 @@ export default function ScanPage() {
                     onFocus={focusChartNode}
                     onReveal={remote ? undefined : revealNode}
                     onUp={canStepUp ? stepUp : undefined}
-                    onGroup={activeOther ? openMoreGroup : undefined}
+                    onGroup={
+                      activeExt === null && activeOther
+                        ? openMoreGroup
+                        : undefined
+                    }
                     onCarryStart={
                       remote || readOnlyVolume || hiddenFocus
                         ? undefined
@@ -1335,7 +1513,11 @@ export default function ScanPage() {
                     theme={theme}
                     onFocus={focusChartNode}
                     onReveal={revealNode}
-                    onGroup={activeOther ? openMoreGroup : undefined}
+                    onGroup={
+                      activeExt === null && activeOther
+                        ? openMoreGroup
+                        : undefined
+                    }
                     onCarryStart={
                       remote || readOnlyVolume || hiddenFocus
                         ? undefined
@@ -1425,6 +1607,72 @@ export default function ScanPage() {
                   focus={hiddenSlice}
                   locale={locale}
                   onBack={() => setHiddenFocus(false)}
+                />
+              ) : rightPane === "types" ? (
+                <ExtensionsPanel
+                  scanId={scanId}
+                  focusId={focusId}
+                  revision={layout.data?.revision ?? 0}
+                  metric={chartMetric}
+                  locale={locale}
+                  activeExt={activeExt}
+                  readOnly={remote || readOnlyVolume}
+                  hoveredId={hoveredNodeId}
+                  onHoverId={setHoveredNodeId}
+                  externalSelection={chartSelection}
+                  onSelectionIdsChange={setSelectedIds}
+                  swatchById={swatchById}
+                  extIdByExt={extIdByExt}
+                  chartCarrying={Boolean(chartCarry)}
+                  chartOverTray={chartOverTray}
+                  chartDrop={chartDrop}
+                  trayContainer={trayHost}
+                  onFitCountChange={setFitCount}
+                  pageSlice={
+                    activeExt === null
+                      ? {
+                          offset: activeGroup?.offset ?? 0,
+                          limit: activeGroup
+                            ? activeGroupLimit
+                            : Math.max(
+                                1,
+                                focusDisplay.children.filter(
+                                  (child) => !child.is_other && child.id >= 0,
+                                ).length || effectiveMaxChildren,
+                              ),
+                          totalBytes: activeGroup
+                            ? chartMetric === "logical"
+                              ? activeGroup.size
+                              : activeGroup.allocated
+                            : chartMetric === "logical"
+                              ? focusDisplay.size
+                              : focusDisplay.allocated,
+                          moreGroup: activeOther
+                            ? {
+                                id: activeOther.id,
+                                count: activeOther.other_count,
+                                bytes:
+                                  chartMetric === "logical"
+                                    ? activeOther.size
+                                    : activeOther.allocated,
+                                onOpen: openMoreGroup,
+                              }
+                            : null,
+                          moreColor: neutralFill(theme, "other"),
+                          onExitGroup: () => setGroupStack([]),
+                        }
+                      : null
+                  }
+                  onSelectExt={(nextExt) => {
+                    setGroupStack([]);
+                    setActiveExt(nextExt);
+                  }}
+                  onReveal={reveal}
+                  onOpenFolder={(folderId) => {
+                    setActiveExt(null);
+                    setRightPane("items");
+                    focusChartNode(folderId);
+                  }}
                 />
               ) : (
                 <Inspector
@@ -1537,6 +1785,16 @@ export default function ScanPage() {
       >
         <CleanupPanel scanId={scanId} embedded />
       </TabPanel>
+
+      <ExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        scanId={scanId}
+        target="scan"
+        focusId={focusId}
+        defaultStem="dustbunny-scan"
+        locale={locale}
+      />
     </Page>
   );
 }

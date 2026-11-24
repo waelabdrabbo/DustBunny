@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NodeRow } from "./types";
 import {
+  buildExtensionGroupLayoutNode,
   buildGroupLayoutNode,
   fitItemCount,
   groupPageLimit,
@@ -71,5 +72,42 @@ describe("fitItemCount and groupPageLimit", () => {
     expect(groupPageLimit(50, 10)).toBe(9);
     expect(groupPageLimit(10, 10)).toBe(10);
     expect(groupPageLimit(6, 10)).toBe(10);
+  });
+});
+
+describe("buildExtensionGroupLayoutNode", () => {
+  it("builds extension slices with ext_group tags and a nested remainder", () => {
+    const node = buildExtensionGroupLayoutNode(
+      { offset: 10, count: 5, allocated: 1000, size: 900 },
+      [
+        {
+          ext: "svg",
+          file_type: "image",
+          allocated: 400,
+          logical: 350,
+          files: 12,
+        },
+        {
+          ext: "",
+          file_type: "other",
+          allocated: 200,
+          logical: 180,
+          files: 4,
+        },
+      ],
+      15,
+      "5 more",
+      "allocated",
+      "(no extension)",
+    );
+
+    expect(node.children).toHaveLength(3);
+    expect(node.children[0]?.name).toBe(".svg");
+    expect(node.children[0]?.ext_group).toBe("svg");
+    expect(node.children[1]?.name).toBe("(no extension)");
+    expect(node.children[1]?.ext_group).toBe("");
+    expect(node.children[2]?.is_other).toBe(true);
+    expect(node.children[2]?.other_count).toBe(3);
+    expect(node.children[2]?.allocated).toBe(400);
   });
 });

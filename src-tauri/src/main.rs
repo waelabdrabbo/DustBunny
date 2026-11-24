@@ -5,11 +5,13 @@ mod access;
 mod app_icon;
 mod commands;
 mod debloat;
+mod hotkey;
 mod index_live;
 mod live;
 mod open;
 #[cfg(target_os = "macos")]
 mod quick_look;
+mod shell_integration;
 mod state;
 mod volumes;
 mod window_chrome;
@@ -64,6 +66,7 @@ fn main() {
                     }
                 } else if arg == "--path"
                     && let Some(path) = iter.next()
+                    && std::path::Path::new(path).is_dir()
                 {
                     let _ = app.emit("open-path", path);
                 }
@@ -82,6 +85,12 @@ fn main() {
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
             index_live::start_on_launch(app.handle().clone());
+            if let Some(chord) = app.state::<AppState>().settings().global_search_shortcut {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let _ = hotkey::apply_shortcut(&handle, Some(chord));
+                });
+            }
 
             // Fail-safe: never leave the app invisible if the frontend cannot
             // reach app_ready (for example during a broken dev-server reload).
@@ -119,6 +128,7 @@ fn main() {
             commands::volumes_list,
             commands::pick_folder,
             commands::pick_file,
+            commands::pick_save_file,
             commands::url_open,
             commands::remote_ssh_test,
             commands::remote_ssh_trust,
@@ -138,12 +148,19 @@ fn main() {
             commands::scan_set_live,
             commands::scan_get,
             commands::scan_get_layout,
+            commands::scan_get_extensions,
+            commands::scan_get_extension_files,
             commands::scan_get_children,
             commands::scan_get_node,
+            commands::scan_export,
+            commands::cleanup_export,
             commands::search_scan,
             commands::cleanup_scan,
             commands::cleanup_last_summary,
             commands::cleanup_activity,
+            commands::cleanup_journal,
+            commands::cleanup_ignore_add,
+            commands::cleanup_ignore_remove,
             commands::cleanup_preview,
             commands::cleanup_execute,
             commands::coverage_get,
@@ -157,13 +174,20 @@ fn main() {
             commands::history_delete,
             commands::history_clear,
             commands::history_pin,
+            commands::history_keep_tree,
             commands::history_compare,
             commands::settings_get,
             commands::settings_set,
+            commands::shortcut_status,
+            commands::shortcut_set,
+            commands::shell_integration_status,
+            commands::shell_integration_set,
             commands::path_open,
             commands::path_reveal,
             commands::quick_look,
             commands::trash_open,
+            commands::trash_info,
+            commands::trash_empty,
             commands::update_check,
             commands::update_install,
             commands::update_restart,

@@ -619,7 +619,14 @@ const TreemapCanvas = memo(function TreemapCanvas({
             return;
           }
           const hit = hitTest(event);
-          if (!hit || hit.node.data.is_other || hit.node.data.id < 0) return;
+          if (
+            !hit ||
+            hit.node.data.is_other ||
+            hit.node.data.id < 0 ||
+            hit.node.data.ext_group !== undefined
+          ) {
+            return;
+          }
           dragRef.current = {
             pointerId: event.pointerId,
             startX: event.clientX,
@@ -675,7 +682,7 @@ const TreemapCanvas = memo(function TreemapCanvas({
             if (hit.node.depth === 1 && onGroup) onGroup();
             return;
           }
-          if (hit.node.data.id < 0) {
+          if (hit.node.data.id < 0 || hit.node.data.ext_group !== undefined) {
             onFocus(hit.node.data.id);
             return;
           }

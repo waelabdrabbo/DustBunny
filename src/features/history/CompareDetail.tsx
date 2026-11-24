@@ -11,6 +11,7 @@ import {
 } from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
+import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
 /** Rows shown per list; a run records far more than a pane can show. */
 const VISIBLE_ROWS = 6;
@@ -104,6 +105,9 @@ export default function CompareDetail({
       <section className="compare-changes">
         <div className="section-heading">
           <h2>{t("history.compareTotals")}</h2>
+          {data.exact_tree_diff ? (
+            <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
+          ) : null}
         </div>
         <div className="compare-counts">
           <DeltaRow

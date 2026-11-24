@@ -421,6 +421,10 @@ pub struct HistoryComparison {
     /// False when either run was recorded without a catalog, so the rows below
     /// are empty because nothing was recorded, not because nothing changed.
     pub detail_recorded: bool,
+    /// True when both snapshots had full trees available and the folder/file
+    /// change rows came from an exact tree diff rather than top-entry catalogs.
+    #[serde(default)]
+    pub exact_tree_diff: bool,
     pub folder_changes: Vec<CatalogChange>,
     pub file_changes: Vec<CatalogChange>,
     pub type_changes: Vec<TypeChange>,
@@ -467,10 +471,46 @@ pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryCom
         base_coverage: base.coverage.clone(),
         target_coverage: target.coverage.clone(),
         detail_recorded,
+        exact_tree_diff: false,
         folder_changes,
         file_changes,
         type_changes,
     }
+}
+
+/// Upgrade a history comparison with an exact tree diff when both trees are
+/// available (loaded in memory or retained via pinned `keep_tree`).
+pub fn compare_history_with_trees(
+    base_meta: &SnapshotMeta,
+    base_tree: &Tree,
+    target_meta: &SnapshotMeta,
+    target_tree: &Tree,
+) -> HistoryComparison {
+    let mut comparison = compare_history(base_meta, target_meta);
+    let summary = compare_snapshots(base_meta, base_tree, target_meta, target_tree);
+    let mut folder_changes = Vec::new();
+    let mut file_changes = Vec::new();
+    for change in summary.changes {
+        let entry = CatalogChange {
+            path: change.path,
+            base_allocated: change.base_allocated,
+            target_allocated: change.target_allocated,
+            delta: change.delta,
+        };
+        if change.is_dir {
+            folder_changes.push(entry);
+        } else {
+            file_changes.push(entry);
+        }
+    }
+    let base_catalog = crate::catalog::build(base_tree);
+    let target_catalog = crate::catalog::build(target_tree);
+    comparison.type_changes = compare_types(&base_catalog.types, &target_catalog.types);
+    comparison.folder_changes = folder_changes;
+    comparison.file_changes = file_changes;
+    comparison.detail_recorded = true;
+    comparison.exact_tree_diff = true;
+    comparison
 }
 
 fn record_roots(meta: &SnapshotMeta) -> Vec<String> {
@@ -532,6 +572,8 @@ mod tests {
             },
             duration_ms: 0,
             pinned: false,
+            keep_tree: false,
+            tree_bytes: None,
             live: LiveStateMeta::default(),
             origin: crate::source::ScanOrigin::Local,
             catalog: None,

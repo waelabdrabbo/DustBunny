@@ -86,7 +86,8 @@ export function wrapLines(
 ): string[] {
   // Words keep the separator that follows them, so a line can end at a space,
   // an underscore, a dot, or a dash without inventing or losing one.
-  const units = text.match(/[^\s_.\-/]+[\s_.\-/]*/g) ?? [];
+  const trimmed = text.trim();
+  const units = trimmed.match(/[_.\-/]*[^\s_.\-/]+[\s_.\-/]*/g) ?? [];
   if (units.length === 0 || maxLines < 1 || maxWidth < 8) return [];
   const all: string[] = [];
   let line = "";

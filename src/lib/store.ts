@@ -12,11 +12,16 @@ import type {
 } from "./types";
 
 export type ToastTone = "neutral" | "success" | "danger";
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 export interface Toast {
   id: number;
   title: string;
   message?: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 interface AppUiState {

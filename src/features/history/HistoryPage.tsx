@@ -72,6 +72,29 @@ export default function HistoryPage() {
         tone: "danger",
       }),
   });
+  const keepTree = useMutation({
+    mutationFn: ({ id, keep }: { id: string; keep: boolean }) =>
+      api.historyKeepTree(id, keep),
+    onSuccess: (meta) => {
+      void queryClient.invalidateQueries({ queryKey: ["history"] });
+      toast({
+        title: meta.keep_tree
+          ? t("history.keepTreeSaved")
+          : t("history.keepTreeRemoved"),
+        message:
+          meta.keep_tree && meta.tree_bytes
+            ? formatBytes(meta.tree_bytes, locale)
+            : undefined,
+        tone: "success",
+      });
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.history"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api.historyDelete(id),
     onSuccess: () =>
@@ -248,6 +271,14 @@ export default function HistoryPage() {
                 label: scan.pinned ? t("history.unpin") : t("history.pin"),
                 onSelect: () =>
                   pin.mutate({ id: scan.id, pinned: !scan.pinned }),
+              },
+              {
+                label: scan.keep_tree
+                  ? t("history.dropTree")
+                  : t("history.keepTree"),
+                disabled: !scan.keep_tree && !scan.available,
+                onSelect: () =>
+                  keepTree.mutate({ id: scan.id, keep: !scan.keep_tree }),
               },
               {
                 label: t("history.delete"),

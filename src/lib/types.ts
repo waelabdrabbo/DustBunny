@@ -230,6 +230,8 @@ export interface SnapshotMeta {
   coverage: CoverageSummary;
   duration_ms: number;
   pinned: boolean;
+  keep_tree?: boolean;
+  tree_bytes?: number | null;
   live: LiveStateMeta;
   /** Absent on records written before remote scans existed. */
   origin?: ScanOrigin;
@@ -281,7 +283,47 @@ export interface LayoutNode {
   is_dir: boolean;
   is_other: boolean;
   other_count: number;
+  ext_group?: string;
   children: LayoutNode[];
+}
+
+export interface ExtensionStat {
+  ext: string;
+  file_type: FileType;
+  allocated: number;
+  logical: number;
+  files: number;
+}
+
+export interface ExtensionBreakdown {
+  focus_id: number;
+  total_allocated: number;
+  total_logical: number;
+  total_files: number;
+  entries: ExtensionStat[];
+  truncated: boolean;
+}
+
+export interface ExtensionFileRow {
+  id: number;
+  parent_id: number;
+  name: string;
+  path: string;
+  size: number;
+  allocated: number;
+  mtime: number;
+  file_type: FileType;
+}
+
+export interface ExtensionFilesPage {
+  focus_id: number;
+  ext: string;
+  total: number;
+  total_allocated: number;
+  total_logical: number;
+  offset: number;
+  has_more: boolean;
+  rows: ExtensionFileRow[];
 }
 
 export interface LayoutResponse {
@@ -428,6 +470,9 @@ export interface Settings {
   auto_update_check: boolean;
   delete_mode: DeleteMode;
   protect_user_paths: string[];
+  cleanup_large_file_mb?: number;
+  cleanup_old_file_days?: number;
+  cleanup_old_download_days?: number;
   index_enabled: boolean;
   index_auto_sync: boolean;
   index_roots: string[];
@@ -435,6 +480,22 @@ export interface Settings {
   last_scan_root: string | null;
   max_snapshots: number;
   max_snapshot_age_days: number;
+  global_search_shortcut?: string | null;
+  os_context_menu_enabled?: boolean;
+}
+
+export interface ShortcutStatus {
+  supported: boolean;
+  registered: boolean;
+  chord: string | null;
+  error: string | null;
+}
+
+export interface ShellIntegrationStatus {
+  supported: boolean;
+  enabled: boolean;
+  platform_label: string;
+  detail: string;
 }
 
 export type CleanupCategory =
@@ -530,6 +591,41 @@ export interface CleanupActivity {
   last_at: string | null;
 }
 
+export interface CleanupJournalItem {
+  path: string;
+  category: CleanupCategory | null;
+  allocated: number;
+}
+
+export interface CleanupJournalEntry {
+  at: string;
+  scan_id: string;
+  mode: "trash" | "permanent" | "trash_empty" | "unknown" | string;
+  bytes: number;
+  removed: number;
+  failed: number;
+  items: CleanupJournalItem[];
+}
+
+export interface CleanupJournalPage {
+  entries: CleanupJournalEntry[];
+  total: number;
+  has_more: boolean;
+}
+
+export interface TrashInfo {
+  supported: boolean;
+  items: number;
+  bytes: number;
+  restricted: boolean;
+}
+
+export interface TrashEmptyResult {
+  removed: number;
+  bytes: number;
+  finished_at: string;
+}
+
 export interface CleanupPlanItem {
   node_id: number;
   path: string;
@@ -603,9 +699,26 @@ export interface HistoryComparison {
   target_available: boolean;
   /** False when a run was recorded without a catalog, so the rows are empty. */
   detail_recorded: boolean;
+  exact_tree_diff?: boolean;
   folder_changes: CatalogChange[];
   file_changes: CatalogChange[];
   type_changes: TypeChange[];
+}
+
+export type ExportFormat = "csv" | "json" | "markdown";
+
+export interface ExportOptions {
+  format: ExportFormat;
+  focus_id?: number | null;
+  max_depth?: number;
+  max_rows?: number;
+}
+
+export interface ExportStats {
+  rows: number;
+  bytes_written: number;
+  format: ExportFormat;
+  path: string;
 }
 
 export type IndexLiveState = "off" | "watching" | "syncing" | "out_of_sync";

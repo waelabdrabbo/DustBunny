@@ -120,6 +120,10 @@ pub struct SnapshotMeta {
     pub coverage: CoverageSummary,
     pub duration_ms: u64,
     pub pinned: bool,
+    #[serde(default)]
+    pub keep_tree: bool,
+    #[serde(default)]
+    pub tree_bytes: Option<u64>,
     /// Changes a watcher or a cleanup applied after the scan finished. The
     /// totals above stay as the scan measured them.
     pub live: LiveStateMeta,
@@ -240,6 +244,8 @@ impl SnapshotStore {
                 },
                 duration_ms: outcome.duration_ms,
                 pinned: false,
+                keep_tree: false,
+                tree_bytes: None,
                 live: LiveStateMeta {
                     enabled: prepared.options.live_updates,
                     state: if prepared.options.live_updates {
@@ -362,6 +368,36 @@ impl SnapshotStore {
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         meta.pinned = pinned;
+        if !pinned && meta.keep_tree {
+            meta.keep_tree = false;
+            meta.tree_bytes = None;
+            let _ = fs::remove_file(dir.join(TREE_FILE));
+        }
+        write_json_atomic(&path, &meta)?;
+        Ok(meta)
+    }
+
+    pub fn set_keep_tree(&self, id: &str, keep: bool, tree: Option<&Tree>) -> Result<SnapshotMeta> {
+        let dir = self.snapshot_dir(id);
+        let path = dir.join(META_FILE);
+        let mut meta: SnapshotMeta = read_json(&path)?;
+        let tree_path = dir.join(TREE_FILE);
+        if keep {
+            if let Some(tree) = tree {
+                write_tree_atomic(&tree_path, tree)?;
+            } else if !tree_path.is_file() {
+                return Err(Error::NotFound(
+                    "the scan tree is no longer in memory; rescan to retain its tree".to_owned(),
+                ));
+            }
+            meta.pinned = true;
+            meta.keep_tree = true;
+            meta.tree_bytes = fs::metadata(&tree_path).ok().map(|m| m.len());
+        } else {
+            meta.keep_tree = false;
+            meta.tree_bytes = None;
+            let _ = fs::remove_file(&tree_path);
+        }
         write_json_atomic(&path, &meta)?;
         Ok(meta)
     }
@@ -449,7 +485,14 @@ impl SnapshotStore {
                 continue;
             }
             let dir = entry.path();
-            if !dir.join(META_FILE).is_file() {
+            let meta_path = dir.join(META_FILE);
+            if !meta_path.is_file() {
+                continue;
+            }
+            if let Ok(meta) = read_json::<SnapshotMeta>(&meta_path)
+                && meta.pinned
+                && meta.keep_tree
+            {
                 continue;
             }
             let mut removed = false;
@@ -993,6 +1036,38 @@ mod tests {
         let data = temp_root("missing");
         let store = SnapshotStore::open(Some(data.clone())).unwrap();
         assert!(matches!(store.load("nope"), Err(Error::NotFound(_))));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn preserves_pinned_keep_tree_and_drops_on_unpin() {
+        let (prepared, outcome, root) = prepared_fixture("keep-tree");
+        let data = temp_root("keep-tree-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_scan(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let _ = store.drop_saved_trees().unwrap();
+        assert!(!store.has_tree(&meta.id));
+
+        let tree = prepared.tree.read().unwrap();
+        let kept = store.set_keep_tree(&meta.id, true, Some(&tree)).unwrap();
+        drop(tree);
+        assert!(kept.pinned);
+        assert!(kept.keep_tree);
+        assert!(kept.tree_bytes.unwrap_or(0) > 0);
+        assert!(store.has_tree(&meta.id));
+
+        assert_eq!(store.drop_saved_trees().unwrap(), (0, 0));
+        assert!(store.has_tree(&meta.id));
+
+        let unpinned = store.set_pinned(&meta.id, false).unwrap();
+        assert!(!unpinned.pinned);
+        assert!(!unpinned.keep_tree);
+        assert_eq!(unpinned.tree_bytes, None);
+        assert!(!store.has_tree(&meta.id));
+
+        let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }
 }
