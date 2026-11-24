@@ -652,6 +652,9 @@
   "settings": {
     "title": "الإعدادات",
     "subtitle": "خصّص DustBunny لهذا الجهاز.",
+    "tabGeneral": "عام",
+    "tabCleanup": "التنظيف والبيانات",
+    "historyStorage": "السجل والتخزين",
     "appearance": "المظهر العام",
     "theme": "السمة",
     "system": "النظام",

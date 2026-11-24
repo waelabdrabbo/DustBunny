@@ -7,6 +7,8 @@ export interface TabItem {
   icon?: ReactNode;
   /** A count beside the label, e.g. the number of coverage issues. */
   badge?: number;
+  /** A small status dot beside the label, e.g. a denied permission or update. */
+  dot?: "warning" | "accent";
 }
 
 interface Props {
@@ -83,6 +85,12 @@ export default function Tabs({
           {item.icon}
           {item.label}
           {item.badge ? <span className="tab-badge">{item.badge}</span> : null}
+          {item.dot ? (
+            <span
+              className={cn("tab-dot", `is-${item.dot}`)}
+              aria-hidden="true"
+            />
+          ) : null}
         </button>
       ))}
     </div>

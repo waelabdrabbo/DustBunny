@@ -5,12 +5,18 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useAppStore } from "@/lib/store";
-import type { AppInfo, IndexStatus, Settings } from "@/lib/types";
+import type { AccessStatus, AppInfo, IndexStatus, Settings } from "@/lib/types";
 import SettingsPage from "./SettingsPage";
 
 const feed = vi.hoisted(() => ({
   settingsFails: true,
   savedSettings: [] as Settings[],
+  access: {
+    platform: "macos",
+    full_disk_access: true,
+    checked_at: "2026-11-11T10:00:00Z",
+    probes: [],
+  } as AccessStatus,
   index: {
     state: "ready",
     enabled: true,
@@ -82,18 +88,19 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return next;
       },
       appInfo: async () => appInfo,
+      accessStatus: async () => feed.access,
       indexStatus: async () => feed.index,
     },
   };
 });
 
-function renderPage() {
+function renderPage(initialEntry = "/settings") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <SettingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -108,7 +115,14 @@ describe("SettingsPage", () => {
     await i18n.changeLanguage("en");
     feed.settingsFails = true;
     feed.savedSettings = [];
+    useAppStore.setState({ platform: "macos" });
     useAppStore.getState().setChart("sunburst");
+    feed.access = {
+      platform: "macos",
+      full_disk_access: true,
+      checked_at: "2026-11-11T10:00:00Z",
+      probes: [],
+    };
     feed.index = {
       state: "ready",
       enabled: true,
@@ -132,10 +146,67 @@ describe("SettingsPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("organizes settings into five category tabs and switches panels", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "General",
+      "Scanning",
+      "Cleanup & data",
+      "Dust Index",
+      "About",
+    ]);
+    expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Appearance" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Dust Index" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Cleanup & data" }));
+    expect(
+      screen.getByRole("heading", { name: "Cleanup safety" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "History & storage" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Clear history…" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Check for updates" }),
+    ).toBeInTheDocument();
+  });
+
+  it("flags denied Full Disk Access on the Scanning tab", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.access = { ...feed.access, full_disk_access: false };
+    renderPage();
+
+    const scanningTab = await screen.findByRole("tab", { name: "Scanning" });
+    await waitFor(() =>
+      expect(scanningTab.querySelector(".tab-dot.is-warning")).not.toBeNull(),
+    );
+
+    await user.click(scanningTab);
+    expect(await screen.findByText("Not granted")).toBeInTheDocument();
+  });
+
   it("marks a ready index older than a week as stale", async () => {
     feed.settingsFails = false;
     feed.index = { ...feed.index, built_at: daysAgo(8) };
-    renderPage();
+    renderPage("/settings#index");
 
     expect(
       await screen.findByText(
@@ -150,7 +221,7 @@ describe("SettingsPage", () => {
   it("keeps a fresh index quiet", async () => {
     feed.settingsFails = false;
     feed.index = { ...feed.index, built_at: daysAgo(2) };
-    renderPage();
+    renderPage("/settings#index");
 
     await screen.findByRole("heading", { name: "Dust Index" });
     await waitFor(() =>
@@ -209,7 +280,7 @@ describe("SettingsPage", () => {
         current_path: "/Users/me",
       },
     };
-    renderPage();
+    renderPage("/settings#index");
 
     await screen.findByRole("heading", { name: "Dust Index" });
     expect(document.querySelector(".index-build-status")).toBeNull();
@@ -243,7 +314,7 @@ describe("SettingsPage", () => {
         current_path: "/Users/me",
       },
     };
-    renderPage();
+    renderPage("/settings#index");
 
     await screen.findByRole("heading", { name: "Dust Index" });
     expect(document.querySelector(".index-build-status")).not.toBeNull();
@@ -257,7 +328,7 @@ describe("SettingsPage", () => {
       built_at: daysAgo(12),
       live_state: "watching",
     };
-    renderPage();
+    renderPage("/settings#index");
 
     expect(await screen.findByText("Live")).toBeInTheDocument();
     expect(

@@ -328,52 +328,6 @@ function cleanupFillPass(metrics) {
   );
 }
 
-/** Sibling settings panels must share a bottom edge without a hole inside. */
-async function settingsRowEdges(page) {
-  return page.evaluate(`(function(){
-    var sections = Array.prototype.slice.call(
-      document.querySelectorAll('.settings-page .settings-section')
-    );
-    var rows = [];
-    sections.forEach(function(section){
-      var rect = section.getBoundingClientRect();
-      var top = Math.round(rect.top);
-      var row = rows.find(function(item){ return Math.abs(item.top - top) <= 2; });
-      if (!row) {
-        row = { top: top, items: [] };
-        rows.push(row);
-      }
-      var paddingBottom = parseFloat(getComputedStyle(section).paddingBottom) || 0;
-      var children = Array.prototype.filter.call(section.children, function(child){
-        return child.getBoundingClientRect().height > 0;
-      });
-      var last = children.length ? children[children.length - 1] : null;
-      row.items.push({
-        title: (section.querySelector('h2') || {}).textContent || '',
-        height: Math.round(rect.height),
-        bottom: Math.round(rect.bottom),
-        contentVoid: last
-          ? Math.max(0, Math.round(rect.bottom - paddingBottom - last.getBoundingClientRect().bottom))
-          : null
-      });
-    });
-    return rows
-      .filter(function(row){ return row.items.length > 1; })
-      .map(function(row){
-        var bottoms = row.items.map(function(item){ return item.bottom; });
-        var shortest = row.items.reduce(function(left, right){
-          return left.height <= right.height ? left : right;
-        });
-        return {
-          titles: row.items.map(function(item){ return item.title; }),
-          bottomDelta: Math.max.apply(null, bottoms) - Math.min.apply(null, bottoms),
-          contentVoid: shortest.contentVoid,
-          items: row.items
-        };
-      });
-  })()`);
-}
-
 async function ensurePaneScan(page) {
   const seed = readSeed();
   const scanId =
@@ -3025,21 +2979,21 @@ export async function densitySuite(page) {
   );
 
   // ---------- Fixed page frame (scroll mode) ----------
-  await goRoute(page, "#/settings", ".settings-page");
+  await goRoute(page, "#/help", ".help-page");
   await sleep(400);
   const frame = await page.evaluate(`(function(){
-    var head = document.querySelector('.settings-page .page-head');
-    var save = document.querySelector('.settings-page .settings-save-state');
-    var scroller = document.querySelector('.settings-page .page-scroll');
-    var body = document.querySelector('.settings-page .page-body');
-    var card = document.querySelector('.settings-page .settings-section');
+    var head = document.querySelector('.help-page .page-head');
+    var action = document.querySelector('.help-page .head-actions');
+    var scroller = document.querySelector('.help-page .page-scroll');
+    var body = document.querySelector('.help-page .page-body');
+    var card = document.querySelector('.help-page .help-topic');
     var main = document.querySelector('.app-main');
     var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
     function rect(el){ if(!el) return null; var r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
     return {
       titlebar: titlebar,
       head: rect(head),
-      save: rect(save),
+      action: rect(action),
       body: rect(body),
       card: rect(card),
       mainOverflowY: main ? getComputedStyle(main).overflowY : null,
@@ -3060,7 +3014,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: ".app-main clipped, .page-scroll owns the scrollbar",
         actual: frame,
-        selector: ".settings-page .page-scroll",
+        selector: ".help-page .page-scroll",
         target: "src/app/Page.tsx",
       },
     ),
@@ -3088,7 +3042,7 @@ export async function densitySuite(page) {
   );
 
   await page.evaluate(`(function(){
-    var scroller = document.querySelector('.settings-page .page-scroll');
+    var scroller = document.querySelector('.help-page .page-scroll');
     if (!scroller) return null;
     scroller.scrollTop = 600;
     // A hidden webview may defer its native scroll event; the app reacts to the
@@ -3098,13 +3052,13 @@ export async function densitySuite(page) {
   })()`);
   await sleep(350);
   const scrolledFrame = await page.evaluate(`(function(){
-    var head = document.querySelector('.settings-page .page-head');
-    var save = document.querySelector('.settings-page .settings-save-state');
-    var scroller = document.querySelector('.settings-page .page-scroll');
+    var head = document.querySelector('.help-page .page-head');
+    var action = document.querySelector('.help-page .head-actions');
+    var scroller = document.querySelector('.help-page .page-scroll');
     return {
       scrollTop: scroller ? scroller.scrollTop : null,
       headTop: head ? head.getBoundingClientRect().top : null,
-      saveTop: save ? save.getBoundingClientRect().top : null,
+      actionTop: action ? action.getBoundingClientRect().top : null,
       borderAfter: head ? getComputedStyle(head).borderBottomColor : null
     };
   })()`);
@@ -3115,13 +3069,13 @@ export async function densitySuite(page) {
       scrolledFrame.scrollTop > 0 &&
         frame.head != null &&
         Math.abs(scrolledFrame.headTop - frame.head.top) <= 1 &&
-        frame.save != null &&
-        Math.abs(scrolledFrame.saveTop - frame.save.top) <= 1,
+        frame.action != null &&
+        Math.abs(scrolledFrame.actionTop - frame.action.top) <= 1,
       {
         phase: 5,
-        expected: "header and save-state stamp stay put while the body scrolls",
+        expected: "header and actions stay put while the body scrolls",
         actual: { before: frame.head, after: scrolledFrame },
-        selector: ".settings-page .page-head",
+        selector: ".help-page .page-head",
         target: "src/app/Page.tsx",
       },
     ),
@@ -3143,10 +3097,9 @@ export async function densitySuite(page) {
   );
 
   await goRoute(page, "#/", ".home-page");
-  await goRoute(page, "#/settings", ".settings-page");
   await sleep(300);
   const resetTop = await page.evaluate(`(function(){
-    var scroller = document.querySelector('.settings-page .page-scroll');
+    var scroller = document.querySelector('.home-page .page-scroll');
     return scroller ? scroller.scrollTop : null;
   })()`);
   checks.push(
@@ -3154,12 +3107,12 @@ export async function densitySuite(page) {
       phase: 5,
       expected: 0,
       actual: resetTop,
-      selector: ".settings-page .page-scroll",
+      selector: ".home-page .page-scroll",
       target: "src/app/Page.tsx",
     }),
   );
 
-  // Search's Manage button deep-links to the Dust Index card in Settings.
+  // Search's Manage button deep-links to the Dust Index tab in Settings.
   await goRoute(page, "#/", ".home-page");
   await openSearch(page);
   await page.fill(".search-bar input", "photo");
@@ -3180,17 +3133,17 @@ export async function densitySuite(page) {
   }
   await sleep(700);
   const hashLink = await page.evaluate(`(function(){
-    var scroller = document.querySelector('.settings-page .page-scroll');
+    var header = document.querySelector('.settings-page .settings-header');
+    var tab = document.getElementById('settings-tab-index');
     var card = document.getElementById('index');
-    var head = document.querySelector('.settings-page .page-head');
     var cardRect = card ? card.getBoundingClientRect() : null;
     return {
       hash: location.hash,
       mounted: !!document.querySelector('.settings-page'),
-      scrollTop: scroller ? scroller.scrollTop : null,
+      indexTabSelected: tab ? tab.getAttribute('aria-selected') === 'true' : false,
       cardTop: cardRect ? cardRect.top : null,
       cardBottom: cardRect ? cardRect.bottom : null,
-      headBottom: head ? head.getBoundingClientRect().bottom : null,
+      headBottom: header ? header.getBoundingClientRect().bottom : null,
       innerHeight: window.innerHeight
     };
   })()`);
@@ -3199,7 +3152,7 @@ export async function densitySuite(page) {
     check(
       "density.hash-link",
       hashLink.mounted &&
-        hashLink.scrollTop > 0 &&
+        hashLink.indexTabSelected &&
         hashLink.cardTop != null &&
         hashLink.headBottom != null &&
         hashLink.cardTop >= hashLink.headBottom - 1 &&
@@ -3208,10 +3161,10 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "Settings#index lands on the Dust Index card, fully visible below the header",
+          "Settings#index selects the Dust Index tab and shows it fully visible below the header",
         actual: hashLink,
         selector: ".index-settings",
-        target: "src/app/Page.tsx",
+        target: "src/features/settings/SettingsPage.tsx",
       },
     ),
   );
@@ -4435,32 +4388,33 @@ export async function densitySuite(page) {
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
   const settingsBefore = await appCommand(page, "settings_get");
+  const settingsTabsAudit = [];
+  for (const tabId of ["general", "scanning", "cleanup", "index", "about"]) {
+    await page.click(`#settings-tab-${tabId}`);
+    await sleep(180);
+    const metrics = await page.evaluate(`(function(){
+      var scroller = document.querySelector('.settings-page .page-scroll');
+      var panel = document.querySelector('.settings-page .settings-panel');
+      var sections = document.querySelectorAll('.settings-page .settings-section').length;
+      return {
+        sections: sections,
+        panelWidth: panel ? Math.round(panel.getBoundingClientRect().width) : 0,
+        scrollHeight: scroller ? Math.round(scroller.scrollHeight) : 0,
+        clientHeight: scroller ? Math.round(scroller.clientHeight) : 0,
+        overflowX: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    settingsTabsAudit.push({ tabId, ...metrics });
+  }
+  await page.click("#settings-tab-scanning");
+  await sleep(250);
   const settingsLayout = await page.evaluate(`(function(){
-    var grid = document.querySelector('.settings-grid');
-    var sections = Array.prototype.slice.call(document.querySelectorAll('.settings-section'));
-    var gridRect = grid.getBoundingClientRect();
-    var rows = {};
-    sections.forEach(function (section) {
-      var r = section.getBoundingClientRect();
-      var key = Math.round(r.top);
-      (rows[key] = rows[key] || []).push({ w: Math.round(r.width) });
-    });
-    var orphans = [];
-    Object.keys(rows).forEach(function (top) {
-      var row = rows[top];
-      if (row.length === 1 && row[0].w < gridRect.width * 0.9) {
-        orphans.push({ top: Number(top), width: row[0].w });
-      }
-    });
-    var about = document.querySelector('.about-section');
     return {
       saveButton: !!document.querySelector('.settings-page .page-head .button.primary'),
       stamp: document.querySelector('.settings-save-state')
         ? document.querySelector('.settings-save-state').textContent.trim()
         : null,
-      orphans: orphans,
-      aboutWidth: about ? Math.round(about.getBoundingClientRect().width) : null,
-      gridWidth: Math.round(gridRect.width)
+      tabCount: document.querySelectorAll('.settings-tabs [role="tab"]').length
     };
   })()`);
   const toggled = await page.evaluate(`(function(){
@@ -4475,42 +4429,19 @@ export async function densitySuite(page) {
   const settingsAfter = await appCommand(page, "settings_get");
   await appCommand(page, "settings_set", { settings: settingsBefore });
   await sleep(400);
-  checks.push(
-    check(
-      "density.settings-save-model",
-      settingsLayout.saveButton === false &&
-        settingsLayout.stamp != null &&
-        toggled != null &&
-        settingsAfter.include_hidden === !settingsBefore.include_hidden,
-      {
-        phase: 5,
-        expected:
-          "no Save button; a save stamp; a changed control persists on its own",
-        actual: {
-          layout: settingsLayout,
-          toggled,
-          persisted: settingsAfter.include_hidden,
-        },
-        selector: ".settings-save-state",
-        target: "src/features/settings/SettingsPage.tsx",
-      },
-    ),
-    check(
-      "density.settings-grid",
-      settingsLayout.orphans.length === 0 &&
-        settingsLayout.aboutWidth != null &&
-        settingsLayout.aboutWidth >= settingsLayout.gridWidth * 0.95,
-      {
-        phase: 5,
-        expected: "no half-row card; the About card spans the grid",
-        actual: settingsLayout,
-        selector: ".settings-grid",
-        target: "src/features/settings/SettingsPage.tsx",
-      },
-    ),
-  );
 
-  const rowEdges = await settingsRowEdges(page);
+  const checkRowWide = await page.evaluate(`(function(){
+    var row = document.querySelector('.settings-page .check-row');
+    var input = document.querySelector('.settings-page .check-row input[type=checkbox]');
+    var rect = input ? input.getBoundingClientRect() : null;
+    return {
+      checkRowHeight: row ? Math.round(row.getBoundingClientRect().height) : null,
+      checkInput: rect ? { width: Math.round(rect.width), height: Math.round(rect.height) } : null
+    };
+  })()`);
+
+  await page.click("#settings-tab-cleanup");
+  await sleep(250);
   const destructive = await page.evaluate(`(function(){
     var sections = Array.prototype.slice.call(
       document.querySelectorAll('.settings-page .settings-section')
@@ -4533,33 +4464,48 @@ export async function densitySuite(page) {
       control: control ? control.textContent.trim() : null,
       controlColor: control ? getComputedStyle(control).color : null,
       negativeColor: negativeColor,
-      inLastSection: !!control && section === last,
-      checkRowHeight: (function(){
-        var row = document.querySelector('.settings-page .check-row');
-        return row ? Math.round(row.getBoundingClientRect().height) : null;
-      })(),
-      checkInput: (function(){
-        var input = document.querySelector('.settings-page .check-row input[type=checkbox]');
-        if (!input) return null;
-        var rect = input.getBoundingClientRect();
-        return { width: Math.round(rect.width), height: Math.round(rect.height) };
-      })()
+      inLastSection: !!control && section === last
     };
   })()`);
+  destructive.checkRowHeight = checkRowWide.checkRowHeight;
+  destructive.checkInput = checkRowWide.checkInput;
+
   checks.push(
     check(
-      "layout.settings-row-edges",
-      rowEdges.length > 0 &&
-        rowEdges.every(
-          (row) => row.bottomDelta <= 8 && (row.contentVoid ?? 0) <= 35,
+      "density.settings-save-model",
+      settingsLayout.saveButton === false &&
+        settingsLayout.stamp != null &&
+        toggled != null &&
+        settingsAfter.include_hidden === !settingsBefore.include_hidden,
+      {
+        phase: 5,
+        expected:
+          "no Save button; a save stamp; a changed control persists on its own",
+        actual: {
+          layout: settingsLayout,
+          toggled,
+          persisted: settingsAfter.include_hidden,
+        },
+        selector: ".settings-save-state",
+        target: "src/features/settings/SettingsPage.tsx",
+      },
+    ),
+    check(
+      "density.settings-tabs",
+      settingsLayout.tabCount === 5 &&
+        settingsTabsAudit.every(
+          (tab) =>
+            tab.sections >= 1 &&
+            tab.overflowX <= 0 &&
+            tab.scrollHeight <= tab.clientHeight + 80,
         ),
       {
-        phase: 4,
+        phase: 5,
         expected:
-          "sibling panels end within 8px of each other and keep their internal void under 35px",
-        actual: rowEdges,
-        selector: ".settings-section",
-        target: "src/styles/app.css",
+          "5 category tabs; every tab stays compact without long scrolling or horizontal overflow",
+        actual: { tabCount: settingsLayout.tabCount, tabs: settingsTabsAudit },
+        selector: ".settings-tabs",
+        target: "src/features/settings/SettingsPage.tsx",
       },
     ),
     check(
@@ -4570,9 +4516,9 @@ export async function densitySuite(page) {
       {
         phase: 4,
         expected:
-          "Clear history is the last settings section and uses the negative colour",
+          "Clear history is the last settings section on Cleanup & data and uses the negative colour",
         actual: destructive,
-        selector: ".settings-grid",
+        selector: ".danger-zone-section",
         target: "src/features/settings/SettingsPage.tsx",
       },
     ),
@@ -5012,17 +4958,20 @@ export async function densitySuite(page) {
   await setWindowSize(page, 980, 640);
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
+  await page.click("#settings-tab-scanning");
+  await sleep(250);
   const narrowSettings = await page.evaluate(`(function(){
-    var grid = document.querySelector('.settings-grid');
+    var panel = document.querySelector('.settings-panel');
+    var tabs = document.querySelector('.settings-tabs');
     var sections = Array.prototype.slice.call(document.querySelectorAll('.settings-section'));
-    var gridWidth = grid ? grid.getBoundingClientRect().width : 0;
+    var panelWidth = panel ? panel.getBoundingClientRect().width : 0;
     return {
       overflowX: document.documentElement.scrollWidth - innerWidth,
-      columns: grid ? getComputedStyle(grid).gridTemplateColumns : null,
+      tabsOverflowX: tabs ? Math.max(0, Math.round(tabs.scrollWidth - tabs.clientWidth)) : null,
       narrowest: sections.length
         ? Math.round(Math.min.apply(null, sections.map(function (s) { return s.getBoundingClientRect().width; })))
         : null,
-      gridWidth: Math.round(gridWidth),
+      panelWidth: Math.round(panelWidth),
       checkRowHeight: (function(){
         var row = document.querySelector('.settings-page .check-row');
         return row ? Math.round(row.getBoundingClientRect().height) : null;
@@ -5033,15 +4982,15 @@ export async function densitySuite(page) {
     check(
       "layout.narrow-settings",
       narrowSettings.overflowX <= 0 &&
-        narrowSettings.columns != null &&
-        narrowSettings.columns.trim().split(/\s+/).length === 1 &&
+        narrowSettings.tabsOverflowX === 0 &&
         narrowSettings.narrowest != null &&
-        narrowSettings.narrowest >= narrowSettings.gridWidth - 2,
+        narrowSettings.narrowest >= narrowSettings.panelWidth - 2,
       {
         phase: 5,
-        expected: "one column at 980 with no horizontal overflow",
+        expected:
+          "tab bar and settings panel fit 980px with no horizontal overflow",
         actual: narrowSettings,
-        selector: ".settings-grid",
+        selector: ".settings-panel",
         target: "src/features/settings/SettingsPage.tsx",
       },
     ),

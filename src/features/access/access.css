@@ -2,10 +2,6 @@
   margin-block: var(--space-3-5) 0;
 }
 
-.access-settings {
-  grid-column: 1 / -1;
-}
-
 .access-settings .access-status.is-denied {
   color: var(--warning);
 }

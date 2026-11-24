@@ -7,7 +7,7 @@ import Tabs, { type TabItem } from "./Tabs";
 const ITEMS: TabItem[] = [
   { value: "results", label: "Results" },
   { value: "history", label: "History", badge: 2 },
-  { value: "coverage", label: "Coverage" },
+  { value: "coverage", label: "Coverage", dot: "warning" },
 ];
 
 function Harness() {
@@ -49,6 +49,9 @@ describe("Tabs", () => {
       "scan-panel-history",
     );
     expect(screen.getByText("2")).toHaveClass("tab-badge");
+    expect(
+      screen.getByRole("tab", { name: /Coverage/ }).querySelector(".tab-dot"),
+    ).toHaveClass("is-warning");
   });
 
   it("selects on click", async () => {

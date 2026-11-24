@@ -632,6 +632,9 @@
   "settings": {
     "title": "Settings",
     "subtitle": "Tailor DustBunny to this computer.",
+    "tabGeneral": "General",
+    "tabCleanup": "Cleanup & data",
+    "historyStorage": "History & storage",
     "appearance": "Appearance",
     "theme": "Theme",
     "system": "System",

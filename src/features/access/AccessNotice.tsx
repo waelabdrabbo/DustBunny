@@ -214,35 +214,48 @@ export function AccessSettings() {
         <h2>{t("access.settingsTitle")}</h2>
         <p>{t("access.settingsHint")}</p>
       </div>
-      <div className="settings-readonly">
-        <ShieldCheck size={16} />
-        <div>
-          <span>{t("access.statusLabel")}</span>
-          <strong
-            className={state === false ? "access-status is-denied" : undefined}
-          >
-            {label}
-          </strong>
+      <div className="settings-group-card">
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <div className="settings-readonly">
+              <ShieldCheck size={16} />
+              <div>
+                <span>{t("access.statusLabel")}</span>
+                <strong
+                  className={
+                    state === false ? "access-status is-denied" : undefined
+                  }
+                >
+                  {label}
+                </strong>
+              </div>
+            </div>
+            <p className="field-hint">{t("access.relaunchHint")}</p>
+          </div>
+          <div className="settings-action-row">
+            <Button
+              type="button"
+              onClick={openSettings}
+              variant={state === false ? "primary" : "subtle"}
+              size="sm"
+            >
+              {t("access.openSettings")}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void status.refetch()}
+              disabled={status.isFetching}
+              variant="subtle"
+              size="sm"
+            >
+              {t("access.checkAgain")}
+            </Button>
+            <Button type="button" onClick={relaunch} variant="ghost" size="sm">
+              {t("access.relaunch")}
+            </Button>
+          </div>
         </div>
       </div>
-      <div className="settings-action-row">
-        <Button type="button" onClick={openSettings} variant="subtle" size="sm">
-          {t("access.openSettings")}
-        </Button>
-        <Button
-          type="button"
-          onClick={() => void status.refetch()}
-          disabled={status.isFetching}
-          variant="subtle"
-          size="sm"
-        >
-          {t("access.checkAgain")}
-        </Button>
-        <Button type="button" onClick={relaunch} variant="subtle" size="sm">
-          {t("access.relaunch")}
-        </Button>
-      </div>
-      <p className="card-note">{t("access.relaunchHint")}</p>
     </section>
   );
 }

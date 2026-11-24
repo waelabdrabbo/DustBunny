@@ -6,25 +6,33 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
   CircleAlert,
+  Copy,
   Database,
+  Download,
+  FolderOpen,
   FolderPlus,
   HardDrive,
+  Info,
   Monitor,
   Moon,
   RefreshCw,
+  RotateCcw,
+  ScanSearch,
+  Settings2,
+  Shield,
   Sun,
   Trash2,
   X,
-  Download,
-  RotateCcw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri, onUpdateProgress } from "@/lib/api";
+import { copyPath } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
@@ -34,29 +42,73 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
+import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import Page from "@/app/Page";
-import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import { AccessSettings } from "@/features/access/AccessNotice";
+import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { LiveMark } from "@/components/LiveMark";
 import type { ChartKind, IndexStatus, Settings, Theme } from "@/lib/types";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
+import Tabs, { type TabItem } from "@/components/Tabs";
+import Tooltip from "@/components/Tooltip";
 import Spinner from "@/components/Spinner";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
+
+type SettingsTab = "general" | "scanning" | "cleanup" | "index" | "about";
+
+function tabFromHash(hash: string): SettingsTab {
+  const id = hash.replace(/^#/, "").toLowerCase();
+  if (id === "scanning" || id === "access") return "scanning";
+  if (id === "cleanup" || id === "storage" || id === "danger") return "cleanup";
+  if (id === "index") return "index";
+  if (id === "about" || id === "updates") return "about";
+  return "general";
+}
+
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
   const setTheme = useAppStore((state) => state.setTheme);
   const setLocale = useAppStore((state) => state.setLocale);
   const setChart = useAppStore((state) => state.setChart);
+  const platform = useAppStore((state) => state.platform);
+  const resolvedTheme = useResolvedTheme();
+  const revealLabel = useRevealLabel();
+  const accessStatus = useAccessStatus();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    tabFromHash(location.hash),
+  );
+
+  useEffect(() => {
+    setActiveTab(tabFromHash(location.hash));
+  }, [location.hash]);
+
+  const selectTab = (value: string) => {
+    const next = value as SettingsTab;
+    setActiveTab(next);
+    const targetHash = next === "general" ? "" : `#${next}`;
+    if (location.hash !== targetHash) {
+      navigate(
+        { pathname: location.pathname, hash: targetHash },
+        { replace: true },
+      );
+    }
+    const scroller = document.querySelector(".settings-page .page-scroll");
+    if (scroller) scroller.scrollTop = 0;
+  };
+
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settingsGet });
   const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
   const indexStatus = useQuery({
@@ -281,9 +333,9 @@ export default function SettingsPage() {
       setUpdateState("checking");
       setUpdateError(null);
     },
-    onSuccess: (info) => {
-      setUpdateInfo(info);
-      setUpdateState(info ? "available" : "upToDate");
+    onSuccess: (nextInfo) => {
+      setUpdateInfo(nextInfo);
+      setUpdateState(nextInfo ? "available" : "upToDate");
     },
     onError: (error) => {
       setUpdateState("error");
@@ -469,675 +521,916 @@ export default function SettingsPage() {
     setChart(value);
   };
 
+  const accessDenied =
+    platform === "macos" && accessStatus.data?.full_disk_access === false;
+
+  const tabs: TabItem[] = [
+    {
+      value: "general",
+      label: t("settings.tabGeneral"),
+      icon: <Settings2 size={15} aria-hidden="true" />,
+    },
+    {
+      value: "scanning",
+      label: t("settings.scanning"),
+      icon: <ScanSearch size={15} aria-hidden="true" />,
+      dot: accessDenied ? "warning" : undefined,
+    },
+    {
+      value: "cleanup",
+      label: t("settings.tabCleanup"),
+      icon: <Shield size={15} aria-hidden="true" />,
+    },
+    {
+      value: "index",
+      label: t("settings.indexTitle"),
+      icon: <Database size={15} aria-hidden="true" />,
+    },
+    {
+      value: "about",
+      label: t("settings.about"),
+      icon: <Info size={15} aria-hidden="true" />,
+      dot: updateState === "available" ? "accent" : undefined,
+    },
+  ];
+
+  const dataDir = info.data?.data_dir;
+
+  const copyDataDir = async () => {
+    if (!dataDir) return;
+    if (await copyPath(dataDir)) {
+      toast({ title: t("common.pathCopied"), tone: "success" });
+    }
+  };
+
+  const revealDataDir = () => {
+    if (!dataDir) return;
+    void api.revealPath(dataDir).catch((error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
+  };
+
   return (
     <Page
       className="settings-page"
       header={
-        <PageHeader
-          title={t("settings.title")}
-          subtitle={t("settings.subtitle")}
-          meta={
-            <span
-              className={cn("settings-save-state", saveState)}
-              role="status"
-              aria-live="polite"
-            >
-              {saveState === "saving" ? (
-                <>
-                  <Spinner size={14} />
-                  {t("settings.saving")}
-                </>
-              ) : saveState === "saved" ? (
-                <>
-                  <Check size={14} />
-                  {t("common.saved")}
-                </>
-              ) : saveState === "error" ? (
-                t("settings.saveError")
-              ) : (
-                t("settings.autoSave")
-              )}
-            </span>
-          }
-        />
+        <div className="settings-header">
+          <PageHeader
+            title={t("settings.title")}
+            subtitle={t("settings.subtitle")}
+            meta={
+              <span
+                className={cn("settings-save-state", saveState)}
+                role="status"
+                aria-live="polite"
+              >
+                {saveState === "saving" ? (
+                  <>
+                    <Spinner size={14} />
+                    {t("settings.saving")}
+                  </>
+                ) : saveState === "saved" ? (
+                  <>
+                    <Check size={14} />
+                    {t("common.saved")}
+                  </>
+                ) : saveState === "error" ? (
+                  t("settings.saveError")
+                ) : (
+                  t("settings.autoSave")
+                )}
+              </span>
+            }
+          />
+          <Tabs
+            className="settings-tabs"
+            items={tabs}
+            value={activeTab}
+            onChange={selectTab}
+            label={t("settings.title")}
+            idPrefix="settings-tab"
+            controlsId={(value) => `settings-panel-${value}`}
+          />
+        </div>
       }
     >
-      <div className="settings-grid">
-        <section className="settings-section">
-          <div className="settings-section-head">
-            <h2>{t("settings.appearance")}</h2>
-            <p>{t("settings.languageHint")}</p>
-          </div>
-          <FormField
-            as="div"
-            label={t("settings.theme")}
-            hint={t("settings.themeHint")}
-          >
-            <div
-              className="theme-options"
-              role="group"
-              aria-label={t("settings.theme")}
-            >
-              {(
-                [
-                  ["system", Monitor],
-                  ["dark", Moon],
-                  ["light", Sun],
-                ] as const
-              ).map(([value, Icon]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={cn(
-                    "theme-option",
-                    draft.theme === value && "is-active",
-                  )}
-                  aria-pressed={draft.theme === value}
-                  onClick={() => chooseTheme(value)}
-                >
-                  <Icon size={16} />
-                  {t(`settings.${value}`)}
-                </button>
-              ))}
-            </div>
-          </FormField>
-          <FormField
-            label={t("settings.language")}
-            hint={t("settings.localeFormatHint")}
-          >
-            <Select
-              value={draft.locale ?? "en"}
-              onValueChange={chooseLocale}
-              aria-label={t("settings.language")}
-              options={locales.map((locale) => ({
-                value: locale.code,
-                label:
-                  locale.nativeLabel === locale.label
-                    ? locale.label
-                    : `${locale.label} — ${locale.nativeLabel}`,
-              }))}
-            />
-          </FormField>
-          <FormField
-            as="div"
-            label={t("settings.defaultChart")}
-            hint={t("settings.defaultChartHint")}
-          >
-            <div
-              className="segmented"
-              role="group"
-              aria-label={t("settings.defaultChart")}
-            >
-              <button
-                type="button"
-                className={draft.chart === "sunburst" ? "is-active" : ""}
-                aria-pressed={draft.chart === "sunburst"}
-                onClick={() => chooseChart("sunburst")}
-              >
-                {t("chart.sunburst")}
-              </button>
-              <button
-                type="button"
-                className={draft.chart === "treemap" ? "is-active" : ""}
-                aria-pressed={draft.chart === "treemap"}
-                onClick={() => chooseChart("treemap")}
-              >
-                {t("chart.treemap")}
-              </button>
-            </div>
-          </FormField>
-        </section>
+      <div
+        className="settings-panel"
+        role="tabpanel"
+        id={`settings-panel-${activeTab}`}
+        aria-labelledby={`settings-tab-${activeTab}`}
+      >
+        {activeTab === "general" ? (
+          <>
+            <section className="settings-section" id="appearance">
+              <div className="settings-section-head">
+                <h2>{t("settings.appearance")}</h2>
+              </div>
+              <div className="settings-group-card">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.theme")}
+                    </span>
+                    <p className="field-hint">{t("settings.themeHint")}</p>
+                  </div>
+                  <div
+                    className="theme-options"
+                    role="group"
+                    aria-label={t("settings.theme")}
+                  >
+                    {(
+                      [
+                        ["system", Monitor],
+                        ["dark", Moon],
+                        ["light", Sun],
+                      ] as const
+                    ).map(([value, Icon]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={cn(
+                          "theme-option",
+                          draft.theme === value && "is-active",
+                        )}
+                        aria-pressed={draft.theme === value}
+                        onClick={() => chooseTheme(value)}
+                      >
+                        <Icon size={15} />
+                        {t(`settings.${value}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-        <section className="settings-section" id="scanning">
-          <div className="settings-section-head">
-            <h2>{t("settings.scanning")}</h2>
-            <p>{t("settings.excludeHint")}</p>
-          </div>
-          <ScanSettingsFields settings={draft} update={update} />
-        </section>
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.language")}
+                    </span>
+                    <p className="field-hint">
+                      {t("settings.languageHint")}{" "}
+                      {t("settings.localeFormatHint")}
+                    </p>
+                  </div>
+                  <div className="settings-row-control settings-select-control">
+                    <Select
+                      value={draft.locale ?? "en"}
+                      onValueChange={chooseLocale}
+                      aria-label={t("settings.language")}
+                      options={locales.map((locale) => ({
+                        value: locale.code,
+                        label:
+                          locale.nativeLabel === locale.label
+                            ? locale.label
+                            : `${locale.label} — ${locale.nativeLabel}`,
+                      }))}
+                    />
+                  </div>
+                </div>
 
-        <section className="settings-section">
-          <div className="settings-section-head">
-            <h2>{t("settings.cleanup")}</h2>
-            <p>{t("settings.permanentWarning")}</p>
-          </div>
-          <div
-            className="segmented"
-            role="group"
-            aria-label={t("settings.cleanup")}
-          >
-            <button
-              type="button"
-              className={draft.delete_mode === "trash" ? "is-active" : ""}
-              aria-pressed={draft.delete_mode === "trash"}
-              onClick={() => update("delete_mode", "trash")}
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.defaultChart")}
+                    </span>
+                    <p className="field-hint">
+                      {t("settings.defaultChartHint")}
+                    </p>
+                  </div>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={t("settings.defaultChart")}
+                  >
+                    <button
+                      type="button"
+                      className={draft.chart === "sunburst" ? "is-active" : ""}
+                      aria-pressed={draft.chart === "sunburst"}
+                      onClick={() => chooseChart("sunburst")}
+                    >
+                      {t("chart.sunburst")}
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.chart === "treemap" ? "is-active" : ""}
+                      aria-pressed={draft.chart === "treemap"}
+                      onClick={() => chooseChart("treemap")}
+                    >
+                      {t("chart.treemap")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section" id="integration">
+              <div className="settings-section-head">
+                <h2>{t("settings.integrationTitle")}</h2>
+                <p>{t("settings.integrationSubtitle")}</p>
+              </div>
+              <div className="settings-group-card">
+                <div className="settings-row is-stacked">
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(
+                        shellIntegration.data?.enabled ??
+                        draft.os_context_menu_enabled,
+                      )}
+                      disabled={
+                        !isTauri() ||
+                        setShellIntegration.isPending ||
+                        shellIntegration.data?.supported === false
+                      }
+                      onChange={(event) =>
+                        setShellIntegration.mutate(event.target.checked)
+                      }
+                    />
+                    <span>{t("settings.contextMenuLabel")}</span>
+                  </label>
+                  <p className="field-hint settings-check-hint">
+                    {shellIntegration.data
+                      ? `${shellIntegration.data.platform_label} · ${shellIntegration.data.detail}`
+                      : t("settings.contextMenuHint")}
+                  </p>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.globalShortcutLabel")}
+                    </span>
+                    <p className="field-hint">
+                      {t("settings.globalShortcutHint")}
+                    </p>
+                    {shortcutStatus.data?.supported === false ? (
+                      <p className="field-hint">
+                        {t("settings.shortcutUnsupported")}
+                      </p>
+                    ) : null}
+                    {shortcutError ? (
+                      <p className="form-error">{shortcutError}</p>
+                    ) : null}
+                  </div>
+                  <div className="settings-action-row">
+                    <button
+                      type="button"
+                      className={cn(
+                        "shortcut-recorder",
+                        recordingShortcut && "is-recording",
+                      )}
+                      disabled={
+                        !isTauri() ||
+                        setGlobalShortcut.isPending ||
+                        shortcutStatus.data?.supported === false
+                      }
+                      onClick={() => {
+                        setShortcutError(null);
+                        setRecordingShortcut((current) => !current);
+                      }}
+                      onKeyDown={handleShortcutKeyDown}
+                      onBlur={() => setRecordingShortcut(false)}
+                    >
+                      {recordingShortcut
+                        ? t("settings.shortcutPressKeys")
+                        : (shortcutStatus.data?.chord ??
+                            draft.global_search_shortcut) ||
+                          t("settings.shortcutUnset")}
+                    </button>
+                    {shortcutStatus.data?.chord ||
+                    draft.global_search_shortcut ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={setGlobalShortcut.isPending}
+                        onClick={() => setGlobalShortcut.mutate(null)}
+                      >
+                        {t("common.clear")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </>
+        ) : null}
+
+        {activeTab === "scanning" ? (
+          <>
+            <section className="settings-section" id="scanning">
+              <div className="settings-section-head">
+                <h2>{t("settings.scanning")}</h2>
+              </div>
+              <div className="settings-group-card settings-scanning-card">
+                <ScanSettingsFields
+                  settings={draft}
+                  update={update}
+                  showExcludeHint
+                />
+              </div>
+            </section>
+
+            <AccessSettings />
+          </>
+        ) : null}
+
+        {activeTab === "cleanup" ? (
+          <>
+            <section className="settings-section" id="cleanup">
+              <div className="settings-section-head">
+                <h2>{t("settings.cleanup")}</h2>
+              </div>
+              <div className="settings-group-card">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.deleteMode")}
+                    </span>
+                    <p className="field-hint">
+                      {t("settings.permanentWarning")}
+                    </p>
+                  </div>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={t("settings.deleteMode")}
+                  >
+                    <button
+                      type="button"
+                      className={
+                        draft.delete_mode === "trash" ? "is-active" : ""
+                      }
+                      aria-pressed={draft.delete_mode === "trash"}
+                      onClick={() => update("delete_mode", "trash")}
+                    >
+                      {t("settings.trash")}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        draft.delete_mode === "permanent" ? "is-active" : ""
+                      }
+                      aria-pressed={draft.delete_mode === "permanent"}
+                      onClick={() => update("delete_mode", "permanent")}
+                    >
+                      {t("settings.permanent")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-row is-stacked">
+                  <div className="settings-row-head">
+                    <div className="settings-row-copy">
+                      <span className="settings-row-title">
+                        {t("settings.protectedPaths")}
+                      </span>
+                      <p className="field-hint">
+                        {t("settings.protectedPathsHint")}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={async () => {
+                        const folder = await api.pickFolder(
+                          t("settings.addProtectedPath"),
+                        );
+                        const current = draftRef.current;
+                        if (
+                          folder &&
+                          current &&
+                          !current.protect_user_paths.includes(folder)
+                        ) {
+                          commit(
+                            {
+                              ...current,
+                              protect_user_paths: [
+                                ...current.protect_user_paths,
+                                folder,
+                              ],
+                            },
+                            true,
+                          );
+                        }
+                      }}
+                    >
+                      <FolderPlus size={14} /> {t("settings.addProtectedPath")}
+                    </Button>
+                  </div>
+                  <div className="root-picker is-bounded">
+                    {draft.protect_user_paths.map((path) => (
+                      <div className="root-row" key={path}>
+                        <span className="root-path" dir="ltr">
+                          {path}
+                        </span>
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            const current = draftRef.current;
+                            if (!current) return;
+                            commit(
+                              {
+                                ...current,
+                                protect_user_paths:
+                                  current.protect_user_paths.filter(
+                                    (item) => item !== path,
+                                  ),
+                              },
+                              true,
+                            );
+                          }}
+                          label={t("settings.removeProtectedPath")}
+                        >
+                          <X size={13} />
+                        </IconButton>
+                      </div>
+                    ))}
+                    {draft.protect_user_paths.length === 0 ? (
+                      <div className="empty-inline">
+                        {t("settings.protectedPathsEmpty")}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section" id="storage">
+              <div className="settings-section-head">
+                <h2>{t("settings.historyStorage")}</h2>
+              </div>
+              <div className="settings-group-card">
+                <div className="settings-row is-stacked">
+                  <div className="field-row">
+                    <TextField
+                      label={t("settings.keepScans")}
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={draft.max_snapshots}
+                      onChange={(event) =>
+                        update("max_snapshots", Number(event.target.value))
+                      }
+                    />
+                    <TextField
+                      label={t("settings.keepDays")}
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={draft.max_snapshot_age_days}
+                      onChange={(event) =>
+                        update(
+                          "max_snapshot_age_days",
+                          Number(event.target.value),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-readonly">
+                    <Database size={16} />
+                    <div>
+                      <span>{t("settings.dataDir")}</span>
+                      <code dir="ltr">{dataDir ?? "—"}</code>
+                    </div>
+                  </div>
+                  {dataDir ? (
+                    <div className="settings-action-row">
+                      <Tooltip hint={t("shortcuts.copyPath")}>
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          label={t("shortcuts.copyPath")}
+                          onClick={() => void copyDataDir()}
+                        >
+                          <Copy size={14} />
+                        </IconButton>
+                      </Tooltip>
+                      {isTauri() ? (
+                        <Tooltip hint={revealLabel}>
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            label={revealLabel}
+                            onClick={revealDataDir}
+                          >
+                            <FolderOpen size={14} />
+                          </IconButton>
+                        </Tooltip>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-readonly">
+                    <HardDrive size={16} />
+                    <div>
+                      <span>{t("settings.snapshots")}</span>
+                      <code dir="ltr">
+                        {info.data
+                          ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}`
+                          : "—"}
+                      </code>
+                    </div>
+                  </div>
+                  <p className="field-hint settings-row-end-hint">
+                    {t("settings.storageHint")}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section
+              className="settings-section danger-zone-section"
+              id="danger"
             >
-              {t("settings.trash")}
-            </button>
-            <button
-              type="button"
-              className={draft.delete_mode === "permanent" ? "is-active" : ""}
-              aria-pressed={draft.delete_mode === "permanent"}
-              onClick={() => update("delete_mode", "permanent")}
-            >
-              {t("settings.permanent")}
-            </button>
-          </div>
-          <div className="field-row">
-            <TextField
-              label={t("settings.keepScans")}
-              type="number"
-              min={1}
-              max={500}
-              value={draft.max_snapshots}
-              onChange={(event) =>
-                update("max_snapshots", Number(event.target.value))
-              }
-            />
-            <TextField
-              label={t("settings.keepDays")}
-              type="number"
-              min={1}
-              max={3650}
-              value={draft.max_snapshot_age_days}
-              onChange={(event) =>
-                update("max_snapshot_age_days", Number(event.target.value))
-              }
-            />
-          </div>
-          <div className="protected-paths-block">
-            <span className="field-label">{t("settings.protectedPaths")}</span>
-            <p className="field-hint">{t("settings.protectedPathsHint")}</p>
-            <div className="root-picker">
-              {draft.protect_user_paths.map((path) => (
-                <div className="root-row" key={path}>
-                  <span className="root-path" dir="ltr">
-                    {path}
-                  </span>
-                  <IconButton
+              <div className="settings-group-card">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <h2 className="settings-row-title">
+                      {t("settings.dangerZone")}
+                    </h2>
+                    <p className="field-hint">
+                      {t("settings.dangerDescription")}
+                    </p>
+                  </div>
+                  <Button
                     type="button"
+                    onClick={requestClearHistory}
+                    disabled={
+                      clearHistory.isPending ||
+                      (info.data?.snapshot_count ?? 0) === 0
+                    }
+                    variant="danger-ghost"
                     size="sm"
-                    onClick={() => {
+                    loading={clearHistory.isPending}
+                    icon={<Trash2 size={14} />}
+                  >
+                    {t("settings.clearHistoryAction")}
+                  </Button>
+                </div>
+              </div>
+            </section>
+          </>
+        ) : null}
+
+        {activeTab === "index" ? (
+          <section className="settings-section index-settings" id="index">
+            <div className="settings-section-head">
+              <h2>{t("settings.indexTitle")}</h2>
+              <p>{t("settings.indexSubtitle")}</p>
+            </div>
+            <div className="settings-group-card">
+              <div className="settings-row is-stacked">
+                <div className="settings-row-head">
+                  <div className="index-status-line">
+                    <span
+                      className={cn("index-state", indexStatus.data?.state)}
+                    >
+                      <Database size={13} />
+                      {indexStatus.data?.state === "ready"
+                        ? t("settings.ready")
+                        : indexStatus.data?.state === "building"
+                          ? t("settings.building")
+                          : t("settings.notBuilt")}
+                    </span>
+                    {indexStatus.data?.state === "ready" &&
+                    indexStatus.data.live_state === "watching" ? (
+                      <span className="index-live is-watching">
+                        <LiveMark state="watching" />
+                        {t("settings.indexLive")}
+                      </span>
+                    ) : null}
+                    {indexStatus.data?.state === "ready" &&
+                    indexStatus.data.live_state === "syncing" ? (
+                      <span className="index-live is-syncing">
+                        <Spinner size={12} />
+                        {t("settings.indexSyncing")}
+                      </span>
+                    ) : null}
+                    {indexStatus.data?.totals ? (
+                      <span className="index-counts">
+                        {t("settings.indexProgress", {
+                          files: formatCount(
+                            indexStatus.data.totals.files,
+                            i18n.language,
+                          ),
+                          size: formatBytes(
+                            indexStatus.data.totals.allocated,
+                            i18n.language,
+                          ),
+                        })}
+                      </span>
+                    ) : null}
+                    {indexTimestamp ? (
+                      <span className="index-counts">
+                        {indexStatus.data?.updated_at &&
+                        indexStatus.data.updated_at !==
+                          indexStatus.data.built_at
+                          ? t("settings.lastSynced")
+                          : t("settings.lastBuilt")}{" "}
+                        {formatRelative(indexTimestamp, i18n.language)}
+                      </span>
+                    ) : null}
+                    {isIndexStatusStale(indexStatus.data) ? (
+                      <span className="index-stale">
+                        <AlertTriangle size={13} aria-hidden="true" />
+                        {indexStatus.data?.live_state === "out_of_sync"
+                          ? t("search.indexOutOfSync")
+                          : t("search.indexStale", {
+                              age: formatRelative(
+                                indexTimestamp,
+                                i18n.language,
+                              ),
+                            })}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="settings-action-row">
+                    <Button
+                      type="button"
+                      onClick={() => buildIndex.mutate()}
+                      disabled={
+                        indexStatus.data?.state === "building" ||
+                        indexStatus.data?.live_state === "syncing" ||
+                        buildIndex.isPending
+                      }
+                      variant="subtle"
+                      size="sm"
+                      loading={
+                        indexStatus.data?.state === "building" ||
+                        buildIndex.isPending
+                      }
+                      icon={<RefreshCw size={14} />}
+                    >
+                      {indexStatus.data?.state === "ready"
+                        ? t("settings.rebuild")
+                        : t("settings.build")}
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={requestClearIndex}
+                      disabled={
+                        indexStatus.data?.state !== "ready" ||
+                        indexStatus.data?.live_state === "syncing"
+                      }
+                      variant="danger-ghost"
+                      size="sm"
+                    >
+                      <Trash2 size={14} /> {t("settings.clear")}
+                    </Button>
+                  </div>
+                </div>
+                {indexStatus.data?.state === "building" &&
+                indexStatus.data.progress ? (
+                  <div className="index-build-status">
+                    <div className="progress-sweep" />
+                    <span>
+                      {t("settings.indexProgress", {
+                        files: formatCount(
+                          indexStatus.data.progress.total_files,
+                          i18n.language,
+                        ),
+                        size: formatBytes(
+                          indexStatus.data.progress.allocated,
+                          i18n.language,
+                        ),
+                      })}
+                    </span>
+                  </div>
+                ) : null}
+                {indexStatus.data?.error ? (
+                  <p className="form-error">{indexStatus.data.error}</p>
+                ) : null}
+              </div>
+
+              <div className="settings-row">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.index_auto_sync}
+                    onChange={(event) => {
                       const current = draftRef.current;
                       if (!current) return;
                       commit(
-                        {
-                          ...current,
-                          protect_user_paths: current.protect_user_paths.filter(
-                            (item) => item !== path,
-                          ),
-                        },
+                        { ...current, index_auto_sync: event.target.checked },
                         true,
                       );
                     }}
-                    label={t("settings.removeProtectedPath")}
-                  >
-                    <X size={13} />
-                  </IconButton>
-                </div>
-              ))}
-              {draft.protect_user_paths.length === 0 ? (
-                <div className="empty-inline">
-                  {t("settings.protectedPathsEmpty")}
-                </div>
-              ) : null}
-            </div>
-            <div className="settings-action-row">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={async () => {
-                  const folder = await api.pickFolder(
-                    t("settings.addProtectedPath"),
-                  );
-                  const current = draftRef.current;
-                  if (
-                    folder &&
-                    current &&
-                    !current.protect_user_paths.includes(folder)
-                  ) {
-                    commit(
-                      {
-                        ...current,
-                        protect_user_paths: [
-                          ...current.protect_user_paths,
-                          folder,
-                        ],
-                      },
-                      true,
-                    );
-                  }
-                }}
-              >
-                <FolderPlus size={14} /> {t("settings.addProtectedPath")}
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        <section className="settings-section">
-          <div className="settings-section-head">
-            <h2>{t("settings.storage")}</h2>
-            <p>{t("settings.storageHint")}</p>
-          </div>
-          <div className="settings-readonly">
-            <Database size={16} />
-            <div>
-              <span>{t("settings.dataDir")}</span>
-              <code dir="ltr">{info.data?.data_dir ?? "—"}</code>
-            </div>
-          </div>
-          <div className="settings-readonly">
-            <HardDrive size={16} />
-            <div>
-              <span>{t("settings.snapshots")}</span>
-              <code dir="ltr">
-                {info.data
-                  ? `${formatCount(info.data.snapshot_count, i18n.language)} · ${formatBytes(info.data.snapshot_bytes, i18n.language)}`
-                  : "—"}
-              </code>
-            </div>
-          </div>
-        </section>
-
-        <section className="settings-section index-settings" id="index">
-          <div className="settings-section-head">
-            <h2>{t("settings.indexTitle")}</h2>
-            <p>{t("settings.indexSubtitle")}</p>
-          </div>
-          <div className="index-status-line">
-            <span className={cn("index-state", indexStatus.data?.state)}>
-              <Database size={13} />
-              {indexStatus.data?.state === "ready"
-                ? t("settings.ready")
-                : indexStatus.data?.state === "building"
-                  ? t("settings.building")
-                  : t("settings.notBuilt")}
-            </span>
-            {indexStatus.data?.state === "ready" &&
-            indexStatus.data.live_state === "watching" ? (
-              <span className="index-live is-watching">
-                <LiveMark state="watching" />
-                {t("settings.indexLive")}
-              </span>
-            ) : null}
-            {indexStatus.data?.state === "ready" &&
-            indexStatus.data.live_state === "syncing" ? (
-              <span className="index-live is-syncing">
-                <Spinner size={12} />
-                {t("settings.indexSyncing")}
-              </span>
-            ) : null}
-            {indexStatus.data?.totals ? (
-              <span className="index-counts">
-                {t("settings.indexProgress", {
-                  files: formatCount(
-                    indexStatus.data.totals.files,
-                    i18n.language,
-                  ),
-                  size: formatBytes(
-                    indexStatus.data.totals.allocated,
-                    i18n.language,
-                  ),
-                })}
-              </span>
-            ) : null}
-            {indexTimestamp ? (
-              <span className="index-counts">
-                {indexStatus.data?.updated_at &&
-                indexStatus.data.updated_at !== indexStatus.data.built_at
-                  ? t("settings.lastSynced")
-                  : t("settings.lastBuilt")}{" "}
-                {formatRelative(indexTimestamp, i18n.language)}
-              </span>
-            ) : null}
-            {isIndexStatusStale(indexStatus.data) ? (
-              <span className="index-stale">
-                <AlertTriangle size={13} aria-hidden="true" />
-                {indexStatus.data?.live_state === "out_of_sync"
-                  ? t("search.indexOutOfSync")
-                  : t("search.indexStale", {
-                      age: formatRelative(indexTimestamp, i18n.language),
-                    })}
-              </span>
-            ) : null}
-          </div>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={draft.index_auto_sync}
-              onChange={(event) => {
-                const current = draftRef.current;
-                if (!current) return;
-                commit(
-                  { ...current, index_auto_sync: event.target.checked },
-                  true,
-                );
-              }}
-            />
-            <span>{t("settings.indexAutoSync")}</span>
-          </label>
-          <div className="root-picker">
-            {indexRoots.map((root) => (
-              <div className="root-row" key={root}>
-                <span className="root-path" dir="ltr">
-                  {root}
-                </span>
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() =>
-                    setIndexRoots((current) =>
-                      current.filter((item) => item !== root),
-                    )
-                  }
-                  label={t("settings.removeRoot")}
-                >
-                  <X size={13} />
-                </IconButton>
-              </div>
-            ))}
-            {indexRoots.length === 0 ? (
-              <div className="empty-inline">
-                {t("settings.notBuilt")} — {t("settings.indexRoots")}
-              </div>
-            ) : null}
-          </div>
-          <div className="settings-action-row">
-            <Button
-              type="button"
-              onClick={async () => {
-                const folder = await api.pickFolder(t("settings.addRoot"));
-                if (folder && !indexRoots.includes(folder))
-                  setIndexRoots((current) => [...current, folder]);
-              }}
-              variant="ghost"
-              size="sm"
-            >
-              <FolderPlus size={14} /> {t("settings.addRoot")}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => buildIndex.mutate()}
-              disabled={
-                indexStatus.data?.state === "building" ||
-                indexStatus.data?.live_state === "syncing" ||
-                buildIndex.isPending
-              }
-              variant="subtle"
-              size="sm"
-              loading={
-                indexStatus.data?.state === "building" || buildIndex.isPending
-              }
-              icon={<RefreshCw size={14} />}
-            >
-              {indexStatus.data?.state === "ready"
-                ? t("settings.rebuild")
-                : t("settings.build")}
-            </Button>
-            <Button
-              type="button"
-              onClick={requestClearIndex}
-              disabled={
-                indexStatus.data?.state !== "ready" ||
-                indexStatus.data?.live_state === "syncing"
-              }
-              variant="danger-ghost"
-              size="sm"
-            >
-              <Trash2 size={14} /> {t("settings.clear")}
-            </Button>
-          </div>
-          {indexStatus.data?.state === "building" &&
-          indexStatus.data.progress ? (
-            <div className="index-build-status">
-              <div className="progress-sweep" />
-              <span>
-                {t("settings.indexProgress", {
-                  files: formatCount(
-                    indexStatus.data.progress.total_files,
-                    i18n.language,
-                  ),
-                  size: formatBytes(
-                    indexStatus.data.progress.allocated,
-                    i18n.language,
-                  ),
-                })}
-              </span>
-            </div>
-          ) : null}
-          {indexStatus.data?.error ? (
-            <p className="form-error">{indexStatus.data.error}</p>
-          ) : null}
-          <p className="card-note">{t("settings.indexPrivacy")}</p>
-        </section>
-
-        <section className="settings-section" id="integration">
-          <div className="settings-section-head">
-            <h2>{t("settings.integrationTitle")}</h2>
-            <p>{t("settings.integrationSubtitle")}</p>
-          </div>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={Boolean(
-                shellIntegration.data?.enabled ?? draft.os_context_menu_enabled,
-              )}
-              disabled={
-                !isTauri() ||
-                setShellIntegration.isPending ||
-                shellIntegration.data?.supported === false
-              }
-              onChange={(event) =>
-                setShellIntegration.mutate(event.target.checked)
-              }
-            />
-            <span>{t("settings.contextMenuLabel")}</span>
-          </label>
-          <p className="field-hint">
-            {shellIntegration.data
-              ? `${shellIntegration.data.platform_label} · ${shellIntegration.data.detail}`
-              : t("settings.contextMenuHint")}
-          </p>
-
-          <div className="shortcut-setting-block">
-            <span className="field-label">
-              {t("settings.globalShortcutLabel")}
-            </span>
-            <p className="field-hint">{t("settings.globalShortcutHint")}</p>
-            <div className="settings-action-row">
-              <button
-                type="button"
-                className={cn(
-                  "shortcut-recorder",
-                  recordingShortcut && "is-recording",
-                )}
-                disabled={
-                  !isTauri() ||
-                  setGlobalShortcut.isPending ||
-                  shortcutStatus.data?.supported === false
-                }
-                onClick={() => {
-                  setShortcutError(null);
-                  setRecordingShortcut((current) => !current);
-                }}
-                onKeyDown={handleShortcutKeyDown}
-                onBlur={() => setRecordingShortcut(false)}
-              >
-                {recordingShortcut
-                  ? t("settings.shortcutPressKeys")
-                  : (shortcutStatus.data?.chord ??
-                      draft.global_search_shortcut) ||
-                    t("settings.shortcutUnset")}
-              </button>
-              {shortcutStatus.data?.chord || draft.global_search_shortcut ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={setGlobalShortcut.isPending}
-                  onClick={() => setGlobalShortcut.mutate(null)}
-                >
-                  {t("common.clear")}
-                </Button>
-              ) : null}
-            </div>
-            {shortcutStatus.data?.supported === false ? (
-              <p className="field-hint">{t("settings.shortcutUnsupported")}</p>
-            ) : null}
-            {shortcutError ? (
-              <p className="form-error">{shortcutError}</p>
-            ) : null}
-          </div>
-        </section>
-
-        <AccessSettings />
-
-        <section className="settings-section about-section">
-          <div className="settings-section-head">
-            <h2>{t("settings.about")}</h2>
-          </div>
-          <div className="about-grid">
-            <div>
-              <span>{t("settings.version")}</span>
-              <strong>{info.data?.version ?? "0.1.0"}</strong>
-            </div>
-            <div>
-              <span>{t("settings.platform")}</span>
-              <strong>
-                {info.data ? `${info.data.platform} · ${info.data.arch}` : "—"}
-              </strong>
-            </div>
-          </div>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={draft.auto_update_check}
-              onChange={(event) =>
-                update("auto_update_check", event.target.checked)
-              }
-            />
-            <span>{t("settings.autoUpdate")}</span>
-          </label>
-          <div className="update-card">
-            <div className="update-card-head">
-              <div>
-                <span className="field-label">
-                  {t("settings.updateChannel")}
-                </span>
-              </div>
-              <Button
-                type="button"
-                onClick={() => checkUpdate.mutate()}
-                disabled={
-                  updateState === "checking" || updateState === "downloading"
-                }
-                variant="subtle"
-                size="sm"
-                loading={updateState === "checking"}
-                icon={<RefreshCw size={14} />}
-              >
-                {t("settings.checkUpdates")}
-              </Button>
-            </div>
-            {updateState === "upToDate" ? (
-              <p className="update-note">
-                <Check size={14} /> {t("settings.upToDate")}
-              </p>
-            ) : null}
-            {updateState === "error" ? (
-              <p className="form-error">
-                {updateError ?? t("settings.updateError")}
-              </p>
-            ) : null}
-            {updateState === "available" && updateInfo ? (
-              <div className="update-available">
-                <div>
-                  <Tag>{t("settings.updateAvailable")}</Tag>
-                  <strong>DustBunny {updateInfo.version}</strong>
-                  {updateInfo.body ? <p>{updateInfo.body}</p> : null}
-                </div>
-                <Button
-                  type="button"
-                  onClick={() => installUpdate.mutate()}
-                  variant="primary"
-                  size="sm"
-                >
-                  <Download size={14} /> {t("settings.updateNow")}
-                </Button>
-              </div>
-            ) : null}
-            {updateState === "downloading" ? (
-              <div className="update-progress">
-                <div className="update-progress-head">
-                  <span>{t("settings.downloading")}</span>
-                  <span>
-                    {formatBytes(updateProgress.downloaded, i18n.language)}
-                    {updateProgress.total
-                      ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
-                      : ""}
-                  </span>
-                </div>
-                <div className="update-progress-track">
-                  <span
-                    style={{
-                      inlineSize: updateProgress.total
-                        ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
-                        : "35%",
-                    }}
                   />
+                  <span>{t("settings.indexAutoSync")}</span>
+                </label>
+              </div>
+
+              <div className="settings-row is-stacked">
+                <div className="settings-row-head">
+                  <span className="settings-row-title">
+                    {t("settings.indexRoots")}
+                  </span>
+                  <Button
+                    type="button"
+                    onClick={async () => {
+                      const folder = await api.pickFolder(
+                        t("settings.addRoot"),
+                      );
+                      if (folder && !indexRoots.includes(folder))
+                        setIndexRoots((current) => [...current, folder]);
+                    }}
+                    variant="ghost"
+                    size="sm"
+                  >
+                    <FolderPlus size={14} /> {t("settings.addRoot")}
+                  </Button>
+                </div>
+                <div className="root-picker is-bounded">
+                  {indexRoots.map((root) => (
+                    <div className="root-row" key={root}>
+                      <span className="root-path" dir="ltr">
+                        {root}
+                      </span>
+                      <IconButton
+                        type="button"
+                        size="sm"
+                        onClick={() =>
+                          setIndexRoots((current) =>
+                            current.filter((item) => item !== root),
+                          )
+                        }
+                        label={t("settings.removeRoot")}
+                      >
+                        <X size={13} />
+                      </IconButton>
+                    </div>
+                  ))}
+                  {indexRoots.length === 0 ? (
+                    <div className="empty-inline">
+                      {t("settings.notBuilt")} — {t("settings.indexRoots")}
+                    </div>
+                  ) : null}
                 </div>
               </div>
-            ) : null}
-            {updateState === "installed" ? (
-              <div className="update-installed">
-                <p>
-                  <Check size={14} /> {t("settings.installRestart")}
-                </p>
-                <Button
-                  type="button"
-                  onClick={() =>
-                    void api.updateRestart().catch((error) =>
-                      toast({
-                        title: t("errors.generic"),
-                        message: errorMessage(error),
-                        tone: "danger",
-                      }),
-                    )
-                  }
-                  variant="primary"
-                  size="sm"
-                >
-                  <RotateCcw size={14} /> {t("settings.restart")}
-                </Button>
-              </div>
-            ) : null}
-            <p className="field-hint">{t("settings.updateNote")}</p>
-          </div>
-          <p className="card-note">{t("settings.privacy")}</p>
-        </section>
+            </div>
+            <p className="card-note">{t("settings.indexPrivacy")}</p>
+          </section>
+        ) : null}
 
-        <section className="settings-section danger-zone-section" id="danger">
-          <div className="settings-section-head">
-            <h2>{t("settings.dangerZone")}</h2>
-            <p>{t("settings.dangerDescription")}</p>
-          </div>
-          <div className="settings-action-row">
-            <Button
-              type="button"
-              onClick={requestClearHistory}
-              disabled={
-                clearHistory.isPending || (info.data?.snapshot_count ?? 0) === 0
-              }
-              variant="danger-ghost"
-              loading={clearHistory.isPending}
-              icon={<Trash2 size={14} />}
-            >
-              {t("settings.clearHistoryAction")}
-            </Button>
-          </div>
-        </section>
+        {activeTab === "about" ? (
+          <section className="settings-section about-section" id="about">
+            <div className="settings-section-head">
+              <h2>{t("settings.about")}</h2>
+            </div>
+            <div className="settings-group-card">
+              <div className="settings-row is-stacked">
+                <div className="settings-row-head">
+                  <div className="about-identity">
+                    <img
+                      src={
+                        resolvedTheme === "light"
+                          ? "/app-mark-light.svg"
+                          : "/app-mark-dark.svg"
+                      }
+                      alt=""
+                      className="about-mark"
+                    />
+                    <div className="about-identity-copy">
+                      <strong>{t("app.name")}</strong>
+                      <p className="about-meta">
+                        <span>
+                          {t("settings.version")}{" "}
+                          <strong>{info.data?.version ?? "0.1.0"}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t("settings.platform")}{" "}
+                          <strong>
+                            {info.data
+                              ? `${info.data.platform} · ${info.data.arch}`
+                              : "—"}
+                          </strong>
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={() => checkUpdate.mutate()}
+                    disabled={
+                      updateState === "checking" ||
+                      updateState === "downloading"
+                    }
+                    variant="subtle"
+                    size="sm"
+                    loading={updateState === "checking"}
+                    icon={<RefreshCw size={14} />}
+                  >
+                    {t("settings.checkUpdates")}
+                  </Button>
+                </div>
+
+                {updateState === "upToDate" ? (
+                  <p className="update-note">
+                    <Check size={14} /> {t("settings.upToDate")}
+                  </p>
+                ) : null}
+                {updateState === "error" ? (
+                  <p className="form-error">
+                    {updateError ?? t("settings.updateError")}
+                  </p>
+                ) : null}
+                {updateState === "available" && updateInfo ? (
+                  <div className="update-available">
+                    <div>
+                      <Tag>{t("settings.updateAvailable")}</Tag>
+                      <strong>DustBunny {updateInfo.version}</strong>
+                      {updateInfo.body ? <p>{updateInfo.body}</p> : null}
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={() => installUpdate.mutate()}
+                      variant="primary"
+                      size="sm"
+                    >
+                      <Download size={14} /> {t("settings.updateNow")}
+                    </Button>
+                  </div>
+                ) : null}
+                {updateState === "downloading" ? (
+                  <div className="update-progress">
+                    <div className="update-progress-head">
+                      <span>{t("settings.downloading")}</span>
+                      <span>
+                        {formatBytes(updateProgress.downloaded, i18n.language)}
+                        {updateProgress.total
+                          ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
+                          : ""}
+                      </span>
+                    </div>
+                    <div className="update-progress-track">
+                      <span
+                        style={{
+                          inlineSize: updateProgress.total
+                            ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
+                            : "35%",
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                {updateState === "installed" ? (
+                  <div className="update-installed">
+                    <p>
+                      <Check size={14} /> {t("settings.installRestart")}
+                    </p>
+                    <Button
+                      type="button"
+                      onClick={() =>
+                        void api.updateRestart().catch((error) =>
+                          toast({
+                            title: t("errors.generic"),
+                            message: errorMessage(error),
+                            tone: "danger",
+                          }),
+                        )
+                      }
+                      variant="primary"
+                      size="sm"
+                    >
+                      <RotateCcw size={14} /> {t("settings.restart")}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="settings-row is-stacked">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.auto_update_check}
+                    onChange={(event) =>
+                      update("auto_update_check", event.target.checked)
+                    }
+                  />
+                  <span>{t("settings.autoUpdate")}</span>
+                </label>
+                <p className="field-hint settings-check-hint">
+                  {t("settings.updateNote")}
+                </p>
+              </div>
+            </div>
+            <p className="card-note">{t("settings.privacy")}</p>
+          </section>
+        ) : null}
       </div>
     </Page>
   );
