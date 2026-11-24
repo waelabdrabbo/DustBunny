@@ -6,6 +6,7 @@
 
 use crate::state::ScanView;
 use crossbeam_channel::{RecvTimeoutError, bounded};
+use dustbunny_core::coverage::RootCoverage;
 use dustbunny_core::paths::{OsBytes, path_key};
 use dustbunny_core::platform::{
     EntryKind, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_filesystem, device_id,
@@ -49,34 +50,123 @@ pub fn config_from_prepared(prepared: &PreparedScan) -> LiveConfig {
     }
 }
 
-fn config_from_meta(meta: &SnapshotMeta) -> LiveConfig {
-    let mut roots = Vec::new();
-    for root in &meta.roots {
+pub(crate) fn config_from_roots(roots: &[RootCoverage], options: ScanOptions) -> LiveConfig {
+    let mut resolved = Vec::new();
+    for root in roots {
         let path = PathBuf::from(&root.display_path);
         let device = std::fs::symlink_metadata(&path)
             .map(|metadata| device_id(&metadata))
             .unwrap_or(0);
-        roots.push((path, device));
+        resolved.push((path, device));
     }
     LiveConfig {
-        roots,
-        options: meta.options.clone(),
+        roots: resolved,
+        options,
         mounts: Arc::new(mount_points()),
     }
 }
 
-#[derive(Default, Clone)]
-struct ChangeStats {
-    added: u64,
-    removed: u64,
-    modified: u64,
-    errors: bool,
+fn config_from_meta(meta: &SnapshotMeta) -> LiveConfig {
+    config_from_roots(&meta.roots, meta.options.clone())
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct ChangeStats {
+    pub(crate) added: u64,
+    pub(crate) removed: u64,
+    pub(crate) modified: u64,
+    pub(crate) errors: bool,
 }
 
 impl ChangeStats {
-    fn has_changes(&self) -> bool {
+    pub(crate) fn has_changes(&self) -> bool {
         self.added > 0 || self.removed > 0 || self.modified > 0
     }
+}
+
+pub(crate) fn build_excludes(patterns: &[String]) -> GlobSet {
+    let mut glob_builder = GlobSetBuilder::new();
+    for pattern in patterns {
+        if let Ok(glob) = Glob::new(pattern) {
+            glob_builder.add(glob);
+        }
+    }
+    glob_builder.build().unwrap_or_else(|_| GlobSet::empty())
+}
+
+pub(crate) fn target_dir_for_event(path: &Path, roots: &[(PathBuf, u64)]) -> Option<PathBuf> {
+    if let Some(parent) = path.parent()
+        && is_under_roots(parent, roots)
+    {
+        return Some(parent.to_path_buf());
+    }
+    if is_under_roots(path, roots) && path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    None
+}
+
+pub(crate) fn reconcile_dirs(
+    tree: &std::sync::RwLock<Tree>,
+    dirs: Vec<PathBuf>,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    stop: &AtomicBool,
+) -> Result<ChangeStats, Error> {
+    let mut stats = ChangeStats::default();
+    for dir in collapse_dirs(dirs) {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        // Snapshot existing directory child names under a brief read lock,
+        // drop the lock, and walk any new subtrees with no lock held.
+        let existing_dirs = tree
+            .read()
+            .ok()
+            .and_then(|tree| existing_dir_names(&tree, &dir));
+        let Some(existing_dirs) = existing_dirs else {
+            continue;
+        };
+        let listing = list_dir(&dir, config, excludes, app_data, &config.roots);
+        let prepared = match &listing {
+            Ok(listing) => prepare_listing_unlocked(
+                &existing_dirs,
+                listing,
+                config,
+                excludes,
+                app_data,
+                &config.roots,
+            ),
+            Err(_) => PreparedListing::default(),
+        };
+        let result = tree.write().map(|mut tree| {
+            refresh_dir(
+                &mut tree,
+                &dir,
+                listing,
+                prepared,
+                config,
+                excludes,
+                app_data,
+                &config.roots,
+            )
+        });
+        match result {
+            Ok(Ok(change)) => {
+                stats.added += change.added;
+                stats.removed += change.removed;
+                stats.modified += change.modified;
+                stats.errors |= change.errors;
+            }
+            Ok(Err(err)) => {
+                stats.errors = true;
+                tracing::debug!(?err, dir = %dir.display(), "live refresh failed");
+            }
+            Err(_) => return Err(Error::internal("tree lock poisoned")),
+        }
+    }
+    Ok(stats)
 }
 
 /// Start (or replace) live monitoring for a scan view.
@@ -202,13 +292,7 @@ fn run(
             .map_err(|err| Error::internal(format!("cannot watch {}: {err}", root.display())))?;
     }
 
-    let mut glob_builder = GlobSetBuilder::new();
-    for pattern in &config.options.exclude_patterns {
-        if let Ok(glob) = Glob::new(pattern) {
-            glob_builder.add(glob);
-        }
-    }
-    let excludes = glob_builder.build().unwrap_or_else(|_| GlobSet::empty());
+    let excludes = build_excludes(&config.options.exclude_patterns);
     let app_data = if config.options.exclude_app_data {
         Some(dustbunny_core::default_data_dir())
     } else {
@@ -238,14 +322,8 @@ fn run(
                     if is_ignored(path.as_path(), &roots, &excludes, app_data.as_deref()) {
                         continue;
                     }
-                    let parent: Option<PathBuf> = path
-                        .parent()
-                        .map(Path::to_path_buf)
-                        .or_else(|| path.is_dir().then(|| path.clone()));
-                    if let Some(parent) = parent
-                        && is_under_roots(&parent, &roots)
-                    {
-                        pending.insert(parent);
+                    if let Some(dir) = target_dir_for_event(path.as_path(), &roots) {
+                        pending.insert(dir);
                     }
                 }
             }
@@ -272,64 +350,19 @@ fn run(
                 || last_process.elapsed() >= Duration::from_secs(2));
         if due {
             let dirs: Vec<PathBuf> = pending.drain().collect();
-            let mut stats = ChangeStats::default();
             let before_alloc = view
                 .tree
                 .read()
                 .map(|tree| tree.total_allocated)
                 .unwrap_or(0);
-            for dir in collapse_dirs(dirs) {
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                // Snapshot existing directory child names under a brief read lock,
-                // drop the lock, and walk any new subtrees with no lock held.
-                let existing_dirs = view
-                    .tree
-                    .read()
-                    .ok()
-                    .and_then(|tree| existing_dir_names(&tree, &dir));
-                let Some(existing_dirs) = existing_dirs else {
-                    continue;
-                };
-                let listing = list_dir(&dir, &config, &excludes, app_data.as_deref(), &roots);
-                let prepared = match &listing {
-                    Ok(listing) => prepare_listing_unlocked(
-                        &existing_dirs,
-                        listing,
-                        &config,
-                        &excludes,
-                        app_data.as_deref(),
-                        &roots,
-                    ),
-                    Err(_) => PreparedListing::default(),
-                };
-                let result = view.tree.write().map(|mut tree| {
-                    refresh_dir(
-                        &mut tree,
-                        &dir,
-                        listing,
-                        prepared,
-                        &config,
-                        &excludes,
-                        app_data.as_deref(),
-                        &roots,
-                    )
-                });
-                match result {
-                    Ok(Ok(change)) => {
-                        stats.added += change.added;
-                        stats.removed += change.removed;
-                        stats.modified += change.modified;
-                        stats.errors |= change.errors;
-                    }
-                    Ok(Err(err)) => {
-                        stats.errors = true;
-                        tracing::debug!(?err, dir = %dir.display(), "live refresh failed");
-                    }
-                    Err(_) => return Err(Error::internal("scan tree lock poisoned")),
-                }
-            }
+            let stats = reconcile_dirs(
+                &view.tree,
+                dirs,
+                &config,
+                &excludes,
+                app_data.as_deref(),
+                &stop,
+            )?;
             let (after_alloc, totals) = view
                 .tree
                 .read()
@@ -418,7 +451,7 @@ fn persist_live(store: &SnapshotStore, view: &ScanView, live: &LiveStateMeta) {
     }
 }
 
-fn is_under_roots(path: &Path, roots: &[(PathBuf, u64)]) -> bool {
+pub(crate) fn is_under_roots(path: &Path, roots: &[(PathBuf, u64)]) -> bool {
     let key = path_key(path);
     roots.iter().any(|(root, _)| {
         let root_key = path_key(root);
@@ -426,7 +459,7 @@ fn is_under_roots(path: &Path, roots: &[(PathBuf, u64)]) -> bool {
     })
 }
 
-fn is_ignored(
+pub(crate) fn is_ignored(
     path: &Path,
     roots: &[(PathBuf, u64)],
     excludes: &GlobSet,

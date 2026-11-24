@@ -429,6 +429,7 @@ export interface Settings {
   delete_mode: DeleteMode;
   protect_user_paths: string[];
   index_enabled: boolean;
+  index_auto_sync: boolean;
   index_roots: string[];
   index_exclude_patterns: string[];
   last_scan_root: string | null;
@@ -607,10 +608,14 @@ export interface HistoryComparison {
   type_changes: TypeChange[];
 }
 
+export type IndexLiveState = "off" | "watching" | "syncing" | "out_of_sync";
+
 export interface IndexStatus {
   state: "empty" | "building" | "ready" | "error" | "canceled" | string;
   enabled: boolean;
   built_at: string | null;
+  updated_at?: string | null;
+  live_state?: IndexLiveState;
   roots: RootCoverage[];
   totals: SnapshotTotals | null;
   progress: ScanProgress | null;

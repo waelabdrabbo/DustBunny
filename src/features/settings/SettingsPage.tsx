@@ -28,7 +28,10 @@ import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
-import { isIndexStale } from "@/lib/indexFreshness";
+import {
+  indexFreshnessTimestamp,
+  isIndexStatusStale,
+} from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
 import Page from "@/app/Page";
 import FormField from "@/components/FormField";
@@ -36,7 +39,8 @@ import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import { AccessSettings } from "@/features/access/AccessNotice";
-import type { ChartKind, Settings, Theme } from "@/lib/types";
+import { LiveMark } from "@/components/LiveMark";
+import type { ChartKind, IndexStatus, Settings, Theme } from "@/lib/types";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
@@ -60,6 +64,7 @@ export default function SettingsPage() {
   });
   const [draft, setDraft] = useState<Settings | null>(null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
+  const [, setRelativeTick] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<
     import("@/lib/types").UpdateInfo | null
   >(null);
@@ -87,10 +92,32 @@ export default function SettingsPage() {
     }
   }, [indexStatus.data?.roots]);
 
+  const indexTimestamp = indexFreshnessTimestamp(indexStatus.data);
+  useEffect(() => {
+    if (!indexTimestamp) return;
+    const timer = window.setInterval(
+      () => setRelativeTick((tick) => tick + 1),
+      30_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [indexTimestamp]);
+
   const buildIndex = useMutation({
     mutationFn: () => api.indexBuild(indexRoots),
-    onSuccess: (status) => {
-      queryClient.setQueryData(["indexStatus"], status);
+    onMutate: () => ({ startedAt: Date.now() }),
+    onSuccess: (status, _variables, context) => {
+      queryClient.setQueryData<IndexStatus>(["indexStatus"], (previous) => {
+        if (
+          status.state === "building" &&
+          previous?.state === "ready" &&
+          previous.built_at &&
+          context &&
+          Date.parse(previous.built_at) >= context.startedAt
+        ) {
+          return previous;
+        }
+        return status;
+      });
     },
     onError: (error) =>
       toast({
@@ -576,6 +603,20 @@ export default function SettingsPage() {
                   ? t("settings.building")
                   : t("settings.notBuilt")}
             </span>
+            {indexStatus.data?.state === "ready" &&
+            indexStatus.data.live_state === "watching" ? (
+              <span className="index-live is-watching">
+                <LiveMark state="watching" />
+                {t("settings.indexLive")}
+              </span>
+            ) : null}
+            {indexStatus.data?.state === "ready" &&
+            indexStatus.data.live_state === "syncing" ? (
+              <span className="index-live is-syncing">
+                <Spinner size={12} />
+                {t("settings.indexSyncing")}
+              </span>
+            ) : null}
             {indexStatus.data?.totals ? (
               <span className="index-counts">
                 {t("settings.indexProgress", {
@@ -590,24 +631,41 @@ export default function SettingsPage() {
                 })}
               </span>
             ) : null}
-            {indexStatus.data?.built_at ? (
+            {indexTimestamp ? (
               <span className="index-counts">
-                {t("settings.lastBuilt")}{" "}
-                {formatRelative(indexStatus.data.built_at, i18n.language)}
+                {indexStatus.data?.updated_at &&
+                indexStatus.data.updated_at !== indexStatus.data.built_at
+                  ? t("settings.lastSynced")
+                  : t("settings.lastBuilt")}{" "}
+                {formatRelative(indexTimestamp, i18n.language)}
               </span>
             ) : null}
-            {isIndexStale(indexStatus.data?.built_at) ? (
+            {isIndexStatusStale(indexStatus.data) ? (
               <span className="index-stale">
                 <AlertTriangle size={13} aria-hidden="true" />
-                {t("search.indexStale", {
-                  age: formatRelative(
-                    indexStatus.data?.built_at,
-                    i18n.language,
-                  ),
-                })}
+                {indexStatus.data?.live_state === "out_of_sync"
+                  ? t("search.indexOutOfSync")
+                  : t("search.indexStale", {
+                      age: formatRelative(indexTimestamp, i18n.language),
+                    })}
               </span>
             ) : null}
           </div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={draft.index_auto_sync}
+              onChange={(event) => {
+                const current = draftRef.current;
+                if (!current) return;
+                commit(
+                  { ...current, index_auto_sync: event.target.checked },
+                  true,
+                );
+              }}
+            />
+            <span>{t("settings.indexAutoSync")}</span>
+          </label>
           <div className="root-picker">
             {indexRoots.map((root) => (
               <div className="root-row" key={root}>
@@ -651,7 +709,9 @@ export default function SettingsPage() {
               type="button"
               onClick={() => buildIndex.mutate()}
               disabled={
-                indexStatus.data?.state === "building" || buildIndex.isPending
+                indexStatus.data?.state === "building" ||
+                indexStatus.data?.live_state === "syncing" ||
+                buildIndex.isPending
               }
               variant="subtle"
               size="sm"
@@ -667,14 +727,18 @@ export default function SettingsPage() {
             <Button
               type="button"
               onClick={requestClearIndex}
-              disabled={indexStatus.data?.state !== "ready"}
+              disabled={
+                indexStatus.data?.state !== "ready" ||
+                indexStatus.data?.live_state === "syncing"
+              }
               variant="danger-ghost"
               size="sm"
             >
               <Trash2 size={14} /> {t("settings.clear")}
             </Button>
           </div>
-          {indexStatus.data?.progress ? (
+          {indexStatus.data?.state === "building" &&
+          indexStatus.data.progress ? (
             <div className="index-build-status">
               <div className="progress-sweep" />
               <span>

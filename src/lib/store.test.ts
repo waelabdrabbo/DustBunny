@@ -74,6 +74,7 @@ describe("hydrateFromSettings", () => {
       delete_mode: "trash",
       protect_user_paths: [],
       index_enabled: false,
+      index_auto_sync: true,
       index_roots: [],
       index_exclude_patterns: [],
       last_scan_root: null,

@@ -38,6 +38,7 @@ const settings: Settings = {
   delete_mode: "trash",
   protect_user_paths: [],
   index_enabled: false,
+  index_auto_sync: true,
   index_roots: [],
   index_exclude_patterns: [],
   last_scan_root: null,
@@ -178,5 +179,98 @@ describe("SettingsPage", () => {
     expect(localStorage.getItem("dustbunny.chart")).toBe("treemap");
     await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
     expect(feed.savedSettings[0]?.chart).toBe("treemap");
+  });
+
+  it("hides the build progress bar once the index is ready", async () => {
+    feed.settingsFails = false;
+    feed.index = {
+      ...feed.index,
+      state: "ready",
+      built_at: daysAgo(0),
+      progress: {
+        status: "complete",
+        dirs_visited: 1,
+        dirs_denied: 0,
+        dirs_errored: 0,
+        files: 3,
+        symlinks: 0,
+        special: 0,
+        hardlinks: 0,
+        placeholders: 0,
+        excluded_entries: 0,
+        skipped_mounts: 0,
+        errors: 0,
+        total_files: 3,
+        total_dirs: 1,
+        logical: 4096,
+        allocated: 4096,
+        elapsed_ms: 500,
+        files_per_sec: 6,
+        current_path: "/Users/me",
+      },
+    };
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Dust Index" });
+    expect(document.querySelector(".index-build-status")).toBeNull();
+  });
+
+  it("shows the build progress bar while indexing", async () => {
+    feed.settingsFails = false;
+    feed.index = {
+      ...feed.index,
+      state: "building",
+      totals: null,
+      progress: {
+        status: "scanning",
+        dirs_visited: 10,
+        dirs_denied: 0,
+        dirs_errored: 0,
+        files: 120,
+        symlinks: 0,
+        special: 0,
+        hardlinks: 0,
+        placeholders: 0,
+        excluded_entries: 0,
+        skipped_mounts: 0,
+        errors: 0,
+        total_files: 120,
+        total_dirs: 10,
+        logical: 8192,
+        allocated: 8192,
+        elapsed_ms: 500,
+        files_per_sec: 240,
+        current_path: "/Users/me",
+      },
+    };
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Dust Index" });
+    expect(document.querySelector(".index-build-status")).not.toBeNull();
+  });
+
+  it("keeps a live-synced index quiet and persists the auto-sync toggle", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.index = {
+      ...feed.index,
+      built_at: daysAgo(12),
+      live_state: "watching",
+    };
+    renderPage();
+
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/New files may be missing/),
+    ).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole("checkbox", {
+      name: "Keep index synced automatically",
+    });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+
+    await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
+    expect(feed.savedSettings[0]?.index_auto_sync).toBe(false);
   });
 });

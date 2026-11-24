@@ -60,7 +60,7 @@ const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
 const HelpPage = lazy(() => import("@/features/help/HelpPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
-import type { ScanSummary } from "@/lib/types";
+import type { IndexStatus, ScanSummary } from "@/lib/types";
 
 const LAST_ROUTE_KEY = "dustbunny.lastRoute";
 const STATIC_ROUTES = new Set([
@@ -379,7 +379,27 @@ export default function App() {
       }),
       onIndexStatus((status) => {
         if (disposed) return;
+        const previous = queryClient.getQueryData<IndexStatus>(["indexStatus"]);
         queryClient.setQueryData(["indexStatus"], status);
+        const transitioned =
+          status.state !== previous?.state ||
+          status.built_at !== previous?.built_at;
+        if (
+          transitioned &&
+          (status.state === "ready" || status.state === "empty")
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["search", "index"],
+          });
+        } else if (
+          status.state === "ready" &&
+          status.updated_at !== previous?.updated_at
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["search", "index"],
+            refetchType: "inactive",
+          });
+        }
       }),
       onScanLiveChanged(({ scan_id, live, totals }) => {
         if (disposed) return;

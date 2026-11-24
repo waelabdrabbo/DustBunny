@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { INDEX_STALE_DAYS, indexAgeDays, isIndexStale } from "./indexFreshness";
+import {
+  INDEX_STALE_DAYS,
+  indexAgeDays,
+  indexFreshnessTimestamp,
+  isIndexStale,
+  isIndexStatusStale,
+} from "./indexFreshness";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
 const daysAgo = (days: number) =>
@@ -33,5 +39,46 @@ describe("index freshness", () => {
     const future = new Date(NOW + 2 * 24 * 60 * 60 * 1000).toISOString();
     expect(indexAgeDays(future, NOW)).toBe(0);
     expect(isIndexStale(future, NOW)).toBe(false);
+  });
+
+  it("treats a watching or syncing index as fresh and out_of_sync as stale", () => {
+    expect(
+      isIndexStatusStale(
+        { built_at: daysAgo(14), updated_at: null, live_state: "watching" },
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      isIndexStatusStale(
+        { built_at: daysAgo(14), updated_at: null, live_state: "syncing" },
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      isIndexStatusStale(
+        { built_at: daysAgo(0), updated_at: null, live_state: "out_of_sync" },
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("prefers updated_at over built_at when live sync is off", () => {
+    const recent = daysAgo(1);
+    const old = daysAgo(10);
+    expect(indexFreshnessTimestamp({ built_at: old, updated_at: recent })).toBe(
+      recent,
+    );
+    expect(
+      isIndexStatusStale(
+        { built_at: old, updated_at: recent, live_state: "off" },
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      isIndexStatusStale(
+        { built_at: old, updated_at: null, live_state: "off" },
+        NOW,
+      ),
+    ).toBe(true);
   });
 });

@@ -19,6 +19,8 @@ pub const INDEX_FORMAT_VERSION: u32 = 1;
 pub struct IndexMeta {
     pub format: u32,
     pub built_at: String,
+    #[serde(default)]
+    pub updated_at: Option<String>,
     pub roots: Vec<RootCoverage>,
     pub totals: SnapshotTotals,
     pub options: ScanOptions,
@@ -107,9 +109,11 @@ pub fn meta_from_outcome(
     options: ScanOptions,
     totals: SnapshotTotals,
 ) -> IndexMeta {
+    let now = crate::now_rfc3339();
     IndexMeta {
         format: INDEX_FORMAT_VERSION,
-        built_at: crate::now_rfc3339(),
+        built_at: now.clone(),
+        updated_at: Some(now),
         roots,
         totals,
         options,

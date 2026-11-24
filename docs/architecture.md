@@ -48,7 +48,7 @@ A completed scan starts a `notify` recursive watcher. Events are coalesced; only
 
 ## Dust Index
 
-A persistent tree under `search/index/`, built with the same scanner over configured roots. Search iterates names/metadata with the ASCII mask prefilter and query parser. Content search is not implemented. Index builds run in a background thread with progress events.
+A persistent tree under `search/index/`, built with the same scanner over configured roots. Search iterates names/metadata with the ASCII mask prefilter and query parser. Content search is not implemented. Index builds run in a background thread with progress events. When `index_auto_sync` is enabled, a recursive filesystem watcher reconciles changed directories into the in-memory tree, flushes dirty changes on a conservative debounce and on exit, applies Cleanup removals directly, and runs a non-disruptive catch-up sync after launch if the index is older than 24 hours.
 
 ## OS debloating
 

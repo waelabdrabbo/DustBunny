@@ -20,7 +20,6 @@ import {
   SunMoon,
   X,
 } from "lucide-react";
-import { fileTypeColor, inferFileType } from "@/charts/lenses";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useTranslation } from "react-i18next";
@@ -38,11 +37,15 @@ import { matchesModifier } from "@/lib/platform";
 import { useModifierLabel, useRevealLabel } from "@/lib/useNativeLabels";
 import { copyPath } from "@/lib/clipboard";
 import { folderFilter } from "@/lib/search";
-import { isIndexStale } from "@/lib/indexFreshness";
+import {
+  indexFreshnessTimestamp,
+  isIndexStatusStale,
+} from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import SearchField from "@/components/SearchField";
 import RetryAction from "@/components/RetryAction";
+import { LiveMark } from "@/components/LiveMark";
 import {
   clearRecentSearches,
   readRecentSearches,
@@ -269,6 +272,8 @@ function SearchOverlayContent() {
   });
   const indexReady = index.data?.state === "ready";
   const indexBuilding = index.data?.state === "building";
+  const indexSyncing = index.data?.live_state === "syncing";
+  const indexTimestamp = indexFreshnessTimestamp(index.data);
 
   const history = useQuery({
     queryKey: ["history"],
@@ -374,10 +379,6 @@ function SearchOverlayContent() {
   const hits = useMemo(
     () => (queryActive ? (search.data?.hits ?? []) : []),
     [queryActive, search.data?.hits],
-  );
-  const maxHitBytes = useMemo(
-    () => Math.max(...hits.map((hit) => hit.allocated), 1),
-    [hits],
   );
   const activeHit = hits[Math.min(active, hits.length - 1)];
   const activeHitId = activeHit ? `search-hit-${activeHit.node_id}` : undefined;
@@ -518,19 +519,9 @@ function SearchOverlayContent() {
               aria-autocomplete="list"
               aria-activedescendant={activeHitId}
               trailing={
-                <>
-                  {search.isFetching ? (
-                    <Spinner size={16} className="muted" />
-                  ) : null}
-                  <IconButton
-                    type="button"
-                    size="sm"
-                    onClick={() => setOpen(false)}
-                    label={t("common.close")}
-                  >
-                    <X size={16} />
-                  </IconButton>
-                </>
+                queryActive && search.isFetching ? (
+                  <Spinner size={16} className="muted" />
+                ) : null
               }
             />
           </div>
@@ -643,14 +634,26 @@ function SearchOverlayContent() {
                       i18n.language,
                     ),
                   })}
-                  {index.data?.built_at
-                    ? ` · ${t("search.builtAt", {
-                        when: formatRelative(
-                          index.data.built_at,
-                          i18n.language,
-                        ),
-                      })}`
-                    : ""}
+                  {index.data?.live_state === "watching" ? (
+                    <>
+                      {" · "}
+                      <span className="search-index-live is-watching">
+                        <LiveMark state="watching" />
+                        {t("search.indexLive")}
+                      </span>
+                    </>
+                  ) : indexSyncing ? (
+                    <>
+                      {" · "}
+                      <span className="search-index-live is-syncing">
+                        {t("search.indexSyncing")}
+                      </span>
+                    </>
+                  ) : indexTimestamp ? (
+                    ` · ${t("search.builtAt", {
+                      when: formatRelative(indexTimestamp, i18n.language),
+                    })}`
+                  ) : null}
                 </span>
                 <TextButton
                   type="button"
@@ -662,13 +665,15 @@ function SearchOverlayContent() {
                   {t("search.manage")}
                 </TextButton>
               </div>
-              {isIndexStale(index.data?.built_at) ? (
+              {isIndexStatusStale(index.data) ? (
                 <div className="search-index-stale" role="status">
                   <AlertTriangle size={13} aria-hidden="true" />
                   <span>
-                    {t("search.indexStale", {
-                      age: formatRelative(index.data?.built_at, i18n.language),
-                    })}
+                    {index.data?.live_state === "out_of_sync"
+                      ? t("search.indexOutOfSync")
+                      : t("search.indexStale", {
+                          age: formatRelative(indexTimestamp, i18n.language),
+                        })}
                   </span>
                   <Button
                     type="button"
@@ -676,7 +681,9 @@ function SearchOverlayContent() {
                     size="sm"
                     icon={<RefreshCw size={13} />}
                     loading={refreshIndex.isPending}
-                    disabled={indexBuilding || refreshIndex.isPending}
+                    disabled={
+                      indexBuilding || indexSyncing || refreshIndex.isPending
+                    }
                     onClick={() => refreshIndex.mutate()}
                   >
                     {t("search.refreshIndex")}
@@ -889,17 +896,6 @@ function SearchOverlayContent() {
                   : hit.kind === "symlink"
                     ? Link2
                     : File;
-                const hitBarPct =
-                  hit.allocated > 0
-                    ? Math.max(
-                        2,
-                        Math.round((hit.allocated / maxHitBytes) * 100),
-                      )
-                    : 0;
-                const hitColor = fileTypeColor(
-                  inferFileType(hit.name, hit.is_dir),
-                  resolvedTheme,
-                );
                 const menuItems: ContextMenuEntry[] = [
                   {
                     label: t("common.open"),
@@ -927,16 +923,6 @@ function SearchOverlayContent() {
                       }}
                       onClick={() => void openHit(hit)}
                     >
-                      {hitBarPct > 0 ? (
-                        <span
-                          className="search-result-bar"
-                          style={{
-                            inlineSize: `${hitBarPct}%`,
-                            backgroundColor: hitColor,
-                          }}
-                          aria-hidden="true"
-                        />
-                      ) : null}
                       <span
                         className={cn(
                           "search-result-icon",
@@ -992,9 +978,13 @@ function SearchOverlayContent() {
               <kbd className="kbd">{mod}</kbd>
               <kbd className="kbd">↵</kbd> {revealLabel}
             </span>
-            <span>
+            <button
+              type="button"
+              className="search-footer-close"
+              onClick={() => setOpen(false)}
+            >
               <kbd className="kbd">esc</kbd> {t("common.close")}
-            </span>
+            </button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

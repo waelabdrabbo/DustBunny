@@ -5,6 +5,7 @@ mod access;
 mod app_icon;
 mod commands;
 mod debloat;
+mod index_live;
 mod live;
 mod open;
 #[cfg(target_os = "macos")]
@@ -80,6 +81,7 @@ fn main() {
             app_icon::install();
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
+            index_live::start_on_launch(app.handle().clone());
 
             // Fail-safe: never leave the app invisible if the frontend cannot
             // reach app_ready (for example during a broken dev-server reload).
@@ -186,6 +188,7 @@ fn main() {
                     return;
                 }
                 QUITTING.store(true, Ordering::SeqCst);
+                index_live::shutdown(&app_handle.state::<AppState>());
                 if let Some(window) = app_handle.get_webview_window("main") {
                     window_chrome::save_webview(&window);
                 }

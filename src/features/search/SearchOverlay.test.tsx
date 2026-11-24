@@ -259,6 +259,71 @@ describe("SearchOverlay", () => {
     finish({ state: "building" });
   });
 
+  it("shows Live and suppresses the age warning while watching", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date(Date.now() - 12 * 24 * 60 * 60 * 1000).toISOString(),
+      live_state: "watching",
+      roots: [{ display_path: "/Users/me/Documents" }],
+      progress: null,
+      error: null,
+    });
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/New files may be missing/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns when live sync falls behind", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date().toISOString(),
+      live_state: "out_of_sync",
+      roots: [{ display_path: "/Users/me/Documents" }],
+      progress: null,
+      error: null,
+    });
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    expect(
+      await screen.findByText(
+        "Live sync fell behind. Refresh the index to catch up.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("renders a single clear button in the search bar and closes from the footer", async () => {
+    renderOverlay();
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "notes" } });
+
+    const barButtons = document.querySelectorAll(".search-bar button");
+    expect(barButtons).toHaveLength(1);
+    expect(barButtons[0]).toHaveAccessibleName("Clear");
+
+    fireEvent.click(screen.getByRole("button", { name: /Close/ }));
+    await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(false));
+  });
+
   it("remembers a query when a result is opened", async () => {
     apiMock.searchScan.mockResolvedValue({
       query: "photo",
