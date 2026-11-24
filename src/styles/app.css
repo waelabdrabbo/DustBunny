@@ -7472,18 +7472,29 @@ input[type="radio"]:active:not(:disabled) {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
-  color: var(--text);
+  color: var(--muted);
   font-size: var(--fs-meta);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   text-align: start;
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
 }
 
+.shortcut-recorder-chord {
+  direction: ltr;
+  unicode-bidi: isolate;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .shortcut-recorder.is-recording {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent-text);
 }
 
 .shortcut-recorder:disabled {

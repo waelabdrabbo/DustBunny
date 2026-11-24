@@ -23,6 +23,63 @@ export function modifierLabel(os: Os): string {
   return os === "macos" ? "⌘" : "Ctrl";
 }
 
+/**
+ * Renders a normalized global-shortcut chord such as `CommandOrControl+Shift+K`
+ * the way the platform writes shortcuts: `⇧⌘K` on macOS, `Ctrl+Shift+K` on
+ * Windows and Linux.
+ */
+export function formatShortcutChord(
+  chord: string | null | undefined,
+  os: Os,
+): string {
+  if (!chord) return "";
+  let command = false;
+  let control = false;
+  let alt = false;
+  let shift = false;
+  let key = "";
+  for (const raw of chord.split("+")) {
+    const part = raw.trim();
+    if (!part) continue;
+    switch (part.toLowerCase()) {
+      case "commandorcontrol":
+      case "cmdorctrl":
+      case "cmd":
+      case "command":
+      case "meta":
+      case "super":
+        command = true;
+        break;
+      case "control":
+      case "ctrl":
+        control = true;
+        break;
+      case "alt":
+      case "option":
+      case "opt":
+        alt = true;
+        break;
+      case "shift":
+        shift = true;
+        break;
+      default:
+        key = part;
+    }
+  }
+
+  if (os === "macos") {
+    return `${control ? "⌃" : ""}${alt ? "⌥" : ""}${shift ? "⇧" : ""}${
+      command ? "⌘" : ""
+    }${key}`;
+  }
+  const modifiers = new Set<string>();
+  if (command) modifiers.add("Ctrl");
+  if (control) modifiers.add("Ctrl");
+  if (alt) modifiers.add("Alt");
+  if (shift) modifiers.add("Shift");
+  return [...modifiers, key].filter(Boolean).join("+");
+}
+
 export function matchesModifier(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey">,
   os: Os,

@@ -3,7 +3,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -39,6 +38,7 @@ import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import { formatShortcutChord } from "@/lib/platform";
 import {
   indexFreshnessTimestamp,
   isIndexStatusStale,
@@ -134,6 +134,7 @@ export default function SettingsPage() {
   });
   const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
+  const shortcutRecorderRef = useRef<HTMLButtonElement>(null);
 
   const setGlobalShortcut = useMutation({
     mutationFn: (chord: string | null) => api.shortcutSet(chord),
@@ -169,41 +170,62 @@ export default function SettingsPage() {
       }),
   });
 
-  const handleShortcutKeyDown = (
-    event: ReactKeyboardEvent<HTMLButtonElement>,
-  ) => {
+  const applyShortcut = setGlobalShortcut.mutate;
+
+  useEffect(() => {
     if (!recordingShortcut) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      setRecordingShortcut(false);
-      return;
-    }
-    if (
-      event.key === "Meta" ||
-      event.key === "Control" ||
-      event.key === "Alt" ||
-      event.key === "Shift"
-    ) {
-      return;
-    }
-    const parts: string[] = [];
-    if (event.metaKey) parts.push("CommandOrControl");
-    if (event.ctrlKey) parts.push("Control");
-    if (event.altKey) parts.push("Alt");
-    if (event.shiftKey) parts.push("Shift");
-    if (parts.length === 0) {
-      setShortcutError(t("settings.shortcutNeedsModifier"));
-      return;
-    }
-    const primary =
-      event.code === "Space" || event.key === " "
-        ? "Space"
-        : event.key.length === 1
-          ? event.key.toUpperCase()
-          : event.key;
-    setGlobalShortcut.mutate([...parts, primary].join("+"));
-  };
+    const stopRecording = () => setRecordingShortcut(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        stopRecording();
+        return;
+      }
+      if (
+        event.key === "Meta" ||
+        event.key === "Control" ||
+        event.key === "Alt" ||
+        event.key === "Shift"
+      ) {
+        return;
+      }
+      const parts: string[] = [];
+      if (event.metaKey) parts.push("CommandOrControl");
+      if (event.ctrlKey) parts.push("Control");
+      if (event.altKey) parts.push("Alt");
+      if (event.shiftKey) parts.push("Shift");
+      if (parts.length === 0) {
+        setShortcutError(t("settings.shortcutNeedsModifier"));
+        return;
+      }
+      const primary =
+        event.code === "Space" || event.key === " "
+          ? "Space"
+          : event.key.length === 1
+            ? event.key.toUpperCase()
+            : event.key;
+      applyShortcut([...parts, primary].join("+"));
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        shortcutRecorderRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      stopRecording();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("blur", stopRecording);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", stopRecording);
+    };
+  }, [applyShortcut, recordingShortcut, t]);
+
   const [draft, setDraft] = useState<Settings | null>(null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
   const [, setRelativeTick] = useState(0);
@@ -595,6 +617,11 @@ export default function SettingsPage() {
     );
   };
 
+  const shortcutChord = formatShortcutChord(
+    shortcutStatus.data?.chord ?? draft?.global_search_shortcut,
+    platform,
+  );
+
   return (
     <Page
       className="settings-page"
@@ -810,6 +837,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="settings-action-row">
                     <button
+                      ref={shortcutRecorderRef}
                       type="button"
                       className={cn(
                         "shortcut-recorder",
@@ -823,15 +851,18 @@ export default function SettingsPage() {
                       onClick={() => {
                         setShortcutError(null);
                         setRecordingShortcut((current) => !current);
+                        shortcutRecorderRef.current?.focus();
                       }}
-                      onKeyDown={handleShortcutKeyDown}
-                      onBlur={() => setRecordingShortcut(false)}
                     >
-                      {recordingShortcut
-                        ? t("settings.shortcutPressKeys")
-                        : (shortcutStatus.data?.chord ??
-                            draft.global_search_shortcut) ||
-                          t("settings.shortcutUnset")}
+                      {recordingShortcut ? (
+                        t("settings.shortcutPressKeys")
+                      ) : shortcutChord ? (
+                        <span className="shortcut-recorder-chord">
+                          {shortcutChord}
+                        </span>
+                      ) : (
+                        t("settings.shortcutUnset")
+                      )}
                     </button>
                     {shortcutStatus.data?.chord ||
                     draft.global_search_shortcut ? (

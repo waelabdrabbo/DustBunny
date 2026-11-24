@@ -1,17 +1,36 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useAppStore } from "@/lib/store";
-import type { AccessStatus, AppInfo, IndexStatus, Settings } from "@/lib/types";
+import type {
+  AccessStatus,
+  AppInfo,
+  IndexStatus,
+  Settings,
+  ShortcutStatus,
+} from "@/lib/types";
 import SettingsPage from "./SettingsPage";
 
 const feed = vi.hoisted(() => ({
   settingsFails: true,
   savedSettings: [] as Settings[],
   openedUrls: [] as string[],
+  shortcut: {
+    supported: true,
+    registered: false,
+    chord: null,
+    error: null,
+  } as ShortcutStatus,
+  shortcutChords: [] as (string | null)[],
   access: {
     platform: "macos",
     full_disk_access: true,
@@ -91,6 +110,17 @@ vi.mock("@/lib/api", async (importOriginal) => {
       appInfo: async () => appInfo,
       accessStatus: async () => feed.access,
       indexStatus: async () => feed.index,
+      shortcutStatus: async () => feed.shortcut,
+      shortcutSet: async (chord: string | null) => {
+        feed.shortcutChords.push(chord);
+        feed.shortcut = {
+          supported: true,
+          registered: chord !== null,
+          chord,
+          error: null,
+        };
+        return feed.shortcut;
+      },
       openUrl: async (url: string) => {
         feed.openedUrls.push(url);
       },
@@ -119,6 +149,13 @@ describe("SettingsPage", () => {
     await i18n.changeLanguage("en");
     feed.settingsFails = true;
     feed.savedSettings = [];
+    feed.shortcut = {
+      supported: true,
+      registered: false,
+      chord: null,
+      error: null,
+    };
+    feed.shortcutChords = [];
     useAppStore.setState({ platform: "macos" });
     useAppStore.getState().setChart("sunburst");
     feed.access = {
@@ -255,6 +292,64 @@ describe("SettingsPage", () => {
     expect(localStorage.getItem("dustbunny.chart")).toBe("treemap");
     await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
     expect(feed.savedSettings[0]?.chart).toBe("treemap");
+  });
+
+  it("captures a shortcut chord while the recorder is not focused", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const recorder = await screen.findByRole("button", {
+      name: "Click to record shortcut…",
+    });
+    // WebKit on macOS never focuses a button from a click, so a real click
+    // leaves focus on the document and the chord must be captured from there.
+    fireEvent.click(recorder);
+    expect(recorder).toHaveTextContent(
+      "Press a modifier + key… (Esc to cancel)",
+    );
+    recorder.blur();
+    expect(recorder).not.toHaveFocus();
+
+    await user.keyboard("{Meta>}k{/Meta}");
+
+    await waitFor(() =>
+      expect(feed.shortcutChords).toEqual(["CommandOrControl+K"]),
+    );
+    expect(screen.getByRole("button", { name: "⌘K" })).toBeInTheDocument();
+  });
+
+  it("cancels recording on Escape without registering a chord", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const recorder = await screen.findByRole("button", {
+      name: "Click to record shortcut…",
+    });
+    fireEvent.click(recorder);
+    await user.keyboard("{Escape}");
+
+    expect(recorder).toHaveTextContent("Click to record shortcut…");
+    expect(feed.shortcutChords).toEqual([]);
+  });
+
+  it("cancels recording when the pointer lands elsewhere", async () => {
+    feed.settingsFails = false;
+    renderPage();
+
+    const recorder = await screen.findByRole("button", {
+      name: "Click to record shortcut…",
+    });
+    fireEvent.click(recorder);
+    expect(recorder).toHaveTextContent(
+      "Press a modifier + key… (Esc to cancel)",
+    );
+
+    fireEvent.pointerDown(screen.getByRole("heading", { name: "Appearance" }));
+
+    expect(recorder).toHaveTextContent("Click to record shortcut…");
+    expect(feed.shortcutChords).toEqual([]);
   });
 
   it("hides the build progress bar once the index is ready", async () => {
