@@ -12,7 +12,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowCounterClockwiseIcon,
   ArrowsClockwiseIcon,
-  CaretDownIcon,
   EyeIcon,
   FolderOpenIcon,
   InfoIcon,
@@ -61,11 +60,20 @@ import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Tooltip from "@/components/Tooltip";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
 import InlineLoading from "@/components/InlineLoading";
+import {
+  DeleteModeField,
+  ReviewError,
+  ReviewLedger,
+  ReviewList,
+  ReviewPath,
+  ReviewRow,
+  ReviewWarning,
+} from "@/components/Review";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 type AppSort = "total" | "data" | "recent" | "name";
 type AppFilter = "all" | "large" | "unused";
@@ -251,15 +259,11 @@ function ArtifactRow({
         />
       </label>
       <div className="apps-artifact-copy">
-        <Tooltip value={artifact.path}>
-          <span
-            className="cleanup-review-path apps-artifact-path"
-            dir="ltr"
-            tabIndex={0}
-          >
-            {compactPath(artifact.path, 64)}
-          </span>
-        </Tooltip>
+        <ReviewPath
+          className="apps-artifact-path"
+          path={artifact.path}
+          display={compactPath(artifact.path, 64)}
+        />
         <span className="apps-artifact-marks">
           {artifact.safety === "risky" ? (
             <Tag tone="danger">{t("apps.safetyRisky")}</Tag>
@@ -456,15 +460,11 @@ function AppReviewDialog({
                 <span className="field-label">
                   {t("apps.installPathLabel")}
                 </span>
-                <Tooltip value={app.install_path}>
-                  <span
-                    className="cleanup-review-path apps-review-install-path"
-                    dir="ltr"
-                    tabIndex={0}
-                  >
-                    {compactPath(app.install_path, 42)}
-                  </span>
-                </Tooltip>
+                <ReviewPath
+                  className="apps-review-install-path"
+                  path={app.install_path}
+                  display={compactPath(app.install_path, 42)}
+                />
               </div>
             </div>
 
@@ -475,92 +475,47 @@ function AppReviewDialog({
             ) : null}
 
             {planError ? (
-              <div className="apps-review-error" role="alert">
-                <p className="form-error">{t("apps.planFailed")}</p>
-                <small>{planError}</small>
-                <RetryAction
-                  label={t("common.retry")}
-                  onClick={() => request && requestNext(request)}
-                />
-              </div>
+              <ReviewError
+                message={t("apps.planFailed")}
+                detail={planError}
+                onRetry={() => request && requestNext(request)}
+              />
             ) : plan ? (
               <>
-                <p className="cleanup-review-ledger">
-                  <ShieldCheckIcon size={14} aria-hidden="true" />
-                  <span>
-                    {t(
-                      plan.items.length === 1
-                        ? "cleanup.ledgerOne"
-                        : "cleanup.ledgerMany",
-                      {
-                        count: formatCount(plan.items.length, locale),
-                        size: formatBytes(plan.total_allocated, locale),
-                        mode:
-                          deleteMode === "permanent"
-                            ? t("cleanup.deletePermanently")
-                            : t("cleanup.moveToTrash"),
-                      },
-                    )}
-                  </span>
-                </p>
-                <div className="cleanup-review-list apps-review-list">
+                <ReviewLedger>
+                  {t(
+                    plan.items.length === 1
+                      ? "cleanup.ledgerOne"
+                      : "cleanup.ledgerMany",
+                    {
+                      count: formatCount(plan.items.length, locale),
+                      size: formatBytes(plan.total_allocated, locale),
+                      mode:
+                        deleteMode === "permanent"
+                          ? t("cleanup.deletePermanently")
+                          : t("cleanup.moveToTrash"),
+                    },
+                  )}
+                </ReviewLedger>
+                <ReviewList className="apps-review-list">
                   {plan.items.map((item) => (
-                    <div
-                      className="cleanup-review-row"
+                    <ReviewRow
                       key={item.path_b64 || item.path}
-                    >
-                      <span
-                        className={cn("safety-dot", item.safety)}
-                        aria-hidden="true"
-                      />
-                      <span
-                        className="cleanup-review-path"
-                        dir="ltr"
-                        tabIndex={0}
-                      >
-                        {item.path}
-                      </span>
-                      <span className="apps-review-item-kind">
-                        {t(artifactKindKey[item.kind])}
-                      </span>
-                      <span>{formatBytes(item.allocated, locale)}</span>
-                    </div>
+                      safety={item.safety}
+                      path={<ReviewPath path={item.path} />}
+                      tag={
+                        <span className="apps-review-item-kind">
+                          {t(artifactKindKey[item.kind])}
+                        </span>
+                      }
+                      size={formatBytes(item.allocated, locale)}
+                    />
                   ))}
-                </div>
+                </ReviewList>
                 {plan.warnings.map((warning) => (
-                  <p className="cleanup-warning" key={warning}>
-                    <WarningIcon size={14} aria-hidden="true" /> {warning}
-                  </p>
+                  <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
-                <div className="cleanup-mode">
-                  <span className="field-label">{t("cleanup.mode")}</span>
-                  <SegmentedControl
-                    label={t("cleanup.mode")}
-                    value={deleteMode}
-                    onChange={setDeleteMode}
-                    wide
-                    options={[
-                      {
-                        value: "trash",
-                        icon: <TrashIcon size={13} aria-hidden="true" />,
-                        label: t("cleanup.moveToTrash"),
-                      },
-                      {
-                        value: "permanent",
-                        tone: "danger",
-                        label: t("cleanup.deletePermanently"),
-                      },
-                    ]}
-                  />
-                </div>
-                {deleteMode === "permanent" ? (
-                  <div className="permanent-warning">
-                    <WarningIcon size={16} aria-hidden="true" />
-                    <div>
-                      <strong>{t("cleanup.permanentWarning")}</strong>
-                    </div>
-                  </div>
-                ) : null}
+                <DeleteModeField value={deleteMode} onChange={setDeleteMode} />
               </>
             ) : (
               <InlineLoading label={t("apps.planProgress")} />
@@ -1056,13 +1011,9 @@ function AppsContent() {
                                   })}
                             </span>
                           </span>
-                          <CaretDownIcon
-                            size={15}
-                            className={cn(
-                              "apps-row-chevron",
-                              expanded && "is-open",
-                            )}
-                            aria-hidden="true"
+                          <DisclosureChevron
+                            className="apps-row-chevron"
+                            open={expanded}
                           />
                         </button>
                         <div className="apps-row-actions">

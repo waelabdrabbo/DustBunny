@@ -67,6 +67,7 @@ import TextButton from "@/components/TextButton";
 import RetryAction from "@/components/RetryAction";
 import Tag from "@/components/Tag";
 import PageHeader from "@/components/PageHeader";
+import SectionHeading from "@/components/SectionHeading";
 /**
  * The home panel is a glance: the three latest places, each with its latest
  * run. Whole-volume runs stay on their disk rows instead.
@@ -231,8 +232,7 @@ export default function HomePage() {
       aria-labelledby="home-disks-heading"
       aria-busy={volumes.isLoading}
     >
-      <div className="section-heading">
-        <h2 id="home-disks-heading">{t("home.disks")}</h2>
+      <SectionHeading title={t("home.disks")} id="home-disks-heading">
         {allVolumes.length > 1 && totals.totalBytes ? (
           <span className="disk-total">
             {t("home.totalUsed", {
@@ -241,7 +241,7 @@ export default function HomePage() {
             })}
           </span>
         ) : null}
-      </div>
+      </SectionHeading>
 
       {!volumes.isLoading && allVolumes.length === 0 ? (
         <EmptyState
@@ -277,13 +277,12 @@ export default function HomePage() {
       className="home-recent"
       aria-busy={history.isLoading || volumes.isLoading}
     >
-      <div className="section-heading">
-        <h2>{t("home.recent")}</h2>
+      <SectionHeading title={t("home.recent")}>
         <TextButton type="button" onClick={() => navigate("/history")}>
           {t("nav.history")}{" "}
           <ArrowRightIcon size={14} className="rtl-flip" aria-hidden="true" />
         </TextButton>
-      </div>
+      </SectionHeading>
 
       {history.isLoading || volumes.isLoading ? null : history.isError ? (
         <div className="recent-empty" role="alert">

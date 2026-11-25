@@ -1,22 +1,19 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import {
-  CaretDownIcon,
-  CaretRightIcon,
-  ClockCounterClockwiseIcon,
-} from "@phosphor-icons/react";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import { formatBytes, formatCount, formatRelative } from "@/lib/format";
 import type { CleanupJournalEntry } from "@/lib/types";
 import Button from "@/components/Button";
-import Collapse from "@/components/Collapse";
+import DisclosureItem from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import Tag, { type TagTone } from "@/components/Tag";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
+import { useToggleSet } from "@/lib/useToggleSet";
 
 interface Props {
   open: boolean;
@@ -41,7 +38,7 @@ function modeLabelKey(mode: string): string {
 export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
   const { t } = useTranslation();
   const [limit, setLimit] = useState(25);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [expanded, toggle] = useToggleSet<number>();
 
   const activity = useQuery({
     queryKey: ["cleanupActivity"],
@@ -56,15 +53,6 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
   });
 
   const entries: CleanupJournalEntry[] = journal.data?.entries ?? [];
-
-  const toggle = (index: number) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -112,41 +100,21 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
               body={t("cleanup.historyEmptyBody")}
             />
           ) : (
-            <ul className="cleanup-history-list">
-              {entries.map((entry, index) => {
-                const isOpen = expanded.has(index);
-                const hasItems = entry.items.length > 0;
-                return (
-                  <li
-                    key={`${entry.at}-${index}`}
-                    className={cn("cleanup-history-entry", isOpen && "is-open")}
-                  >
-                    <button
-                      type="button"
-                      className="cleanup-history-row"
-                      aria-expanded={hasItems ? isOpen : undefined}
-                      disabled={!hasItems}
-                      onClick={() => hasItems && toggle(index)}
-                    >
-                      <span
-                        className="cleanup-history-chevron"
-                        aria-hidden="true"
-                      >
-                        {hasItems ? (
-                          isOpen ? (
-                            <CaretDownIcon size={14} />
-                          ) : (
-                            <CaretRightIcon size={14} />
-                          )
-                        ) : null}
-                      </span>
+            <ul className="disclosure-list cleanup-history-list">
+              {entries.map((entry, index) => (
+                <DisclosureItem
+                  key={`${entry.at}-${index}`}
+                  open={expanded.has(index)}
+                  onToggle={() => toggle(index)}
+                  summary={
+                    <>
                       <Tag tone={modeTone[entry.mode] ?? "quiet"}>
                         {t(modeLabelKey(entry.mode))}
                       </Tag>
-                      <span className="cleanup-history-time">
+                      <span className="disclosure-time">
                         {formatRelative(entry.at, locale)}
                       </span>
-                      <span className="cleanup-history-meta">
+                      <span className="disclosure-meta">
                         {t("cleanup.historySessionCounts", {
                           removed: formatCount(entry.removed, locale),
                           size: formatBytes(entry.bytes, locale),
@@ -155,26 +123,25 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
                           ? ` · ${t("cleanup.historyFailed", { count: entry.failed })}`
                           : ""}
                       </span>
-                    </button>
-                    {hasItems ? (
-                      <Collapse open={isOpen}>
-                        <ul className="cleanup-history-items">
-                          {entry.items.slice(0, 50).map((item, itemIndex) => (
-                            <li key={`${item.path}-${itemIndex}`}>
-                              <span className="cleanup-history-path" dir="ltr">
-                                {item.path}
-                              </span>
-                              <span className="cleanup-history-bytes">
-                                {formatBytes(item.allocated, locale)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </Collapse>
-                    ) : null}
-                  </li>
-                );
-              })}
+                    </>
+                  }
+                >
+                  {entry.items.length > 0 ? (
+                    <ul className="cleanup-history-items">
+                      {entry.items.slice(0, 50).map((item, itemIndex) => (
+                        <li key={`${item.path}-${itemIndex}`}>
+                          <span className="cleanup-history-path" dir="ltr">
+                            {item.path}
+                          </span>
+                          <span className="cleanup-history-bytes">
+                            {formatBytes(item.allocated, locale)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </DisclosureItem>
+              ))}
             </ul>
           )}
 

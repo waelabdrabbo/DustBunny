@@ -29,12 +29,10 @@ import AccessNotice from "@/features/access/AccessNotice";
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import TextButton from "@/components/TextButton";
-import Spinner from "@/components/Spinner";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import Tooltip from "@/components/Tooltip";
-import RetryAction from "@/components/RetryAction";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -260,121 +258,120 @@ export default function CleanupPage() {
       ) : null}
 
       {phase === "analyzing" ? (
-        <section className="cleanup-state" role="status">
-          <Spinner size={22} />
-          <h2>{t("cleanup.analyzingTitle")}</h2>
-          <p>{t("cleanup.analyzingBody")}</p>
-        </section>
+        <EmptyState
+          busy
+          size="large"
+          surface="card"
+          title={t("cleanup.analyzingTitle")}
+          body={t("cleanup.analyzingBody")}
+        />
       ) : null}
 
       {phase === "failed" ? (
-        <section className="cleanup-state">
-          <WarningIcon size={22} />
-          <h2>{t("scan.failed")}</h2>
-          <p>{t("cleanup.failedBody")}</p>
-          {summary?.error ? (
-            <p className="form-error">{summary.error}</p>
-          ) : null}
-          <div className="state-actions">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={rescan}
-              variant="primary"
-            >
-              <ArrowsClockwiseIcon size={14} />
-              {t("common.retry")}
-            </Button>
-            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
-              {t("common.chooseFolder")}
-            </TextButton>
-          </div>
-        </section>
+        <EmptyState
+          icon={WarningIcon}
+          size="large"
+          surface="card"
+          title={t("scan.failed")}
+          body={t("cleanup.failedBody")}
+          detail={summary?.error ?? undefined}
+          action={{
+            label: t("common.retry"),
+            icon: ArrowsClockwiseIcon,
+            primary: true,
+            disabled: busy,
+            onClick: rescan,
+          }}
+          secondaryAction={{
+            label: t("common.chooseFolder"),
+            disabled: busy,
+            onClick: pickAndStart,
+          }}
+        />
       ) : null}
 
       {phase === "canceled" ? (
-        <section className="cleanup-state">
-          <StopIcon size={20} />
-          <h2>{t("scan.canceled")}</h2>
-          <p>{t("cleanup.canceledBody")}</p>
-          <div className="state-actions">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={rescan}
-              variant="primary"
-            >
-              <ArrowsClockwiseIcon size={14} />
-              {t("cleanup.startAgain")}
-            </Button>
-            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
-              {t("common.chooseFolder")}
-            </TextButton>
-          </div>
-        </section>
+        <EmptyState
+          icon={StopIcon}
+          size="large"
+          surface="card"
+          title={t("scan.canceled")}
+          body={t("cleanup.canceledBody")}
+          action={{
+            label: t("cleanup.startAgain"),
+            icon: ArrowsClockwiseIcon,
+            primary: true,
+            disabled: busy,
+            onClick: rescan,
+          }}
+          secondaryAction={{
+            label: t("common.chooseFolder"),
+            disabled: busy,
+            onClick: pickAndStart,
+          }}
+        />
       ) : null}
 
       {phase === "missing" ? (
-        <section className="cleanup-state">
-          <HardDriveIcon size={22} />
-          <h2>{t("cleanup.missingTitle")}</h2>
-          <p>{t("cleanup.missingBody")}</p>
-          <div className="state-actions">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={rescan}
-              variant="primary"
-            >
-              <ArrowsClockwiseIcon size={14} />
-              {t("cleanup.startAgain")}
-            </Button>
-            <TextButton type="button" disabled={busy} onClick={pickAndStart}>
-              {t("common.chooseFolder")}
-            </TextButton>
-          </div>
-        </section>
+        <EmptyState
+          icon={HardDriveIcon}
+          size="large"
+          surface="card"
+          title={t("cleanup.missingTitle")}
+          body={t("cleanup.missingBody")}
+          action={{
+            label: t("cleanup.startAgain"),
+            icon: ArrowsClockwiseIcon,
+            primary: true,
+            disabled: busy,
+            onClick: rescan,
+          }}
+          secondaryAction={{
+            label: t("common.chooseFolder"),
+            disabled: busy,
+            onClick: pickAndStart,
+          }}
+        />
       ) : null}
 
       {phase === "read-only" ? (
-        <section className="cleanup-state">
-          <HardDriveIcon size={22} />
-          <h2>{t("cleanup.readOnlyTitle")}</h2>
-          <p>{t("cleanup.readOnlyBody")}</p>
-          <div className="state-actions">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={pickAndStart}
-              variant="primary"
-            >
-              <FolderOpenIcon size={14} />
-              {t("common.chooseFolder")}
-            </Button>
-          </div>
-        </section>
+        <EmptyState
+          icon={HardDriveIcon}
+          size="large"
+          surface="card"
+          title={t("cleanup.readOnlyTitle")}
+          body={t("cleanup.readOnlyBody")}
+          action={{
+            label: t("common.chooseFolder"),
+            icon: FolderOpenIcon,
+            primary: true,
+            disabled: busy,
+            onClick: pickAndStart,
+          }}
+        />
       ) : null}
 
       {phase === "error" ? (
-        <section className="cleanup-state">
-          <WarningIcon size={22} />
-          <h2>{t("cleanup.errorTitle")}</h2>
-          <p>{t("cleanup.errorBody")}</p>
-          {cleanup.error ? (
-            <p className="form-error">{errorMessage(cleanup.error)}</p>
-          ) : null}
-          <div className="state-actions">
-            <RetryAction
-              primary
-              label={t("common.retry")}
-              onClick={retryCleanup}
-              loading={cleanup.isFetching}
-            />
-            <TextButton type="button" disabled={busy} onClick={rescan}>
-              {t("cleanup.startAgain")}
-            </TextButton>
-          </div>
-        </section>
+        <EmptyState
+          icon={WarningIcon}
+          size="large"
+          surface="card"
+          title={t("cleanup.errorTitle")}
+          body={t("cleanup.errorBody")}
+          detail={cleanup.error ? errorMessage(cleanup.error) : undefined}
+          action={{
+            label: t("common.retry"),
+            icon: ArrowsClockwiseIcon,
+            primary: true,
+            loading: cleanup.isFetching,
+            onClick: retryCleanup,
+          }}
+          secondaryAction={{
+            label: t("cleanup.startAgain"),
+            disabled: busy,
+            onClick: rescan,
+          }}
+        />
       ) : null}
 
       {results && scanId && summary ? (

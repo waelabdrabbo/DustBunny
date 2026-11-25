@@ -59,6 +59,7 @@ import DebloatReviewDialog from "./DebloatReviewDialog";
 import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
 import "./debloat.css";
+import Rail, { RailHead } from "@/components/Rail";
 
 const ALL_CATEGORIES = "__all__";
 
@@ -761,15 +762,15 @@ export default function DebloatPage() {
           {data.os.supported ? (
             <div className="debloat-workspace">
               <div className="debloat-layout">
-                <aside
+                <Rail
                   className={cn("debloat-rail", hoveredPreset && "is-hovering")}
-                  aria-label={t("debloat.postureTitle")}
+                  label={t("debloat.postureTitle")}
                 >
-                  <div className="debloat-rail-head">
-                    <div className="debloat-rail-posture-top">
-                      <span className="micro-label">
-                        {t("debloat.postureTitle")}
-                      </span>
+                  <RailHead
+                    className="debloat-rail-head"
+                    inline
+                    eyebrow={t("debloat.postureTitle")}
+                    value={
                       <span
                         className={cn(
                           "debloat-posture-figure",
@@ -783,7 +784,8 @@ export default function DebloatPage() {
                       >
                         {posture.projectedPct}%
                       </span>
-                    </div>
+                    }
+                  >
                     <span className="debloat-posture-track" aria-hidden="true">
                       <span
                         className="debloat-posture-fill is-current"
@@ -818,7 +820,7 @@ export default function DebloatPage() {
                             preexisting: data.counts.disabled_preexisting,
                           })}
                     </p>
-                  </div>
+                  </RailHead>
 
                   <div
                     className="debloat-rail-list"
@@ -926,7 +928,7 @@ export default function DebloatPage() {
                       </span>
                     </button>
                   </div>
-                </aside>
+                </Rail>
 
                 <section className="debloat-ledger">
                   <div className="debloat-preset-strip">

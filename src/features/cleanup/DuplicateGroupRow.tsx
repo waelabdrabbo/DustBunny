@@ -10,7 +10,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CalendarDotsIcon,
-  CaretDownIcon,
   ColumnsIcon,
   CopyIcon,
   EyeIcon,
@@ -49,6 +48,7 @@ import Tooltip from "@/components/Tooltip";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 const THUMBNAIL_MAX_PX = 160;
 const THUMBNAIL_CACHE_LIMIT = 256;
@@ -371,10 +371,7 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
         <strong>{formatBytes(group.reclaimable_bytes, locale)}</strong>
         <small>{t("cleanup.reclaimableLabel")}</small>
       </span>
-      <CaretDownIcon
-        size={15}
-        className={cn("cleanup-group-chevron", expanded && "is-open")}
-      />
+      <DisclosureChevron open={expanded} />
     </button>
   );
 });

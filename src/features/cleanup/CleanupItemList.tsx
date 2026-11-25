@@ -1,7 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  CaretDownIcon,
   CopyIcon,
   FileXIcon,
   FolderIcon,
@@ -16,6 +15,7 @@ import ContextMenu from "@/components/ContextMenu";
 import Tooltip from "@/components/Tooltip";
 import EmptyState from "@/components/EmptyState";
 import type { CleanupItem } from "@/lib/types";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 export type CleanupListRow =
   | { kind: "item"; item: CleanupItem; nested?: boolean }
@@ -205,10 +205,7 @@ const GroupRow = memo(function GroupRow({
       <span className="cleanup-item-figures">
         <strong>{formatBytes(row.allocated, locale)}</strong>
       </span>
-      <CaretDownIcon
-        size={15}
-        className={cn("cleanup-group-chevron", row.expanded && "is-open")}
-      />
+      <DisclosureChevron open={row.expanded} />
     </button>
   );
 });

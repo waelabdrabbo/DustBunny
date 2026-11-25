@@ -5,11 +5,9 @@ import {
   ArrowsClockwiseIcon,
   BrainIcon,
   CheckCircleIcon,
-  CaretDownIcon,
   CircleIcon,
   CodeIcon,
   CubeIcon,
-  ShieldCheckIcon,
   TerminalIcon,
   WarningIcon,
   XCircleIcon,
@@ -33,15 +31,20 @@ import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
-import RetryAction from "@/components/RetryAction";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Tooltip from "@/components/Tooltip";
 import RuntimeMark from "./RuntimeMark";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
+import {
+  ReviewError,
+  ReviewLedger,
+  ReviewPath,
+  ReviewWarning,
+} from "@/components/Review";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 export const runtimesQueryKey = ["runtimes"] as const;
 
@@ -300,14 +303,10 @@ function GroupHead({
           formatBytes(group.total_bytes, locale)
         )}
       </span>
-      <CaretDownIcon
-        size={15}
-        className={cn(
-          "runtimes-group-chevron",
-          open && "is-open",
-          count === 0 && "is-idle",
-        )}
-        aria-hidden="true"
+      <DisclosureChevron
+        className="runtimes-group-chevron"
+        open={open}
+        idle={count === 0}
       />
     </button>
   );
@@ -494,25 +493,19 @@ function RuntimeReviewDialog({
         >
           <div className="dialog-body runtimes-review-body">
             {planError ? (
-              <div className="apps-review-error" role="alert">
-                <p className="form-error">{t("runtimes.planFailed")}</p>
-                <small>{planError}</small>
-                <RetryAction
-                  label={t("common.retry")}
-                  onClick={() => itemIds && requestPlan(itemIds)}
-                />
-              </div>
+              <ReviewError
+                message={t("runtimes.planFailed")}
+                detail={planError}
+                onRetry={() => itemIds && requestPlan(itemIds)}
+              />
             ) : plan ? (
               <>
-                <p className="cleanup-review-ledger">
-                  <ShieldCheckIcon size={14} aria-hidden="true" />
-                  <span>
-                    {t("runtimes.ledger", {
-                      count: plan.steps.length,
-                      size: formatBytes(plan.total_bytes, locale),
-                    })}
-                  </span>
-                </p>
+                <ReviewLedger>
+                  {t("runtimes.ledger", {
+                    count: plan.steps.length,
+                    size: formatBytes(plan.total_bytes, locale),
+                  })}
+                </ReviewLedger>
                 <ol
                   className="runtimes-review-list"
                   aria-label={t("runtimes.stepsLabel")}
@@ -568,15 +561,7 @@ function RuntimeReviewDialog({
                               })}
                             </span>
                             {step.paths.map((path) => (
-                              <Tooltip value={path} key={path}>
-                                <span
-                                  className="cleanup-review-path"
-                                  dir="ltr"
-                                  tabIndex={0}
-                                >
-                                  {path}
-                                </span>
-                              </Tooltip>
+                              <ReviewPath key={path} path={path} />
                             ))}
                           </span>
                         )}
@@ -588,9 +573,7 @@ function RuntimeReviewDialog({
                   ))}
                 </ol>
                 {plan.warnings.map((warning) => (
-                  <p className="cleanup-warning" key={warning}>
-                    <WarningIcon size={14} aria-hidden="true" /> {warning}
-                  </p>
+                  <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
               </>
             ) : (

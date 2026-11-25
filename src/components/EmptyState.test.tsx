@@ -54,4 +54,14 @@ describe("EmptyState", () => {
 
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
+
+  it("announces a busy phase and stands in as a card", () => {
+    render(<EmptyState busy surface="card" size="large" title="Analyzing" />);
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveClass("is-card", "is-large");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Analyzing" }),
+    ).toBeInTheDocument();
+  });
 });

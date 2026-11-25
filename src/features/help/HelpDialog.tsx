@@ -4,7 +4,6 @@ import {
   ArrowRightIcon,
   ArrowSquareOutIcon,
   BookOpenTextIcon,
-  CaretDownIcon,
   CheckIcon,
   CopyIcon,
   MagnifyingGlassIcon,
@@ -31,6 +30,7 @@ import Tooltip from "@/components/Tooltip";
 import { buildShortcutGroups, ShortcutChords } from "./ShortcutSheet";
 import "./help.css";
 import DialogShell from "@/components/DialogShell";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 type TopicGroupKey = "start" | "cleanup" | "system" | "troubleshooting";
 
@@ -477,11 +477,7 @@ function HelpBody() {
                                     </Tag>
                                   ) : null}
                                 </span>
-                                <CaretDownIcon
-                                  size={15}
-                                  className="help-trouble-chevron"
-                                  aria-hidden="true"
-                                />
+                                <DisclosureChevron open={isOpen} />
                               </button>
                             </h4>
                             <Collapse open={isOpen}>

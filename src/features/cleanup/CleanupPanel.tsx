@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,7 +16,6 @@ import {
   ClockCounterClockwiseIcon,
   DownloadSimpleIcon,
   FolderOpenIcon,
-  ShieldCheckIcon,
   SlidersHorizontalIcon,
   TrashIcon,
   WarningIcon,
@@ -79,6 +79,15 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
 import InlineLoading from "@/components/InlineLoading";
+import Rail, { RailHead } from "@/components/Rail";
+import {
+  DeleteModeField,
+  ReviewLedger,
+  ReviewList,
+  ReviewPath,
+  ReviewRow,
+  ReviewWarning,
+} from "@/components/Review";
 interface Props {
   scanId: string;
   embedded?: boolean;
@@ -198,58 +207,56 @@ function CleanupReviewList({
     overscan: 10,
   });
 
-  const renderRow = (item: CleanupPlan["items"][number]) => {
+  const renderRow = (
+    item: CleanupPlan["items"][number],
+    style?: CSSProperties,
+  ) => {
     const duplicate = selectedById.get(item.node_id)?.duplicate;
     return (
-      <>
-        <span className={cn("safety-dot", item.safety)} />
-        <Tooltip
-          hint={
-            duplicate && !duplicate.kept
-              ? t("cleanup.duplicateKept", {
-                  name: duplicate.kept_name,
-                })
-              : undefined
-          }
-        >
-          <span className="cleanup-review-path" dir="ltr" tabIndex={0}>
-            {item.path}
-          </span>
-        </Tooltip>
-        {duplicate ? (
-          <Tooltip
+      <ReviewRow
+        key={item.node_id}
+        style={style}
+        safety={item.safety}
+        path={
+          <ReviewPath
+            path={item.path}
             hint={
-              duplicate.kept ? t("cleanup.duplicateOriginalNote") : undefined
+              duplicate && !duplicate.kept
+                ? t("cleanup.duplicateKept", { name: duplicate.kept_name })
+                : undefined
             }
-          >
-            <span className={cn("cleanup-item-tag", duplicate.kept && "kept")}>
-              {t(
-                duplicate.kept
-                  ? "cleanup.duplicateOriginalBadge"
-                  : "cleanup.duplicateExtraBadge",
-              )}
-            </span>
-          </Tooltip>
-        ) : null}
-        <span>{formatBytes(item.allocated, locale)}</span>
-      </>
+          />
+        }
+        tag={
+          duplicate ? (
+            <Tooltip
+              hint={
+                duplicate.kept ? t("cleanup.duplicateOriginalNote") : undefined
+              }
+            >
+              <span
+                className={cn("cleanup-item-tag", duplicate.kept && "kept")}
+              >
+                {t(
+                  duplicate.kept
+                    ? "cleanup.duplicateOriginalBadge"
+                    : "cleanup.duplicateExtraBadge",
+                )}
+              </span>
+            </Tooltip>
+          ) : undefined
+        }
+        size={formatBytes(item.allocated, locale)}
+      />
     );
   };
 
   if (!virtualize) {
-    return (
-      <div className="cleanup-review-list">
-        {items.map((item) => (
-          <div className="cleanup-review-row" key={item.node_id}>
-            {renderRow(item)}
-          </div>
-        ))}
-      </div>
-    );
+    return <ReviewList>{items.map((item) => renderRow(item))}</ReviewList>;
   }
 
   return (
-    <div className="cleanup-review-list" ref={scrollRef}>
+    <ReviewList ref={scrollRef}>
       <div
         style={{
           position: "relative",
@@ -259,23 +266,15 @@ function CleanupReviewList({
         {virtualizer.getVirtualItems().map((slot) => {
           const item = items[slot.index];
           if (!item) return null;
-          return (
-            <div
-              className="cleanup-review-row"
-              key={item.node_id}
-              style={{
-                position: "absolute",
-                insetInline: 0,
-                insetBlockStart: 0,
-                transform: `translateY(${slot.start}px)`,
-              }}
-            >
-              {renderRow(item)}
-            </div>
-          );
+          return renderRow(item, {
+            position: "absolute",
+            insetInline: 0,
+            insetBlockStart: 0,
+            transform: `translateY(${slot.start}px)`,
+          });
         })}
       </div>
-    </div>
+    </ReviewList>
   );
 }
 
@@ -1305,21 +1304,20 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       ) : null}
 
       <div className="cleanup-layout">
-        <aside className="cleanup-rail" aria-label={t("cleanup.categories")}>
-          <div className="cleanup-rail-head">
-            <span className="micro-label">{t("cleanup.suggestions")}</span>
-            <strong>{formatBytes(totalBytes, locale)}</strong>
-            <small>
-              {t(
-                pluralize(
-                  items.length,
-                  "cleanup.itemCountOne",
-                  "cleanup.itemCountMany",
-                ),
-                { count: formatCount(items.length, locale) },
-              )}
-            </small>
-          </div>
+        <Rail className="cleanup-rail" label={t("cleanup.categories")}>
+          <RailHead
+            className="cleanup-rail-head"
+            eyebrow={t("cleanup.suggestions")}
+            value={formatBytes(totalBytes, locale)}
+            caption={t(
+              pluralize(
+                items.length,
+                "cleanup.itemCountOne",
+                "cleanup.itemCountMany",
+              ),
+              { count: formatCount(items.length, locale) },
+            )}
+          />
           <div className="cleanup-rail-list">
             {categoryOrder
               .filter((value) => summaries.has(value))
@@ -1356,7 +1354,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 );
               })}
           </div>
-        </aside>
+        </Rail>
 
         <section className="cleanup-ledger">
           <div className="cleanup-ledger-head">
@@ -1797,76 +1795,40 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           {plan ? (
             <>
               <div className="dialog-body">
-                <p className="cleanup-review-ledger">
-                  <ShieldCheckIcon size={14} aria-hidden="true" />
-                  <span>
-                    {t(
-                      pluralize(
-                        plan.items.length,
-                        "cleanup.ledgerOne",
-                        "cleanup.ledgerMany",
-                      ),
-                      {
-                        count: formatCount(plan.items.length, locale),
-                        size: formatBytes(plan.total_allocated, locale),
-                        mode:
-                          mode === "permanent"
-                            ? t("cleanup.deletePermanently")
-                            : t("cleanup.moveToTrash"),
-                      },
-                    )}
-                  </span>
-                </p>
+                <ReviewLedger>
+                  {t(
+                    pluralize(
+                      plan.items.length,
+                      "cleanup.ledgerOne",
+                      "cleanup.ledgerMany",
+                    ),
+                    {
+                      count: formatCount(plan.items.length, locale),
+                      size: formatBytes(plan.total_allocated, locale),
+                      mode:
+                        mode === "permanent"
+                          ? t("cleanup.deletePermanently")
+                          : t("cleanup.moveToTrash"),
+                    },
+                  )}
+                </ReviewLedger>
                 <CleanupReviewList
                   items={plan.items}
                   selectedById={selectedById}
                   locale={locale}
                 />
                 {plan.warnings.map((warning) => (
-                  <p className="cleanup-warning" key={warning}>
-                    <WarningIcon size={14} /> {warning}
-                  </p>
+                  <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
                 {duplicateConflicts > 0 ? (
-                  <p className="cleanup-warning">
-                    <WarningIcon size={14} />{" "}
+                  <ReviewWarning>
                     {t("cleanup.duplicateAllSelected")}
-                  </p>
+                  </ReviewWarning>
                 ) : null}
                 {hasLeftovers ? (
-                  <p className="cleanup-warning">
-                    <WarningIcon size={14} /> {t("cleanup.leftoverWarning")}
-                  </p>
+                  <ReviewWarning>{t("cleanup.leftoverWarning")}</ReviewWarning>
                 ) : null}
-                <div className="cleanup-mode">
-                  <span className="field-label">{t("cleanup.mode")}</span>
-                  <SegmentedControl
-                    label={t("cleanup.mode")}
-                    value={mode}
-                    onChange={setMode}
-                    wide
-                    options={[
-                      {
-                        value: "trash",
-                        icon: <TrashIcon size={13} aria-hidden="true" />,
-                        label: t("cleanup.moveToTrash"),
-                      },
-                      {
-                        value: "permanent",
-                        tone: "danger",
-                        label: t("cleanup.deletePermanently"),
-                      },
-                    ]}
-                  />
-                </div>
-                {mode === "permanent" ? (
-                  <div className="permanent-warning">
-                    <WarningIcon size={16} />
-                    <div>
-                      <strong>{t("cleanup.permanentWarning")}</strong>
-                    </div>
-                  </div>
-                ) : null}
+                <DeleteModeField value={mode} onChange={setMode} />
               </div>
               <DialogActions>
                 <Dialog.Close asChild>

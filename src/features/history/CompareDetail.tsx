@@ -13,6 +13,7 @@ import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
 import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
+import SectionHeading from "@/components/SectionHeading";
 /** Rows shown per list; a run records far more than a pane can show. */
 const VISIBLE_ROWS = 6;
 
@@ -89,12 +90,11 @@ export default function CompareDetail({
       ) : null}
 
       <section className="compare-changes">
-        <div className="section-heading">
-          <h2>{t("history.compareTotals")}</h2>
+        <SectionHeading title={t("history.compareTotals")}>
           {data.exact_tree_diff ? (
             <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
           ) : null}
-        </div>
+        </SectionHeading>
         <div className="compare-counts">
           <DeltaRow
             label={t("inspector.logical")}
@@ -231,12 +231,10 @@ function LedgerSection({
   }, [visible]);
   return (
     <section className="compare-changes" aria-label={title}>
-      <div className="section-heading">
-        <h2>{title}</h2>
-        {rows.length > 0 ? (
-          <span className="section-count">{rows.length}</span>
-        ) : null}
-      </div>
+      <SectionHeading
+        title={title}
+        count={rows.length > 0 ? rows.length : undefined}
+      />
       {visible.length === 0 ? (
         <div className="empty-inline">{empty}</div>
       ) : (
@@ -307,9 +305,7 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
   }, [rows]);
   return (
     <section className="compare-changes" aria-label={t("history.byType")}>
-      <div className="section-heading">
-        <h2>{t("history.byType")}</h2>
-      </div>
+      <SectionHeading title={t("history.byType")} />
       {rows.length === 0 ? (
         <div className="empty-inline">{t("history.noTypeChanges")}</div>
       ) : (

@@ -1,7 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  CaretRightIcon,
   CheckCircleIcon,
   CloudIcon,
   FileDashedIcon,
@@ -45,6 +44,8 @@ import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
+import SectionHeading from "@/components/SectionHeading";
+import { DisclosureChevron } from "@/components/Disclosure";
 
 const THIN_SIZES_GB = [1, 2, 5, 10] as const;
 const BYTES_PER_GB = 1000 ** 3;
@@ -419,12 +420,12 @@ export default function CoveragePanel({
 
       {report.hidden.length > 0 || showSnapshots ? (
         <section className="coverage-card">
-          <div className="section-heading compact">
-            <h3>{t("coverage.hiddenTitle")}</h3>
-            <span className="section-count">
-              {formatBytes(hiddenTotal, locale)}
-            </span>
-          </div>
+          <SectionHeading
+            title={t("coverage.hiddenTitle")}
+            level={3}
+            compact
+            count={formatBytes(hiddenTotal, locale)}
+          />
           <p className="coverage-copy">{t("coverage.hiddenHint")}</p>
           {report.hidden.length > 0 ? (
             <>
@@ -468,11 +469,7 @@ export default function CoveragePanel({
                 aria-controls={snapshotsPanelId}
                 onClick={() => setSnapshotsOpen((open) => !open)}
               >
-                <CaretRightIcon
-                  size={15}
-                  className="snapshot-chevron rtl-flip"
-                  aria-hidden="true"
-                />
+                <DisclosureChevron open={snapshotsOpen} placement="leading" />
                 <span>{t("coverage.snapshotsTitle")}</span>
                 {space?.snapshots_bytes != null ? (
                   <span className="section-count">
@@ -567,9 +564,7 @@ export default function CoveragePanel({
       ) : null}
 
       <section className="coverage-card">
-        <div className="section-heading compact">
-          <h3>{t("coverage.counts")}</h3>
-        </div>
+        <SectionHeading title={t("coverage.counts")} level={3} compact />
         <dl className="coverage-counts">
           <Count
             label={t("coverage.dirsVisited")}
@@ -642,15 +637,15 @@ export default function CoveragePanel({
 
       {hasIssues ? (
         <section className="coverage-card issues-card">
-          <div className="section-heading compact">
-            <h3>{t("coverage.issues")}</h3>
-            <span className="section-count">
-              {t("coverage.showingIssues", {
-                shown: shownIssues,
-                total: report.issue_count,
-              })}
-            </span>
-          </div>
+          <SectionHeading
+            title={t("coverage.issues")}
+            level={3}
+            compact
+            count={t("coverage.showingIssues", {
+              shown: shownIssues,
+              total: report.issue_count,
+            })}
+          />
           {adviceList}
           <div className="issue-groups">
             {issueGroups.map((group) => {
@@ -691,9 +686,7 @@ export default function CoveragePanel({
         </section>
       ) : advice.length ? (
         <section className="coverage-card issues-card">
-          <div className="section-heading compact">
-            <h3>{t("coverage.advice")}</h3>
-          </div>
+          <SectionHeading title={t("coverage.advice")} level={3} compact />
           {adviceList}
         </section>
       ) : null}
