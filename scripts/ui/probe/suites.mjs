@@ -6010,10 +6010,8 @@ export async function rtlSuite(page) {
         }),
       );
     }
-    await goRoute(page, "#/cleanup", ".cleanup-page");
-    await page.waitForSelector(".cleanup-tabs", 8000);
-    await page.click("#cleanup-tab-apps");
-    await page.waitForSelector(".apps-row", 25000);
+    await goRoute(page, "#/apps", ".apps-page");
+    await page.waitForSelector(".apps-row", 10000);
     await page.click(".apps-row-main");
     await page.waitForSelector(".apps-drawer", 6000);
     await sleep(300);
@@ -6021,7 +6019,7 @@ export async function rtlSuite(page) {
       var drawer = document.querySelector('.apps-drawer');
       var row = document.querySelector('.apps-row');
       var summary = document.querySelector('.apps-summary');
-      var tab = document.querySelector('#cleanup-tab-apps');
+      var title = document.querySelector('.apps-page .page-head h1');
       var paths = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-path'));
       var footer = document.querySelector('.apps-footer');
       var drawerRect = drawer ? drawer.getBoundingClientRect() : null;
@@ -6031,7 +6029,7 @@ export async function rtlSuite(page) {
         dir: document.documentElement.dir,
         overflowX: document.documentElement.scrollWidth - innerWidth,
         summary: summary ? summary.textContent.trim() : null,
-        tab: tab ? tab.textContent.trim() : null,
+        title: title ? title.textContent.trim() : null,
         pathDirs: paths.map(function(path){ return path.getAttribute('dir'); }),
         insideRow:
           drawerRect && rowRect
@@ -6046,7 +6044,7 @@ export async function rtlSuite(page) {
         appsRtl.dir === "rtl" &&
           appsRtl.overflowX <= 0 &&
           /[\u0600-\u06FF]/.test(appsRtl.summary || "") &&
-          /[\u0600-\u06FF]/.test(appsRtl.tab || "") &&
+          /[\u0600-\u06FF]/.test(appsRtl.title || "") &&
           appsRtl.pathDirs.length > 0 &&
           appsRtl.pathDirs.every((dir) => dir === "ltr") &&
           appsRtl.insideRow &&
@@ -6054,10 +6052,10 @@ export async function rtlSuite(page) {
         {
           phase: 5,
           expected:
-            "Applications tab is Arabic, fits RTL without overflow, keeps artifact paths ltr and the footer pinned",
+            "Applications page is Arabic, fits RTL without overflow, keeps artifact paths ltr and the footer pinned",
           actual: appsRtl,
-          selector: ".apps-view",
-          target: "src/features/cleanup/AppsView.tsx",
+          selector: ".apps-page",
+          target: "src/features/apps/AppsPage.tsx",
         },
       ),
     );
@@ -8150,18 +8148,18 @@ export async function coverageSpaceSuite(page) {
 export async function appsSuite(page) {
   const checks = [];
   try {
-    await goRoute(page, "#/cleanup", ".cleanup-page");
-    await page.waitForSelector(".cleanup-tabs", 8000);
-    await page.click("#cleanup-tab-apps");
-    await page.waitForSelector(".apps-view", 8000);
-    await page.waitForSelector(".apps-row", 25000);
-    await sleep(400);
+    const startMs = Date.now();
+    await goRoute(page, "#/apps", ".apps-page");
+    await page.waitForSelector(".apps-row", 10000);
+    const openMs = Date.now() - startMs;
+    await sleep(500);
 
     const list = await page.evaluate(`(function(){
       var panel = document.querySelector('.apps-view');
       var rows = document.querySelectorAll('.apps-row');
       var summary = document.querySelector('.apps-summary');
-      var tab = document.querySelector('#cleanup-tab-apps');
+      var heading = document.querySelector('.apps-page .page-head h1');
+      var railActive = document.querySelector('.rail-link.is-active[href="#/apps"]');
       var search = document.querySelector('.cleanup-search input');
       var filters = document.querySelectorAll('.apps-filters button');
       var firstRow = document.querySelector('.apps-row');
@@ -8169,11 +8167,15 @@ export async function appsSuite(page) {
       var app = document.querySelector('.apps-stack-app');
       var data = document.querySelector('.apps-stack-data');
       var id = document.querySelector('.apps-row-id');
+      var iconImgs = Array.prototype.slice.call(document.querySelectorAll('.apps-row-icon-img'));
+      var loadedIcons = iconImgs.filter(function(img){ return img.complete && img.naturalWidth > 0; }).length;
       var actions = firstRow ? firstRow.querySelectorAll('.apps-row-actions button').length : 0;
       return {
         visible: !!panel && panel.getBoundingClientRect().height > 100,
-        selected: tab ? tab.getAttribute('aria-selected') === 'true' : false,
+        heading: heading ? heading.textContent.trim() : null,
+        railActive: !!railActive,
         rows: rows.length,
+        loadedIcons: loadedIcons,
         summary: summary ? summary.textContent.trim() : null,
         hasSearch: !!search,
         filters: filters.length,
@@ -8188,10 +8190,13 @@ export async function appsSuite(page) {
     })()`);
     checks.push(
       check(
-        "apps.tabs-and-list",
+        "apps.page-and-list",
         list.visible &&
-          list.selected &&
+          Boolean(list.heading) &&
+          list.railActive &&
           list.rows >= 5 &&
+          list.loadedIcons >= 1 &&
+          openMs < 4000 &&
           Boolean(list.summary) &&
           list.hasSearch &&
           list.filters === 3 &&
@@ -8199,10 +8204,10 @@ export async function appsSuite(page) {
         {
           phase: 5,
           expected:
-            "Applications tab shows a searchable, filterable app list with no page overflow",
-          actual: list,
-          selector: ".apps-view",
-          target: "src/features/cleanup/AppsView.tsx",
+            "Applications page opens quickly with native app icons, a searchable filterable list, and no page overflow",
+          actual: { ...list, openMs },
+          selector: ".apps-page",
+          target: "src/features/apps/AppsPage.tsx",
         },
       ),
     );
@@ -8219,7 +8224,7 @@ export async function appsSuite(page) {
             "each row keeps its bundle id ltr, two actions, and a stacked bar that tiles",
           actual: list,
           selector: ".apps-row",
-          target: "src/features/cleanup/AppsView.tsx",
+          target: "src/features/apps/AppsPage.tsx",
         },
       ),
     );
@@ -8267,7 +8272,7 @@ export async function appsSuite(page) {
             "expanded drawer lists selectable artifacts with ltr paths, fits its row, and keeps the footer pinned",
           actual: drawer,
           selector: ".apps-drawer",
-          target: "src/features/cleanup/AppsView.tsx",
+          target: "src/features/apps/AppsPage.tsx",
         },
       ),
     );
@@ -8291,7 +8296,7 @@ export async function appsSuite(page) {
           "search filters the list to an empty state and clearing restores it",
         actual: filtered,
         selector: ".cleanup-search",
-        target: "src/features/cleanup/AppsView.tsx",
+        target: "src/features/apps/AppsPage.tsx",
       }),
     );
 
@@ -8341,7 +8346,7 @@ export async function appsSuite(page) {
             "review dialog opens focused for an actionable app, names it, and closes on Escape",
           actual: { opened, review: { ...review, text: undefined }, closed },
           selector: ".apps-review-dialog",
-          target: "src/features/cleanup/AppsView.tsx",
+          target: "src/features/apps/AppsPage.tsx",
         },
       ),
     );

@@ -9,6 +9,7 @@ export type CommandId =
   | "shortcuts"
   | "scan"
   | "cleanup"
+  | "apps"
   | "debloat"
   | "history"
   | "quick-look"

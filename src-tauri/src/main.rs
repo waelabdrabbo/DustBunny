@@ -2,7 +2,6 @@
 
 mod access;
 mod alerts;
-#[cfg(all(target_os = "macos", debug_assertions))]
 mod app_icon;
 mod commands;
 mod debloat;
@@ -206,6 +205,7 @@ fn main() {
             commands::duplicates_cancel,
             commands::media_thumbnail,
             commands::apps_list,
+            commands::apps_icon,
             commands::apps_plan,
             commands::apps_execute,
             commands::coverage_get,

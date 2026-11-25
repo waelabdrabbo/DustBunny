@@ -9,8 +9,9 @@ use crate::state::{
 use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::apps::{
-    AppActionMode, AppActionPlan, AppEnvironment, InstalledAppRecord, execute_app_action,
-    list_apps, list_apps_with, plan_app_action,
+    AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
+    discover_apps_fast, execute_app_action, finish_pending_sizes, list_apps, list_apps_with,
+    measure_single_app, plan_app_action, refresh_app_status,
 };
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
@@ -2838,16 +2839,73 @@ fn load_apps(state: &AppState) -> Vec<InstalledAppRecord> {
 
 #[tauri::command]
 pub async fn apps_list(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<InstalledAppRecord>> {
+    let app_for_emit = app.clone();
     off_thread("apps list", move || {
         let state = app.state::<AppState>();
-        if !force.unwrap_or(false)
-            && let Some(apps) = state.cached_apps()
-        {
+        let forced = force.unwrap_or(false);
+        if !forced && let Some(apps) = state.cached_apps() {
             return Ok(apps);
         }
-        let apps = list_apps();
-        state.store_apps(apps.clone());
-        Ok(apps)
+        let generation = state.next_apps_generation();
+        let size_cache = if forced {
+            AppSizeCache::default()
+        } else {
+            state.load_apps_size_cache()
+        };
+        let fast = discover_apps_fast(&size_cache);
+        let records = fast.records;
+        state.store_apps(records.clone());
+        if !fast.pending_paths.is_empty() {
+            let mut bg_records = records.clone();
+            let pending_paths = fast.pending_paths;
+            let mut bg_cache = size_cache;
+            let _ = std::thread::Builder::new()
+                .name("dustbunny-apps-size".to_owned())
+                .spawn(move || {
+                    finish_pending_sizes(&mut bg_records, &pending_paths, &mut bg_cache);
+                    let state = app_for_emit.state::<AppState>();
+                    state.store_apps_size_cache(bg_cache);
+                    if state.apps_generation() == generation {
+                        state.store_apps(bg_records.clone());
+                        let _ = app_for_emit.emit("apps-updated", &bg_records);
+                    }
+                });
+        }
+        Ok(records)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_icon(
+    app: AppHandle,
+    app_id: String,
+    size_px: Option<u32>,
+) -> ApiResult<Option<String>> {
+    off_thread("apps icon", move || {
+        let state = app.state::<AppState>();
+        let size = size_px.unwrap_or(64).clamp(16, 256);
+        let cache_key = format!("{app_id}:{size}");
+        if let Ok(cache) = state.app_icons.lock()
+            && let Some(cached) = cache.get(&cache_key)
+        {
+            return Ok(cached.clone());
+        }
+        let Some(record) = state.find_cached_app(&app_id) else {
+            return Ok(None);
+        };
+        if record.install_path.trim().is_empty() && record.icon_hint.is_none() {
+            return Ok(None);
+        }
+        let icon = crate::app_icon::icon_data_url_for_app(
+            Path::new(&record.install_path),
+            record.icon_hint.as_deref(),
+            size,
+        );
+        if let Ok(mut cache) = state.app_icons.lock() {
+            cache.insert(cache_key, icon.clone());
+        }
+        Ok(icon)
     })
     .await
 }
@@ -2861,13 +2919,23 @@ pub async fn apps_plan(
 ) -> ApiResult<AppActionPlan> {
     off_thread("apps plan", move || {
         let state = app.state::<AppState>();
-        let record = load_apps(&state)
-            .into_iter()
-            .find(|record| record.id == app_id)
+        let mut record = state
+            .find_cached_app(&app_id)
+            .or_else(|| {
+                load_apps(&state)
+                    .into_iter()
+                    .find(|record| record.id == app_id)
+            })
             .ok_or_else(|| ApiError {
                 code: "not_found".to_owned(),
                 message: format!("application {app_id} is not installed"),
             })?;
+        if record.sizes_pending {
+            let mut size_cache = state.load_apps_size_cache();
+            measure_single_app(&mut record, &mut size_cache);
+            state.store_apps_size_cache(size_cache);
+            state.update_cached_app(&record);
+        }
         let plan = Arc::new(plan_app_action(&record, mode, &selected_paths_b64)?);
         if let Ok(mut slot) = state.app_plans.lock() {
             slot.retain(|_, existing| existing.app_id != plan.app_id);
@@ -2921,10 +2989,16 @@ fn execute_app_plan(
     confirmed: bool,
 ) -> dustbunny_core::Result<CleanupResult> {
     let environment = AppEnvironment::discover();
-    let record = list_apps_with(&environment)
-        .into_iter()
-        .find(|record| record.id == plan.app_id)
-        .ok_or_else(|| dustbunny_core::Error::NotFound(format!("application {}", plan.app_id)))?;
+    let mut record = match state.find_cached_app(&plan.app_id) {
+        Some(cached) => cached,
+        None => list_apps_with(&environment)
+            .into_iter()
+            .find(|record| record.id == plan.app_id)
+            .ok_or_else(|| {
+                dustbunny_core::Error::NotFound(format!("application {}", plan.app_id))
+            })?,
+    };
+    refresh_app_status(&mut record);
     execute_app_action(
         &environment,
         &record,

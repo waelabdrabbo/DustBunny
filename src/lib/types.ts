@@ -780,6 +780,7 @@ export interface InstalledAppRecord {
   total_bytes: number;
   running: boolean;
   protected: boolean;
+  sizes_pending?: boolean;
   artifacts: AppArtifact[];
 }
 

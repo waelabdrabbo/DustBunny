@@ -254,6 +254,8 @@ export const api = {
     invoke<string>("media_thumbnail", { pathB64, maxPx }),
   appsList: (force = false) =>
     invoke<import("./types").InstalledAppRecord[]>("apps_list", { force }),
+  appsIcon: (appId: string, sizePx = 64) =>
+    invoke<string | null>("apps_icon", { appId, sizePx }),
   appsPlan: (
     appId: string,
     mode: import("./types").AppActionMode,
@@ -479,6 +481,15 @@ export function onVolumesChanged(
 ): Promise<() => void> {
   return listenEvent<import("./types").VolumeChanges>(
     "volumes-changed",
+    handler,
+  );
+}
+
+export function onAppsUpdated(
+  handler: (apps: import("./types").InstalledAppRecord[]) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").InstalledAppRecord[]>(
+    "apps-updated",
     handler,
   );
 }

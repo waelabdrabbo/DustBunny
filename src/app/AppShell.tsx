@@ -4,6 +4,7 @@ import {
   CircleHelp,
   Eraser,
   History,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   ScanSearch,
@@ -29,6 +30,7 @@ import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog"
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
+  "/apps": () => import("@/features/apps/AppsPage"),
   "/debloat": () => import("@/features/debloat/DebloatPage"),
   "/history": () => import("@/features/history/HistoryPage"),
   "/help": () => import("@/features/help/HelpPage"),
@@ -48,6 +50,7 @@ function prefetchRoute(to: string) {
 const items = [
   { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
   { to: "/cleanup", key: "nav.cleanup", icon: Eraser },
+  { to: "/apps", key: "nav.apps", icon: Package },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontal },
   { to: "/history", key: "nav.history", icon: History },
   { to: "/help", key: "nav.help", icon: CircleHelp },

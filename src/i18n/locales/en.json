@@ -33,6 +33,7 @@
     "expandRail": "Expand sidebar",
     "scan": "Scan",
     "cleanup": "Cleanup",
+    "apps": "Applications",
     "history": "History",
     "help": "Help",
     "settings": "Settings",
@@ -692,13 +693,14 @@
     "emptyTrashConfirmTitle": "Empty the Trash permanently?",
     "emptyTrashConfirmBody": "This permanently deletes {{count}} items ({{size}}) in your Trash and cannot be undone.",
     "trashEmptiedTitle": "Trash emptied",
-    "trashEmptiedBody": "Removed {{count}} items ({{size}}).",
-    "tabSmart": "Smart Cleanup",
-    "tabApplications": "Applications",
-    "tabsLabel": "Cleanup sections"
+    "trashEmptiedBody": "Removed {{count}} items ({{size}})."
   },
   "apps": {
+    "title": "Applications",
+    "subtitle": "Inspect installed apps, their related data, and uninstall or reset them cleanly.",
+    "safetyShort": "Every uninstall or reset ends with a review step. Trash is the default; running and system apps are protected.",
     "summary": "{{count}} apps · {{size}}",
+    "measuring": "Calculating data sizes…",
     "searchLabel": "Search applications",
     "searchPlaceholder": "Search by name, publisher, or bundle ID…",
     "sortLabel": "Sort by",

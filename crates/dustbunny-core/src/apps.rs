@@ -90,7 +90,92 @@ pub struct InstalledAppRecord {
     pub total_bytes: u64,
     pub running: bool,
     pub protected: bool,
+    #[serde(default)]
+    pub sizes_pending: bool,
+    #[serde(skip)]
+    pub icon_hint: Option<String>,
     pub artifacts: Vec<AppArtifact>,
+}
+
+/// Persistent path-size cache keyed by canonical path string and mtime seconds
+/// so subsequent opens skip walking unchanged companion directories.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AppSizeCache {
+    entries: HashMap<String, CachedPathSize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CachedPathSize {
+    mtime_secs: i64,
+    allocated: u64,
+}
+
+impl AppSizeCache {
+    const RELATIVE_PATH: &'static str = "apps/size-cache.json";
+
+    pub fn load(data_dir: &Path) -> Self {
+        let path = data_dir.join(Self::RELATIVE_PATH);
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<()> {
+        let path = data_dir.join(Self::RELATIVE_PATH);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let encoded = serde_json::to_vec(self)?;
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, encoded)?;
+        std::fs::rename(&temp, &path)?;
+        Ok(())
+    }
+
+    pub fn get(&self, path: &Path) -> Option<u64> {
+        let mtime_secs = path_mtime_secs(path)?;
+        let key = path.to_string_lossy();
+        let entry = self.entries.get(key.as_ref())?;
+        (entry.mtime_secs == mtime_secs).then_some(entry.allocated)
+    }
+
+    pub fn insert(&mut self, path: &Path, allocated: u64) {
+        let Some(mtime_secs) = path_mtime_secs(path) else {
+            return;
+        };
+        self.entries.insert(
+            path.to_string_lossy().into_owned(),
+            CachedPathSize {
+                mtime_secs,
+                allocated,
+            },
+        );
+    }
+
+    pub fn retain_existing_paths(&mut self, active: &HashSet<String>) {
+        self.entries.retain(|key, _| active.contains(key));
+    }
+}
+
+fn path_mtime_secs(path: &Path) -> Option<i64> {
+    let modified = std::fs::symlink_metadata(path).ok()?.modified().ok()?;
+    let duration = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs() as i64)
+        .or_else(|| {
+            std::time::UNIX_EPOCH
+                .duration_since(modified)
+                .ok()
+                .map(|d| -(d.as_secs() as i64))
+        })?;
+    Some(duration)
+}
+
+pub struct FastAppsResult {
+    pub records: Vec<InstalledAppRecord>,
+    pub pending_paths: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -121,6 +206,7 @@ struct AppCatalogEntry {
     install_path: String,
     source: String,
     folder_names: Vec<String>,
+    icon_hint: Option<String>,
 }
 
 /// The platform roots and metadata catalogs an application inventory is read
@@ -172,23 +258,29 @@ impl Default for AppEnvironment {
 impl AppEnvironment {
     pub fn discover() -> Self {
         let known = KnownDirs::discover();
-        let mut environment = Self {
-            platform: PlatformKind::current(),
-            home: known.home.clone(),
-            cache: known.cache.clone(),
-            config: known.config.clone(),
-            data: known.data.clone(),
-            data_local: known.data_local.clone(),
-            state: known.state.clone(),
-            program_data: known.program_data.clone(),
-            running: RunningApps::discover(),
-            ..Self::default()
-        };
-        match environment.platform {
-            PlatformKind::Macos => discover_macos_host(&mut environment, &known),
-            PlatformKind::Linux => discover_linux_host(&mut environment, &known),
-            PlatformKind::Windows => discover_windows_host(&mut environment),
-        }
+        let platform = PlatformKind::current();
+        let (running, mut environment) = std::thread::scope(|scope| {
+            let running_handle = scope.spawn(RunningApps::discover);
+            let mut environment = Self {
+                platform,
+                home: known.home.clone(),
+                cache: known.cache.clone(),
+                config: known.config.clone(),
+                data: known.data.clone(),
+                data_local: known.data_local.clone(),
+                state: known.state.clone(),
+                program_data: known.program_data.clone(),
+                ..Self::default()
+            };
+            match environment.platform {
+                PlatformKind::Macos => discover_macos_host(&mut environment, &known),
+                PlatformKind::Linux => discover_linux_host(&mut environment, &known),
+                PlatformKind::Windows => discover_windows_host(&mut environment),
+            }
+            let running = running_handle.join().unwrap_or_default();
+            (running, environment)
+        });
+        environment.running = running;
         environment
     }
 
@@ -254,7 +346,11 @@ impl RunningApps {
     }
 
     fn discover() -> Self {
-        let system = sysinfo::System::new_all();
+        use sysinfo::{ProcessRefreshKind, RefreshKind, UpdateKind};
+        let system = sysinfo::System::new_with_specifics(
+            RefreshKind::nothing()
+                .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
+        );
         Self::from_executables(
             system
                 .processes()
@@ -263,7 +359,7 @@ impl RunningApps {
         )
     }
 
-    fn is_running(&self, install_path: &str) -> bool {
+    pub fn is_running(&self, install_path: &str) -> bool {
         let install_path = install_path.trim();
         if install_path.is_empty() {
             return false;
@@ -276,20 +372,126 @@ impl RunningApps {
 }
 
 /// List every application the host can see, including the Spotlight
-/// last-used stamp when macOS provides one.
+/// last-used stamp and physical bundle sizes when macOS provides them.
 pub fn list_apps() -> Vec<InstalledAppRecord> {
+    let mut cache = AppSizeCache::default();
+    let mut fast = discover_apps_fast(&cache);
+    if !fast.pending_paths.is_empty() {
+        finish_pending_sizes(&mut fast.records, &fast.pending_paths, &mut cache);
+    }
+    fast.records
+}
+
+/// Fast initial inventory: discovers apps, companion paths, running status,
+/// batched macOS Spotlight metadata (last-used + physical bundle size), and
+/// mtime-validated cached sizes without walking uncached directories.
+pub fn discover_apps_fast(cache: &AppSizeCache) -> FastAppsResult {
     let environment = AppEnvironment::discover();
-    let mut records = list_apps_with(&environment);
-    apply_last_used(&mut records);
-    records
+    discover_apps_fast_with(&environment, cache, true)
+}
+
+pub fn discover_apps_fast_with(
+    environment: &AppEnvironment,
+    cache: &AppSizeCache,
+    use_spotlight: bool,
+) -> FastAppsResult {
+    let records = match environment.platform {
+        PlatformKind::Macos => collect_macos_records(environment),
+        PlatformKind::Windows => collect_windows_records(environment),
+        PlatformKind::Linux => collect_linux_records(environment),
+    };
+    finalize_fast(records, environment, cache, use_spotlight)
+}
+
+/// Measure any uncached artifact paths from [`discover_apps_fast`], updating
+/// both the records and the persistent size cache.
+pub fn finish_pending_sizes(
+    records: &mut [InstalledAppRecord],
+    pending_paths: &[PathBuf],
+    cache: &mut AppSizeCache,
+) {
+    if pending_paths.is_empty() {
+        for record in records.iter_mut() {
+            record.sizes_pending = false;
+        }
+        return;
+    }
+    let measured = measure_paths(pending_paths);
+    let mut by_path: HashMap<String, u64> = HashMap::with_capacity(pending_paths.len());
+    for (path, allocated) in pending_paths.iter().zip(measured) {
+        cache.insert(path, allocated);
+        by_path.insert(path.display().to_string(), allocated);
+    }
+    for record in records.iter_mut() {
+        let mut updated = false;
+        for artifact in &mut record.artifacts {
+            if let Some(&allocated) = by_path.get(&artifact.path) {
+                artifact.allocated = allocated;
+                updated = true;
+            }
+        }
+        if updated || record.sizes_pending {
+            recompute_totals(record);
+            record.sizes_pending = false;
+        }
+    }
+    let active: HashSet<String> = records
+        .iter()
+        .flat_map(|record| {
+            record
+                .artifacts
+                .iter()
+                .map(|artifact| artifact.path.clone())
+        })
+        .collect();
+    cache.retain_existing_paths(&active);
+}
+
+/// Measure any pending artifact sizes on a single app record on demand (for
+/// example when opening the review dialog before background sizing finishes).
+pub fn measure_single_app(record: &mut InstalledAppRecord, cache: &mut AppSizeCache) {
+    if !record.sizes_pending {
+        return;
+    }
+    let pending: Vec<PathBuf> = record
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.allocated == 0)
+        .map(|artifact| PathBuf::from(&artifact.path))
+        .collect();
+    if pending.is_empty() {
+        record.sizes_pending = false;
+        return;
+    }
+    let measured = measure_paths(&pending);
+    for (path, allocated) in pending.iter().zip(measured) {
+        cache.insert(path, allocated);
+        let display = path.display().to_string();
+        for artifact in &mut record.artifacts {
+            if artifact.path == display {
+                artifact.allocated = allocated;
+            }
+        }
+    }
+    recompute_totals(record);
+    record.sizes_pending = false;
+}
+
+/// Re-check the live running and protected flags for one app without scanning
+/// every installed application on the system.
+pub fn refresh_app_status(record: &mut InstalledAppRecord) {
+    let running = RunningApps::discover();
+    record.running = running.is_running(&record.install_path);
+    record.protected = is_protected_app(&record.install_path, &record.id, &record.name);
 }
 
 pub fn list_apps_with(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
-    match environment.platform {
-        PlatformKind::Macos => discover_macos(environment),
-        PlatformKind::Windows => discover_windows(environment),
-        PlatformKind::Linux => discover_linux(environment),
+    let mut cache = AppSizeCache::default();
+    let mut fast = discover_apps_fast_with(environment, &cache, false);
+    if !fast.pending_paths.is_empty() {
+        finish_pending_sizes(&mut fast.records, &fast.pending_paths, &mut cache);
     }
+    fast.records
 }
 
 pub fn plan_app_action(
@@ -525,7 +727,7 @@ fn discover_windows_host(environment: &mut AppEnvironment) {
     environment.catalog = windows_registry_catalog();
 }
 
-fn discover_macos(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
+fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
     let bundles: Vec<MacBundle> = collect_app_bundles(environment)
         .iter()
         .filter_map(|path| read_bundle(path))
@@ -659,13 +861,15 @@ fn discover_macos(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
             total_bytes: 0,
             running: false,
             protected: false,
+            sizes_pending: false,
+            icon_hint: None,
             artifacts,
         });
     }
-    finalize(records, environment)
+    records
 }
 
-fn discover_windows(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
+fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
     let mut records = Vec::new();
     for entry in &environment.catalog {
         let install = Path::new(&entry.install_path);
@@ -706,6 +910,8 @@ fn discover_windows(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
             total_bytes: 0,
             running: false,
             protected: false,
+            sizes_pending: false,
+            icon_hint: entry.icon_hint.clone(),
             artifacts,
         });
     }
@@ -751,14 +957,16 @@ fn discover_windows(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
                 total_bytes: 0,
                 running: false,
                 protected: false,
+                sizes_pending: false,
+                icon_hint: None,
                 artifacts,
             });
         }
     }
-    finalize(records, environment)
+    records
 }
 
-fn discover_linux(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
+fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
     let mut apps: Vec<LinuxApp> = Vec::new();
     let mut seen = HashSet::new();
     for directory in &environment.desktop_dirs {
@@ -792,6 +1000,7 @@ fn discover_linux(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
                 name,
                 source: source.to_owned(),
                 exec: exec.map(str::to_owned),
+                icon: entry.icon.clone(),
             });
         }
     }
@@ -807,6 +1016,7 @@ fn discover_linux(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
                     source: "flatpak".to_owned(),
                     exec: None,
                     install_path: String::new(),
+                    icon: None,
                 });
             }
         }
@@ -823,6 +1033,7 @@ fn discover_linux(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
                     source: "snap".to_owned(),
                     exec: None,
                     install_path: String::new(),
+                    icon: None,
                 });
             }
         }
@@ -893,60 +1104,86 @@ fn discover_linux(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
             total_bytes: 0,
             running: false,
             protected: false,
+            sizes_pending: false,
+            icon_hint: app.icon,
             artifacts,
         });
     }
-    finalize(records, environment)
+    records
 }
 
-fn finalize(
+fn recompute_totals(record: &mut InstalledAppRecord) {
+    record.bundle_bytes = record
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.kind == AppArtifactKind::Bundle)
+        .fold(0u64, |total, artifact| {
+            total.saturating_add(artifact.allocated)
+        });
+    record.data_bytes = record
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.kind != AppArtifactKind::Bundle)
+        .fold(0u64, |total, artifact| {
+            total.saturating_add(artifact.allocated)
+        });
+    record.total_bytes = record.bundle_bytes.saturating_add(record.data_bytes);
+}
+
+fn finalize_fast(
     mut records: Vec<InstalledAppRecord>,
     environment: &AppEnvironment,
-) -> Vec<InstalledAppRecord> {
+    cache: &AppSizeCache,
+    use_spotlight: bool,
+) -> FastAppsResult {
     for record in &mut records {
         let mut seen = HashSet::new();
         record
             .artifacts
             .retain(|artifact| seen.insert(artifact.path_b64.clone()));
     }
-    let paths: Vec<PathBuf> = records
-        .iter()
-        .flat_map(|record| {
-            record
-                .artifacts
-                .iter()
-                .map(|artifact| PathBuf::from(&artifact.path))
-        })
-        .collect();
-    let sizes = measure_paths(&paths);
-    let mut sizes = sizes.into_iter();
-    for record in &mut records {
-        for artifact in &mut record.artifacts {
-            artifact.allocated = sizes.next().unwrap_or(0);
-        }
-    }
     let mut seen = HashSet::new();
     records.retain(|record| !record.id.is_empty() && seen.insert(record.id.clone()));
+
+    let spotlight = if use_spotlight && environment.platform == PlatformKind::Macos {
+        let bundle_paths: Vec<PathBuf> = records
+            .iter()
+            .map(|record| PathBuf::from(&record.install_path))
+            .collect();
+        spotlight_bundle_metadata(&bundle_paths)
+    } else {
+        HashMap::new()
+    };
+
+    let mut pending_paths = Vec::new();
+    let mut pending_seen = HashSet::new();
+
     for record in &mut records {
-        record.bundle_bytes = record
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.kind == AppArtifactKind::Bundle)
-            .fold(0u64, |total, artifact| {
-                total.saturating_add(artifact.allocated)
-            });
-        record.data_bytes = record
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.kind != AppArtifactKind::Bundle)
-            .fold(0u64, |total, artifact| {
-                total.saturating_add(artifact.allocated)
-            });
-        record.total_bytes = record.bundle_bytes.saturating_add(record.data_bytes);
+        let meta = spotlight.get(&record.install_path).copied();
+        let mut any_pending = false;
+        for artifact in &mut record.artifacts {
+            let path = Path::new(&artifact.path);
+            if artifact.kind == AppArtifactKind::Bundle
+                && let Some(size) = meta.and_then(|entry| entry.physical_size)
+            {
+                artifact.allocated = size;
+            } else if let Some(cached) = cache.get(path) {
+                artifact.allocated = cached;
+            } else {
+                any_pending = true;
+                if pending_seen.insert(artifact.path.clone()) {
+                    pending_paths.push(path.to_path_buf());
+                }
+            }
+        }
+        record.sizes_pending = any_pending;
+        recompute_totals(record);
         record.running = environment.running.is_running(&record.install_path);
         record.protected = is_protected_app(&record.install_path, &record.id, &record.name);
         if record.last_used.is_none() {
-            record.last_used = environment.last_used.get(&record.install_path).copied();
+            record.last_used = meta
+                .and_then(|entry| entry.last_used)
+                .or_else(|| environment.last_used.get(&record.install_path).copied());
         }
     }
     records.sort_by(|left, right| {
@@ -955,7 +1192,10 @@ fn finalize(
             .cmp(&right.name.to_lowercase())
             .then_with(|| left.id.cmp(&right.id))
     });
-    records
+    FastAppsResult {
+        records,
+        pending_paths,
+    }
 }
 
 fn is_protected_app(install_path: &str, id: &str, name: &str) -> bool {
@@ -1216,7 +1456,13 @@ fn child_directories(directory: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SpotlightBundleMeta {
+    last_used: Option<i64>,
+    physical_size: Option<u64>,
+}
+
+#[cfg(all(test, target_os = "macos"))]
 fn parse_mdls_date(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "(null)" {
@@ -1228,35 +1474,82 @@ fn parse_mdls_date(raw: &str) -> Option<i64> {
     Some(parsed.assume_utc().unix_timestamp())
 }
 
-fn apply_last_used(records: &mut [InstalledAppRecord]) {
+#[cfg(target_os = "macos")]
+fn parse_mdls_plist(bytes: &[u8]) -> Vec<SpotlightBundleMeta> {
+    let Ok(value) = plist::Value::from_reader_xml(std::io::Cursor::new(bytes)) else {
+        return Vec::new();
+    };
+    let Some(entries) = value.as_array() else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let Some(dict) = entry.as_dictionary() else {
+                return SpotlightBundleMeta::default();
+            };
+            let last_used = dict
+                .get("kMDItemLastUsedDate")
+                .and_then(|value| value.as_date())
+                .and_then(|date| {
+                    let system_time = std::time::SystemTime::from(date);
+                    system_time
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs() as i64)
+                });
+            let physical_size = dict
+                .get("kMDItemPhysicalSize")
+                .and_then(|value| value.as_unsigned_integer());
+            SpotlightBundleMeta {
+                last_used,
+                physical_size,
+            }
+        })
+        .collect()
+}
+
+fn spotlight_bundle_metadata(paths: &[PathBuf]) -> HashMap<String, SpotlightBundleMeta> {
     #[cfg(target_os = "macos")]
     {
-        let paths: Vec<PathBuf> = records
-            .iter()
-            .map(|record| PathBuf::from(&record.install_path))
-            .collect();
-        let dates = map_bounded(&paths, 8, |path| last_used_for(path));
-        for (record, date) in records.iter_mut().zip(dates) {
-            record.last_used = date;
+        let mut results = HashMap::with_capacity(paths.len());
+        const CHUNK_SIZE: usize = 200;
+        for chunk in paths.chunks(CHUNK_SIZE) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let Ok(output) = std::process::Command::new("mdls")
+                .args([
+                    "-name",
+                    "kMDItemLastUsedDate",
+                    "-name",
+                    "kMDItemPhysicalSize",
+                    "-plist",
+                    "-",
+                ])
+                .args(chunk)
+                .output()
+            else {
+                continue;
+            };
+            if !output.status.success() {
+                continue;
+            }
+            let parsed = parse_mdls_plist(&output.stdout);
+            if parsed.len() != chunk.len() {
+                continue;
+            }
+            for (path, meta) in chunk.iter().zip(parsed) {
+                results.insert(path.display().to_string(), meta);
+            }
         }
+        results
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = records;
+        let _ = paths;
+        HashMap::new()
     }
-}
-
-#[cfg(target_os = "macos")]
-fn last_used_for(bundle: &Path) -> Option<i64> {
-    let output = std::process::Command::new("mdls")
-        .args(["-name", "kMDItemLastUsedDate", "-raw"])
-        .arg(bundle)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_mdls_date(&String::from_utf8_lossy(&output.stdout))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1451,6 +1744,7 @@ fn windows_registry_catalog() -> Vec<AppCatalogEntry> {
                 install_path: windows_install_path(&app),
                 source: "win_installer".to_owned(),
                 folder_names: installer_folder_names(&app),
+                icon_hint: app.display_icon.clone(),
             });
         }
     }
@@ -1463,6 +1757,7 @@ struct LinuxApp {
     source: String,
     exec: Option<String>,
     install_path: String,
+    icon: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2253,6 +2548,7 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
                 install_path: install.display().to_string(),
                 source: "win_installer".to_owned(),
                 folder_names: vec!["Acme Editor".to_owned()],
+                icon_hint: None,
             }],
             ..AppEnvironment::default()
         };
@@ -2433,5 +2729,70 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
         assert_eq!(parse_mdls_date("(null)"), None);
         assert_eq!(parse_mdls_date(""), None);
         assert_eq!(parse_mdls_date("not a date"), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn parses_batched_spotlight_plist_metadata() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>kMDItemLastUsedDate</key>
+    <date>2026-10-25T09:34:56Z</date>
+    <key>kMDItemPhysicalSize</key>
+    <integer>315797504</integer>
+  </dict>
+  <dict>
+    <key>kMDItemLastUsedDate</key>
+    <date>2026-11-01T12:00:00Z</date>
+  </dict>
+  <dict/>
+</array>
+</plist>"#;
+        let parsed = parse_mdls_plist(xml);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(
+            parsed[0].last_used,
+            Some(time::macros::datetime!(2026-10-25 09:34:56 UTC).unix_timestamp())
+        );
+        assert_eq!(parsed[0].physical_size, Some(315_797_504));
+        assert_eq!(
+            parsed[1].last_used,
+            Some(time::macros::datetime!(2026-11-01 12:00:00 UTC).unix_timestamp())
+        );
+        assert_eq!(parsed[1].physical_size, None);
+        assert_eq!(parsed[2], SpotlightBundleMeta::default());
+    }
+
+    #[test]
+    fn fast_discovery_reuses_persistent_size_cache() {
+        let dir = TempDir::new("fast-cache");
+        let applications = dir.join(&["Applications"]);
+        let library = dir.join(&["Library"]);
+        write_app(&applications, "FastApp", "com.example.fast");
+        write_file(&library.join("Caches/com.example.fast/blob.bin"), 16 * 1024);
+        let environment = mac_environment(dir.path());
+        let data_dir = dir.join(&["data"]);
+
+        let mut cache = AppSizeCache::load(&data_dir);
+        let mut first = discover_apps_fast_with(&environment, &cache, false);
+        assert_eq!(first.records.len(), 1);
+        assert!(first.records[0].sizes_pending);
+        assert!(!first.pending_paths.is_empty());
+
+        finish_pending_sizes(&mut first.records, &first.pending_paths, &mut cache);
+        assert!(!first.records[0].sizes_pending);
+        assert!(first.records[0].bundle_bytes > 0);
+        assert!(first.records[0].data_bytes > 0);
+        cache.save(&data_dir).expect("save size cache");
+
+        let reloaded = AppSizeCache::load(&data_dir);
+        let second = discover_apps_fast_with(&environment, &reloaded, false);
+        assert_eq!(second.records.len(), 1);
+        assert!(!second.records[0].sizes_pending);
+        assert!(second.pending_paths.is_empty());
+        assert_eq!(second.records[0].total_bytes, first.records[0].total_bytes);
     }
 }

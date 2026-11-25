@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
@@ -12,10 +13,11 @@ import type {
 } from "@/lib/types";
 import { useAppStore } from "@/lib/store";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import AppsView from "./AppsView";
+import AppsPage from "./AppsPage";
 
 const apiMock = vi.hoisted(() => ({
   appsList: vi.fn(),
+  appsIcon: vi.fn(),
   appsPlan: vi.fn(),
   appsExecute: vi.fn(),
   revealPath: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       appsList: apiMock.appsList,
+      appsIcon: apiMock.appsIcon,
       appsPlan: apiMock.appsPlan,
       appsExecute: apiMock.appsExecute,
       revealPath: apiMock.revealPath,
@@ -59,6 +62,8 @@ const LAB_ID = "com.example.lab";
 const CALENDAR_ID = "com.apple.calendar";
 const MAILMATE_ID = "com.mailmate.app";
 const TINY_ID = "com.example.tiny";
+const SAMPLE_ICON =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 function installedApps(): InstalledAppRecord[] {
   return [
@@ -255,8 +260,10 @@ function renderApps() {
   });
   render(
     <QueryClientProvider client={client}>
-      <AppsView />
-      <ConfirmDialog />
+      <MemoryRouter initialEntries={["/apps"]}>
+        <AppsPage />
+        <ConfirmDialog />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return client;
@@ -289,18 +296,22 @@ async function openReview(appId: string, action: "Reset App" | "Uninstall") {
   return screen.findByRole("dialog");
 }
 
-describe("AppsView", () => {
+describe("AppsPage", () => {
   beforeEach(async () => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
     await i18n.changeLanguage("en");
     useAppStore.setState({ toasts: [] });
     apiMock.appsList.mockReset();
+    apiMock.appsIcon.mockReset();
     apiMock.appsPlan.mockReset();
     apiMock.appsExecute.mockReset();
     apiMock.revealPath.mockReset();
     apiMock.quickLook.mockReset();
     apiMock.appsList.mockResolvedValue(installedApps());
+    apiMock.appsIcon.mockImplementation(async (appId: string) =>
+      appId === PHOTO_ID ? SAMPLE_ICON : null,
+    );
     apiMock.appsPlan.mockImplementation(
       async (appId: string, mode: AppActionMode, paths: string[]) =>
         planFor(appId, mode, paths),
@@ -312,6 +323,44 @@ describe("AppsView", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("renders a dedicated page header and native app icons with fallbacks", async () => {
+    renderApps();
+    expect(
+      screen.getByRole("heading", { name: "Applications" }),
+    ).toBeInTheDocument();
+    await screen.findByText("Photo Pro");
+
+    await waitFor(() => {
+      const photoIcon = row(PHOTO_ID).querySelector("img.apps-row-icon-img");
+      expect(photoIcon).not.toBeNull();
+      expect(photoIcon).toHaveAttribute("src", SAMPLE_ICON);
+    });
+    expect(
+      row(TINY_ID).querySelector(".apps-row-icon:not(.has-image)"),
+    ).not.toBeNull();
+  });
+
+  it("shows a live measuring hint while background sizing is pending", async () => {
+    const pending = installedApps().map((entry, index) =>
+      index === 0
+        ? {
+            ...entry,
+            bundle_bytes: 0,
+            data_bytes: 0,
+            total_bytes: 0,
+            sizes_pending: true,
+          }
+        : entry,
+    );
+    apiMock.appsList.mockResolvedValueOnce(pending);
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    expect(
+      screen.getAllByText("Calculating data sizes…").length,
+    ).toBeGreaterThan(0);
   });
 
   it("filters applications by name, publisher, and bundle id", async () => {

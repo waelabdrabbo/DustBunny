@@ -10,6 +10,7 @@ import {
   History,
   LayoutGrid,
   Link2,
+  Package,
   PieChart,
   RefreshCw,
   ScanSearch,
@@ -141,6 +142,16 @@ function SearchOverlayContent() {
         run: () => {
           setOpen(false);
           navigate("/cleanup");
+        },
+      },
+      {
+        id: "goto-apps",
+        label: t("nav.apps"),
+        keywords: "applications apps uninstall reset bundles",
+        icon: Package,
+        run: () => {
+          setOpen(false);
+          navigate("/apps");
         },
       },
       {

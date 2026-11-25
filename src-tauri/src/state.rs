@@ -1,5 +1,5 @@
 use dustbunny_core::Error;
-use dustbunny_core::apps::{AppActionPlan, InstalledAppRecord};
+use dustbunny_core::apps::{AppActionPlan, AppSizeCache, InstalledAppRecord};
 use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
@@ -366,6 +366,9 @@ pub struct AppState {
     pub duplicates_thumbnails: Mutex<ThumbnailCache>,
     pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
     pub apps_cache: Mutex<Option<AppsCache>>,
+    pub apps_size_cache: Mutex<Option<AppSizeCache>>,
+    pub apps_generation: AtomicU64,
+    pub app_icons: Mutex<HashMap<String, Option<String>>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
     pub cloud_connect: Mutex<Option<Arc<CloudConnectJob>>>,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
@@ -467,6 +470,9 @@ impl AppState {
             duplicates_thumbnails: Mutex::new(ThumbnailCache::new()),
             app_plans: Mutex::new(HashMap::new()),
             apps_cache: Mutex::new(None),
+            apps_size_cache: Mutex::new(None),
+            apps_generation: AtomicU64::new(0),
+            app_icons: Mutex::new(HashMap::new()),
             ssh_challenges: Mutex::new(HashMap::new()),
             cloud_connect: Mutex::new(None),
             cleanup_environment: Mutex::new(None),
@@ -521,6 +527,25 @@ impl AppState {
         (cache.loaded_at.elapsed() < APPS_CACHE_TTL).then(|| cache.apps.clone())
     }
 
+    pub fn find_cached_app(&self, app_id: &str) -> Option<InstalledAppRecord> {
+        let cache = self.apps_cache.lock().ok()?;
+        let cache = cache.as_ref()?;
+        cache
+            .apps
+            .iter()
+            .find(|record| record.id == app_id)
+            .cloned()
+    }
+
+    pub fn update_cached_app(&self, updated: &InstalledAppRecord) {
+        if let Ok(mut slot) = self.apps_cache.lock()
+            && let Some(cache) = slot.as_mut()
+            && let Some(existing) = cache.apps.iter_mut().find(|record| record.id == updated.id)
+        {
+            *existing = updated.clone();
+        }
+    }
+
     pub fn store_apps(&self, apps: Vec<InstalledAppRecord>) {
         if let Ok(mut slot) = self.apps_cache.lock() {
             *slot = Some(AppsCache {
@@ -530,9 +555,40 @@ impl AppState {
         }
     }
 
+    pub fn next_apps_generation(&self) -> u64 {
+        self.apps_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn apps_generation(&self) -> u64 {
+        self.apps_generation.load(Ordering::SeqCst)
+    }
+
+    pub fn load_apps_size_cache(&self) -> AppSizeCache {
+        if let Ok(mut slot) = self.apps_size_cache.lock() {
+            if let Some(cache) = slot.as_ref() {
+                return cache.clone();
+            }
+            let loaded = AppSizeCache::load(&self.store.paths.root);
+            *slot = Some(loaded.clone());
+            return loaded;
+        }
+        AppSizeCache::load(&self.store.paths.root)
+    }
+
+    pub fn store_apps_size_cache(&self, cache: AppSizeCache) {
+        let _ = cache.save(&self.store.paths.root);
+        if let Ok(mut slot) = self.apps_size_cache.lock() {
+            *slot = Some(cache);
+        }
+    }
+
     pub fn invalidate_apps_cache(&self) {
+        self.apps_generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut slot) = self.apps_cache.lock() {
             *slot = None;
+        }
+        if let Ok(mut slot) = self.app_icons.lock() {
+            slot.clear();
         }
     }
 

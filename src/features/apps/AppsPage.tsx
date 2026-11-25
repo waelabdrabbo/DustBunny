@@ -24,6 +24,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import Page from "@/app/Page";
 import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
@@ -53,6 +54,8 @@ import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import Notice from "@/components/Notice";
+import PageFooter from "@/components/PageFooter";
+import PageHeader from "@/components/PageHeader";
 import RetryAction from "@/components/RetryAction";
 import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
@@ -154,6 +157,46 @@ function pathsForMode(
     }
   }
   return paths;
+}
+
+function AppIcon({
+  appId,
+  size = "md",
+}: {
+  appId: string;
+  size?: "md" | "lg";
+}) {
+  const iconQuery = useQuery({
+    queryKey: ["appIcon", appId],
+    queryFn: () => api.appsIcon(appId, 64),
+    enabled: isTauri() && Boolean(appId),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 30 * 60_000,
+    retry: false,
+  });
+  const src = iconQuery.data ?? null;
+  return (
+    <span
+      className={cn(
+        "apps-row-icon",
+        size === "lg" && "is-lg",
+        src && "has-image",
+      )}
+      aria-hidden="true"
+    >
+      {src ? (
+        <img
+          src={src}
+          alt=""
+          className="apps-row-icon-img"
+          decoding="async"
+          draggable={false}
+        />
+      ) : (
+        <Package size={size === "lg" ? 20 : 18} strokeWidth={1.7} />
+      )}
+    </span>
+  );
 }
 
 function ArtifactRow({
@@ -392,14 +435,17 @@ function AppReviewDialog({
             />
             <div className="dialog-body apps-review-body">
               <div className="cleanup-review-summary apps-review-summary">
-                <div>
-                  <span className="field-label">{t("apps.appDetails")}</span>
-                  <strong dir="auto">{app.name}</strong>
-                  <small>
-                    {app.version
-                      ? t("apps.versionLabel", { version: app.version })
-                      : t("apps.versionUnknown")}
-                  </small>
+                <div className="apps-review-identity">
+                  <AppIcon appId={app.id} size="lg" />
+                  <div>
+                    <span className="field-label">{t("apps.appDetails")}</span>
+                    <strong dir="auto">{app.name}</strong>
+                    <small>
+                      {app.version
+                        ? t("apps.versionLabel", { version: app.version })
+                        : t("apps.versionUnknown")}
+                    </small>
+                  </div>
                 </div>
                 <div>
                   <span className="field-label">
@@ -559,7 +605,7 @@ function AppReviewDialog({
   );
 }
 
-function AppsViewInner({ active }: { active: boolean }) {
+function AppsContent() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
@@ -603,6 +649,10 @@ function AppsViewInner({ active }: { active: boolean }) {
   });
 
   const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+  const anySizing = useMemo(
+    () => apps.some((app) => Boolean(app.sizes_pending)),
+    [apps],
+  );
 
   useEffect(() => {
     if (!appsQuery.data) return;
@@ -675,10 +725,6 @@ function AppsViewInner({ active }: { active: boolean }) {
   useEffect(() => {
     virtualizer.scrollToOffset(0);
   }, [filter, normalizedQuery, sort, virtualizer]);
-
-  useEffect(() => {
-    if (active) virtualizer.measure();
-  }, [active, virtualizer]);
 
   useEffect(() => {
     if (!expandedId) return;
@@ -783,13 +829,7 @@ function AppsViewInner({ active }: { active: boolean }) {
   }, []);
 
   if (appsQuery.isPending) {
-    return (
-      <div className="apps-view">
-        <div className="cleanup-loading">
-          <Spinner size={18} /> {t("apps.loading")}
-        </div>
-      </div>
-    );
+    return <div className="apps-view" aria-busy="true" />;
   }
 
   if (appsQuery.isError && !appsQuery.data) {
@@ -831,7 +871,7 @@ function AppsViewInner({ active }: { active: boolean }) {
 
   return (
     <div className="apps-view">
-      <section className="apps-panel" aria-label={t("cleanup.tabApplications")}>
+      <section className="apps-panel" aria-label={t("apps.title")}>
         <div className="apps-toolbar">
           <SearchField
             containerClassName="cleanup-search"
@@ -881,10 +921,18 @@ function AppsViewInner({ active }: { active: boolean }) {
           </Button>
         </div>
         <p className="apps-summary">
-          {t("apps.summary", {
-            count: formatCount(apps.length, locale),
-            size: formatBytes(totalBytes, locale),
-          })}
+          <span>
+            {t("apps.summary", {
+              count: formatCount(apps.length, locale),
+              size: formatBytes(totalBytes, locale),
+            })}
+          </span>
+          {anySizing ? (
+            <span className="apps-summary-measuring">
+              <Spinner size={12} />
+              <span>{t("apps.measuring")}</span>
+            </span>
+          ) : null}
         </p>
 
         {appsQuery.isRefetchError ? (
@@ -924,7 +972,7 @@ function AppsViewInner({ active }: { active: boolean }) {
           <div
             className="apps-list"
             role="list"
-            aria-label={t("cleanup.tabApplications")}
+            aria-label={t("apps.title")}
             ref={listRef}
           >
             <div
@@ -951,6 +999,8 @@ function AppsViewInner({ active }: { active: boolean }) {
                 const blocked = blockedReasons.length > 0;
                 const blockedId = `apps-blocked-${app.id}`;
                 const total = Math.max(app.total_bytes, 1);
+                const sizePendingOnly =
+                  Boolean(app.sizes_pending) && app.total_bytes === 0;
                 return (
                   <div
                     key={row.key}
@@ -978,6 +1028,7 @@ function AppsViewInner({ active }: { active: boolean }) {
                           )}
                           onClick={() => toggleExpanded(app.id)}
                         >
+                          <AppIcon appId={app.id} />
                           <span className="apps-row-identity">
                             <span className="apps-row-title">
                               <span className="apps-row-name" dir="auto">
@@ -1018,27 +1069,35 @@ function AppsViewInner({ active }: { active: boolean }) {
                           </span>
                           <span className="apps-row-footprint">
                             <span className="apps-row-total">
-                              {formatBytes(app.total_bytes, locale)}
+                              {sizePendingOnly
+                                ? "—"
+                                : formatBytes(app.total_bytes, locale)}
                             </span>
                             <span className="apps-stack-bar" aria-hidden="true">
                               <span
                                 className="apps-stack-app"
                                 style={{
-                                  inlineSize: `${Math.round((app.bundle_bytes / total) * 100)}%`,
+                                  inlineSize: sizePendingOnly
+                                    ? "0%"
+                                    : `${Math.round((app.bundle_bytes / total) * 100)}%`,
                                 }}
                               />
                               <span
                                 className="apps-stack-data"
                                 style={{
-                                  inlineSize: `${Math.round((app.data_bytes / total) * 100)}%`,
+                                  inlineSize: sizePendingOnly
+                                    ? "0%"
+                                    : `${Math.round((app.data_bytes / total) * 100)}%`,
                                 }}
                               />
                             </span>
                             <span className="apps-row-split">
-                              {t("apps.footprintSplit", {
-                                app: formatBytes(app.bundle_bytes, locale),
-                                data: formatBytes(app.data_bytes, locale),
-                              })}
+                              {sizePendingOnly
+                                ? t("apps.measuring")
+                                : t("apps.footprintSplit", {
+                                    app: formatBytes(app.bundle_bytes, locale),
+                                    data: formatBytes(app.data_bytes, locale),
+                                  })}
                             </span>
                           </span>
                           <ChevronDown
@@ -1180,19 +1239,32 @@ function AppsViewInner({ active }: { active: boolean }) {
   );
 }
 
-export default function AppsView({ active = true }: { active?: boolean }) {
+export default function AppsPage() {
   const { t } = useTranslation();
-  if (!isTauri()) {
-    return (
-      <div className="apps-view">
-        <EmptyState
-          size="large"
-          icon={Laptop}
-          title={t("errors.notTauri")}
-          body={t("errors.notTauriBody")}
-        />
-      </div>
-    );
-  }
-  return <AppsViewInner active={active} />;
+  const desktop = isTauri();
+  return (
+    <Page
+      className="apps-page"
+      mode="fill"
+      header={
+        <PageHeader title={t("apps.title")} subtitle={t("apps.subtitle")} />
+      }
+    >
+      {desktop ? (
+        <AppsContent />
+      ) : (
+        <div className="apps-view">
+          <EmptyState
+            size="large"
+            icon={Laptop}
+            title={t("errors.notTauri")}
+            body={t("errors.notTauriBody")}
+          />
+        </div>
+      )}
+      {desktop ? (
+        <PageFooter icon={ShieldCheck} note={t("apps.safetyShort")} />
+      ) : null}
+    </Page>
+  );
 }

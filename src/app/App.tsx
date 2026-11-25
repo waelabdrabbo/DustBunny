@@ -12,6 +12,7 @@ import {
 import {
   api,
   isTauri,
+  onAppsUpdated,
   onIndexStatus,
   onOpenGlobalSearch,
   onOpenPath,
@@ -62,6 +63,7 @@ const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
 const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
 const HelpPage = lazy(() => import("@/features/help/HelpPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
+const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { IndexStatus, ScanSummary } from "@/lib/types";
 
@@ -69,6 +71,7 @@ const LAST_ROUTE_KEY = "dustbunny.lastRoute";
 const STATIC_ROUTES = new Set([
   "/",
   "/cleanup",
+  "/apps",
   "/debloat",
   "/history",
   "/settings",
@@ -171,6 +174,11 @@ export default function App() {
         ...debloatOverviewQuery,
         queryFn: api.debloatOverview,
       });
+      void queryClient.prefetchQuery({
+        queryKey: ["apps"],
+        queryFn: () => api.appsList(false),
+        staleTime: 60_000,
+      });
     };
     if (typeof window.requestIdleCallback === "function") {
       const handle = window.requestIdleCallback(warm, { timeout: 2_500 });
@@ -207,6 +215,7 @@ export default function App() {
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
       scan: () => navigate("/"),
       cleanup: () => navigate("/cleanup"),
+      apps: () => navigate("/apps"),
       debloat: () => navigate("/debloat"),
       history: () => navigate("/history"),
     });
@@ -476,6 +485,10 @@ export default function App() {
           }
         }
       }),
+      onAppsUpdated((apps) => {
+        if (disposed) return;
+        queryClient.setQueryData(["apps"], apps);
+      }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
@@ -582,6 +595,7 @@ export default function App() {
               <Route index element={<HomePage />} />
               <Route path="scan/:scanId" element={<ScanPage />} />
               <Route path="cleanup" element={<CleanupPage />} />
+              <Route path="apps" element={<AppsPage />} />
               <Route path="debloat" element={<DebloatPage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="settings" element={<SettingsPage />} />
