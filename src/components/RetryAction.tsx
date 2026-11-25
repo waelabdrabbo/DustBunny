@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import Button from "./Button";
 
 interface Props {
@@ -24,7 +24,7 @@ export default function RetryAction({
       type="button"
       variant={primary ? "primary" : "subtle"}
       size={primary ? "md" : "sm"}
-      icon={<RefreshCw size={primary ? 14 : 13} aria-hidden="true" />}
+      icon={<ArrowsClockwiseIcon size={primary ? 14 : 13} aria-hidden="true" />}
       onClick={onClick}
       disabled={disabled}
       loading={loading}

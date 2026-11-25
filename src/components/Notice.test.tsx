@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { ShieldAlert } from "lucide-react";
+import { ShieldWarningIcon } from "@phosphor-icons/react";
 import { describe, expect, it } from "vitest";
 import Button from "./Button";
 import Notice from "./Notice";
@@ -10,7 +10,7 @@ describe("Notice", () => {
       <Notice
         variant="banner"
         tone="warning"
-        icon={ShieldAlert}
+        icon={ShieldWarningIcon}
         title="Full Disk Access needed"
         actions={<Button>Open System Settings</Button>}
       >
@@ -47,7 +47,7 @@ describe("Notice", () => {
 
   it("supports a positive inline notice", () => {
     render(
-      <Notice tone="positive" icon={ShieldAlert}>
+      <Notice tone="positive" icon={ShieldWarningIcon}>
         Full Disk Access is on.
       </Notice>,
     );

@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, Check } from "lucide-react";
+import { CheckIcon, WarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
@@ -96,7 +96,7 @@ export default function DebloatReviewDialog({
                 <ul className="debloat-review-warnings" role="list">
                   {plan.warnings.map((warning) => (
                     <li key={warning}>
-                      <AlertTriangle size={14} aria-hidden="true" />
+                      <WarningIcon size={14} aria-hidden="true" />
                       <span>{warning}</span>
                     </li>
                   ))}
@@ -187,7 +187,7 @@ export default function DebloatReviewDialog({
               variant="primary"
               disabled={!canApply || busy}
               loading={busy}
-              icon={<Check size={14} />}
+              icon={<CheckIcon size={14} />}
               onClick={onApply}
             >
               {busy ? t("debloat.applying") : t("debloat.applyChanges")}

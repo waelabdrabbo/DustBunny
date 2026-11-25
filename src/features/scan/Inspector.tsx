@@ -14,18 +14,18 @@ import {
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpDown,
-  ArrowUpRight,
-  ChevronRight,
-  CircleAlert,
-  Eye,
-  File,
-  Folder,
-  Layers,
-  Link2,
-  Search,
-  Trash2,
-} from "lucide-react";
+  ArrowUpRightIcon,
+  ArrowsDownUpIcon,
+  CaretRightIcon,
+  EyeIcon,
+  FileIcon,
+  FolderIcon,
+  LinkIcon,
+  MagnifyingGlassIcon,
+  StackIcon,
+  TrashIcon,
+  WarningCircleIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -744,7 +744,7 @@ export default function Inspector({
       <div className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-sort">
-          <ArrowUpDown
+          <ArrowsDownUpIcon
             size={13}
             className="inspector-sort-icon"
             aria-hidden="true"
@@ -800,7 +800,7 @@ export default function Inspector({
             if (canQuickLook()) {
               menuItems.push({
                 label: t("common.quickLook"),
-                icon: <Eye size={14} />,
+                icon: <EyeIcon size={14} />,
                 onSelect: () => previewRow(row),
               });
             }
@@ -812,7 +812,7 @@ export default function Inspector({
           if (row.is_dir) {
             menuItems.push({
               label: t("search.inFolder"),
-              icon: <Search size={14} />,
+              icon: <MagnifyingGlassIcon size={14} />,
               onSelect: () => {
                 const store = useAppStore.getState();
                 store.openSearchInFolder(row.path);
@@ -830,7 +830,7 @@ export default function Inspector({
               { separator: true },
               {
                 label: t("inspector.trash"),
-                icon: <Trash2 size={14} />,
+                icon: <TrashIcon size={14} />,
                 danger: true,
                 onSelect: () => void requestTrash([row]),
               },
@@ -902,7 +902,7 @@ export default function Inspector({
               onClick={pageSlice.moreGroup.onOpen}
             >
               <span className="child-icon">
-                <Layers size={15} />
+                <StackIcon size={15} />
               </span>
               <span className="child-copy">
                 <span className="child-name">
@@ -920,7 +920,7 @@ export default function Inspector({
                   )}
                 </small>
               </span>
-              <ChevronRight size={14} className="rtl-flip child-chevron" />
+              <CaretRightIcon size={14} className="rtl-flip child-chevron" />
               <span
                 className="child-bar"
                 style={{
@@ -940,7 +940,7 @@ export default function Inspector({
                 onClick={hiddenSpace.onOpen}
               >
                 <span className="child-icon">
-                  <CircleAlert size={15} />
+                  <WarningCircleIcon size={15} />
                 </span>
                 <span className="child-copy">
                   <span className="child-name">
@@ -950,7 +950,7 @@ export default function Inspector({
                 <span className="child-figures">
                   <strong>{formatBytes(hiddenSpace.bytes, locale)}</strong>
                 </span>
-                <ChevronRight size={14} className="rtl-flip child-chevron" />
+                <CaretRightIcon size={14} className="rtl-flip child-chevron" />
               </button>
             </Tooltip>
           </div>
@@ -987,7 +987,7 @@ export default function Inspector({
               >
                 {queued.length === 0 ? (
                   <p className="inspector-tray-hint">
-                    <Trash2 size={15} aria-hidden="true" />
+                    <TrashIcon size={15} aria-hidden="true" />
                     <span>{t("inspector.dropHint")}</span>
                   </p>
                 ) : (
@@ -1011,7 +1011,7 @@ export default function Inspector({
                       <Button
                         size="sm"
                         variant="danger"
-                        icon={<Trash2 size={14} />}
+                        icon={<TrashIcon size={14} />}
                         loading={trash.isPending}
                         onClick={() => void requestTrash(queued)}
                       >
@@ -1028,7 +1028,11 @@ export default function Inspector({
           })()}
       {carry ? (
         <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
-          {carry.rows[0]?.is_dir ? <Folder size={14} /> : <File size={14} />}
+          {carry.rows[0]?.is_dir ? (
+            <FolderIcon size={14} />
+          ) : (
+            <FileIcon size={14} />
+          )}
           <span dir="auto">
             {carry.rows.length === 1
               ? carry.rows[0]?.name
@@ -1056,7 +1060,11 @@ const ChildRow = memo(function ChildRow({
   stage,
 }: ChildRowProps) {
   const { t } = useTranslation();
-  const Icon = row.is_dir ? Folder : row.kind === "symlink" ? Link2 : File;
+  const Icon = row.is_dir
+    ? FolderIcon
+    : row.kind === "symlink"
+      ? LinkIcon
+      : FileIcon;
   const choose = (event: ReactMouseEvent<HTMLElement>) =>
     onSelect(
       event.shiftKey
@@ -1110,9 +1118,9 @@ const ChildRow = memo(function ChildRow({
             <small>{formatPercent(fraction, locale)}</small>
           </span>
           {row.is_dir ? (
-            <ChevronRight size={14} className="rtl-flip child-chevron" />
+            <CaretRightIcon size={14} className="rtl-flip child-chevron" />
           ) : (
-            <ArrowUpRight size={13} className="child-chevron" />
+            <ArrowUpRightIcon size={13} className="child-chevron" />
           )}
           <Tooltip
             hint={t("inspector.shareOfFolder", {

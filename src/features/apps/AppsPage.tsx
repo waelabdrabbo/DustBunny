@@ -10,19 +10,19 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  AlertTriangle,
-  ChevronDown,
-  Eye,
-  FolderOpen,
-  Info,
-  Laptop,
-  Package,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-  Trash2,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  ArrowsClockwiseIcon,
+  CaretDownIcon,
+  EyeIcon,
+  FolderOpenIcon,
+  InfoIcon,
+  LaptopIcon,
+  MagnifyingGlassIcon,
+  PackageIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import { api, isTauri } from "@/lib/api";
@@ -193,7 +193,7 @@ function AppIcon({
           draggable={false}
         />
       ) : (
-        <Package size={size === "lg" ? 20 : 18} strokeWidth={1.7} />
+        <PackageIcon size={size === "lg" ? 20 : 18} />
       )}
     </span>
   );
@@ -272,7 +272,7 @@ function ArtifactRow({
           label={`${revealLabel} — ${name}`}
           onClick={() => onReveal(artifact.path)}
         >
-          <FolderOpen />
+          <FolderOpenIcon />
         </IconButton>
         {showQuickLook ? (
           <IconButton
@@ -280,7 +280,7 @@ function ArtifactRow({
             label={`${t("common.quickLook")} — ${name}`}
             onClick={() => onQuickLook(artifact.path)}
           >
-            <Eye />
+            <EyeIcon />
           </IconButton>
         ) : null}
       </span>
@@ -464,7 +464,7 @@ function AppReviewDialog({
               </div>
 
               {running ? (
-                <Notice variant="inline" tone="warning" icon={AlertTriangle}>
+                <Notice variant="inline" tone="warning" icon={WarningIcon}>
                   {t("apps.runningBlocked", { name: app.name })}
                 </Notice>
               ) : null}
@@ -481,7 +481,7 @@ function AppReviewDialog({
               ) : plan ? (
                 <>
                   <p className="cleanup-review-ledger">
-                    <ShieldCheck size={14} aria-hidden="true" />
+                    <ShieldCheckIcon size={14} aria-hidden="true" />
                     <span>
                       {t(
                         plan.items.length === 1
@@ -524,7 +524,7 @@ function AppReviewDialog({
                   </div>
                   {plan.warnings.map((warning) => (
                     <p className="cleanup-warning" key={warning}>
-                      <AlertTriangle size={14} aria-hidden="true" /> {warning}
+                      <WarningIcon size={14} aria-hidden="true" /> {warning}
                     </p>
                   ))}
                   <div className="cleanup-mode">
@@ -540,7 +540,7 @@ function AppReviewDialog({
                         aria-pressed={deleteMode === "trash"}
                         onClick={() => setDeleteMode("trash")}
                       >
-                        <Trash2 size={13} aria-hidden="true" />{" "}
+                        <TrashIcon size={13} aria-hidden="true" />{" "}
                         {t("cleanup.moveToTrash")}
                       </button>
                       <button
@@ -557,7 +557,7 @@ function AppReviewDialog({
                   </div>
                   {deleteMode === "permanent" ? (
                     <div className="permanent-warning">
-                      <AlertTriangle size={16} aria-hidden="true" />
+                      <WarningIcon size={16} aria-hidden="true" />
                       <div>
                         <strong>{t("cleanup.permanentWarning")}</strong>
                       </div>
@@ -588,9 +588,9 @@ function AppReviewDialog({
                 loading={executeMutation.isPending}
                 icon={
                   request?.mode === "reset" ? (
-                    <RotateCcw size={15} />
+                    <ArrowCounterClockwiseIcon size={15} />
                   ) : (
-                    <Trash2 size={15} />
+                    <TrashIcon size={15} />
                   )
                 }
                 onClick={() => void requestExecute()}
@@ -837,7 +837,7 @@ function AppsContent() {
       <div className="apps-view">
         <EmptyState
           size="large"
-          icon={AlertTriangle}
+          icon={WarningIcon}
           title={t("apps.errorTitle")}
           body={t("apps.errorBody")}
           detail={errorMessage(appsQuery.error)}
@@ -856,7 +856,7 @@ function AppsContent() {
       <div className="apps-view">
         <EmptyState
           size="large"
-          icon={Package}
+          icon={PackageIcon}
           title={t("apps.emptyTitle")}
           body={t("apps.emptyBody")}
           action={{
@@ -914,7 +914,7 @@ function AppsContent() {
             variant="ghost"
             disabled={refresh.isPending}
             loading={refresh.isPending}
-            icon={<RefreshCw size={13} />}
+            icon={<ArrowsClockwiseIcon size={13} />}
             onClick={() => refresh.mutate()}
           >
             {t("apps.refresh")}
@@ -939,7 +939,7 @@ function AppsContent() {
           <Notice
             variant="inline"
             tone="warning"
-            icon={AlertTriangle}
+            icon={WarningIcon}
             title={t("apps.staleTitle")}
             className="apps-stale"
             actions={
@@ -957,7 +957,7 @@ function AppsContent() {
         {visibleApps.length === 0 ? (
           <div className="apps-list-empty">
             <EmptyState
-              icon={Search}
+              icon={MagnifyingGlassIcon}
               title={t("apps.noMatches")}
               action={{
                 label: t("apps.clearFilters"),
@@ -1100,7 +1100,7 @@ function AppsContent() {
                                   })}
                             </span>
                           </span>
-                          <ChevronDown
+                          <CaretDownIcon
                             size={15}
                             className={cn(
                               "apps-row-chevron",
@@ -1113,7 +1113,7 @@ function AppsContent() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            icon={<RotateCcw size={13} />}
+                            icon={<ArrowCounterClockwiseIcon size={13} />}
                             disabled={blocked}
                             aria-describedby={blocked ? blockedId : undefined}
                             onClick={() => openReview(app, "reset")}
@@ -1123,7 +1123,7 @@ function AppsContent() {
                           <Button
                             size="sm"
                             variant="danger-ghost"
-                            icon={<Trash2 size={13} />}
+                            icon={<TrashIcon size={13} />}
                             disabled={blocked}
                             aria-describedby={blocked ? blockedId : undefined}
                             onClick={() => openReview(app, "uninstall")}
@@ -1191,7 +1191,7 @@ function AppsContent() {
                             (artifact) => artifact.kind === "bundle",
                           ) ? (
                             <p className="apps-drawer-note">
-                              <Info size={12} aria-hidden="true" />{" "}
+                              <InfoIcon size={12} aria-hidden="true" />{" "}
                               {t("apps.bundleLocked")}
                             </p>
                           ) : null}
@@ -1256,14 +1256,14 @@ export default function AppsPage() {
         <div className="apps-view">
           <EmptyState
             size="large"
-            icon={Laptop}
+            icon={LaptopIcon}
             title={t("errors.notTauri")}
             body={t("errors.notTauriBody")}
           />
         </div>
       )}
       {desktop ? (
-        <PageFooter icon={ShieldCheck} note={t("apps.safetyShort")} />
+        <PageFooter icon={ShieldCheckIcon} note={t("apps.safetyShort")} />
       ) : null}
     </Page>
   );

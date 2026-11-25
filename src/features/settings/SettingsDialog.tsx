@@ -10,30 +10,30 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle,
-  BellRing,
-  Check,
-  CircleAlert,
-  Copy,
-  Database,
-  Download,
-  ExternalLink,
-  FolderOpen,
-  FolderPlus,
-  HardDrive,
-  Info,
-  Monitor,
-  Moon,
-  RefreshCw,
-  RotateCcw,
-  ScanSearch,
-  Send,
-  Settings2,
-  Shield,
-  Sun,
-  Trash2,
-  X,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  ArrowSquareOutIcon,
+  ArrowsClockwiseIcon,
+  BellRingingIcon,
+  CheckIcon,
+  CopyIcon,
+  DatabaseIcon,
+  DownloadSimpleIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
+  GearIcon,
+  HardDriveIcon,
+  InfoIcon,
+  MonitorIcon,
+  MoonIcon,
+  PaperPlaneTiltIcon,
+  ScanIcon,
+  ShieldIcon,
+  SunIcon,
+  TrashIcon,
+  WarningCircleIcon,
+  WarningIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri, onUpdateProgress } from "@/lib/api";
 import { copyPath } from "@/lib/clipboard";
@@ -638,7 +638,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
         <EmptyState
           size="large"
           level={2}
-          icon={CircleAlert}
+          icon={WarningCircleIcon}
           title={t("errors.settings")}
           body={query.error ? errorMessage(query.error) : undefined}
           action={{
@@ -741,28 +741,28 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     {
       value: "general",
       label: t("settings.tabGeneral"),
-      icon: <Settings2 size={15} aria-hidden="true" />,
+      icon: <GearIcon size={15} aria-hidden="true" />,
     },
     {
       value: "scanning",
       label: t("settings.scanning"),
-      icon: <ScanSearch size={15} aria-hidden="true" />,
+      icon: <ScanIcon size={15} aria-hidden="true" />,
       dot: accessDenied ? "warning" : undefined,
     },
     {
       value: "cleanup",
       label: t("settings.tabCleanup"),
-      icon: <Shield size={15} aria-hidden="true" />,
+      icon: <ShieldIcon size={15} aria-hidden="true" />,
     },
     {
       value: "index",
       label: t("settings.indexTitle"),
-      icon: <Database size={15} aria-hidden="true" />,
+      icon: <DatabaseIcon size={15} aria-hidden="true" />,
     },
     {
       value: "about",
       label: t("settings.about"),
-      icon: <Info size={15} aria-hidden="true" />,
+      icon: <InfoIcon size={15} aria-hidden="true" />,
       dot: updateState === "available" ? "accent" : undefined,
     },
   ];
@@ -840,7 +840,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
               </>
             ) : saveState === "saved" ? (
               <>
-                <Check size={14} />
+                <CheckIcon size={14} />
                 {t("common.saved")}
               </>
             ) : saveState === "error" ? (
@@ -879,9 +879,9 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       >
                         {(
                           [
-                            ["system", Monitor],
-                            ["dark", Moon],
-                            ["light", Sun],
+                            ["system", MonitorIcon],
+                            ["dark", MoonIcon],
+                            ["light", SunIcon],
                           ] as const
                         ).map(([value, Icon]) => (
                           <button
@@ -1173,7 +1173,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         {permissionNeeded ? (
                           <Notice
                             tone="warning"
-                            icon={BellRing}
+                            icon={BellRingingIcon}
                             title={t("settings.notificationsPermissionTitle")}
                             actions={
                               <Button
@@ -1202,7 +1202,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             type="button"
                             variant="subtle"
                             size="sm"
-                            icon={<Send size={14} />}
+                            icon={<PaperPlaneTiltIcon size={14} />}
                             loading={sendTestNotification.isPending}
                             disabled={!alertsEnabled || nativeControlsDisabled}
                             onClick={() => sendTestNotification.mutate()}
@@ -1339,7 +1339,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             }
                           }}
                         >
-                          <FolderPlus size={14} />{" "}
+                          <FolderPlusIcon size={14} />{" "}
                           {t("settings.addProtectedPath")}
                         </Button>
                       </div>
@@ -1368,7 +1368,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                               }}
                               label={t("settings.removeProtectedPath")}
                             >
-                              <X size={13} />
+                              <XIcon size={13} />
                             </IconButton>
                           </div>
                         ))}
@@ -1417,7 +1417,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
                     <div className="settings-row">
                       <div className="settings-readonly">
-                        <Database size={16} />
+                        <DatabaseIcon size={16} />
                         <div>
                           <span>{t("settings.dataDir")}</span>
                           <code dir="ltr">{dataDir ?? "—"}</code>
@@ -1432,7 +1432,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                               label={t("shortcuts.copyPath")}
                               onClick={() => void copyDataDir()}
                             >
-                              <Copy size={14} />
+                              <CopyIcon size={14} />
                             </IconButton>
                           </Tooltip>
                           {isTauri() ? (
@@ -1443,7 +1443,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                                 label={revealLabel}
                                 onClick={revealDataDir}
                               >
-                                <FolderOpen size={14} />
+                                <FolderOpenIcon size={14} />
                               </IconButton>
                             </Tooltip>
                           ) : null}
@@ -1453,7 +1453,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
                     <div className="settings-row">
                       <div className="settings-readonly">
-                        <HardDrive size={16} />
+                        <HardDriveIcon size={16} />
                         <div>
                           <span>{t("settings.snapshots")}</span>
                           <code dir="ltr">
@@ -1497,7 +1497,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         variant="danger-ghost"
                         size="sm"
                         loading={clearHistory.isPending}
-                        icon={<Trash2 size={14} />}
+                        icon={<TrashIcon size={14} />}
                       >
                         {t("settings.clearHistoryAction")}
                       </Button>
@@ -1519,7 +1519,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         <span
                           className={cn("index-state", indexStatus.data?.state)}
                         >
-                          <Database size={13} />
+                          <DatabaseIcon size={13} />
                           {indexStatus.data?.state === "ready"
                             ? t("settings.ready")
                             : indexStatus.data?.state === "building"
@@ -1570,7 +1570,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         ) : null}
                         {isIndexStatusStale(indexStatus.data) ? (
                           <span className="index-stale">
-                            <AlertTriangle size={13} aria-hidden="true" />
+                            <WarningIcon size={13} aria-hidden="true" />
                             {indexStatus.data?.live_state === "out_of_sync"
                               ? t("search.indexOutOfSync")
                               : t("search.indexStale", {
@@ -1597,7 +1597,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             indexStatus.data?.state === "building" ||
                             buildIndex.isPending
                           }
-                          icon={<RefreshCw size={14} />}
+                          icon={<ArrowsClockwiseIcon size={14} />}
                         >
                           {indexStatus.data?.state === "ready"
                             ? t("settings.rebuild")
@@ -1613,7 +1613,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           variant="danger-ghost"
                           size="sm"
                         >
-                          <Trash2 size={14} /> {t("settings.clear")}
+                          <TrashIcon size={14} /> {t("settings.clear")}
                         </Button>
                       </div>
                     </div>
@@ -1667,7 +1667,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         variant="ghost"
                         size="sm"
                       >
-                        <FolderPlus size={14} /> {t("settings.addRoot")}
+                        <FolderPlusIcon size={14} /> {t("settings.addRoot")}
                       </Button>
                     </div>
                     <div className="root-picker is-bounded">
@@ -1686,7 +1686,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             }
                             label={t("settings.removeRoot")}
                           >
-                            <X size={13} />
+                            <XIcon size={13} />
                           </IconButton>
                         </div>
                       ))}
@@ -1748,7 +1748,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         variant="subtle"
                         size="sm"
                         loading={updateState === "checking"}
-                        icon={<RefreshCw size={14} />}
+                        icon={<ArrowsClockwiseIcon size={14} />}
                       >
                         {t("settings.checkUpdates")}
                       </Button>
@@ -1756,7 +1756,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
                     {updateState === "upToDate" ? (
                       <p className="update-note">
-                        <Check size={14} /> {t("settings.upToDate")}
+                        <CheckIcon size={14} /> {t("settings.upToDate")}
                       </p>
                     ) : null}
                     {updateState === "error" ? (
@@ -1777,7 +1777,8 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           variant="primary"
                           size="sm"
                         >
-                          <Download size={14} /> {t("settings.updateNow")}
+                          <DownloadSimpleIcon size={14} />{" "}
+                          {t("settings.updateNow")}
                         </Button>
                       </div>
                     ) : null}
@@ -1809,7 +1810,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     {updateState === "installed" ? (
                       <div className="update-installed">
                         <p>
-                          <Check size={14} /> {t("settings.installRestart")}
+                          <CheckIcon size={14} /> {t("settings.installRestart")}
                         </p>
                         <Button
                           type="button"
@@ -1825,7 +1826,8 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           variant="primary"
                           size="sm"
                         >
-                          <RotateCcw size={14} /> {t("settings.restart")}
+                          <ArrowCounterClockwiseIcon size={14} />{" "}
+                          {t("settings.restart")}
                         </Button>
                       </div>
                     ) : null}
@@ -1854,7 +1856,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         type="button"
                         variant="subtle"
                         size="sm"
-                        icon={<ExternalLink size={14} />}
+                        icon={<ArrowSquareOutIcon size={14} />}
                         onClick={() => openExternalUrl(AUTHOR_GITHUB_URL)}
                       >
                         {t("settings.githubProfile")}

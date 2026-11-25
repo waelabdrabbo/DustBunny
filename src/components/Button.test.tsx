@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Save, X } from "lucide-react";
+import { FloppyDiskIcon, XIcon } from "@phosphor-icons/react";
 import { describe, expect, it, vi } from "vitest";
 import Button from "./Button";
 import IconButton from "./IconButton";
@@ -31,7 +31,7 @@ describe("Button", () => {
   it("marks a pending action busy and blocks a second click", async () => {
     const onClick = vi.fn();
     render(
-      <Button loading icon={<Save size={14} />} onClick={onClick}>
+      <Button loading icon={<FloppyDiskIcon size={14} />} onClick={onClick}>
         Save
       </Button>,
     );
@@ -44,7 +44,7 @@ describe("Button", () => {
   });
 
   it("renders the leading icon when idle", () => {
-    render(<Button icon={<Save size={14} />}>Save</Button>);
+    render(<Button icon={<FloppyDiskIcon size={14} />}>Save</Button>);
 
     expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute(
       "aria-busy",
@@ -57,10 +57,10 @@ describe("IconButton", () => {
     render(
       <>
         <IconButton label="Close">
-          <X size={22} />
+          <XIcon size={22} />
         </IconButton>
         <IconButton label="Dismiss" size="sm">
-          <X size={22} />
+          <XIcon size={22} />
         </IconButton>
       </>,
     );
@@ -75,7 +75,7 @@ describe("IconButton", () => {
     const onClick = vi.fn();
     render(
       <IconButton label="Close" size="sm" tone="danger" onClick={onClick}>
-        <X size={14} />
+        <XIcon size={14} />
       </IconButton>,
     );
 

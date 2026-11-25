@@ -9,17 +9,17 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  AlertTriangle,
-  CalendarClock,
-  Search,
-  ChevronDown,
-  Columns2,
-  Copy,
-  Eye,
-  FileWarning,
-  FolderOpen,
-  Images,
-} from "lucide-react";
+  CalendarDotsIcon,
+  CaretDownIcon,
+  ColumnsIcon,
+  CopyIcon,
+  EyeIcon,
+  FileXIcon,
+  FolderOpenIcon,
+  ImagesIcon,
+  MagnifyingGlassIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { api } from "@/lib/api";
@@ -166,7 +166,7 @@ function DuplicateThumbnail({
     };
   }, [isImage, member.path_b64]);
 
-  const Icon = isImage ? Images : FileWarning;
+  const Icon = isImage ? ImagesIcon : FileXIcon;
 
   return (
     <span
@@ -287,7 +287,7 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
                 type="button"
                 size="sm"
                 variant="subtle"
-                icon={<Columns2 size={13} />}
+                icon={<ColumnsIcon size={13} />}
                 onClick={() => onCompare(group.group_id, member.node_id)}
               >
                 {t("cleanup.compareCopies")}
@@ -337,7 +337,11 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
       onClick={() => onToggleGroup(group.group_id)}
     >
       <span className="cleanup-item-icon">
-        {similarity === null ? <Copy size={15} /> : <Images size={15} />}
+        {similarity === null ? (
+          <CopyIcon size={15} />
+        ) : (
+          <ImagesIcon size={15} />
+        )}
       </span>
       <span className="cleanup-item-copy">
         <span className="cleanup-item-title">
@@ -357,7 +361,7 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
         <span className="cleanup-group-note duplicate-group-note">
           {similarity === null ? null : (
             <>
-              <AlertTriangle size={11} aria-hidden="true" />
+              <WarningIcon size={11} aria-hidden="true" />
               {t("cleanup.similarCaution")} ·{" "}
             </>
           )}
@@ -368,7 +372,7 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
         <strong>{formatBytes(group.reclaimable_bytes, locale)}</strong>
         <small>{t("cleanup.reclaimableLabel")}</small>
       </span>
-      <ChevronDown
+      <CaretDownIcon
         size={15}
         className={cn("cleanup-group-chevron", expanded && "is-open")}
       />
@@ -444,7 +448,7 @@ function CompareSide({
             type="button"
             size="sm"
             variant="subtle"
-            icon={<Eye size={13} />}
+            icon={<EyeIcon size={13} />}
             onClick={() => onPreview(member)}
           >
             {t("common.quickLook")}
@@ -454,7 +458,7 @@ function CompareSide({
           type="button"
           size="sm"
           variant="subtle"
-          icon={<FolderOpen size={13} />}
+          icon={<FolderOpenIcon size={13} />}
           onClick={() => onReveal(member.path)}
         >
           {revealLabel}
@@ -543,7 +547,7 @@ function DuplicateCompareDialog({
             </div>
             <p className="duplicate-compare-delta">
               <span>
-                <CalendarClock size={13} aria-hidden="true" />
+                <CalendarDotsIcon size={13} aria-hidden="true" />
                 {t("cleanup.compareSizeDelta")}
               </span>
               <strong>
@@ -734,7 +738,7 @@ export default function DuplicateGroupList({
       ) : groups.length === 0 ? (
         <EmptyState
           className="cleanup-empty-state"
-          icon={Search}
+          icon={MagnifyingGlassIcon}
           title={emptyLabel ?? t("cleanup.noItems")}
           action={emptyAction}
         />

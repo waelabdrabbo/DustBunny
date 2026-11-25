@@ -1,13 +1,13 @@
-import type { LucideIcon } from "lucide-react";
+import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 
 interface TrustNotice {
-  icon: LucideIcon;
+  icon: PhosphorIcon;
   label: string;
 }
 
 interface Props {
-  icon: LucideIcon;
+  icon: PhosphorIcon;
   note: string;
   /** An optional right-aligned assurance, e.g. "Local scans stay here". */
   trust?: TrustNotice;

@@ -2,17 +2,17 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  Check,
-  Cloud,
-  CloudCog,
-  Copy,
-  FolderOpen,
-  Globe2,
-  HardDrive,
-  RefreshCw,
-  Server,
-  Terminal,
-} from "lucide-react";
+  ArrowsClockwiseIcon,
+  CheckIcon,
+  CloudIcon,
+  CloudSlashIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  HardDriveIcon,
+  HardDrivesIcon,
+  TerminalWindowIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useNavigate } from "react-router-dom";
@@ -313,7 +313,7 @@ export default function RemoteScanDialog({
                     variant="ghost"
                     size="sm"
                   >
-                    <RefreshCw size={14} />
+                    <ArrowsClockwiseIcon size={14} />
                     {t("connections.checkAgain")}
                   </Button>
                 ) : null}
@@ -327,12 +327,12 @@ export default function RemoteScanDialog({
               {
                 value: "ssh",
                 label: t("connections.sshTitle"),
-                icon: <Server size={15} aria-hidden="true" />,
+                icon: <HardDrivesIcon size={15} aria-hidden="true" />,
               },
               {
                 value: "cloud",
                 label: t("connections.cloudTitle"),
-                icon: <Cloud size={15} aria-hidden="true" />,
+                icon: <CloudIcon size={15} aria-hidden="true" />,
               },
             ]}
             value={mode}
@@ -415,7 +415,7 @@ export default function RemoteScanDialog({
                           variant="ghost"
                           size="sm"
                         >
-                          <FolderOpen size={15} />
+                          <FolderOpenIcon size={15} />
                           {t("connections.chooseKey")}
                         </Button>
                       </div>
@@ -449,14 +449,14 @@ export default function RemoteScanDialog({
                         variant="ghost"
                         size="sm"
                       >
-                        <FolderOpen size={15} />
+                        <FolderOpenIcon size={15} />
                         {t("connections.browse")}
                       </Button>
                     </div>
                   </FormField>
                   {challenge ? (
                     <div className="connection-challenge">
-                      <Terminal size={18} aria-hidden="true" />
+                      <TerminalWindowIcon size={18} aria-hidden="true" />
                       <div>
                         <p>{t("connections.hostKeyUnknown")}</p>
                         <code dir="ltr">{challenge.fingerprint}</code>
@@ -480,7 +480,7 @@ export default function RemoteScanDialog({
                   ) : null}
                   {mismatch ? (
                     <div className="connection-challenge danger">
-                      <Terminal size={18} aria-hidden="true" />
+                      <TerminalWindowIcon size={18} aria-hidden="true" />
                       <div>
                         <p>{t("connections.hostKeyMismatch")}</p>
                         <code dir="ltr">{mismatch.presented_fingerprint}</code>
@@ -500,7 +500,11 @@ export default function RemoteScanDialog({
                       disabled={testing}
                       variant="ghost"
                     >
-                      {testing ? <Spinner size={15} /> : <Server size={15} />}
+                      {testing ? (
+                        <Spinner size={15} />
+                      ) : (
+                        <HardDrivesIcon size={15} />
+                      )}
                       {t("connections.test")}
                     </Button>
                     <Button
@@ -511,7 +515,7 @@ export default function RemoteScanDialog({
                       }
                       variant="primary"
                     >
-                      <HardDrive size={15} />
+                      <HardDriveIcon size={15} />
                       {t("connections.scan")}
                     </Button>
                   </div>
@@ -535,7 +539,7 @@ export default function RemoteScanDialog({
                 ) : cloud.data && !cloud.data.installed ? (
                   <>
                     <div className="cloud-missing">
-                      <CloudCog size={22} aria-hidden="true" />
+                      <CloudSlashIcon size={22} aria-hidden="true" />
                       <div>
                         <p>{t("connections.rcloneMissing")}</p>
                         <p className="field-hint">
@@ -549,7 +553,7 @@ export default function RemoteScanDialog({
                               size="sm"
                               onClick={() => void copyInstallCommand()}
                             >
-                              {commandCopied ? <Check /> : <Copy />}
+                              {commandCopied ? <CheckIcon /> : <CopyIcon />}
                             </IconButton>
                           </Tooltip>
                         </div>
@@ -560,7 +564,7 @@ export default function RemoteScanDialog({
                             variant="ghost"
                             size="sm"
                           >
-                            <RefreshCw size={14} />
+                            <ArrowsClockwiseIcon size={14} />
                             {t("connections.checkAgain")}
                           </Button>
                           <Button
@@ -573,7 +577,7 @@ export default function RemoteScanDialog({
                             variant="ghost"
                             size="sm"
                           >
-                            <Globe2 size={14} />
+                            <GlobeIcon size={14} />
                             {t("connections.rcloneSite")}
                           </Button>
                         </div>
@@ -597,7 +601,7 @@ export default function RemoteScanDialog({
                           variant="ghost"
                           size="sm"
                         >
-                          <Cloud size={15} />
+                          <CloudIcon size={15} />
                           {t("connections.connectProvider", {
                             provider: provider.label,
                           })}
@@ -617,7 +621,7 @@ export default function RemoteScanDialog({
                               className="cloud-remote-mark"
                               aria-hidden="true"
                             >
-                              <Cloud size={16} />
+                              <CloudIcon size={16} />
                             </span>
                             <span className="cloud-remote-copy">
                               <strong dir="ltr">{remote.name}</strong>
@@ -719,7 +723,7 @@ function LocalSyncList({
         {folders.map((folder) => (
           <div className="cloud-remote-row" key={folder.path}>
             <span className="cloud-remote-mark" aria-hidden="true">
-              <HardDrive size={16} />
+              <HardDriveIcon size={16} />
             </span>
             <span className="cloud-remote-copy">
               <strong dir="ltr">{folder.name}</strong>

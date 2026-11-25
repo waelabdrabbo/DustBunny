@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight,
-  ArrowUpRight,
-  FolderDown,
-  ShieldCheck,
-  FolderOpen,
-  HardDrive,
-  Laptop,
-  RefreshCw,
-  ScanLine,
-  SlidersHorizontal,
-} from "lucide-react";
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ArrowsClockwiseIcon,
+  FolderNotchOpenIcon,
+  FolderOpenIcon,
+  HardDriveIcon,
+  LaptopIcon,
+  ScanIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -245,12 +245,12 @@ export default function HomePage() {
 
       {!volumes.isLoading && allVolumes.length === 0 ? (
         <EmptyState
-          icon={HardDrive}
+          icon={HardDriveIcon}
           title={t("home.noDisks")}
           body={t("home.noDisksBody")}
           action={{
             label: t("home.refreshDisks"),
-            icon: RefreshCw,
+            icon: ArrowsClockwiseIcon,
             onClick: () => void volumes.refetch(),
           }}
         />
@@ -281,7 +281,7 @@ export default function HomePage() {
         <h2>{t("home.recent")}</h2>
         <TextButton type="button" onClick={() => navigate("/history")}>
           {t("nav.history")}{" "}
-          <ArrowRight size={14} className="rtl-flip" aria-hidden="true" />
+          <ArrowRightIcon size={14} className="rtl-flip" aria-hidden="true" />
         </TextButton>
       </div>
 
@@ -354,7 +354,7 @@ export default function HomePage() {
               <ScanSettingsDialog
                 trigger={
                   <Button type="button" variant="ghost">
-                    <SlidersHorizontal size={16} />
+                    <SlidersHorizontalIcon size={16} />
                     {t("home.scanSettings")}
                   </Button>
                 }
@@ -364,7 +364,7 @@ export default function HomePage() {
                 loading={choosing}
                 onClick={() => void choose()}
                 variant="ghost"
-                icon={<FolderOpen size={16} />}
+                icon={<FolderOpenIcon size={16} />}
               >
                 {t("common.chooseFolder")}
               </Button>
@@ -381,7 +381,7 @@ export default function HomePage() {
 
       {!isTauri() ? (
         <EmptyState
-          icon={Laptop}
+          icon={LaptopIcon}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
@@ -409,9 +409,9 @@ export default function HomePage() {
 
       {isTauri() ? (
         <PageFooter
-          icon={FolderDown}
+          icon={FolderNotchOpenIcon}
           note={t("home.dropHint")}
-          trust={{ icon: ShieldCheck, label: t("home.localOnly") }}
+          trust={{ icon: ShieldCheckIcon, label: t("home.localOnly") }}
         />
       ) : null}
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
@@ -451,7 +451,11 @@ function DiskCard({
     <li className={grouped ? "disk-card is-grouped" : "disk-card"}>
       {grouped ? (
         <header className="disk-head">
-          <HardDrive size={15} className="disk-head-glyph" aria-hidden="true" />
+          <HardDriveIcon
+            size={15}
+            className="disk-head-glyph"
+            aria-hidden="true"
+          />
           <span className="disk-head-name">{label}</span>
           <span className="disk-head-meta">{meta}</span>
         </header>
@@ -578,7 +582,7 @@ function VolumeRow({
   return (
     <li className="disk-volume">
       <span className={`disk-glyph is-${tone}`} aria-hidden="true">
-        <HardDrive size={18} />
+        <HardDriveIcon size={18} />
       </span>
       <div className="disk-volume-main">
         <div className="disk-volume-head">
@@ -679,11 +683,15 @@ function VolumeRow({
         className="disk-scan"
       >
         {action === "open" ? (
-          <ArrowUpRight size={14} className="rtl-flip" aria-hidden="true" />
+          <ArrowUpRightIcon size={14} className="rtl-flip" aria-hidden="true" />
         ) : action === "rescan" ? (
-          <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
+          <ArrowsClockwiseIcon
+            size={14}
+            className="rtl-flip"
+            aria-hidden="true"
+          />
         ) : (
-          <ScanLine size={14} aria-hidden="true" />
+          <ScanIcon size={14} aria-hidden="true" />
         )}
         {actionText}
       </Button>
@@ -793,9 +801,17 @@ function RecentRow({
         <span className="recent-action">
           {action}
           {scan.available ? (
-            <ArrowUpRight size={15} className="rtl-flip" aria-hidden="true" />
+            <ArrowUpRightIcon
+              size={15}
+              className="rtl-flip"
+              aria-hidden="true"
+            />
           ) : (
-            <RefreshCw size={14} className="rtl-flip" aria-hidden="true" />
+            <ArrowsClockwiseIcon
+              size={14}
+              className="rtl-flip"
+              aria-hidden="true"
+            />
           )}
         </span>
       </button>

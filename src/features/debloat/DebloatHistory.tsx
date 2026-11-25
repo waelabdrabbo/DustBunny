@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronRight, History, RotateCcw } from "lucide-react";
+import {
+  ArrowCounterClockwiseIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  ClockCounterClockwiseIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn, formatCount, formatRelative } from "@/lib/format";
 import { useReturnFocus } from "@/lib/useReturnFocus";
@@ -101,7 +106,7 @@ export default function DebloatHistory({
                     variant="subtle"
                     size="sm"
                     disabled={busy}
-                    icon={<RotateCcw size={12} />}
+                    icon={<ArrowCounterClockwiseIcon size={12} />}
                     onClick={onRestoreAll}
                   >
                     {t("debloat.restoreAllCount", { count: baseline.length })}
@@ -113,7 +118,10 @@ export default function DebloatHistory({
           />
           <div className="dialog-body debloat-history-body">
             {records.length === 0 ? (
-              <EmptyState icon={History} title={t("debloat.historyEmpty")} />
+              <EmptyState
+                icon={ClockCounterClockwiseIcon}
+                title={t("debloat.historyEmpty")}
+              />
             ) : (
               <ul className="debloat-history-list">
                 {records.map((record) => {
@@ -146,9 +154,9 @@ export default function DebloatHistory({
                           aria-hidden="true"
                         >
                           {isOpen ? (
-                            <ChevronDown size={14} />
+                            <CaretDownIcon size={14} />
                           ) : (
-                            <ChevronRight size={14} />
+                            <CaretRightIcon size={14} />
                           )}
                         </span>
                         <span className="debloat-history-kind">
@@ -196,7 +204,7 @@ export default function DebloatHistory({
                                 variant="subtle"
                                 size="sm"
                                 disabled={busy}
-                                icon={<RotateCcw size={12} />}
+                                icon={<ArrowCounterClockwiseIcon size={12} />}
                                 onClick={() =>
                                   onRestoreRecord(record, restorableIds)
                                 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { api, onCloudConnect } from "@/lib/api";
@@ -98,7 +98,7 @@ export default function CloudConnectDialog({
             description={t("connections.browserHint")}
             actions={
               <IconButton onClick={cancel} label={t("common.close")}>
-                <X size={18} />
+                <XIcon size={18} />
               </IconButton>
             }
           />

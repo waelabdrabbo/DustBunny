@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronUp, Folder } from "lucide-react";
+import { CaretUpIcon, FolderIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import type { CloudDir, SshDir } from "@/lib/types";
@@ -74,7 +74,7 @@ export default function RemoteDirDialog({
                   variant="ghost"
                   size="sm"
                 >
-                  <ChevronUp size={14} />
+                  <CaretUpIcon size={14} />
                   {t("connections.up")}
                 </Button>
               ) : null}
@@ -112,7 +112,7 @@ export default function RemoteDirDialog({
                     role="listitem"
                     onClick={() => onNavigate(entry.path)}
                   >
-                    <Folder size={16} aria-hidden="true" />
+                    <FolderIcon size={16} aria-hidden="true" />
                     <span dir="ltr">{entry.name}</span>
                   </button>
                 ))

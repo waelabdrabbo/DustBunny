@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HardDrive, RefreshCw } from "lucide-react";
+import { ArrowsClockwiseIcon, HardDriveIcon } from "@phosphor-icons/react";
 import { describe, expect, it, vi } from "vitest";
 import EmptyState from "./EmptyState";
 
@@ -9,10 +9,14 @@ describe("EmptyState", () => {
     const onRefresh = vi.fn();
     render(
       <EmptyState
-        icon={HardDrive}
+        icon={HardDriveIcon}
         title="No disks found"
         body="DustBunny could not read any mounted volumes."
-        action={{ label: "Refresh", icon: RefreshCw, onClick: onRefresh }}
+        action={{
+          label: "Refresh",
+          icon: ArrowsClockwiseIcon,
+          onClick: onRefresh,
+        }}
       />,
     );
 

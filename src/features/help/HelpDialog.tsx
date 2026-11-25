@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  ArrowRight,
-  BookOpenText,
-  Check,
-  ChevronDown,
-  Copy,
-  ExternalLink,
-  Search,
-} from "lucide-react";
+  ArrowRightIcon,
+  ArrowSquareOutIcon,
+  BookOpenTextIcon,
+  CaretDownIcon,
+  CheckIcon,
+  CopyIcon,
+  MagnifyingGlassIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -421,7 +421,7 @@ function HelpBody() {
           >
             {!hasResults ? (
               <EmptyState
-                icon={BookOpenText}
+                icon={BookOpenTextIcon}
                 title={t("help.noMatchesTitle")}
                 body={t("help.noMatchesBody", { query: query.trim() })}
                 action={{
@@ -485,7 +485,7 @@ function HelpBody() {
                                     </Tag>
                                   ) : null}
                                 </span>
-                                <ChevronDown
+                                <CaretDownIcon
                                   size={15}
                                   className="help-trouble-chevron"
                                   aria-hidden="true"
@@ -510,7 +510,7 @@ function HelpBody() {
                                       }
                                       onClick={openPrivacySettings}
                                     >
-                                      <ExternalLink
+                                      <ArrowSquareOutIcon
                                         size={13}
                                         aria-hidden="true"
                                       />
@@ -521,7 +521,7 @@ function HelpBody() {
                                       onClick={() => openSettings("scanning")}
                                     >
                                       {t("help.openScanningSettings")}
-                                      <ArrowRight
+                                      <ArrowRightIcon
                                         size={13}
                                         className="rtl-flip"
                                         aria-hidden="true"
@@ -535,7 +535,7 @@ function HelpBody() {
                                       onClick={() => runAction(topic.action!)}
                                     >
                                       {topic.action.label}
-                                      <ArrowRight
+                                      <ArrowRightIcon
                                         size={13}
                                         className="rtl-flip"
                                         aria-hidden="true"
@@ -582,7 +582,10 @@ function HelpBody() {
                                     className="help-operator-chip"
                                     onClick={() => trySearchExample(example)}
                                   >
-                                    <Search size={11} aria-hidden="true" />
+                                    <MagnifyingGlassIcon
+                                      size={11}
+                                      aria-hidden="true"
+                                    />
                                     <code>{example}</code>
                                   </button>
                                 </Tooltip>
@@ -610,9 +613,9 @@ function HelpBody() {
                                   onClick={() => void handleCopyCli()}
                                 >
                                   {copiedCli ? (
-                                    <Check size={13} aria-hidden="true" />
+                                    <CheckIcon size={13} aria-hidden="true" />
                                   ) : (
-                                    <Copy size={13} aria-hidden="true" />
+                                    <CopyIcon size={13} aria-hidden="true" />
                                   )}
                                 </IconButton>
                               </Tooltip>
@@ -626,7 +629,7 @@ function HelpBody() {
                                 onClick={() => runAction(topic.action!)}
                               >
                                 {topic.action.label}
-                                <ArrowRight
+                                <ArrowRightIcon
                                   size={13}
                                   className="rtl-flip"
                                   aria-hidden="true"

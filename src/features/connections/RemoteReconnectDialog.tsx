@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { FolderOpen, KeyRound, LockKeyhole, ShieldAlert } from "lucide-react";
+import {
+  FolderOpenIcon,
+  KeyIcon,
+  LockKeyIcon,
+  ShieldWarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import { api } from "@/lib/api";
@@ -228,7 +233,7 @@ export default function RemoteReconnectDialog() {
                         variant="ghost"
                         size="sm"
                       >
-                        <FolderOpen size={15} />
+                        <FolderOpenIcon size={15} />
                         {t("connections.chooseKey")}
                       </Button>
                     </div>
@@ -251,7 +256,7 @@ export default function RemoteReconnectDialog() {
               ) : null}
               {challenge ? (
                 <div className="connection-challenge">
-                  <ShieldAlert size={18} />
+                  <ShieldWarningIcon size={18} />
                   <div>
                     <p>{t("connections.hostKeyUnknown")}</p>
                     <code dir="ltr">{challenge.fingerprint}</code>
@@ -275,7 +280,7 @@ export default function RemoteReconnectDialog() {
               ) : null}
               {mismatch ? (
                 <div className="connection-challenge danger">
-                  <ShieldAlert size={18} />
+                  <ShieldWarningIcon size={18} />
                   <div>
                     <p>{t("connections.hostKeyMismatch")}</p>
                     <code dir="ltr">{mismatch.presented_fingerprint}</code>
@@ -301,7 +306,7 @@ export default function RemoteReconnectDialog() {
               disabled={testing}
               variant="ghost"
             >
-              {testing ? <Spinner size={15} /> : <KeyRound size={15} />}
+              {testing ? <Spinner size={15} /> : <KeyIcon size={15} />}
               {t("connections.test")}
             </Button>
             <Button
@@ -310,7 +315,7 @@ export default function RemoteReconnectDialog() {
               disabled={!form || testing}
               variant="primary"
             >
-              <LockKeyhole size={15} />
+              <LockKeyIcon size={15} />
               {t("connections.scan")}
             </Button>
           </div>

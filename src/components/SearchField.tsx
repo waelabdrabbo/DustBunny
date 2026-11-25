@@ -5,7 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Search, X } from "lucide-react";
+import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import IconButton from "./IconButton";
 
@@ -66,7 +66,7 @@ export default function SearchField({
         fieldRef.current?.focus();
       }}
     >
-      <Search
+      <MagnifyingGlassIcon
         size={variant === "bar" ? 19 : 14}
         className="search-field-icon"
         aria-hidden="true"
@@ -94,7 +94,7 @@ export default function SearchField({
             fieldRef.current?.focus();
           }}
         >
-          <X size={13} aria-hidden="true" />
+          <XIcon size={13} aria-hidden="true" />
         </IconButton>
       ) : null}
       {trailing}

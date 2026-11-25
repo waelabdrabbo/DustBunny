@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
-import { Clock3, GitCompareArrows } from "lucide-react";
+import { ClockIcon, GitDiffIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -106,7 +106,7 @@ export default function HistoryPanel({
             ) : null}
             {!history.isLoading && !history.isError && runs.length === 0 ? (
               <div className="empty-panel">
-                <Clock3 size={20} />
+                <ClockIcon size={20} />
                 <h3>{t("history.empty")}</h3>
                 <p>{t("history.emptyBody")}</p>
               </div>
@@ -124,12 +124,12 @@ export default function HistoryPanel({
             <p className="form-error">{errorMessage(history.error)}</p>
           ) : !currentRun ? (
             <PaneMessage
-              icon={<GitCompareArrows size={20} />}
+              icon={<GitDiffIcon size={20} />}
               text={t("history.currentNotRecorded")}
             />
           ) : others.length === 0 ? (
             <PaneMessage
-              icon={<GitCompareArrows size={20} />}
+              icon={<GitDiffIcon size={20} />}
               text={t("history.noOtherRuns")}
             />
           ) : selectedRun && ordered ? (

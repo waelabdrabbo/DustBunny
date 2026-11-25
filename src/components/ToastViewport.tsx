@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type Toast } from "@/lib/store";
 import { useReducedMotion } from "@/lib/useReducedMotion";
@@ -121,7 +121,7 @@ export default function ToastViewport() {
               onClick={() => dismiss(toast.id)}
               label={t("common.dismiss")}
             >
-              <X size={14} />
+              <XIcon size={14} />
             </IconButton>
           </div>
         </div>

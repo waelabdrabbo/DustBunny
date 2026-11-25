@@ -1,4 +1,10 @@
-import { Cloud, Download, HardDrive, House, Monitor } from "lucide-react";
+import {
+  CloudIcon,
+  DownloadSimpleIcon,
+  HardDriveIcon,
+  HouseIcon,
+  MonitorIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { formatBytes } from "@/lib/format";
 import type { CommonDir, VolumeInfo } from "@/lib/types";
@@ -8,23 +14,23 @@ type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
 
 const commonDirCopy: Record<
   OfferedDir,
-  { title: string; meta: string; icon: typeof House }
+  { title: string; meta: string; icon: typeof HouseIcon }
 > = {
   downloads: {
     title: "home.startDownloads",
     meta: "home.startDownloadsMeta",
-    icon: Download,
+    icon: DownloadSimpleIcon,
   },
   desktop: {
     title: "home.startDesktop",
     meta: "home.startDesktopMeta",
-    icon: Monitor,
+    icon: MonitorIcon,
   },
 };
 
 interface StartCardProps {
   start: string;
-  icon: typeof House;
+  icon: typeof HouseIcon;
   title: string;
   meta: string;
   disabled: boolean;
@@ -49,7 +55,7 @@ function StartCard({
         onClick={onClick}
       >
         <span className="start-card-mark" aria-hidden="true">
-          <Icon size={18} strokeWidth={1.8} />
+          <Icon size={18} />
         </span>
         <span className="start-card-copy">
           <span className="start-card-title">{title}</span>
@@ -86,7 +92,7 @@ export function StartPanel({
       <StartCard
         key="home"
         start="home"
-        icon={House}
+        icon={HouseIcon}
         title={t("home.startHome")}
         meta={t("home.startHomeMeta")}
         disabled={choosing}
@@ -116,7 +122,7 @@ export function StartPanel({
       <StartCard
         key="remote"
         start="remote"
-        icon={Cloud}
+        icon={CloudIcon}
         title={t("home.startRemote")}
         meta={t("home.startRemoteMeta")}
         disabled={choosing}
@@ -129,7 +135,7 @@ export function StartPanel({
     <StartCard
       key="volume"
       start="volume"
-      icon={HardDrive}
+      icon={HardDriveIcon}
       title={volume.name || volume.mount}
       meta={t("home.startVolumeMeta", {
         used: formatBytes(volume.used_bytes, locale),

@@ -54,6 +54,7 @@ import { isRemoteSummary } from "@/lib/remote";
 import { useRescan } from "@/features/history/useRescan";
 import { confirmDestructive } from "@/lib/confirm";
 import { TooltipProvider } from "@/components/Tooltip";
+import { IconContext, type IconProps } from "@phosphor-icons/react";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import { useStartScan } from "@/features/scan/useStartScan";
@@ -64,6 +65,8 @@ const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { IndexStatus, ScanSummary } from "@/lib/types";
+
+const ICON_DEFAULTS: IconProps = { size: 24, weight: "bold" };
 
 const LAST_ROUTE_KEY = "dustbunny.lastRoute";
 const STATIC_ROUTES = new Set([
@@ -582,25 +585,29 @@ export default function App() {
 
   return (
     <DirectionProvider dir={dirForLocale(locale)}>
-      <TooltipProvider>
-        <Suspense fallback={null}>
-          <Routes>
-            <Route
-              element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
-            >
-              <Route index element={<HomePage />} />
-              <Route path="scan/:scanId" element={<ScanPage />} />
-              <Route path="cleanup" element={<CleanupPage />} />
-              <Route path="apps" element={<AppsPage />} />
-              <Route path="debloat" element={<DebloatPage />} />
-              <Route path="history" element={<HistoryPage />} />
-              <Route path="settings" element={<SettingsRedirect />} />
-              <Route path="help" element={<HelpRedirect />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </Suspense>
-      </TooltipProvider>
+      <IconContext.Provider value={ICON_DEFAULTS}>
+        <TooltipProvider>
+          <Suspense fallback={null}>
+            <Routes>
+              <Route
+                element={
+                  <AppShell version={appInfo.data?.version ?? "0.1.0"} />
+                }
+              >
+                <Route index element={<HomePage />} />
+                <Route path="scan/:scanId" element={<ScanPage />} />
+                <Route path="cleanup" element={<CleanupPage />} />
+                <Route path="apps" element={<AppsPage />} />
+                <Route path="debloat" element={<DebloatPage />} />
+                <Route path="history" element={<HistoryPage />} />
+                <Route path="settings" element={<SettingsRedirect />} />
+                <Route path="help" element={<HelpRedirect />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </Suspense>
+        </TooltipProvider>
+      </IconContext.Provider>
     </DirectionProvider>
   );
 }

@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import IconButton from "./IconButton";
 
@@ -19,7 +19,7 @@ export default function DialogCloseButton({ size = "md", className }: Props) {
         className={className}
         label={t("common.close")}
       >
-        <X size={size === "sm" ? 14 : 16} />
+        <XIcon size={size === "sm" ? 14 : 16} />
       </IconButton>
     </Dialog.Close>
   );

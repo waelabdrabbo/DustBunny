@@ -2,17 +2,16 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
-  CircleHelp,
-  Eraser,
-  History,
-  Keyboard,
-  Package,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ScanSearch,
-  Settings,
-  SlidersHorizontal,
-} from "lucide-react";
+  BroomIcon,
+  ClockCounterClockwiseIcon,
+  GearSixIcon,
+  KeyboardIcon,
+  PackageIcon,
+  QuestionIcon,
+  ScanIcon,
+  SidebarSimpleIcon,
+  SlidersHorizontalIcon,
+} from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import SearchOverlay from "@/features/search/SearchOverlay";
@@ -47,11 +46,11 @@ function prefetchRoute(to: string) {
 }
 
 const items = [
-  { to: "/", key: "nav.scan", icon: ScanSearch, end: true },
-  { to: "/cleanup", key: "nav.cleanup", icon: Eraser },
-  { to: "/apps", key: "nav.apps", icon: Package },
-  { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontal },
-  { to: "/history", key: "nav.history", icon: History },
+  { to: "/", key: "nav.scan", icon: ScanIcon, end: true },
+  { to: "/cleanup", key: "nav.cleanup", icon: BroomIcon },
+  { to: "/apps", key: "nav.apps", icon: PackageIcon },
+  { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontalIcon },
+  { to: "/history", key: "nav.history", icon: ClockCounterClockwiseIcon },
 ];
 
 const SettingsDialog = lazy(() => import("@/features/settings/SettingsDialog"));
@@ -112,11 +111,7 @@ export default function AppShell({ version }: Props) {
           label={railLabel}
           onClick={() => setRailCollapsed(!collapsed)}
         >
-          {collapsed ? (
-            <PanelLeftOpen size={16} />
-          ) : (
-            <PanelLeftClose size={16} />
-          )}
+          <SidebarSimpleIcon size={16} />
         </IconButton>
       </Tooltip>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
@@ -145,7 +140,7 @@ export default function AppShell({ version }: Props) {
                 cn("rail-link", isActive && "is-active")
               }
             >
-              <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+              <Icon size={18} weight="duotone" aria-hidden="true" />
               <span>{t(key)}</span>
             </NavLink>
           ))}
@@ -160,7 +155,7 @@ export default function AppShell({ version }: Props) {
             onFocus={prefetchHelp}
             onClick={openHelp}
           >
-            <CircleHelp size={18} strokeWidth={1.8} aria-hidden="true" />
+            <QuestionIcon size={18} weight="duotone" aria-hidden="true" />
             <span>{t("nav.help")}</span>
           </button>
           <button
@@ -172,7 +167,7 @@ export default function AppShell({ version }: Props) {
             onFocus={prefetchSettings}
             onClick={() => openSettings()}
           >
-            <Settings size={18} strokeWidth={1.8} aria-hidden="true" />
+            <GearSixIcon size={18} weight="duotone" aria-hidden="true" />
             <span>{t("nav.settings")}</span>
           </button>
           <div className="rail-utility-row">
@@ -183,7 +178,7 @@ export default function AppShell({ version }: Props) {
               aria-expanded={shortcutsOpen}
               onClick={() => useAppStore.getState().setShortcutsOpen(true)}
             >
-              <Keyboard size={18} strokeWidth={1.8} aria-hidden="true" />
+              <KeyboardIcon size={18} weight="duotone" aria-hidden="true" />
               <span>{t("help.shortcutsTitle")}</span>
             </button>
             <span className="rail-version">v{version}</span>

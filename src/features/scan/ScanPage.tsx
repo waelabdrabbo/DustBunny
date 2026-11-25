@@ -9,21 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  CircleAlert,
-  Download,
-  Eraser,
-  FolderOpen,
-  MoreHorizontal,
-  Pause,
-  Play,
-  RefreshCw,
-  Search,
-  Square,
-  X,
-} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SunburstCanvas, {
@@ -44,7 +29,23 @@ import {
   groupPageLimit,
   type MoreGroupFrame,
 } from "@/lib/moreGroup";
-import { File, Folder } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  ArrowsClockwiseIcon,
+  BroomIcon,
+  DotsThreeIcon,
+  DownloadSimpleIcon,
+  FileIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  MagnifyingGlassIcon,
+  PauseIcon,
+  PlayIcon,
+  StopIcon,
+  WarningCircleIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -778,7 +779,7 @@ export default function ScanPage() {
         <EmptyState
           size="large"
           level={2}
-          icon={CircleAlert}
+          icon={WarningCircleIcon}
           title={t("scan.notFound")}
           body={errorMessage(summary.error)}
           action={{
@@ -925,19 +926,19 @@ export default function ScanPage() {
   const scanMenuItems: ContextMenuEntry[] = [
     {
       label: t("scan.openRoot"),
-      icon: <FolderOpen size={15} />,
+      icon: <FolderOpenIcon size={15} />,
       onSelect: () => void reveal(primaryRoot),
       disabled: !primaryRoot || remote,
     },
     {
       label: remote ? t("connections.reconnectTitle") : t("scan.rescan"),
-      icon: <RefreshCw size={15} />,
+      icon: <ArrowsClockwiseIcon size={15} />,
       onSelect: rescanAction,
       disabled: scanning || rescan.isPending,
     },
     {
       label: t("export.menuAction"),
-      icon: <Download size={15} />,
+      icon: <DownloadSimpleIcon size={15} />,
       onSelect: () => setExportOpen(true),
       disabled: scanning || data.status !== "complete",
     },
@@ -960,7 +961,7 @@ export default function ScanPage() {
                 onClick={() => navigate("/")}
                 label={t("scan.backHome")}
               >
-                <ArrowLeft size={17} className="rtl-flip" />
+                <ArrowLeftIcon size={17} className="rtl-flip" />
               </IconButton>
               <div className="scan-head-heading">
                 <Tooltip value={rootPaths.join(", ") || undefined}>
@@ -1022,9 +1023,9 @@ export default function ScanPage() {
                           aria-label={liveHint}
                         >
                           {livePaused ? (
-                            <Play size={11} />
+                            <PlayIcon size={11} />
                           ) : (
-                            <Pause size={11} />
+                            <PauseIcon size={11} />
                           )}
                         </button>
                         {livePaused ? (
@@ -1046,7 +1047,7 @@ export default function ScanPage() {
                   disabled={cancel.isPending}
                   variant="danger-ghost"
                 >
-                  <Square size={13} />
+                  <StopIcon size={13} />
                   {t("scan.stop")}
                 </Button>
               ) : cleanState ? (
@@ -1059,7 +1060,7 @@ export default function ScanPage() {
                   onClick={rescanAction}
                   loading={rescan.isPending}
                   variant="primary"
-                  icon={<RefreshCw size={14} />}
+                  icon={<ArrowsClockwiseIcon size={14} />}
                 >
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </Button>
@@ -1069,7 +1070,7 @@ export default function ScanPage() {
                   onClick={() => setTab("cleanup")}
                   variant="primary"
                 >
-                  <Eraser size={14} aria-hidden="true" />
+                  <BroomIcon size={14} aria-hidden="true" />
                   {reviewLabel}
                 </Button>
               )}
@@ -1080,7 +1081,7 @@ export default function ScanPage() {
                     label={t("scan.moreActions")}
                     className="scan-menu-trigger"
                   >
-                    <MoreHorizontal size={16} />
+                    <DotsThreeIcon size={16} />
                   </IconButton>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
@@ -1225,7 +1226,7 @@ export default function ScanPage() {
                 variant="ghost"
                 size="sm"
               >
-                <Search size={14} aria-hidden="true" />
+                <MagnifyingGlassIcon size={14} aria-hidden="true" />
                 {t("search.here")}
               </Button>
             ) : null}
@@ -1236,7 +1237,7 @@ export default function ScanPage() {
                   onClick={stepUp}
                   label={t("chart.backToParent")}
                 >
-                  <ArrowUpRight size={16} className="back-up-icon" />
+                  <ArrowUpRightIcon size={16} className="back-up-icon" />
                 </IconButton>
               </Tooltip>
             ) : null}
@@ -1347,7 +1348,7 @@ export default function ScanPage() {
           <section className="chart-stage" data-lens={activeLens}>
             {data.error ? (
               <div className="chart-scan-overlay is-error">
-                <CircleAlert size={16} />
+                <WarningCircleIcon size={16} />
                 <span>{data.error}</span>
               </div>
             ) : scanning && progress ? (
@@ -1423,7 +1424,7 @@ export default function ScanPage() {
                       markSeen("dustbunny.chartHintSeen", "v1");
                     }}
                   >
-                    <X size={13} />
+                    <XIcon size={13} />
                   </IconButton>
                 </p>
               ) : null}
@@ -1435,7 +1436,7 @@ export default function ScanPage() {
               ) : null}
               {layout.isError ? (
                 <div className="chart-loading error">
-                  <CircleAlert size={18} />
+                  <WarningCircleIcon size={18} />
                   {t("errors.layout")}
                   <RetryAction
                     label={t("common.retry")}
@@ -1446,7 +1447,7 @@ export default function ScanPage() {
               {layout.data && focusDisplay ? (
                 focusDisplay.children.length === 0 ? (
                   <div className="chart-empty">
-                    <Eraser size={22} />
+                    <BroomIcon size={22} />
                     <h3>{t("chart.empty")}</h3>
                   </div>
                 ) : chart === "sunburst" ? (
@@ -1733,7 +1734,11 @@ export default function ScanPage() {
             className="carry-ghost is-chart-carry"
             aria-hidden="true"
           >
-            {chartCarry.is_dir ? <Folder size={14} /> : <File size={14} />}
+            {chartCarry.is_dir ? (
+              <FolderIcon size={14} />
+            ) : (
+              <FileIcon size={14} />
+            )}
             <span dir="auto">{shortName(chartCarry.name)}</span>
             <strong>{formatBytes(chartCarry.bytes, locale)}</strong>
           </div>

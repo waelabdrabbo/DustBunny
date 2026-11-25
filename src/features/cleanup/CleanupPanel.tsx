@@ -10,17 +10,17 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  AlertTriangle,
-  Check,
-  Download,
-  ExternalLink,
-  FolderOpen,
-  History,
-  ShieldCheck,
-  SlidersHorizontal,
-  Trash2,
-  X,
-} from "lucide-react";
+  ArrowSquareOutIcon,
+  CheckIcon,
+  ClockCounterClockwiseIcon,
+  DownloadSimpleIcon,
+  FolderOpenIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
+  TrashIcon,
+  WarningIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
@@ -1267,7 +1267,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return (
       <EmptyState
         size="large"
-        icon={AlertTriangle}
+        icon={WarningIcon}
         level={2}
         title={t("errors.generic")}
         body={errorMessage(cleanup.error)}
@@ -1296,7 +1296,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     <div className="cleanup-workspace">
       {error ? (
         <div className="cleanup-error">
-          <AlertTriangle size={15} />
+          <WarningIcon size={15} />
           <span>{error}</span>
           <IconButton
             type="button"
@@ -1304,7 +1304,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             onClick={() => setError(null)}
             label={t("common.close")}
           >
-            <X size={13} />
+            <XIcon size={13} />
           </IconButton>
         </div>
       ) : null}
@@ -1403,7 +1403,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  icon={<SlidersHorizontal size={13} />}
+                  icon={<SlidersHorizontalIcon size={13} />}
                   onClick={() => setRulesOpen(true)}
                   aria-label={t("cleanup.rulesTitle")}
                 >
@@ -1413,7 +1413,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  icon={<History size={13} />}
+                  icon={<ClockCounterClockwiseIcon size={13} />}
                   onClick={() => setHistoryOpen(true)}
                   aria-label={t("cleanup.historyTitle")}
                 >
@@ -1423,7 +1423,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  icon={<Download size={13} />}
+                  icon={<DownloadSimpleIcon size={13} />}
                   onClick={() => setExportOpen(true)}
                   aria-label={t("export.menuAction")}
                 >
@@ -1515,7 +1515,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       type="button"
                       size="sm"
                       variant="ghost"
-                      icon={<FolderOpen size={13} />}
+                      icon={<FolderOpenIcon size={13} />}
                       aria-label={t("cleanup.preferFolder")}
                       disabled={duplicateBusy !== null}
                       onClick={() => void choosePreferFolder()}
@@ -1535,7 +1535,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                       disabled={duplicateBusy !== null}
                       onClick={clearPreferFolder}
                     >
-                      <X size={12} aria-hidden="true" />
+                      <XIcon size={12} aria-hidden="true" />
                     </IconButton>
                   ) : null}
                 </div>
@@ -1626,7 +1626,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 <Notice
                   variant="note"
                   tone="warning"
-                  icon={AlertTriangle}
+                  icon={WarningIcon}
                   className="cleanup-scan-note"
                   actions={
                     <TextButton
@@ -1666,7 +1666,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  icon={<ExternalLink size={13} />}
+                  icon={<ArrowSquareOutIcon size={13} />}
                   onClick={() => void api.openTrash().catch(fail)}
                 >
                   {t("cleanup.openTrash")}
@@ -1680,7 +1680,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     (!trashInfo.data.restricted && trashInfo.data.items === 0)
                   }
                   loading={emptyTrash.isPending}
-                  icon={<Trash2 size={13} />}
+                  icon={<TrashIcon size={13} />}
                   onClick={() => void requestEmptyTrash()}
                 >
                   {t("cleanup.emptyTrash")}
@@ -1793,7 +1793,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <Button
               variant={embedded ? "ghost" : "primary"}
               disabled={selectedItems.length === 0 || preview.isPending}
-              icon={<Trash2 size={15} />}
+              icon={<TrashIcon size={15} />}
               onClick={() => preview.mutate()}
             >
               {t("cleanup.review")}
@@ -1818,7 +1818,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               <>
                 <div className="dialog-body">
                   <p className="cleanup-review-ledger">
-                    <ShieldCheck size={14} aria-hidden="true" />
+                    <ShieldCheckIcon size={14} aria-hidden="true" />
                     <span>
                       {t(
                         pluralize(
@@ -1844,18 +1844,18 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   />
                   {plan.warnings.map((warning) => (
                     <p className="cleanup-warning" key={warning}>
-                      <AlertTriangle size={14} /> {warning}
+                      <WarningIcon size={14} /> {warning}
                     </p>
                   ))}
                   {duplicateConflicts > 0 ? (
                     <p className="cleanup-warning">
-                      <AlertTriangle size={14} />{" "}
+                      <WarningIcon size={14} />{" "}
                       {t("cleanup.duplicateAllSelected")}
                     </p>
                   ) : null}
                   {hasLeftovers ? (
                     <p className="cleanup-warning">
-                      <AlertTriangle size={14} /> {t("cleanup.leftoverWarning")}
+                      <WarningIcon size={14} /> {t("cleanup.leftoverWarning")}
                     </p>
                   ) : null}
                   <div className="cleanup-mode">
@@ -1871,7 +1871,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                         aria-pressed={mode === "trash"}
                         onClick={() => setMode("trash")}
                       >
-                        <Trash2 size={13} /> {t("cleanup.moveToTrash")}
+                        <TrashIcon size={13} /> {t("cleanup.moveToTrash")}
                       </button>
                       <button
                         type="button"
@@ -1887,7 +1887,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </div>
                   {mode === "permanent" ? (
                     <div className="permanent-warning">
-                      <AlertTriangle size={16} />
+                      <WarningIcon size={16} />
                       <div>
                         <strong>{t("cleanup.permanentWarning")}</strong>
                       </div>
@@ -1904,7 +1904,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     variant={mode === "permanent" ? "danger" : "primary"}
                     disabled={execute.isPending}
                     loading={execute.isPending}
-                    icon={<Trash2 size={15} />}
+                    icon={<TrashIcon size={15} />}
                     onClick={() => void requestExecute()}
                   >
                     {mode === "permanent"
@@ -1935,7 +1935,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           >
             <DialogCloseButton />
             <div className="result-icon">
-              <Check size={24} />
+              <CheckIcon size={24} />
             </div>
             <Dialog.Title className="dialog-title">
               {t("cleanup.resultTitle")}

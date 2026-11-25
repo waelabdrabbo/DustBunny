@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Clock, MoreHorizontal, Pin, Trash2 } from "lucide-react";
+import {
+  ClockIcon,
+  DotsThreeIcon,
+  PushPinIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -189,7 +194,7 @@ export default function HistoryPage() {
         <EmptyState
           size="large"
           level={2}
-          icon={Clock}
+          icon={ClockIcon}
           title={t("errors.history")}
           body={errorMessage(history.error)}
           action={{
@@ -282,7 +287,7 @@ export default function HistoryPage() {
               },
               {
                 label: t("history.delete"),
-                icon: <Trash2 size={14} aria-hidden="true" />,
+                icon: <TrashIcon size={14} aria-hidden="true" />,
                 danger: true,
                 onSelect: () => deleteScan(scan.id),
               },
@@ -309,7 +314,7 @@ export default function HistoryPage() {
                     <span className="history-table-path">
                       {scan.pinned ? (
                         <>
-                          <Pin
+                          <PushPinIcon
                             size={12}
                             className="history-table-pin"
                             aria-hidden="true"
@@ -436,7 +441,7 @@ function RowMenu({
           type="button"
           label={t("history.rowActions")}
         >
-          <MoreHorizontal size={16} />
+          <DotsThreeIcon size={16} />
         </IconButton>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  CheckCircle2,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
+  ArrowsClockwiseIcon,
+  CheckCircleIcon,
+  ShieldCheckIcon,
+  ShieldWarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -94,7 +94,7 @@ export default function AccessNotice({
       <Notice
         className="access-inline"
         tone="warning"
-        icon={ShieldAlert}
+        icon={ShieldWarningIcon}
         actions={
           <TextButton type="button" onClick={openSettings}>
             {t("access.openSettings")}
@@ -111,7 +111,7 @@ export default function AccessNotice({
       <Notice
         variant="banner"
         tone="warning"
-        icon={ShieldAlert}
+        icon={ShieldWarningIcon}
         title={t("access.title")}
         actions={
           <>
@@ -142,7 +142,7 @@ export default function AccessNotice({
       <Notice
         variant="banner"
         tone="positive"
-        icon={CheckCircle2}
+        icon={CheckCircleIcon}
         title={t("access.grantedTitle")}
         actions={
           <>
@@ -151,7 +151,7 @@ export default function AccessNotice({
                 type="button"
                 variant="ghost"
                 size="sm"
-                icon={<RefreshCw size={14} />}
+                icon={<ArrowsClockwiseIcon size={14} />}
                 onClick={rescan}
               >
                 {t("access.rescan")}
@@ -217,7 +217,7 @@ export function AccessSettings() {
         <div className="settings-row">
           <div className="settings-row-copy">
             <div className="settings-readonly">
-              <ShieldCheck size={16} />
+              <ShieldCheckIcon size={16} />
               <div>
                 <span>{t("access.statusLabel")}</span>
                 <strong

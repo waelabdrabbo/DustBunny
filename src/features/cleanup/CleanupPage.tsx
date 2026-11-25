@@ -1,13 +1,13 @@
 import {
-  AlertTriangle,
-  FolderOpen,
-  HardDrive,
-  Laptop,
-  RefreshCw,
-  ScanLine,
-  ShieldCheck,
-  Square,
-} from "lucide-react";
+  ArrowsClockwiseIcon,
+  FolderOpenIcon,
+  HardDriveIcon,
+  LaptopIcon,
+  ScanIcon,
+  ShieldCheckIcon,
+  StopIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -102,7 +102,7 @@ export default function CleanupPage() {
                   variant={hasItems ? "ghost" : "primary"}
                   disabled={busy}
                   loading={busy}
-                  icon={<RefreshCw size={14} />}
+                  icon={<ArrowsClockwiseIcon size={14} />}
                   onClick={rescan}
                 >
                   {t("scan.rescan")}
@@ -112,7 +112,7 @@ export default function CleanupPage() {
                   disabled={busy}
                   onClick={pickAndStart}
                   variant="ghost"
-                  icon={<FolderOpen size={16} />}
+                  icon={<FolderOpenIcon size={16} />}
                 >
                   {t("common.chooseFolder")}
                 </Button>
@@ -124,7 +124,7 @@ export default function CleanupPage() {
     >
       {phase === "unavailable" ? (
         <EmptyState
-          icon={Laptop}
+          icon={LaptopIcon}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
@@ -139,7 +139,7 @@ export default function CleanupPage() {
           <div className="cleanup-start-main">
             {homeDir ? (
               <div className="cleanup-scope-chip">
-                <FolderOpen size={13} aria-hidden="true" />
+                <FolderOpenIcon size={13} aria-hidden="true" />
                 <span className="cleanup-scope-tag">
                   {t("cleanup.scopeLabel")}
                 </span>
@@ -157,7 +157,7 @@ export default function CleanupPage() {
                 type="button"
                 disabled={busy || infoLoading}
                 loading={busy}
-                icon={<ScanLine size={15} />}
+                icon={<ScanIcon size={15} />}
                 onClick={startHome}
                 variant="primary"
               >
@@ -193,7 +193,7 @@ export default function CleanupPage() {
               const Icon = categoryIcon[category];
               return (
                 <li key={category}>
-                  <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <Icon size={15} aria-hidden="true" />
                   <div className="cleanup-def-copy">
                     <strong>
                       {t(`cleanup.${cleanupCategoryKey[category]}`)}
@@ -219,7 +219,7 @@ export default function CleanupPage() {
               onClick={stop}
               loading={stopping}
               variant="danger-ghost"
-              icon={<Square size={13} />}
+              icon={<StopIcon size={13} />}
             >
               {t("scan.stop")}
             </Button>
@@ -269,7 +269,7 @@ export default function CleanupPage() {
 
       {phase === "failed" ? (
         <section className="cleanup-state">
-          <AlertTriangle size={22} />
+          <WarningIcon size={22} />
           <h2>{t("scan.failed")}</h2>
           <p>{t("cleanup.failedBody")}</p>
           {summary?.error ? (
@@ -282,7 +282,7 @@ export default function CleanupPage() {
               onClick={rescan}
               variant="primary"
             >
-              <RefreshCw size={14} />
+              <ArrowsClockwiseIcon size={14} />
               {t("common.retry")}
             </Button>
             <TextButton type="button" disabled={busy} onClick={pickAndStart}>
@@ -294,7 +294,7 @@ export default function CleanupPage() {
 
       {phase === "canceled" ? (
         <section className="cleanup-state">
-          <Square size={20} />
+          <StopIcon size={20} />
           <h2>{t("scan.canceled")}</h2>
           <p>{t("cleanup.canceledBody")}</p>
           <div className="state-actions">
@@ -304,7 +304,7 @@ export default function CleanupPage() {
               onClick={rescan}
               variant="primary"
             >
-              <RefreshCw size={14} />
+              <ArrowsClockwiseIcon size={14} />
               {t("cleanup.startAgain")}
             </Button>
             <TextButton type="button" disabled={busy} onClick={pickAndStart}>
@@ -316,7 +316,7 @@ export default function CleanupPage() {
 
       {phase === "missing" ? (
         <section className="cleanup-state">
-          <HardDrive size={22} />
+          <HardDriveIcon size={22} />
           <h2>{t("cleanup.missingTitle")}</h2>
           <p>{t("cleanup.missingBody")}</p>
           <div className="state-actions">
@@ -326,7 +326,7 @@ export default function CleanupPage() {
               onClick={rescan}
               variant="primary"
             >
-              <RefreshCw size={14} />
+              <ArrowsClockwiseIcon size={14} />
               {t("cleanup.startAgain")}
             </Button>
             <TextButton type="button" disabled={busy} onClick={pickAndStart}>
@@ -338,7 +338,7 @@ export default function CleanupPage() {
 
       {phase === "read-only" ? (
         <section className="cleanup-state">
-          <HardDrive size={22} />
+          <HardDriveIcon size={22} />
           <h2>{t("cleanup.readOnlyTitle")}</h2>
           <p>{t("cleanup.readOnlyBody")}</p>
           <div className="state-actions">
@@ -348,7 +348,7 @@ export default function CleanupPage() {
               onClick={pickAndStart}
               variant="primary"
             >
-              <FolderOpen size={14} />
+              <FolderOpenIcon size={14} />
               {t("common.chooseFolder")}
             </Button>
           </div>
@@ -357,7 +357,7 @@ export default function CleanupPage() {
 
       {phase === "error" ? (
         <section className="cleanup-state">
-          <AlertTriangle size={22} />
+          <WarningIcon size={22} />
           <h2>{t("cleanup.errorTitle")}</h2>
           <p>{t("cleanup.errorBody")}</p>
           {cleanup.error ? (
@@ -381,7 +381,7 @@ export default function CleanupPage() {
         <>
           <AccessNotice variant="inline" />
           <p className="cleanup-result-meta">
-            <HardDrive size={14} aria-hidden="true" />
+            <HardDriveIcon size={14} aria-hidden="true" />
             <Tooltip value={rootPath}>
               <span
                 tabIndex={0}
@@ -413,7 +413,7 @@ export default function CleanupPage() {
       ) : null}
 
       {phase !== "unavailable" ? (
-        <PageFooter icon={ShieldCheck} note={t("cleanup.safetyShort")} />
+        <PageFooter icon={ShieldCheckIcon} note={t("cleanup.safetyShort")} />
       ) : null}
     </Page>
   );

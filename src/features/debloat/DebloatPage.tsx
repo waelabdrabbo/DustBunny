@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  History,
-  Laptop,
-  LockKeyhole,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  ArrowsClockwiseIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CheckIcon,
+  ClockCounterClockwiseIcon,
+  LaptopIcon,
+  LockKeyIcon,
+  MagnifyingGlassIcon,
+  ShieldCheckIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import SearchField from "@/components/SearchField";
@@ -63,8 +63,8 @@ import "./debloat.css";
 const ALL_CATEGORIES = "__all__";
 
 function capabilityIcon(available: boolean, protectedState: boolean) {
-  if (protectedState) return ShieldCheck;
-  return available ? Check : AlertTriangle;
+  if (protectedState) return ShieldCheckIcon;
+  return available ? CheckIcon : WarningIcon;
 }
 
 function recordCounts(record: DebloatHistoryRecord) {
@@ -545,7 +545,7 @@ export default function DebloatPage() {
           type="button"
           variant="ghost"
           size="sm"
-          icon={<History size={13} />}
+          icon={<ClockCounterClockwiseIcon size={13} />}
           onClick={() => setHistoryOpen(true)}
         >
           {data.history.length > 0
@@ -559,7 +559,7 @@ export default function DebloatPage() {
           variant="ghost"
           size="sm"
           disabled={busy}
-          icon={<RotateCcw size={13} />}
+          icon={<ArrowCounterClockwiseIcon size={13} />}
           onClick={restoreAll}
         >
           {t("debloat.restoreAllCount", { count: data.baseline.length })}
@@ -572,7 +572,7 @@ export default function DebloatPage() {
           disabled={busy || overviewQuery.isFetching}
           onClick={() => void overviewQuery.refetch()}
         >
-          <RefreshCw
+          <ArrowsClockwiseIcon
             size={15}
             className={cn(overviewQuery.isFetching && "is-spinning")}
           />
@@ -640,16 +640,16 @@ export default function DebloatPage() {
       footer={
         desktop && data ? (
           <PageFooter
-            icon={ShieldCheck}
+            icon={ShieldCheckIcon}
             note={t("debloat.footer")}
-            trust={{ icon: ShieldCheck, label: t("debloat.footerTrust") }}
+            trust={{ icon: ShieldCheckIcon, label: t("debloat.footerTrust") }}
           />
         ) : undefined
       }
     >
       {!desktop ? (
         <EmptyState
-          icon={Laptop}
+          icon={LaptopIcon}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
@@ -665,7 +665,7 @@ export default function DebloatPage() {
       {desktop && overviewQuery.isError ? (
         <EmptyState
           size="large"
-          icon={AlertTriangle}
+          icon={WarningIcon}
           title={t("debloat.errorTitle")}
           body={t("debloat.errorBody")}
           detail={errorMessage(overviewQuery.error)}
@@ -702,7 +702,7 @@ export default function DebloatPage() {
                 {data.os.capabilities.map((capability) => {
                   const Icon =
                     capability.id === "admin"
-                      ? LockKeyhole
+                      ? LockKeyIcon
                       : capabilityIcon(
                           capability.available,
                           capability.protected,
@@ -753,7 +753,7 @@ export default function DebloatPage() {
           )}
 
           {data.os.supported && data.os.note ? (
-            <Notice tone="neutral" icon={AlertTriangle}>
+            <Notice tone="neutral" icon={WarningIcon}>
               {data.os.note}
             </Notice>
           ) : null}
@@ -969,7 +969,7 @@ export default function DebloatPage() {
                               }}
                             >
                               {active ? (
-                                <Check size={12} aria-hidden="true" />
+                                <CheckIcon size={12} aria-hidden="true" />
                               ) : null}
                               <span>
                                 {t(`debloat.preset${capitalization}`)}
@@ -1065,7 +1065,7 @@ export default function DebloatPage() {
                   <div className="debloat-ledger-scroll" ref={ledgerScrollRef}>
                     {visible.length === 0 ? (
                       <EmptyState
-                        icon={Search}
+                        icon={MagnifyingGlassIcon}
                         title={t("debloat.noMatchesTitle")}
                         body={t("debloat.noMatchesBody")}
                         action={
@@ -1101,9 +1101,9 @@ export default function DebloatPage() {
                               }
                             >
                               {unavailableExpanded ? (
-                                <ChevronDown size={14} aria-hidden="true" />
+                                <CaretDownIcon size={14} aria-hidden="true" />
                               ) : (
-                                <ChevronRight size={14} aria-hidden="true" />
+                                <CaretRightIcon size={14} aria-hidden="true" />
                               )}
                               <span>
                                 {t("debloat.unavailableGroup", {
@@ -1185,7 +1185,7 @@ export default function DebloatPage() {
                         variant="primary"
                         loading={planBusy}
                         disabled={busy}
-                        icon={<ShieldCheck size={14} />}
+                        icon={<ShieldCheckIcon size={14} />}
                         onClick={() => void openReview()}
                       >
                         {t("debloat.review")}
@@ -1197,7 +1197,7 @@ export default function DebloatPage() {
             </div>
           ) : (
             <section className="debloat-unsupported">
-              <AlertTriangle size={22} aria-hidden="true" />
+              <WarningIcon size={22} aria-hidden="true" />
               <h2>{t("debloat.unsupportedTitle")}</h2>
               <p>{data.os.note ?? t("debloat.unsupportedBody")}</p>
             </section>

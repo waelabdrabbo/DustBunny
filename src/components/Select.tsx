@@ -1,5 +1,5 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
-import { Check, ChevronDown } from "lucide-react";
+import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 
 export interface SelectOption {
@@ -48,7 +48,7 @@ export default function Select({
           placeholder={placeholder}
         />
         <SelectPrimitive.Icon asChild>
-          <ChevronDown size={14} className="select-trigger-icon" />
+          <CaretDownIcon size={14} className="select-trigger-icon" />
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
@@ -69,7 +69,7 @@ export default function Select({
                   {option.label}
                 </SelectPrimitive.ItemText>
                 <SelectPrimitive.ItemIndicator className="select-item-indicator">
-                  <Check size={13} aria-hidden="true" />
+                  <CheckIcon size={13} aria-hidden="true" />
                 </SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>
             ))}

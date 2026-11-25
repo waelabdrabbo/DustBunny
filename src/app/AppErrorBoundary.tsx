@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { CircleAlert } from "lucide-react";
+import { WarningCircleIcon } from "@phosphor-icons/react";
 import i18n from "@/i18n";
 import Button from "@/components/Button";
 import WindowDragStrip from "@/components/WindowDragStrip";
@@ -34,7 +34,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
         <WindowDragStrip />
         <div className="crash-panel" role="alert">
           <span className="crash-mark" aria-hidden="true">
-            <CircleAlert size={22} strokeWidth={1.7} />
+            <WarningCircleIcon size={22} />
           </span>
           <h1 className="crash-title">{i18n.t("errors.crashTitle")}</h1>
           <p className="crash-body">{i18n.t("errors.crashBody")}</p>

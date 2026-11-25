@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
@@ -20,7 +20,7 @@ export default function SearchLauncher() {
         setSearchOpen(true, event.detail > 0 ? "pointer" : "keyboard")
       }
     >
-      <Search size={16} aria-hidden="true" />
+      <MagnifyingGlassIcon size={16} aria-hidden="true" />
       <span className="search-launcher-label" dir="auto">
         {t("common.search")}
       </span>

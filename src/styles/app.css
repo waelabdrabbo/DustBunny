@@ -530,6 +530,23 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--text);
 }
 
+.rail-link svg path:not([opacity]) {
+  stroke: currentColor;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.rail-link svg [opacity] {
+  transition:
+    fill var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+.rail-link.is-active svg [opacity] {
+  fill: var(--accent);
+  opacity: 0.45;
+}
+
 .text-button:hover:not(:disabled) {
   background: var(--row-hover);
   color: var(--accent-text);

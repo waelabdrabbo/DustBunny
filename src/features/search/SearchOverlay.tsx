@@ -2,25 +2,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle,
-  Database,
-  Eraser,
-  File,
-  Folder,
-  History,
-  LayoutGrid,
-  Link2,
-  Package,
-  PieChart,
-  RefreshCw,
-  ScanSearch,
-  Search,
-  Settings,
-  SlidersHorizontal,
-  Sparkles,
-  SunMoon,
-  X,
-} from "lucide-react";
+  ArrowsClockwiseIcon,
+  BroomIcon,
+  ChartPieSliceIcon,
+  CircleHalfIcon,
+  ClockCounterClockwiseIcon,
+  DatabaseIcon,
+  FileIcon,
+  FolderIcon,
+  GearSixIcon,
+  LinkIcon,
+  MagnifyingGlassIcon,
+  PackageIcon,
+  ScanIcon,
+  SlidersHorizontalIcon,
+  SparkleIcon,
+  SquaresFourIcon,
+  WarningIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useTranslation } from "react-i18next";
@@ -128,7 +128,7 @@ function SearchOverlayContent() {
         id: "choose-folder",
         label: t("common.chooseFolder"),
         keywords: "scan folder open browse",
-        icon: Folder,
+        icon: FolderIcon,
         run: () => {
           setOpen(false);
           void choose();
@@ -138,7 +138,7 @@ function SearchOverlayContent() {
         id: "goto-cleanup",
         label: t("nav.cleanup"),
         keywords: "cleanup clean junk cache reclaim",
-        icon: Eraser,
+        icon: BroomIcon,
         run: () => {
           setOpen(false);
           navigate("/cleanup");
@@ -148,7 +148,7 @@ function SearchOverlayContent() {
         id: "goto-apps",
         label: t("nav.apps"),
         keywords: "applications apps uninstall reset bundles",
-        icon: Package,
+        icon: PackageIcon,
         run: () => {
           setOpen(false);
           navigate("/apps");
@@ -158,7 +158,7 @@ function SearchOverlayContent() {
         id: "goto-debloat",
         label: t("nav.debloat"),
         keywords: "debloat tweaks optimize system",
-        icon: SlidersHorizontal,
+        icon: SlidersHorizontalIcon,
         run: () => {
           setOpen(false);
           navigate("/debloat");
@@ -168,7 +168,7 @@ function SearchOverlayContent() {
         id: "goto-history",
         label: t("nav.history"),
         keywords: "history compare trend snapshots",
-        icon: History,
+        icon: ClockCounterClockwiseIcon,
         run: () => {
           setOpen(false);
           navigate("/history");
@@ -178,7 +178,7 @@ function SearchOverlayContent() {
         id: "chart-sunburst",
         label: t("search.cmdSunburst"),
         keywords: "sunburst ring chart view",
-        icon: PieChart,
+        icon: ChartPieSliceIcon,
         run: () => {
           setChart("sunburst");
           setOpen(false);
@@ -188,7 +188,7 @@ function SearchOverlayContent() {
         id: "chart-treemap",
         label: t("search.cmdTreemap"),
         keywords: "treemap grid chart view",
-        icon: LayoutGrid,
+        icon: SquaresFourIcon,
         run: () => {
           setChart("treemap");
           setOpen(false);
@@ -198,7 +198,7 @@ function SearchOverlayContent() {
         id: "lens-age",
         label: t("search.cmdLensAge"),
         keywords: "age dust old stale heatmap lens",
-        icon: Sparkles,
+        icon: SparkleIcon,
         run: () => {
           setChartLens("age");
           setOpen(false);
@@ -208,7 +208,7 @@ function SearchOverlayContent() {
         id: "lens-type",
         label: t("search.cmdLensType"),
         keywords: "type file extension lens color",
-        icon: Sparkles,
+        icon: SparkleIcon,
         run: () => {
           setChartLens("type");
           setOpen(false);
@@ -218,7 +218,7 @@ function SearchOverlayContent() {
         id: "lens-reclaimable",
         label: t("search.cmdLensReclaimable"),
         keywords: "reclaimable cleanup junk lens",
-        icon: Sparkles,
+        icon: SparkleIcon,
         run: () => {
           setChartLens("reclaimable");
           setOpen(false);
@@ -228,7 +228,7 @@ function SearchOverlayContent() {
         id: "toggle-theme",
         label: t("search.cmdToggleTheme"),
         keywords: "theme dark light appearance",
-        icon: SunMoon,
+        icon: CircleHalfIcon,
         run: () => {
           setTheme(resolvedTheme === "dark" ? "light" : "dark");
           setOpen(false);
@@ -238,7 +238,7 @@ function SearchOverlayContent() {
         id: "goto-settings",
         label: t("nav.settings"),
         keywords: "settings preferences options",
-        icon: Settings,
+        icon: GearSixIcon,
         run: () => {
           setOpen(false);
           useAppStore.getState().openSettings();
@@ -548,7 +548,7 @@ function SearchOverlayContent() {
                 inputRef.current?.focus();
               }}
             >
-              <ScanSearch size={13} /> {scanLabel}
+              <ScanIcon size={13} /> {scanLabel}
             </button>
             <button
               type="button"
@@ -561,14 +561,14 @@ function SearchOverlayContent() {
                 inputRef.current?.focus();
               }}
             >
-              <Database size={13} /> {t("search.allIndexed")}
+              <DatabaseIcon size={13} /> {t("search.allIndexed")}
               {indexReady ? <span className="search-source-dot" /> : null}
             </button>
           </div>
 
           {scope && source === "scan" ? (
             <div className="search-scope">
-              <Folder size={13} aria-hidden="true" />
+              <FolderIcon size={13} aria-hidden="true" />
               <span>{t("search.scopeIn")}</span>
               <strong dir="auto">{shortName(scope)}</strong>
               <IconButton
@@ -576,7 +576,7 @@ function SearchOverlayContent() {
                 onClick={() => setScope(null)}
                 label={t("search.scopeClear")}
               >
-                <X size={12} />
+                <XIcon size={12} />
               </IconButton>
             </div>
           ) : null}
@@ -588,7 +588,7 @@ function SearchOverlayContent() {
           {source === "index" && !indexReady ? (
             <div className="index-cta">
               <div className="index-cta-icon">
-                <Database size={21} />
+                <DatabaseIcon size={21} />
               </div>
               <div>
                 <h3>
@@ -627,7 +627,7 @@ function SearchOverlayContent() {
                 variant="primary"
                 size="sm"
                 loading={indexBuilding || buildIndex.isPending}
-                icon={<Database size={14} />}
+                icon={<DatabaseIcon size={14} />}
               >
                 {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
               </Button>
@@ -637,7 +637,7 @@ function SearchOverlayContent() {
           {source === "index" && indexReady ? (
             <>
               <div className="search-index-note">
-                <Database size={12} />
+                <DatabaseIcon size={12} />
                 <span>
                   {t("search.indexedCount", {
                     files: formatCount(
@@ -682,7 +682,7 @@ function SearchOverlayContent() {
               </div>
               {isIndexStatusStale(index.data) ? (
                 <div className="search-index-stale" role="status">
-                  <AlertTriangle size={13} aria-hidden="true" />
+                  <WarningIcon size={13} aria-hidden="true" />
                   <span>
                     {index.data?.live_state === "out_of_sync"
                       ? t("search.indexOutOfSync")
@@ -694,7 +694,7 @@ function SearchOverlayContent() {
                     type="button"
                     variant="subtle"
                     size="sm"
-                    icon={<RefreshCw size={13} />}
+                    icon={<ArrowsClockwiseIcon size={13} />}
                     loading={refreshIndex.isPending}
                     disabled={
                       indexBuilding || indexSyncing || refreshIndex.isPending
@@ -712,7 +712,7 @@ function SearchOverlayContent() {
             <EmptyState
               className="search-no-scan"
               size="large"
-              icon={Search}
+              icon={MagnifyingGlassIcon}
               title={t("search.noScanTitle")}
               body={t("search.noScanBody")}
               action={{
@@ -907,10 +907,10 @@ function SearchOverlayContent() {
               </div>
               {hits.map((hit, index) => {
                 const Icon = hit.is_dir
-                  ? Folder
+                  ? FolderIcon
                   : hit.kind === "symlink"
-                    ? Link2
-                    : File;
+                    ? LinkIcon
+                    : FileIcon;
                 const menuItems: ContextMenuEntry[] = [
                   {
                     label: t("common.open"),

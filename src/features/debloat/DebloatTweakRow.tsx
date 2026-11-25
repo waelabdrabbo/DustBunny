@@ -1,10 +1,10 @@
 import { memo, type MouseEvent } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  RotateCcw,
-  ShieldAlert,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  ShieldWarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
@@ -138,9 +138,9 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 onClick={onExpand}
               >
                 {expanded ? (
-                  <ChevronDown size={15} />
+                  <CaretDownIcon size={15} />
                 ) : (
-                  <ChevronRight size={15} />
+                  <CaretRightIcon size={15} />
                 )}
               </IconButton>
             </div>
@@ -165,25 +165,25 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
             ) : null}
             {tweak.partial ? (
               <p className="debloat-note">
-                <ShieldAlert size={14} aria-hidden="true" />
+                <ShieldWarningIcon size={14} aria-hidden="true" />
                 {t("debloat.partialNote")}
               </p>
             ) : null}
             {!tweak.available && tweak.unavailable_reason ? (
               <p className="debloat-note warn">
-                <ShieldAlert size={14} aria-hidden="true" />
+                <ShieldWarningIcon size={14} aria-hidden="true" />
                 {tweak.unavailable_reason}
               </p>
             ) : null}
             {enableBlocked && tweak.enable_blocked_reason ? (
               <p className="debloat-note warn">
-                <ShieldAlert size={14} aria-hidden="true" />
+                <ShieldWarningIcon size={14} aria-hidden="true" />
                 {tweak.enable_blocked_reason}
               </p>
             ) : null}
             {tweak.managed ? (
               <p className="debloat-note">
-                <RotateCcw size={14} aria-hidden="true" />
+                <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
                 {t("debloat.managedNote")}
               </p>
             ) : null}

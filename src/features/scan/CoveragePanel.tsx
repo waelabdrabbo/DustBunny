@@ -1,18 +1,17 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
-  CircleSlash,
-  Cloud,
-  FileQuestion,
-  HardDrive,
-  Lock,
-  ShieldAlert,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
+  CaretRightIcon,
+  CheckCircleIcon,
+  CloudIcon,
+  FileDashedIcon,
+  HardDriveIcon,
+  LockIcon,
+  ProhibitIcon,
+  ShieldWarningIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
@@ -62,14 +61,14 @@ const ISSUE_ORDER: IssueKind[] = [
   "other",
 ];
 
-const ISSUE_ICONS: Record<IssueKind, LucideIcon> = {
-  permission_denied: Lock,
-  io_error: TriangleAlert,
-  mount_skipped: HardDrive,
-  placeholder: Cloud,
-  special_file: FileQuestion,
-  excluded: CircleSlash,
-  other: AlertTriangle,
+const ISSUE_ICONS: Record<IssueKind, PhosphorIcon> = {
+  permission_denied: LockIcon,
+  io_error: WarningIcon,
+  mount_skipped: HardDriveIcon,
+  placeholder: CloudIcon,
+  special_file: FileDashedIcon,
+  excluded: ProhibitIcon,
+  other: WarningIcon,
 };
 
 const ISSUE_GROUP_LIMIT = 50;
@@ -113,7 +112,7 @@ function groupIssues(issues: CoverageIssue[]): IssueGroup[] {
 
 interface AdviceItem {
   text: string;
-  icon: LucideIcon;
+  icon: PhosphorIcon;
   action?: ReactNode;
 }
 
@@ -186,7 +185,7 @@ export default function CoveragePanel({
   if (coverage.isError || !coverage.data) {
     return (
       <div className="tab-placeholder danger">
-        <ShieldAlert size={18} />
+        <ShieldWarningIcon size={18} />
         <span>{t("errors.coverage")}</span>
         <RetryAction
           label={t("common.retry")}
@@ -234,23 +233,23 @@ export default function CoveragePanel({
       macos
         ? {
             text: t("coverage.adviceFda"),
-            icon: ShieldAlert,
+            icon: ShieldWarningIcon,
             action: (
               <Button size="sm" onClick={openPrivacy}>
                 {t("access.openSettings")}
               </Button>
             ),
           }
-        : { text: t("coverage.advicePermissions"), icon: Lock },
+        : { text: t("coverage.advicePermissions"), icon: LockIcon },
     );
   } else if (report.counts.errors > 0) {
-    advice.push({ text: t("coverage.advicePermissions"), icon: Lock });
+    advice.push({ text: t("coverage.advicePermissions"), icon: LockIcon });
   }
   if (report.counts.skipped_mounts > 0) {
-    advice.push({ text: t("coverage.adviceMounts"), icon: HardDrive });
+    advice.push({ text: t("coverage.adviceMounts"), icon: HardDriveIcon });
   }
   if (report.canceled) {
-    advice.push({ text: t("coverage.adviceCanceled"), icon: AlertTriangle });
+    advice.push({ text: t("coverage.adviceCanceled"), icon: WarningIcon });
   }
   const issueGroups = groupIssues(issues);
   const shownIssues = issueGroups.reduce(
@@ -471,7 +470,7 @@ export default function CoveragePanel({
                 aria-controls={snapshotsPanelId}
                 onClick={() => setSnapshotsOpen((open) => !open)}
               >
-                <ChevronRight
+                <CaretRightIcon
                   size={15}
                   className="snapshot-chevron rtl-flip"
                   aria-hidden="true"
@@ -626,7 +625,7 @@ export default function CoveragePanel({
           />
         </dl>
         <div className="volume-note">
-          <HardDrive size={14} />
+          <HardDriveIcon size={14} />
           <span>
             {report.volumes
               .map(
@@ -638,7 +637,7 @@ export default function CoveragePanel({
         </div>
         {!hasIssues ? (
           <p className="coverage-ok">
-            <CheckCircle2 size={15} /> {t("coverage.noIssues")}
+            <CheckCircleIcon size={15} /> {t("coverage.noIssues")}
           </p>
         ) : null}
       </section>
@@ -758,9 +757,9 @@ function capitalize(value: Confidence): string {
 }
 
 function ConfidenceIcon({ confidence }: { confidence: Confidence }) {
-  if (confidence === "high") return <CheckCircle2 size={13} />;
-  if (confidence === "low") return <ShieldAlert size={13} />;
-  return <AlertTriangle size={13} />;
+  if (confidence === "high") return <CheckCircleIcon size={13} />;
+  if (confidence === "low") return <ShieldWarningIcon size={13} />;
+  return <WarningIcon size={13} />;
 }
 
 function Count({

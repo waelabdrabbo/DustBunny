@@ -1,4 +1,4 @@
-import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { CheckCircleIcon, ShieldWarningIcon } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -48,7 +48,7 @@ export default function CompareDetail({
   if (unchanged && trustworthy) {
     return (
       <div className="empty-panel pane-empty">
-        <CheckCircle2 size={22} />
+        <CheckCircleIcon size={22} />
         <h3>{t("history.noChanges")}</h3>
       </div>
     );
@@ -199,7 +199,7 @@ function DeltaRow({
 function Warning({ text }: { text: string }) {
   return (
     <section className="compare-warning">
-      <ShieldAlert size={18} />
+      <ShieldWarningIcon size={18} />
       <p>{text}</p>
     </section>
   );

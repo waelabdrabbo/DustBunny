@@ -1,6 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, Copy, FileWarning, Folder, Search } from "lucide-react";
+import {
+  CaretDownIcon,
+  CopyIcon,
+  FileXIcon,
+  FolderIcon,
+  MagnifyingGlassIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -147,7 +153,7 @@ export default function CleanupItemList({
       {rows.length === 0 ? (
         <EmptyState
           className="cleanup-empty-state"
-          icon={Search}
+          icon={MagnifyingGlassIcon}
           title={emptyLabel ?? t("cleanup.noItems")}
           action={emptyAction}
         />
@@ -180,7 +186,7 @@ const GroupRow = memo(function GroupRow({
       onClick={() => onToggleGroup(row.key)}
     >
       <span className="cleanup-item-icon">
-        <Copy size={15} />
+        <CopyIcon size={15} />
       </span>
       <span className="cleanup-item-copy">
         <span className="cleanup-item-title">
@@ -198,7 +204,7 @@ const GroupRow = memo(function GroupRow({
       <span className="cleanup-item-figures">
         <strong>{formatBytes(row.allocated, locale)}</strong>
       </span>
-      <ChevronDown
+      <CaretDownIcon
         size={15}
         className={cn("cleanup-group-chevron", row.expanded && "is-open")}
       />
@@ -216,7 +222,7 @@ const CleanupRow = memo(function CleanupRow({
   menuItems,
 }: RowProps) {
   const { t } = useTranslation();
-  const Icon = item.is_dir ? Folder : FileWarning;
+  const Icon = item.is_dir ? FolderIcon : FileXIcon;
   const date =
     item.mtime > 0 ? new Date(item.mtime * 1000).toISOString() : null;
   const duplicateHint = item.duplicate

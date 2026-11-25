@@ -1,7 +1,11 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, History } from "lucide-react";
+import {
+  CaretDownIcon,
+  CaretRightIcon,
+  ClockCounterClockwiseIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
@@ -114,7 +118,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
               </div>
             ) : entries.length === 0 ? (
               <EmptyState
-                icon={History}
+                icon={ClockCounterClockwiseIcon}
                 title={t("cleanup.historyEmptyTitle")}
                 body={t("cleanup.historyEmptyBody")}
               />
@@ -144,9 +148,9 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
                         >
                           {hasItems ? (
                             isOpen ? (
-                              <ChevronDown size={14} />
+                              <CaretDownIcon size={14} />
                             ) : (
-                              <ChevronRight size={14} />
+                              <CaretRightIcon size={14} />
                             )
                           ) : null}
                         </span>

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Save } from "lucide-react";
+import { FloppyDiskIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -103,7 +103,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
               disabled={!ready}
               loading={save.isPending}
               variant="primary"
-              icon={<Save size={15} />}
+              icon={<FloppyDiskIcon size={15} />}
             >
               {t("common.save")}
             </Button>

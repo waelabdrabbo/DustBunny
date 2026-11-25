@@ -1,4 +1,4 @@
-import { Monitor } from "lucide-react";
+import { MonitorIcon } from "@phosphor-icons/react";
 
 interface Props {
   platform: string;
@@ -37,7 +37,5 @@ export default function PlatformMark({ platform, size = 24 }: Props) {
       </svg>
     );
   }
-  return (
-    <Monitor size={size} strokeWidth={size > 48 ? 1.2 : 2} aria-hidden="true" />
-  );
+  return <MonitorIcon size={size} aria-hidden="true" />;
 }

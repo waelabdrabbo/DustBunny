@@ -14,16 +14,16 @@ import {
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpDown,
-  ArrowUpRight,
-  ChevronRight,
-  Eye,
-  File,
-  Folder,
-  Layers,
-  Search,
-  Trash2,
-} from "lucide-react";
+  ArrowUpRightIcon,
+  ArrowsDownUpIcon,
+  CaretRightIcon,
+  EyeIcon,
+  FileIcon,
+  FolderIcon,
+  MagnifyingGlassIcon,
+  StackIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { copyPaths } from "@/lib/clipboard";
@@ -460,7 +460,7 @@ export default function ExtensionsPanel({
           >
             {queued.length === 0 ? (
               <p className="inspector-tray-hint">
-                <Trash2 size={15} aria-hidden="true" />
+                <TrashIcon size={15} aria-hidden="true" />
                 <span>{t("inspector.dropHint")}</span>
               </p>
             ) : (
@@ -486,7 +486,7 @@ export default function ExtensionsPanel({
                   <Button
                     size="sm"
                     variant="danger"
-                    icon={<Trash2 size={14} />}
+                    icon={<TrashIcon size={14} />}
                     loading={trash.isPending}
                     onClick={() => void requestTrash(queued)}
                   >
@@ -502,7 +502,11 @@ export default function ExtensionsPanel({
 
   const ghostElement = carry ? (
     <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
-      {carry.rows[0]?.is_dir ? <Folder size={14} /> : <File size={14} />}
+      {carry.rows[0]?.is_dir ? (
+        <FolderIcon size={14} />
+      ) : (
+        <FileIcon size={14} />
+      )}
       <span dir="auto">
         {carry.rows.length === 1
           ? carry.rows[0]?.name
@@ -714,7 +718,7 @@ function ExtensionsList({
           containerClassName="ext-filter-search"
         />
         <div className="inspector-sort">
-          <ArrowUpDown
+          <ArrowsDownUpIcon
             size={13}
             className="inspector-sort-icon"
             aria-hidden="true"
@@ -749,7 +753,7 @@ function ExtensionsList({
         </div>
       ) : visibleRows.length === 0 ? (
         <EmptyState
-          icon={Search}
+          icon={MagnifyingGlassIcon}
           title={t("extensions.empty")}
           action={
             filter
@@ -821,7 +825,7 @@ function ExtensionsList({
                     <strong>{formatBytes(bytes, locale)}</strong>
                     <small>{formatPercent(share, locale)}</small>
                   </span>
-                  <ChevronRight
+                  <CaretRightIcon
                     size={14}
                     className="rtl-flip child-chevron"
                     aria-hidden="true"
@@ -864,7 +868,7 @@ function ExtensionsList({
                 onClick={pageSlice.moreGroup.onOpen}
               >
                 <span className="child-icon">
-                  <Layers size={15} />
+                  <StackIcon size={15} />
                 </span>
                 <span className="child-copy">
                   <span className="child-name">
@@ -884,7 +888,7 @@ function ExtensionsList({
                     )}
                   </small>
                 </span>
-                <ChevronRight size={14} className="rtl-flip child-chevron" />
+                <CaretRightIcon size={14} className="rtl-flip child-chevron" />
                 <span
                   className="child-bar"
                   style={{
@@ -1268,7 +1272,7 @@ function ExtensionFilesInspector({
       if (canQuickLook()) {
         entries.push({
           label: t("common.quickLook"),
-          icon: <Eye size={14} />,
+          icon: <EyeIcon size={14} />,
           onSelect: () => previewRow(row, groupIds),
         });
       }
@@ -1285,7 +1289,7 @@ function ExtensionFilesInspector({
       entries.push({ separator: true });
       entries.push({
         label: t("inspector.trash"),
-        icon: <Trash2 size={14} />,
+        icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => onRequestTrash(stagedForIds(groupIds)),
       });
@@ -1308,7 +1312,7 @@ function ExtensionFilesInspector({
           containerClassName="ext-filter-search"
         />
         <div className="inspector-sort">
-          <ArrowUpDown
+          <ArrowsDownUpIcon
             size={13}
             className="inspector-sort-icon"
             aria-hidden="true"
@@ -1337,7 +1341,7 @@ function ExtensionFilesInspector({
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={File}
+          icon={FileIcon}
           title={t("extensions.emptyFiles")}
           action={
             filter
@@ -1411,7 +1415,7 @@ function ExtensionFilesInspector({
                     {...getItemProps(index)}
                   >
                     <span className="child-icon" aria-hidden="true">
-                      <File size={15} />
+                      <FileIcon size={15} />
                     </span>
                     <span className="child-copy">
                       <span className="child-name" dir="auto">
@@ -1425,7 +1429,7 @@ function ExtensionFilesInspector({
                       <strong>{formatBytes(bytes, locale)}</strong>
                       <small>{formatPercent(share, locale)}</small>
                     </span>
-                    <ArrowUpRight
+                    <ArrowUpRightIcon
                       size={13}
                       className="child-chevron"
                       aria-hidden="true"

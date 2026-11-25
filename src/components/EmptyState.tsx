@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import Button from "./Button";
 import TextButton from "./TextButton";
@@ -7,14 +7,14 @@ import TextButton from "./TextButton";
 interface Action {
   label: string;
   onClick: () => void;
-  icon?: LucideIcon;
+  icon?: PhosphorIcon;
   /** A page-level empty state carries the page's main action. */
   primary?: boolean;
   disabled?: boolean;
 }
 
 interface Props {
-  icon?: LucideIcon;
+  icon?: PhosphorIcon;
   illustration?: ReactNode;
   title: string;
   body?: string;
@@ -58,7 +58,7 @@ export default function EmptyState({
         </span>
       ) : Icon ? (
         <span className="empty-state-mark" aria-hidden="true">
-          <Icon size={19} strokeWidth={1.7} />
+          <Icon size={19} />
         </span>
       ) : null}
       <Heading className="empty-state-title">{title}</Heading>
