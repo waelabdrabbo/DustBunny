@@ -553,6 +553,15 @@ function VolumeRow({
   const liveShown =
     live === "watching" || live === "paused" || live === "out_of_sync";
   const action = run?.available ? "open" : run ? "rescan" : "scan";
+  const purgeable = volume.purgeable_bytes ?? 0;
+  const freeClass =
+    level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight";
+  const freeText =
+    level === "ok"
+      ? t("home.free", { size: formatBytes(usage.freeBytes, locale) })
+      : t("home.diskPressure", {
+          free: formatBytes(usage.freeBytes, locale),
+        });
   const actionName =
     action === "open"
       ? t("home.openVolumeName", { name })
@@ -633,17 +642,19 @@ function VolumeRow({
           <span>
             {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
           </span>
-          <span
-            className={
-              level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight"
-            }
-          >
-            {level === "ok"
-              ? t("home.free", { size: formatBytes(usage.freeBytes, locale) })
-              : t("home.diskPressure", {
-                  free: formatBytes(usage.freeBytes, locale),
-                })}
-          </span>
+          {purgeable > 0 ? (
+            <Tooltip
+              hint={t("home.purgeableHint", {
+                size: formatBytes(purgeable, locale),
+              })}
+            >
+              <span className={freeClass} tabIndex={0}>
+                {freeText}
+              </span>
+            </Tooltip>
+          ) : (
+            <span className={freeClass}>{freeText}</span>
+          )}
         </div>
         {segments.length > 1 ? (
           <div className="disk-usage-types" aria-hidden="true">

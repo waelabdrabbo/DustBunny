@@ -21,8 +21,10 @@ import {
   onScanLiveChanged,
   onScanProgress,
   onScanSaving,
+  onTrayAction,
   onVolumesChanged,
 } from "@/lib/api";
+import { trayActionTarget } from "@/lib/tray";
 import { errorMessage } from "@/lib/errors";
 import { dirForLocale } from "@/lib/format";
 import { volumeChangeLabels } from "@/lib/volumes";
@@ -82,11 +84,13 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
-  const { choose } = useStartScan();
+  const { choose, scan } = useStartScan();
 
   const restoredRoute = useRef(false);
   const readySentRef = useRef(false);
   const tRef = useRef(t);
+  const scanRef = useRef(scan);
+  const homeDirRef = useRef<string | null>(null);
   const [menuController, setMenuController] =
     useState<NativeMenuController | null>(null);
   const platform = useAppStore((state) => state.platform);
@@ -128,6 +132,9 @@ export default function App() {
     tRef.current = t;
   }, [t]);
   useEffect(() => {
+    scanRef.current = scan;
+  }, [scan]);
+  useEffect(() => {
     recentRef.current = recent;
   }, [recent]);
   const appInfo = useQuery({
@@ -136,6 +143,10 @@ export default function App() {
     enabled: isTauri(),
     staleTime: 5 * 60_000,
   });
+
+  useEffect(() => {
+    homeDirRef.current = appInfo.data?.home_dir ?? null;
+  }, [appInfo.data?.home_dir]);
 
   useEffect(() => {
     if (settingsQuery.data) hydrate(settingsQuery.data);
@@ -437,6 +448,33 @@ export default function App() {
         const store = useAppStore.getState();
         store.setSearchSeed("", "index");
         store.setSearchOpen(true, "keyboard");
+      }),
+      onTrayAction((payload) => {
+        if (disposed) return;
+        const action = trayActionTarget(payload);
+        if (!action) return;
+        switch (action.kind) {
+          case "scan-home": {
+            const home = homeDirRef.current;
+            if (!home) return;
+            navigate("/");
+            scanRef.current([home]);
+            return;
+          }
+          case "scan-volume":
+            navigate("/");
+            scanRef.current([action.mount]);
+            return;
+          case "open-cleanup":
+            navigate("/cleanup");
+            return;
+          case "open-search": {
+            const store = useAppStore.getState();
+            store.setSearchSeed("", "index");
+            store.setSearchOpen(true, "keyboard");
+            return;
+          }
+        }
       }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;

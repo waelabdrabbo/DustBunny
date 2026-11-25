@@ -4,12 +4,14 @@
 //! coverage, snapshot persistence, search indexing, and cleanup safety so the
 //! Tauri app and the CLI share exactly the same behaviour.
 
+pub mod apps;
 pub mod catalog;
 pub mod cleanup;
 pub mod cleanup_env;
 pub mod coverage;
 pub mod debloat;
 pub mod diff;
+pub mod duplicates;
 pub mod error;
 pub mod export;
 pub mod filetypes;
@@ -21,6 +23,7 @@ pub mod scan;
 pub mod search;
 pub mod settings;
 pub mod source;
+pub mod storage_hidden;
 pub mod store;
 pub mod trash_ops;
 pub mod tree;
@@ -35,7 +38,7 @@ use time::format_description::well_known::Rfc3339;
 pub const APP_NAME: &str = "DustBunny";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TREE_FORMAT_VERSION: u32 = 1;
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 3;
 
 /// Return the current UTC time formatted as RFC 3339.
 pub fn now_rfc3339() -> String {

@@ -43,8 +43,12 @@ pub enum Command {
         #[arg(value_name = "PATH_OR_SCAN")]
         target: Option<String>,
     },
+    /// List installed applications and inspect their associated paths.
+    Apps(commands::apps::AppsArgs),
     /// Scan a directory or volume without opening the GUI.
     Scan(commands::scan::ScanArgs),
+    /// List local filesystem snapshots.
+    Snapshots(commands::snapshots::SnapshotsArgs),
     /// List saved scans.
     History(commands::history::HistoryArgs),
     /// Show coverage for a saved scan.
@@ -81,7 +85,9 @@ pub fn should_run_cli(args: &[OsString]) -> bool {
     matches!(
         first,
         "open"
+            | "apps"
             | "scan"
+            | "snapshots"
             | "history"
             | "coverage"
             | "diff"
@@ -120,7 +126,9 @@ fn run(cli: Cli) -> dustbunny_core::Result<i32> {
     let store = dustbunny_core::store::SnapshotStore::open(cli.data_dir)?;
     match command {
         Command::Open { target } => commands::open::run(&store, target),
+        Command::Apps(args) => commands::apps::run(args),
         Command::Scan(args) => commands::scan::run(&store, args, cli.no_color),
+        Command::Snapshots(args) => commands::snapshots::run(args),
         Command::History(args) => commands::history::run(&store, args),
         Command::Coverage(args) => commands::coverage::run(&store, args),
         Command::Diff(args) => commands::diff::run(&store, args),

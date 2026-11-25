@@ -1,5 +1,6 @@
 //! Local application settings, shared by the GUI and CLI.
 
+use crate::duplicates::DuplicateKeepRule;
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -57,6 +58,8 @@ pub struct Settings {
     pub cleanup_large_file_mb: u64,
     pub cleanup_old_file_days: u32,
     pub cleanup_old_download_days: u32,
+    pub duplicate_keep_rule: DuplicateKeepRule,
+    pub similar_media_enabled: bool,
     pub index_enabled: bool,
     pub index_auto_sync: bool,
     pub index_roots: Vec<String>,
@@ -66,6 +69,12 @@ pub struct Settings {
     pub max_snapshot_age_days: u32,
     pub global_search_shortcut: Option<String>,
     pub os_context_menu_enabled: bool,
+    pub tray_enabled: bool,
+    pub launch_at_login: bool,
+    pub low_disk_alert_enabled: bool,
+    pub low_disk_threshold_pct: u8,
+    pub low_disk_threshold_gb: u32,
+    pub maintenance_reminder_days: u32,
 }
 
 impl Default for Settings {
@@ -88,6 +97,8 @@ impl Default for Settings {
             cleanup_large_file_mb: 500,
             cleanup_old_file_days: 365,
             cleanup_old_download_days: 30,
+            duplicate_keep_rule: DuplicateKeepRule::Oldest,
+            similar_media_enabled: false,
             index_enabled: false,
             index_auto_sync: true,
             index_roots: Vec::new(),
@@ -97,6 +108,12 @@ impl Default for Settings {
             max_snapshot_age_days: 180,
             global_search_shortcut: None,
             os_context_menu_enabled: false,
+            tray_enabled: false,
+            launch_at_login: false,
+            low_disk_alert_enabled: false,
+            low_disk_threshold_pct: 10,
+            low_disk_threshold_gb: 15,
+            maintenance_reminder_days: 0,
         }
     }
 }
@@ -149,6 +166,9 @@ impl Settings {
         self.cleanup_large_file_mb = self.cleanup_large_file_mb.clamp(10, 100_000);
         self.cleanup_old_file_days = self.cleanup_old_file_days.clamp(30, 3650);
         self.cleanup_old_download_days = self.cleanup_old_download_days.clamp(7, 3650);
+        self.low_disk_threshold_pct = self.low_disk_threshold_pct.clamp(2, 40);
+        self.low_disk_threshold_gb = self.low_disk_threshold_gb.clamp(1, 500);
+        self.maintenance_reminder_days = self.maintenance_reminder_days.clamp(0, 365);
         let mut seen_protected = std::collections::HashSet::new();
         self.protect_user_paths.retain(|path| {
             let trimmed = path.trim();
@@ -321,6 +341,66 @@ mod tests {
         assert_eq!(settings.cleanup_old_file_days, 30);
         assert_eq!(settings.cleanup_old_download_days, 3650);
         assert_eq!(settings.protect_user_paths, vec!["/Users/me/keep"]);
+    }
+
+    #[test]
+    fn clamps_tray_and_alert_thresholds() {
+        let defaults = Settings::default();
+        assert!(!defaults.tray_enabled);
+        assert!(!defaults.launch_at_login);
+        assert!(!defaults.low_disk_alert_enabled);
+        assert_eq!(defaults.low_disk_threshold_pct, 10);
+        assert_eq!(defaults.low_disk_threshold_gb, 15);
+        assert_eq!(defaults.maintenance_reminder_days, 0);
+
+        let mut settings = Settings {
+            low_disk_threshold_pct: 0,
+            low_disk_threshold_gb: 0,
+            maintenance_reminder_days: 9999,
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.low_disk_threshold_pct, 2);
+        assert_eq!(settings.low_disk_threshold_gb, 1);
+        assert_eq!(settings.maintenance_reminder_days, 365);
+
+        let mut settings = Settings {
+            low_disk_threshold_pct: 100,
+            low_disk_threshold_gb: 9999,
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.low_disk_threshold_pct, 40);
+        assert_eq!(settings.low_disk_threshold_gb, 500);
+    }
+
+    #[test]
+    fn round_trips_duplicate_preferences() {
+        let mut settings = Settings {
+            duplicate_keep_rule: DuplicateKeepRule::Newest,
+            similar_media_enabled: true,
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.duplicate_keep_rule, DuplicateKeepRule::Newest);
+        assert!(settings.similar_media_enabled);
+        let path = std::env::temp_dir().join(format!(
+            "dustbunny-settings-duplicates-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        settings.save(&path).unwrap();
+        let loaded = Settings::load(&path).unwrap();
+        assert_eq!(loaded.duplicate_keep_rule, DuplicateKeepRule::Newest);
+        assert!(loaded.similar_media_enabled);
+        let _ = fs::remove_file(path);
+
+        let defaults = Settings::default();
+        assert_eq!(defaults.duplicate_keep_rule, DuplicateKeepRule::Oldest);
+        assert!(!defaults.similar_media_enabled);
     }
 
     #[test]

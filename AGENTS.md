@@ -28,6 +28,8 @@ export CARGO_HOME="$PWD/.cargo-home"
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
+Keep that Cargo home for every build. Cargo records the registry source path in its fingerprints, so builds under `~/.cargo` and `.cargo-home` invalidate each other and every flip recompiles the whole dependency tree. Let a full rebuild finish: an interrupted one leaves rustc temp files in `target/debug/deps`, and once that directory holds tens of thousands of entries it costs about 13 ms to enumerate each one (roughly 14 minutes per pass), so cargo, prettier, `find`, and `du` all look hung. Recover by moving `target` out of the repository and rebuilding once, uninterrupted.
+
 `.cargo-home/`, `target/`, `dist/`, and `node_modules/` are ignored. Never lint or search inside them; ESLint is scoped to `src`.
 
 macOS has no `timeout`; the sandbox blocks `/bin/ps`. The system `python3` has no Pillow — use the bundled interpreter from `load_workspace_dependencies` for image measurements.
@@ -105,6 +107,8 @@ Only for canvas paint/hit experiments the native probe cannot observe; prefer a 
 ## Formatting
 
 Prettier is configured in `.prettierrc` (print width 80) and `.prettierignore`; `pnpm format:check` passes and CI enforces it. Run `pnpm format` after broad edits. Prettier can move a property access onto a line beginning with `[next]`, which ESLint's `no-unexpected-multiline` rejects — bind the array to a local first.
+
+`.prettierignore` selects which files are formatted, not which directories are walked: `prettier --check .` still traverses `target/`, `.cargo-home/`, and `dist/`, so a pathological build directory stalls `pnpm format:check` even though none of its files are checked.
 
 ## Conventions
 

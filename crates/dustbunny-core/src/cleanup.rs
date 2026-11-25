@@ -7,17 +7,20 @@
 use crate::cleanup_env::{CleanupEnvironment, RootKind, component_eq, path_is_under};
 use crate::error::{Error, Result};
 use crate::filetypes::{FileType, classify as classify_file_type};
-use crate::paths::OsBytes;
 use crate::platform::EntryKind;
 use crate::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
-use std::io::{BufRead, Read};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub use crate::duplicates::{
+    DuplicateCandidate, DuplicateOptions, DuplicateScan, collect_duplicate_candidates,
+    collect_duplicate_candidates_for_env, find_duplicates,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -217,6 +220,8 @@ pub struct CleanupJournalEntry {
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
     pub bytes: u64,
     #[serde(default)]
     pub removed: usize,
@@ -246,6 +251,8 @@ struct JournalEntry {
     failed: usize,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
     #[serde(default)]
     items: Vec<CleanupJournalItem>,
 }
@@ -292,6 +299,7 @@ pub fn read_journal_page(reader: impl BufRead, offset: usize, limit: usize) -> C
             at: entry.at,
             scan_id: entry.scan_id,
             mode: entry.mode.unwrap_or_else(|| "unknown".to_owned()),
+            category: entry.category,
             bytes: entry.bytes,
             removed: entry.removed,
             failed: entry.failed,
@@ -387,13 +395,9 @@ impl CleanupThresholds {
         }
     }
 }
-const DUPLICATE_MIN_BYTES: u64 = 64 * 1024;
-const DUPLICATE_MAX_FILES: usize = 2000;
-const DUPLICATE_MAX_BYTES: u64 = 128 * 1024 * 1024;
-const DUPLICATE_MAX_ITEMS: usize = 1000;
 /// Duplicates are merged on top of the structural cap, so a scan that already
 /// filled its item budget still surfaces its redundant copies.
-const MAX_MERGED_CLEANUP_ITEMS: usize = MAX_CLEANUP_ITEMS + DUPLICATE_MAX_ITEMS;
+const MAX_MERGED_CLEANUP_ITEMS: usize = MAX_CLEANUP_ITEMS + crate::duplicates::DUPLICATE_MAX_ITEMS;
 const DEV_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -509,7 +513,7 @@ impl<'a> Accumulator<'a> {
             category,
             safety,
             name: self.tree.name(id),
-            path_b64: encode_path(&path),
+            path_b64: crate::store::encode_path(&path),
             path: path.display().to_string(),
             size: node.size,
             allocated: node.allocated,
@@ -1014,7 +1018,7 @@ fn category_label(category: CleanupCategory) -> &'static str {
     }
 }
 
-fn classify_existing(
+pub(crate) fn classify_existing(
     name: &[u8],
     in_downloads: bool,
     kind: EntryKind,
@@ -1144,381 +1148,15 @@ fn has_log_name(name: &[u8]) -> bool {
             .any(|candidate| name.eq_ignore_ascii_case(candidate.as_bytes()))
 }
 
-/// A regular file considered for duplicate detection. Collecting candidates
-/// does not read file contents, so the caller can release the scan-tree lock
-/// before hashing.
-#[derive(Clone, Debug)]
-pub struct DuplicateCandidate {
-    pub node_id: NodeId,
-    pub name: String,
-    pub path: PathBuf,
-    pub size: u64,
-    pub allocated: u64,
-    pub mtime: i64,
-}
-
-/// Caps for the content pass. Hashing is bounded so opening the cleanup panel
-/// never turns into a full-disk read.
-#[derive(Clone, Copy, Debug)]
-pub struct DuplicateOptions {
-    pub min_bytes: u64,
-    pub max_files: usize,
-    pub max_bytes: u64,
-    pub max_items: usize,
-}
-
-impl Default for DuplicateOptions {
-    fn default() -> Self {
-        Self {
-            min_bytes: DUPLICATE_MIN_BYTES,
-            max_files: DUPLICATE_MAX_FILES,
-            max_bytes: DUPLICATE_MAX_BYTES,
-            max_items: DUPLICATE_MAX_ITEMS,
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct DuplicateScan {
-    pub items: Vec<CleanupItem>,
-    pub truncated: bool,
-}
-
-/// Files eligible for a content comparison. Matched cleanup directories such
-/// as `node_modules` or `Caches` are skipped as a whole, because deleting the
-/// directory already covers everything below it.
-pub fn collect_duplicate_candidates(tree: &Tree, min_bytes: u64) -> Vec<DuplicateCandidate> {
-    enum SizeBucket {
-        One(NodeId),
-        Many(Vec<NodeId>),
-    }
-
-    let mut by_size: HashMap<u64, SizeBucket> = HashMap::new();
-    let mut stack: Vec<NodeId> = tree.scan_roots();
-    while let Some(id) = stack.pop() {
-        let node = &tree.nodes[id as usize];
-        if node.dead || id == tree.root_id {
-            continue;
-        }
-        if node.kind == EntryKind::Directory {
-            if !tree.is_root(id)
-                && classify_existing(tree.name_bytes(id), false, node.kind, 0, 0).is_some()
-            {
-                continue;
-            }
-            for child in tree.children(id).iter().copied() {
-                if !tree.nodes[child as usize].dead {
-                    stack.push(child);
-                }
-            }
-            continue;
-        }
-        if node.kind != EntryKind::File || node.allocated == 0 || node.size < min_bytes {
-            continue;
-        }
-        match by_size.entry(node.size) {
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(SizeBucket::One(id));
-            }
-            std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
-                SizeBucket::One(first) => {
-                    let first = *first;
-                    slot.insert(SizeBucket::Many(vec![first, id]));
-                }
-                SizeBucket::Many(ids) => ids.push(id),
-            },
-        }
-    }
-
-    let mut candidates = Vec::new();
-    for bucket in by_size.into_values() {
-        let SizeBucket::Many(ids) = bucket else {
-            continue;
-        };
-        candidates.reserve(ids.len());
-        for id in ids {
-            let node = &tree.nodes[id as usize];
-            candidates.push(DuplicateCandidate {
-                node_id: id,
-                name: tree.name(id),
-                path: tree.path(id),
-                size: node.size,
-                allocated: node.allocated,
-                mtime: node.mtime,
-            });
-        }
-    }
-    candidates
-}
-
-pub fn collect_duplicate_candidates_for_env(
-    tree: &Tree,
-    min_bytes: u64,
-    environment: &CleanupEnvironment,
-) -> Vec<DuplicateCandidate> {
-    collect_duplicate_candidates(tree, min_bytes)
-        .into_iter()
-        .filter(|candidate| !environment.is_excluded(&candidate.path))
-        .collect()
-}
-
-/// Compare file contents and report every copy except the oldest one in each
-/// group. Sizes are only the first filter: a CRC pass narrows the candidates,
-/// and a byte-for-byte check confirms each reported pair.
-pub fn find_duplicates(
-    candidates: Vec<DuplicateCandidate>,
-    scan_id: &str,
-    options: &DuplicateOptions,
-) -> DuplicateScan {
-    let mut by_size: HashMap<u64, Vec<DuplicateCandidate>> = HashMap::new();
-    for candidate in candidates {
-        if candidate.size < options.min_bytes || candidate.allocated == 0 {
-            continue;
-        }
-        by_size.entry(candidate.size).or_default().push(candidate);
-    }
-    let mut groups: Vec<(u64, Vec<DuplicateCandidate>)> = by_size
-        .into_iter()
-        .filter(|(_, files)| files.len() > 1)
-        .collect();
-    for (_, files) in &mut groups {
-        files.sort_by(|left, right| left.path.cmp(&right.path));
-    }
-    groups.sort_by(|(left_size, left), (right_size, right)| {
-        let left_savings = (left.len() as u64 - 1).saturating_mul(*left_size);
-        let right_savings = (right.len() as u64 - 1).saturating_mul(*right_size);
-        right_savings
-            .cmp(&left_savings)
-            .then_with(|| right.len().cmp(&left.len()))
-            .then_with(|| right_size.cmp(left_size))
-            .then_with(|| left[0].path.cmp(&right[0].path))
-    });
-
-    let mut items = Vec::new();
-    let mut truncated = false;
-    let mut hashed_files = 0usize;
-    let mut hashed_bytes = 0u64;
-    let mut hash_buf = vec![0u8; 128 * 1024];
-    let mut verify_left_buf = vec![0u8; 128 * 1024];
-    let mut verify_right_buf = vec![0u8; 128 * 1024];
-
-    'groups: for (_, files) in groups {
-        if items.len() >= options.max_items {
-            truncated = true;
-            break;
-        }
-        let remaining_bytes = options.max_bytes.saturating_sub(hashed_bytes);
-        let remaining_files = options.max_files.saturating_sub(hashed_files);
-        let file_size = files[0].size.max(1);
-        let budget_files = usize::try_from(remaining_bytes / file_size).unwrap_or(usize::MAX);
-        let available = files.len().min(remaining_files).min(budget_files);
-        if available < 2 {
-            truncated = true;
-            continue;
-        }
-        if available < files.len() {
-            truncated = true;
-        }
-
-        const HEAD_SAMPLE_BYTES: usize = 16 * 1024;
-        let to_hash: Vec<DuplicateCandidate> = if file_size > HEAD_SAMPLE_BYTES as u64 {
-            let mut head_buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
-            for file in files.into_iter().take(available) {
-                if let Ok((head_hash, read_bytes)) =
-                    hash_file_head(&file.path, &mut hash_buf[..HEAD_SAMPLE_BYTES])
-                {
-                    hashed_bytes = hashed_bytes.saturating_add(read_bytes as u64);
-                    head_buckets.entry(head_hash).or_default().push(file);
-                }
-            }
-            head_buckets
-                .into_values()
-                .filter(|bucket| bucket.len() > 1)
-                .flatten()
-                .collect()
-        } else {
-            files.into_iter().take(available).collect()
-        };
-
-        let mut buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
-        for file in to_hash {
-            if hashed_files >= options.max_files
-                || hashed_bytes.saturating_add(file_size) > options.max_bytes
-            {
-                truncated = true;
-                break;
-            }
-            let hash = hash_file(&file.path, &mut hash_buf);
-            hashed_files += 1;
-            hashed_bytes = hashed_bytes.saturating_add(file_size);
-            if let Ok(hash) = hash {
-                buckets.entry(hash).or_default().push(file);
-            }
-        }
-        let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets
-            .into_values()
-            .filter(|bucket| bucket.len() > 1)
-            .collect();
-        buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
-        for bucket in buckets {
-            for mut group in verify_bucket(bucket, &mut verify_left_buf, &mut verify_right_buf) {
-                group.sort_by(|left, right| {
-                    left.mtime
-                        .cmp(&right.mtime)
-                        .then_with(|| left.path.cmp(&right.path))
-                });
-                let kept = &group[0];
-                let copies = group.len();
-                let kept_name = kept.name.clone();
-                let kept_path = kept.path.display().to_string();
-                let kept_node_id = kept.node_id;
-                let kept_allocated = kept.allocated;
-                let kept_mtime = kept.mtime;
-                let kept_file_type = classify_file_type(kept.name.as_bytes());
-                for duplicate in group.iter().skip(1) {
-                    if items.len() >= options.max_items {
-                        truncated = true;
-                        break 'groups;
-                    }
-                    items.push(CleanupItem {
-                        node_id: duplicate.node_id,
-                        scan_id: scan_id.to_owned(),
-                        category: CleanupCategory::Duplicates,
-                        safety: SafetyLevel::Review,
-                        name: duplicate.name.clone(),
-                        path: duplicate.path.display().to_string(),
-                        path_b64: encode_path(&duplicate.path),
-                        size: duplicate.size,
-                        allocated: duplicate.allocated,
-                        mtime: duplicate.mtime,
-                        is_dir: false,
-                        file_type: classify_file_type(duplicate.name.as_bytes()),
-                        reason: format!("An identical copy is kept at {kept_path}."),
-                        duplicate: Some(DuplicateInfo {
-                            kept_name: kept_name.clone(),
-                            kept_path: kept_path.clone(),
-                            kept_node_id,
-                            kept_allocated,
-                            kept_mtime,
-                            kept_file_type,
-                            copies,
-                        }),
-                    });
-                }
-            }
-        }
-    }
-
-    DuplicateScan { items, truncated }
-}
-
-fn verify_bucket(
-    bucket: Vec<DuplicateCandidate>,
-    left_buf: &mut [u8],
-    right_buf: &mut [u8],
-) -> Vec<Vec<DuplicateCandidate>> {
-    let mut groups = Vec::new();
-    let mut used = vec![false; bucket.len()];
-    for index in 0..bucket.len() {
-        if used[index] {
-            continue;
-        }
-        used[index] = true;
-        let mut group = vec![bucket[index].clone()];
-        for candidate in index + 1..bucket.len() {
-            if used[candidate] {
-                continue;
-            }
-            if files_equal(
-                &bucket[index].path,
-                &bucket[candidate].path,
-                left_buf,
-                right_buf,
-            ) {
-                used[candidate] = true;
-                group.push(bucket[candidate].clone());
-            }
-        }
-        if group.len() > 1 {
-            groups.push(group);
-        }
-    }
-    groups
-}
-
-fn hash_file_head(path: &Path, buffer: &mut [u8]) -> std::io::Result<(u32, usize)> {
-    let mut file = File::open(path)?;
-    let mut filled = 0usize;
-    while filled < buffer.len() {
-        let read = file.read(&mut buffer[filled..])?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    let mut hasher = crc32fast::Hasher::new();
-    hasher.update(&buffer[..filled]);
-    Ok((hasher.finalize(), filled))
-}
-
-fn hash_file(path: &Path, buffer: &mut [u8]) -> std::io::Result<u32> {
-    let mut file = File::open(path)?;
-    let mut hasher = crc32fast::Hasher::new();
-    loop {
-        let read = file.read(buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.finalize())
-}
-
-fn files_equal(left: &Path, right: &Path, left_buf: &mut [u8], right_buf: &mut [u8]) -> bool {
-    let (Ok(mut left), Ok(mut right)) = (File::open(left), File::open(right)) else {
-        return false;
-    };
-    let mut left_pos = 0usize;
-    let mut left_len = 0usize;
-    let mut right_pos = 0usize;
-    let mut right_len = 0usize;
-    loop {
-        if left_pos == left_len {
-            left_pos = 0;
-            left_len = match left.read(left_buf) {
-                Ok(n) => n,
-                Err(_) => return false,
-            };
-        }
-        if right_pos == right_len {
-            right_pos = 0;
-            right_len = match right.read(right_buf) {
-                Ok(n) => n,
-                Err(_) => return false,
-            };
-        }
-        if left_len == 0 || right_len == 0 {
-            return left_len == 0 && right_len == 0;
-        }
-        let compared = (left_len - left_pos).min(right_len - right_pos);
-        if left_buf[left_pos..left_pos + compared] != right_buf[right_pos..right_pos + compared] {
-            return false;
-        }
-        left_pos += compared;
-        right_pos += compared;
-    }
-}
-
 /// Replace structural entries for redundant copies with their duplicate
 /// entries and recompute the category totals.
 pub fn apply_duplicates(scan: &mut CleanupScan, duplicates: DuplicateScan) {
     scan.duplicates_truncated |= duplicates.truncated;
     if duplicates.items.is_empty() {
-        if duplicates.truncated
-            && !scan
-                .categories
-                .iter()
-                .any(|summary| summary.category == CleanupCategory::Duplicates)
+        if !scan
+            .categories
+            .iter()
+            .any(|summary| summary.category == CleanupCategory::Duplicates)
         {
             scan.categories.push(CategorySummary {
                 category: CleanupCategory::Duplicates,
@@ -1732,7 +1370,7 @@ pub fn plan_from_nodes(
         items.push(CleanupPlanItem {
             node_id: node,
             path: path.display().to_string(),
-            path_b64: encode_path(&path),
+            path_b64: crate::store::encode_path(&path),
             category: CleanupCategory::DeveloperArtifacts,
             safety: SafetyLevel::Review,
             allocated: entry.allocated,
@@ -1891,11 +1529,6 @@ pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
     result
 }
 
-fn encode_path(path: &Path) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(OsBytes::from_path(path).0)
-}
-
 fn path_key(path: &Path) -> Vec<u8> {
     crate::paths::path_key(path)
 }
@@ -1908,6 +1541,7 @@ mod tests {
     };
     use crate::tree::NewEntry;
     use std::fs;
+    use std::fs::File;
 
     fn structural() -> CleanupEnvironment {
         CleanupEnvironment::empty()

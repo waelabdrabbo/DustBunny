@@ -9,6 +9,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  BellRing,
   Check,
   CircleAlert,
   Copy,
@@ -24,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   ScanSearch,
+  Send,
   Settings2,
   Shield,
   ShieldCheck,
@@ -64,12 +66,20 @@ import Spinner from "@/components/Spinner";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
+import Notice from "@/components/Notice";
 
 type SettingsTab = "general" | "scanning" | "cleanup" | "index" | "about";
 
 const AUTHOR_NAME = "Wael Abdrabbo";
 const AUTHOR_GITHUB_DISPLAY = "github.com/waelabdrabbo";
 const AUTHOR_GITHUB_URL = "https://github.com/waelabdrabbo";
+
+const THRESHOLD_PCT = { min: 2, max: 40, fallback: 10 } as const;
+const THRESHOLD_GB = { min: 1, max: 500, fallback: 15 } as const;
+
+function clampThreshold(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
 
 function tabFromHash(hash: string): SettingsTab {
   const id = hash.replace(/^#/, "").toLowerCase();
@@ -249,6 +259,33 @@ export default function SettingsPage() {
     total: null,
   });
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [thresholdPctText, setThresholdPctText] = useState<string | null>(null);
+  const [thresholdGbText, setThresholdGbText] = useState<string | null>(null);
+
+  const trayStatus = useQuery({
+    queryKey: ["trayStatus"],
+    queryFn: api.trayStatus,
+    enabled: isTauri(),
+  });
+  const autostartStatus = useQuery({
+    queryKey: ["autostartStatus"],
+    queryFn: api.autostartStatus,
+    enabled: isTauri(),
+  });
+  const notificationsStatus = useQuery({
+    queryKey: ["notificationsStatus"],
+    queryFn: api.notificationsStatus,
+    enabled: isTauri() && Boolean(draft?.low_disk_alert_enabled),
+  });
+
+  useEffect(() => {
+    setThresholdPctText(null);
+    setThresholdGbText(null);
+  }, [
+    draft?.low_disk_alert_enabled,
+    draft?.low_disk_threshold_pct,
+    draft?.low_disk_threshold_gb,
+  ]);
 
   useEffect(() => {
     if (indexStatus.data?.roots?.length) {
@@ -426,6 +463,8 @@ export default function SettingsPage() {
       if (context?.seq !== saveSeq.current) return;
       hydrate(settings);
       queryClient.setQueryData(["settings"], settings);
+      void queryClient.invalidateQueries({ queryKey: ["trayStatus"] });
+      void queryClient.invalidateQueries({ queryKey: ["autostartStatus"] });
       setSaveState("saved");
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
       savedTimerRef.current = window.setTimeout(
@@ -442,6 +481,51 @@ export default function SettingsPage() {
         tone: "danger",
       });
     },
+  });
+
+  const setAutostart = useMutation({
+    mutationFn: (enabled: boolean) => api.autostartSet(enabled),
+    onSuccess: (enabled) => {
+      queryClient.setQueryData(["autostartStatus"], enabled);
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const requestNotificationPermission = useMutation({
+    mutationFn: api.notificationRequestPermission,
+    onSuccess: (status) => {
+      queryClient.setQueryData(["notificationsStatus"], status);
+      toast({
+        title:
+          status === "granted"
+            ? t("settings.notificationsAllowed")
+            : t("settings.notificationsNotGranted"),
+        tone: status === "granted" ? "success" : "neutral",
+      });
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const sendTestNotification = useMutation({
+    mutationFn: api.notificationTest,
+    onSuccess: () =>
+      toast({ title: t("settings.testNotificationSent"), tone: "success" }),
+    onError: (error) =>
+      toast({
+        title: t("settings.testNotificationFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
   });
 
   const saveMutate = save.mutate;
@@ -549,6 +633,48 @@ export default function SettingsPage() {
     commit({ ...current, chart: value }, true);
     setChart(value);
   };
+
+  const toggleLaunchAtLogin = (enabled: boolean) => {
+    update("launch_at_login", enabled);
+    setAutostart.mutate(enabled);
+  };
+
+  const commitThreshold = (
+    key: "low_disk_threshold_pct" | "low_disk_threshold_gb",
+    text: string,
+    range: { min: number; max: number; fallback: number },
+  ) => {
+    const current = draftRef.current;
+    if (!current) return;
+    const trimmed = text.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed)) return;
+    const next = clampThreshold(parsed, range.min, range.max);
+    if (next !== (current[key] ?? range.fallback)) update(key, next);
+  };
+
+  const trayEnabled = Boolean(draft.tray_enabled);
+  const alertsEnabled = Boolean(draft.low_disk_alert_enabled);
+  const nativeControlsDisabled = save.isPending || !isTauri();
+  const permissionNeeded =
+    alertsEnabled &&
+    (notificationsStatus.data === "prompt" ||
+      notificationsStatus.data === "denied");
+  const trayUnavailable =
+    trayEnabled && trayStatus.data === false && !save.isPending;
+  const autostartUnavailable =
+    Boolean(draft.launch_at_login) &&
+    trayEnabled &&
+    autostartStatus.data === false &&
+    !save.isPending &&
+    !setAutostart.isPending;
+
+  const reminderOptions = [
+    { value: "0", label: t("settings.reminderOff") },
+    { value: "7", label: t("settings.reminderWeekly") },
+    { value: "14", label: t("settings.reminderBiweekly") },
+    { value: "30", label: t("settings.reminderMonthly") },
+  ];
 
   const accessDenied =
     platform === "macos" && accessStatus.data?.full_disk_access === false;
@@ -876,6 +1002,208 @@ export default function SettingsPage() {
                         {t("common.clear")}
                       </Button>
                     ) : null}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section" id="menu-bar">
+              <div className="settings-section-head">
+                <h2>{t("settings.traySectionTitle")}</h2>
+                <p>{t("settings.traySectionHint")}</p>
+              </div>
+              <div className="settings-group-card">
+                <div className="settings-row is-stacked">
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={trayEnabled}
+                      disabled={nativeControlsDisabled}
+                      onChange={(event) =>
+                        update("tray_enabled", event.target.checked)
+                      }
+                    />
+                    <span>{t("settings.trayEnabled")}</span>
+                  </label>
+                  <p className="field-hint settings-check-hint">
+                    {t("settings.trayEnabledHint")}
+                  </p>
+                  {trayUnavailable ? (
+                    <p className="form-error settings-check-hint">
+                      {t("settings.trayUnavailable")}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div
+                  className={cn(
+                    "settings-row is-stacked is-nested",
+                    !trayEnabled && "is-subdued",
+                  )}
+                >
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.launch_at_login)}
+                      disabled={
+                        !trayEnabled ||
+                        nativeControlsDisabled ||
+                        setAutostart.isPending
+                      }
+                      onChange={(event) =>
+                        toggleLaunchAtLogin(event.target.checked)
+                      }
+                    />
+                    <span>{t("settings.launchAtLogin")}</span>
+                  </label>
+                  <p className="field-hint settings-check-hint">
+                    {t("settings.launchAtLoginHint")}
+                  </p>
+                  {autostartUnavailable ? (
+                    <p className="form-error settings-check-hint">
+                      {t("settings.autostartUnavailable")}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="settings-row is-stacked">
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={alertsEnabled}
+                      disabled={nativeControlsDisabled}
+                      onChange={(event) => {
+                        const enabled = event.target.checked;
+                        update("low_disk_alert_enabled", enabled);
+                        if (enabled) {
+                          void queryClient.invalidateQueries({
+                            queryKey: ["notificationsStatus"],
+                          });
+                        }
+                      }}
+                    />
+                    <span>{t("settings.lowDiskAlerts")}</span>
+                  </label>
+                  <p className="field-hint settings-check-hint">
+                    {t("settings.lowDiskAlertsHint")}
+                  </p>
+                  <div className="field-row settings-threshold-row">
+                    <TextField
+                      label={t("settings.lowDiskThresholdPct")}
+                      type="number"
+                      numeric
+                      min={THRESHOLD_PCT.min}
+                      max={THRESHOLD_PCT.max}
+                      step={1}
+                      value={
+                        thresholdPctText ??
+                        String(
+                          draft.low_disk_threshold_pct ??
+                            THRESHOLD_PCT.fallback,
+                        )
+                      }
+                      disabled={!alertsEnabled || nativeControlsDisabled}
+                      onChange={(event) =>
+                        setThresholdPctText(event.target.value)
+                      }
+                      onBlur={(event) => {
+                        const text = event.currentTarget.value;
+                        setThresholdPctText(null);
+                        commitThreshold(
+                          "low_disk_threshold_pct",
+                          text,
+                          THRESHOLD_PCT,
+                        );
+                      }}
+                    />
+                    <TextField
+                      label={t("settings.lowDiskThresholdGb")}
+                      type="number"
+                      numeric
+                      min={THRESHOLD_GB.min}
+                      max={THRESHOLD_GB.max}
+                      step={1}
+                      value={
+                        thresholdGbText ??
+                        String(
+                          draft.low_disk_threshold_gb ?? THRESHOLD_GB.fallback,
+                        )
+                      }
+                      disabled={!alertsEnabled || nativeControlsDisabled}
+                      onChange={(event) =>
+                        setThresholdGbText(event.target.value)
+                      }
+                      onBlur={(event) => {
+                        const text = event.currentTarget.value;
+                        setThresholdGbText(null);
+                        commitThreshold(
+                          "low_disk_threshold_gb",
+                          text,
+                          THRESHOLD_GB,
+                        );
+                      }}
+                    />
+                  </div>
+                  <p className="field-hint settings-check-hint">
+                    {t("settings.lowDiskThresholdsHint")}
+                  </p>
+                  {permissionNeeded ? (
+                    <Notice
+                      tone="warning"
+                      icon={BellRing}
+                      title={t("settings.notificationsPermissionTitle")}
+                      actions={
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          loading={requestNotificationPermission.isPending}
+                          disabled={nativeControlsDisabled}
+                          onClick={() => requestNotificationPermission.mutate()}
+                        >
+                          {t("settings.allowNotifications")}
+                        </Button>
+                      }
+                    >
+                      {notificationsStatus.data === "denied"
+                        ? t("settings.notificationsPermissionDenied")
+                        : t("settings.notificationsPermissionPrompt")}
+                    </Notice>
+                  ) : null}
+                  <div className="settings-action-row">
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      icon={<Send size={14} />}
+                      loading={sendTestNotification.isPending}
+                      disabled={!alertsEnabled || nativeControlsDisabled}
+                      onClick={() => sendTestNotification.mutate()}
+                    >
+                      {t("settings.sendTestNotification")}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">
+                      {t("settings.cleanupReminder")}
+                    </span>
+                    <p className="field-hint">
+                      {t("settings.cleanupReminderHint")}
+                    </p>
+                  </div>
+                  <div className="settings-row-control settings-select-control">
+                    <Select
+                      value={String(draft.maintenance_reminder_days ?? 0)}
+                      onValueChange={(value) =>
+                        update("maintenance_reminder_days", Number(value))
+                      }
+                      aria-label={t("settings.cleanupReminder")}
+                      options={reminderOptions}
+                      disabled={nativeControlsDisabled}
+                    />
                   </div>
                 </div>
               </div>

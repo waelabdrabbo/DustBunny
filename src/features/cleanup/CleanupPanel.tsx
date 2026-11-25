@@ -14,6 +14,7 @@ import {
   Check,
   Download,
   ExternalLink,
+  FolderOpen,
   History,
   ShieldCheck,
   SlidersHorizontal,
@@ -24,7 +25,14 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
-import { cn, formatBytes, formatCount, pluralize } from "@/lib/format";
+import {
+  cn,
+  compactPath,
+  formatBytes,
+  formatCount,
+  ltr,
+  pluralize,
+} from "@/lib/format";
 import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
 import { categoryIcon } from "./categoryIcons";
@@ -42,6 +50,10 @@ import { useReturnFocus } from "@/lib/useReturnFocus";
 import BrandIllustration from "@/components/BrandIllustration";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
+import DuplicateGroupList, {
+  applyKeptChoice,
+  keptMember,
+} from "./DuplicateGroupRow";
 import ExportDialog from "@/components/ExportDialog";
 import Select from "@/components/Select";
 import type {
@@ -50,6 +62,10 @@ import type {
   CleanupItem,
   CleanupPlan,
   CleanupResult,
+  DuplicateGroupDetail,
+  DuplicateKeepRule,
+  DuplicateMember,
+  DuplicateScanResult,
   FileType,
 } from "@/lib/types";
 
@@ -284,6 +300,22 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(new Set());
+  const [keepRule, setKeepRule] = useState<DuplicateKeepRule>("oldest");
+  const [preferFolder, setPreferFolder] = useState<string | null>(null);
+  const [includeSimilar, setIncludeSimilar] = useState(false);
+  const [duplicateData, setDuplicateData] =
+    useState<DuplicateScanResult | null>(null);
+  const [duplicateBusy, setDuplicateBusy] = useState<"scan" | "rule" | null>(
+    null,
+  );
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
+  const [cancelingDuplicates, setCancelingDuplicates] = useState(false);
+  const [duplicateEpoch, setDuplicateEpoch] = useState(0);
+  const duplicateRun = useRef(0);
+  const cancelingDuplicateScan = useRef(false);
+  const seededDuplicates = useRef(false);
+  const initialDuplicateScan = useRef<string | null>(null);
+  const effectiveDuplicateRef = useRef<DuplicateScanResult | null>(null);
   const reducedMotion = useReducedMotion();
   const reviewFocus = useReturnFocus();
   const resultFocus = useReturnFocus();
@@ -302,7 +334,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: api.settingsGet,
-    enabled: rulesOpen,
+    enabled: rulesOpen || category === "duplicates",
   });
   const trashInfo = useQuery({
     queryKey: ["trashInfo"],
@@ -367,14 +399,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return map;
   }, [items]);
 
-  const allItems = useMemo(() => {
-    const byId = new Map(items.map((item) => [item.node_id, item]));
-    for (const [id, kept] of keptCopies) {
-      if (!byId.has(id)) byId.set(id, kept);
-    }
-    return [...byId.values()];
-  }, [items, keptCopies]);
-
   const duplicateGroups = useMemo(() => {
     const groups = new Map<number, DuplicateGroup>();
     for (const extra of items) {
@@ -398,21 +422,136 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return [...groups.values()];
   }, [items, keptCopies]);
 
+  const fallbackDuplicateResult = useMemo<DuplicateScanResult | null>(() => {
+    if (duplicateGroups.length === 0) return null;
+    const groups: DuplicateGroupDetail[] = duplicateGroups.map((group) => ({
+      group_id: group.key,
+      match_kind: { exact_bytes: null },
+      reclaimable_bytes: group.extras.reduce(
+        (sum, extra) => sum + extra.allocated,
+        0,
+      ),
+      members: [
+        {
+          node_id: group.kept.node_id,
+          path: group.kept.path,
+          path_b64: group.kept.path_b64,
+          name: group.kept.name,
+          allocated: group.kept.allocated,
+          mtime: group.kept.mtime,
+          file_type: group.kept.file_type,
+          dimensions: null,
+          kept: true,
+        },
+        ...group.extras.map((extra) => ({
+          node_id: extra.node_id,
+          path: extra.path,
+          path_b64: extra.path_b64,
+          name: extra.name,
+          allocated: extra.allocated,
+          mtime: extra.mtime,
+          file_type: extra.file_type,
+          dimensions: null,
+          kept: false,
+        })),
+      ],
+    }));
+    return {
+      scan_id: scanId,
+      groups,
+      reclaimed_bytes: groups.reduce(
+        (sum, group) => sum + group.reclaimable_bytes,
+        0,
+      ),
+      hashed_files: 0,
+      truncated: Boolean(cleanup.data?.duplicates_truncated),
+      similar: {
+        enabled: false,
+        truncated: false,
+        canceled: false,
+        scanned_images: 0,
+        duration_ms: 0,
+      },
+      duration_ms: 0,
+    };
+  }, [cleanup.data?.duplicates_truncated, duplicateGroups, scanId]);
+
+  const effectiveDuplicateResult = duplicateData ?? fallbackDuplicateResult;
+  useEffect(() => {
+    effectiveDuplicateRef.current = effectiveDuplicateResult;
+  }, [effectiveDuplicateResult]);
+  const duplicateGroupsForView = useMemo(
+    () => effectiveDuplicateResult?.groups ?? [],
+    [effectiveDuplicateResult],
+  );
+
+  const duplicateMemberItems = useMemo(() => {
+    const map = new Map<number, CleanupItem>();
+    const result = effectiveDuplicateResult;
+    if (!result) return map;
+    for (const group of result.groups) {
+      const kept = keptMember(group);
+      if (!kept) continue;
+      for (const member of group.members) {
+        map.set(member.node_id, {
+          node_id: member.node_id,
+          scan_id: result.scan_id,
+          category: "duplicates",
+          safety: "review",
+          name: member.name,
+          path: member.path,
+          path_b64: member.path_b64,
+          size: member.allocated,
+          allocated: member.allocated,
+          mtime: member.mtime,
+          is_dir: false,
+          file_type: member.file_type as FileType,
+          reason: "",
+          duplicate: {
+            kept_name: kept.name,
+            kept_path: kept.path,
+            kept_node_id: kept.node_id,
+            kept_allocated: kept.allocated,
+            kept_mtime: kept.mtime,
+            kept_file_type: kept.file_type as FileType,
+            copies: group.members.length,
+            kept: member.kept,
+          },
+        });
+      }
+    }
+    return map;
+  }, [effectiveDuplicateResult]);
+
+  const allItems = useMemo(() => {
+    const byId = new Map<number, CleanupItem>();
+    for (const item of items) {
+      if (item.category === "duplicates" && duplicateMemberItems.size > 0) {
+        continue;
+      }
+      byId.set(item.node_id, item);
+    }
+    for (const [id, duplicate] of duplicateMemberItems) {
+      byId.set(id, duplicate);
+    }
+    return [...byId.values()];
+  }, [duplicateMemberItems, items]);
+
   const normalizedQuery = deferredSearch.trim().toLowerCase();
 
-  const visibleGroups = useMemo(() => {
+  const visibleDuplicateGroups = useMemo(() => {
     if (category !== "duplicates") return [];
-    return duplicateGroups.filter((group) => {
-      const children = [group.kept, ...group.extras];
+    return duplicateGroupsForView.filter((group) => {
+      const kept = keptMember(group);
       return (
-        matchesTypeFilter(group.kept.file_type, typeFilter) &&
+        Boolean(kept) &&
+        matchesTypeFilter(kept!.file_type as FileType, typeFilter) &&
         matchesSearch(normalizedQuery, [
-          group.kept.name,
-          ...children.flatMap((item) => [item.name, item.path]),
+          ...group.members.flatMap((member) => [member.name, member.path]),
         ])
       );
     });
-  }, [category, duplicateGroups, typeFilter, normalizedQuery]);
+  }, [category, duplicateGroupsForView, typeFilter, normalizedQuery]);
 
   const categoryItems = useMemo(
     () =>
@@ -423,7 +562,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     const counts = { video: 0, image: 0, other: 0 };
     const fileTypes =
       category === "duplicates"
-        ? duplicateGroups.map((group) => group.kept.file_type)
+        ? duplicateGroupsForView.map(
+            (group) => keptMember(group)?.file_type ?? "other",
+          )
         : categoryItems.map((item) => item.file_type);
     for (const fileType of fileTypes) {
       if (fileType === "video") counts.video += 1;
@@ -431,7 +572,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       else counts.other += 1;
     }
     return counts;
-  }, [category, categoryItems, duplicateGroups]);
+  }, [category, categoryItems, duplicateGroupsForView]);
   const presentTypes = typeFilterOrder.filter(
     (value) => value !== "all" && typeCounts[value] > 0,
   );
@@ -453,60 +594,38 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [categoryItems, typeFilter, normalizedQuery],
   );
 
-  const plainRows = useMemo<CleanupListRow[]>(
-    () =>
-      category === "duplicates"
-        ? []
-        : visibleItems.map((item) => ({ kind: "item", item })),
-    [category, visibleItems],
+  const rows = useMemo<CleanupListRow[]>(
+    () => visibleItems.map((item) => ({ kind: "item", item })),
+    [visibleItems],
   );
 
-  const duplicateRows = useMemo<CleanupListRow[]>(() => {
-    if (category !== "duplicates") return [];
-    const next: CleanupListRow[] = [];
-    for (const group of visibleGroups) {
-      const expanded = expandedGroups.has(group.key);
-      const children = [group.kept, ...group.extras];
-      const selectedChildren = children.filter((item) =>
-        selected.has(item.node_id),
-      );
-      next.push({
-        kind: "group",
-        key: group.key,
-        name: group.kept.name,
-        copies: group.copies,
-        allocated: selectedChildren.reduce(
-          (sum, item) => sum + item.allocated,
-          0,
-        ),
-        selected: selectedChildren.length,
-        expanded,
-      });
-      if (expanded) {
-        for (const child of children) {
-          next.push({ kind: "item", item: child, nested: true });
-        }
-      }
-    }
-    return next;
-  }, [category, visibleGroups, expandedGroups, selected]);
-
-  const rows = category === "duplicates" ? duplicateRows : plainRows;
-
-  const visibleExtras = useMemo(
-    () =>
-      category === "duplicates"
-        ? visibleGroups.flatMap((group) => group.extras)
-        : visibleItems,
-    [category, visibleGroups, visibleItems],
+  const duplicateItemForMember = useCallback(
+    (member: DuplicateMember) => duplicateMemberItems.get(member.node_id),
+    [duplicateMemberItems],
   );
-  const visibleSelectable = useMemo(
+  const visibleDuplicateExtras = useMemo(
     () =>
-      category === "duplicates"
-        ? visibleGroups.flatMap((group) => [group.kept, ...group.extras])
-        : visibleItems,
-    [category, visibleGroups, visibleItems],
+      visibleDuplicateGroups.flatMap((group) =>
+        group.members
+          .filter((member) => !member.kept)
+          .map(duplicateItemForMember)
+          .filter((item): item is CleanupItem => Boolean(item)),
+      ),
+    [duplicateItemForMember, visibleDuplicateGroups],
   );
+  const visibleDuplicateSelectable = useMemo(
+    () =>
+      visibleDuplicateGroups.flatMap((group) =>
+        group.members
+          .map(duplicateItemForMember)
+          .filter((item): item is CleanupItem => Boolean(item)),
+      ),
+    [duplicateItemForMember, visibleDuplicateGroups],
+  );
+  const visibleExtras =
+    category === "duplicates" ? visibleDuplicateExtras : visibleItems;
+  const visibleSelectable =
+    category === "duplicates" ? visibleDuplicateSelectable : visibleItems;
   const visibleSelectedCount = useMemo(
     () =>
       visibleSelectable.reduce(
@@ -515,14 +634,45 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       ),
     [visibleSelectable, selected],
   );
-  const visibleKept = category === "duplicates" ? visibleGroups.length : 0;
+  const visibleKept =
+    category === "duplicates" ? visibleDuplicateGroups.length : 0;
   const visibleSafeCount = useMemo(
     () => visibleExtras.filter((item) => item.safety === "safe").length,
     [visibleExtras],
   );
+  const allDuplicateExtras = useMemo(
+    () =>
+      duplicateGroupsForView.flatMap((group) =>
+        group.members
+          .filter((member) => !member.kept)
+          .map((member) => member.node_id),
+      ),
+    [duplicateGroupsForView],
+  );
+  const allDuplicateMemberIds = useMemo(
+    () =>
+      duplicateGroupsForView.flatMap((group) =>
+        group.members.map((member) => member.node_id),
+      ),
+    [duplicateGroupsForView],
+  );
+  const duplicateSelectionCount = useMemo(
+    () =>
+      allDuplicateMemberIds.reduce(
+        (count, id) => (selected.has(id) ? count + 1 : count),
+        0,
+      ),
+    [allDuplicateMemberIds, selected],
+  );
+  const allExtrasSelected = useMemo(
+    () =>
+      allDuplicateExtras.length > 0 &&
+      allDuplicateExtras.every((id) => selected.has(id)),
+    [allDuplicateExtras, selected],
+  );
   const selectTargetIds = useMemo(() => {
     if (category === "duplicates") {
-      return visibleExtras.map((item) => item.node_id);
+      return visibleDuplicateExtras.map((item) => item.node_id);
     }
     if (visibleSafeCount > 0) {
       return visibleExtras
@@ -532,14 +682,23 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return visibleItems
       .filter((item) => !item.duplicate?.kept && item.safety !== "risky")
       .map((item) => item.node_id);
-  }, [category, visibleExtras, visibleSafeCount, visibleItems]);
+  }, [
+    category,
+    visibleDuplicateExtras,
+    visibleExtras,
+    visibleSafeCount,
+    visibleItems,
+  ]);
   const allTargetsSelected = useMemo(
     () =>
       selectTargetIds.length > 0 &&
       selectTargetIds.every((id) => selected.has(id)),
     [selectTargetIds, selected],
   );
-  const hasCategoryItems = categoryItems.length > 0;
+  const hasCategoryItems =
+    category === "duplicates"
+      ? duplicateGroupsForView.length > 0
+      : categoryItems.length > 0;
   const listFiltered = typeFilter !== "all" || normalizedQuery !== "";
   const selectedItems = useMemo(
     () => allItems.filter((item) => selected.has(item.node_id)),
@@ -569,13 +728,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     () => items.reduce((sum, item) => sum + item.allocated, 0),
     [items],
   );
-  const selectedById = useMemo(() => {
-    const map = new Map(selectedItems.map((item) => [item.node_id, item]));
-    for (const [id, kept] of keptCopies) {
-      if (map.has(id)) map.set(id, kept);
-    }
-    return map;
-  }, [selectedItems, keptCopies]);
+  const selectedById = useMemo(
+    () => new Map(selectedItems.map((item) => [item.node_id, item])),
+    [selectedItems],
+  );
+  const duplicatesTruncated = Boolean(
+    cleanup.data?.duplicates_truncated || duplicateData?.truncated,
+  );
+  const similarSummary = duplicateData?.similar ?? null;
   const duplicateConflicts = useMemo(() => {
     const selectedPaths = new Set(selectedItems.map((item) => item.path));
     const kept = new Set<string>();
@@ -695,6 +855,235 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     onError: fail,
   });
 
+  const saveDuplicateSettings = useMutation({
+    mutationFn: async (patch: {
+      duplicate_keep_rule?: DuplicateKeepRule;
+      similar_media_enabled?: boolean;
+    }) => {
+      const current = settingsQuery.data ?? (await api.settingsGet());
+      return api.settingsSet({ ...current, ...patch });
+    },
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+    },
+    onError: fail,
+  });
+
+  const adoptDuplicateResult = useCallback((next: DuplicateScanResult) => {
+    const previous = effectiveDuplicateRef.current;
+    const idsOf = (value: DuplicateScanResult | null) =>
+      new Set(
+        value?.groups.flatMap((group) =>
+          group.members.map((member) => member.node_id),
+        ) ?? [],
+      );
+    const previousIds = idsOf(previous);
+    const nextIds = idsOf(next);
+    const previousKept = new Set(
+      previous?.groups.flatMap((group) =>
+        group.members
+          .filter((member) => member.kept)
+          .map((member) => member.node_id),
+      ) ?? [],
+    );
+    const nextKept = next.groups.flatMap((group) =>
+      group.members
+        .filter((member) => member.kept)
+        .map((member) => member.node_id),
+    );
+    setSelected((current) => {
+      let changed = false;
+      const selection = new Set(current);
+      for (const id of nextKept) {
+        if (previousKept.has(id)) continue;
+        if (selection.delete(id)) changed = true;
+      }
+      for (const id of previousIds) {
+        if (nextIds.has(id)) continue;
+        if (selection.delete(id)) changed = true;
+      }
+      return changed ? selection : current;
+    });
+    setDuplicateData(next);
+    setDuplicateError(null);
+  }, []);
+
+  const runDuplicateScan = useCallback(
+    async (
+      similar: boolean,
+      rule: DuplicateKeepRule,
+      prefer: string | null,
+    ) => {
+      const run = ++duplicateRun.current;
+      cancelingDuplicateScan.current = false;
+      setCancelingDuplicates(false);
+      setDuplicateBusy("scan");
+      setDuplicateError(null);
+      try {
+        const result = await api.duplicatesScan(scanId, similar, rule, prefer);
+        if (run !== duplicateRun.current) return;
+        cancelingDuplicateScan.current = false;
+        setCancelingDuplicates(false);
+        adoptDuplicateResult(result);
+        setDuplicateBusy(null);
+      } catch (error) {
+        if (run !== duplicateRun.current) return;
+        const canceled = cancelingDuplicateScan.current;
+        cancelingDuplicateScan.current = false;
+        setCancelingDuplicates(false);
+        setDuplicateBusy(null);
+        if (!canceled) setDuplicateError(errorMessage(error));
+      }
+    },
+    [adoptDuplicateResult, scanId],
+  );
+
+  const applyDuplicateRule = useCallback(
+    async (
+      rule: DuplicateKeepRule,
+      prefer: string | null,
+      revertTo?: DuplicateKeepRule,
+    ) => {
+      const run = ++duplicateRun.current;
+      setDuplicateBusy("rule");
+      setDuplicateError(null);
+      try {
+        const result = await api.duplicatesApplyRule(scanId, rule, prefer);
+        if (run !== duplicateRun.current) return;
+        adoptDuplicateResult(result);
+        setDuplicateBusy(null);
+      } catch (error) {
+        if (run !== duplicateRun.current) return;
+        setDuplicateBusy(null);
+        setDuplicateError(errorMessage(error));
+        if (revertTo) setKeepRule(revertTo);
+      }
+    },
+    [adoptDuplicateResult, scanId],
+  );
+
+  const keepDuplicateMember = useCallback(
+    (groupId: number, nodeId: number) => {
+      const current = effectiveDuplicateRef.current;
+      if (!current || duplicateBusy) return;
+      adoptDuplicateResult(applyKeptChoice(current, groupId, nodeId));
+    },
+    [adoptDuplicateResult, duplicateBusy],
+  );
+
+  const changeKeepRule = useCallback(
+    (value: string) => {
+      if (duplicateBusy) return;
+      const rule = value as DuplicateKeepRule;
+      if (rule === keepRule) return;
+      const previous = keepRule;
+      setKeepRule(rule);
+      saveDuplicateSettings.mutate({ duplicate_keep_rule: rule });
+      void applyDuplicateRule(rule, preferFolder, previous);
+    },
+    [
+      applyDuplicateRule,
+      duplicateBusy,
+      keepRule,
+      preferFolder,
+      saveDuplicateSettings,
+    ],
+  );
+
+  const choosePreferFolder = useCallback(async () => {
+    try {
+      const folder = await api.pickFolder(t("cleanup.preferFolderTitle"));
+      if (!folder) return;
+      setPreferFolder(folder);
+      if (!duplicateBusy) {
+        void applyDuplicateRule(keepRule, folder);
+      }
+    } catch (error) {
+      setDuplicateError(errorMessage(error));
+    }
+  }, [applyDuplicateRule, duplicateBusy, keepRule, t]);
+
+  const clearPreferFolder = useCallback(() => {
+    if (duplicateBusy) return;
+    setPreferFolder(null);
+    void applyDuplicateRule(keepRule, null);
+  }, [applyDuplicateRule, duplicateBusy, keepRule]);
+
+  const toggleIncludeSimilar = useCallback(
+    (next: boolean) => {
+      if (duplicateBusy || next === includeSimilar) return;
+      setIncludeSimilar(next);
+      saveDuplicateSettings.mutate({ similar_media_enabled: next });
+      void runDuplicateScan(next, keepRule, preferFolder);
+    },
+    [
+      duplicateBusy,
+      includeSimilar,
+      keepRule,
+      preferFolder,
+      runDuplicateScan,
+      saveDuplicateSettings,
+    ],
+  );
+
+  const cancelDuplicateScan = useCallback(() => {
+    if (duplicateBusy !== "scan" || cancelingDuplicates) return;
+    cancelingDuplicateScan.current = true;
+    setCancelingDuplicates(true);
+    void api.duplicatesCancel(scanId).catch((error) => {
+      cancelingDuplicateScan.current = false;
+      setCancelingDuplicates(false);
+      setDuplicateError(errorMessage(error));
+    });
+  }, [cancelingDuplicates, duplicateBusy, scanId]);
+
+  const selectAllDuplicateExtras = useCallback(() => {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of allDuplicateExtras) next.add(id);
+      return next;
+    });
+  }, [allDuplicateExtras]);
+
+  const clearDuplicateSelection = useCallback(() => {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of allDuplicateMemberIds) next.delete(id);
+      return next;
+    });
+  }, [allDuplicateMemberIds]);
+
+  useEffect(() => {
+    const settings = settingsQuery.data;
+    if (!settings || seededDuplicates.current) return;
+    seededDuplicates.current = true;
+    setKeepRule(settings.duplicate_keep_rule ?? "oldest");
+    setIncludeSimilar(settings.similar_media_enabled ?? false);
+    setPreferFolder(settings.last_scan_root ?? null);
+  }, [settingsQuery.data]);
+
+  useEffect(() => {
+    if (category !== "duplicates" || !cleanup.data) return;
+    if (!settingsQuery.isFetched) return;
+    const key = `${scanId}:${duplicateEpoch}`;
+    if (initialDuplicateScan.current === key) return;
+    initialDuplicateScan.current = key;
+    const settings = settingsQuery.data;
+    void runDuplicateScan(
+      settings?.similar_media_enabled ?? false,
+      settings?.duplicate_keep_rule ?? "oldest",
+      settings?.last_scan_root ?? null,
+    );
+  }, [
+    category,
+    cleanup.data,
+    duplicateEpoch,
+    runDuplicateScan,
+    scanId,
+    settingsQuery.data,
+    settingsQuery.isFetched,
+  ]);
+
   const emptyTrash = useMutation({
     mutationFn: () => api.trashEmpty(true),
     onSuccess: (res) => {
@@ -760,6 +1149,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [ignorePath, reveal, revealLabel, t, toggle],
   );
 
+  const duplicateMenuItems = useCallback(
+    (member: DuplicateMember, checked: boolean) => {
+      const item = duplicateMemberItems.get(member.node_id);
+      return item ? menuItems(item, checked) : [];
+    },
+    [duplicateMemberItems, menuItems],
+  );
+
   const preview = useMutation({
     mutationFn: () =>
       api.cleanupPreview(
@@ -804,6 +1201,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setPlan(null);
       setReviewOpen(false);
       setSelected(new Set());
+      setDuplicateData(null);
+      setDuplicateEpoch((value) => value + 1);
       if (isInBackground()) {
         void signalBackgroundCompletion(t("cleanup.resultTitle"));
       }
@@ -1031,51 +1430,223 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   {t("export.shortAction")}
                 </Button>
               </div>
-              <div className="cleanup-ledger-actions">
-                {selectTargetIds.length > 0 ? (
-                  <TextButton
-                    type="button"
-                    disabled={allTargetsSelected}
-                    onClick={() =>
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        for (const id of selectTargetIds) next.add(id);
-                        return next;
-                      })
-                    }
-                  >
-                    {category === "duplicates"
-                      ? t("cleanup.selectDuplicates")
-                      : visibleSafeCount > 0
+              {category === "duplicates" ? null : (
+                <div className="cleanup-ledger-actions">
+                  {selectTargetIds.length > 0 ? (
+                    <TextButton
+                      type="button"
+                      disabled={allTargetsSelected}
+                      onClick={() =>
+                        setSelected((current) => {
+                          const next = new Set(current);
+                          for (const id of selectTargetIds) next.add(id);
+                          return next;
+                        })
+                      }
+                    >
+                      {visibleSafeCount > 0
                         ? t("cleanup.selectSafe")
                         : t("cleanup.selectAllItems")}
-                  </TextButton>
-                ) : null}
-                {visibleSelectable.length > 0 ? (
-                  <TextButton
-                    type="button"
-                    disabled={visibleSelectedCount === 0}
-                    onClick={() =>
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        for (const item of visibleSelectable) {
-                          next.delete(item.node_id);
-                        }
-                        return next;
-                      })
-                    }
-                  >
-                    {t("cleanup.deselectAll")}
-                  </TextButton>
-                ) : null}
-              </div>
+                    </TextButton>
+                  ) : null}
+                  {visibleSelectable.length > 0 ? (
+                    <TextButton
+                      type="button"
+                      disabled={visibleSelectedCount === 0}
+                      onClick={() =>
+                        setSelected((current) => {
+                          const next = new Set(current);
+                          for (const item of visibleSelectable) {
+                            next.delete(item.node_id);
+                          }
+                          return next;
+                        })
+                      }
+                    >
+                      {t("cleanup.deselectAll")}
+                    </TextButton>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
 
-          {category === "duplicates" && cleanup.data?.duplicates_truncated ? (
-            <Notice variant="note" className="cleanup-scan-note">
-              {t("cleanup.duplicatesPartial")}
-            </Notice>
+          {category === "duplicates" ? (
+            <>
+              <div
+                className="cleanup-duplicates-bar"
+                role="group"
+                aria-label={t("cleanup.duplicatesTools")}
+              >
+                <div className="cleanup-duplicates-field">
+                  <span>{t("cleanup.keepRule")}</span>
+                  <Select
+                    aria-label={t("cleanup.keepRule")}
+                    value={keepRule}
+                    disabled={duplicateBusy !== null}
+                    onValueChange={changeKeepRule}
+                    options={[
+                      { value: "oldest", label: t("cleanup.keepRuleOldest") },
+                      { value: "newest", label: t("cleanup.keepRuleNewest") },
+                      {
+                        value: "shortest_path",
+                        label: t("cleanup.keepRuleShortestPath"),
+                      },
+                      {
+                        value: "deepest_path",
+                        label: t("cleanup.keepRuleDeepestPath"),
+                      },
+                      {
+                        value: "highest_resolution",
+                        label: t("cleanup.keepRuleHighestResolution"),
+                      },
+                    ]}
+                  />
+                </div>
+                <div className="cleanup-duplicates-folders">
+                  <Tooltip
+                    label={preferFolder ? t("cleanup.preferFolder") : undefined}
+                    value={preferFolder ?? undefined}
+                    hint={
+                      preferFolder ? t("cleanup.preferFolderHint") : undefined
+                    }
+                  >
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      icon={<FolderOpen size={13} />}
+                      aria-label={t("cleanup.preferFolder")}
+                      disabled={duplicateBusy !== null}
+                      onClick={() => void choosePreferFolder()}
+                    >
+                      {preferFolder
+                        ? t("cleanup.preferFolderSet", {
+                            folder: ltr(compactPath(preferFolder, 28)),
+                          })
+                        : t("cleanup.preferFolder")}
+                    </Button>
+                  </Tooltip>
+                  {preferFolder ? (
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      label={t("cleanup.clearPreferFolder")}
+                      disabled={duplicateBusy !== null}
+                      onClick={clearPreferFolder}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </IconButton>
+                  ) : null}
+                </div>
+                <div className="cleanup-duplicates-actions">
+                  <TextButton
+                    type="button"
+                    disabled={
+                      allExtrasSelected || allDuplicateExtras.length === 0
+                    }
+                    onClick={selectAllDuplicateExtras}
+                  >
+                    {t("cleanup.selectAllExtras")}
+                  </TextButton>
+                  <TextButton
+                    type="button"
+                    disabled={duplicateSelectionCount === 0}
+                    onClick={clearDuplicateSelection}
+                  >
+                    {t("cleanup.clearSelection")}
+                  </TextButton>
+                </div>
+                <label className="cleanup-similar-toggle">
+                  <input
+                    type="checkbox"
+                    checked={includeSimilar}
+                    disabled={duplicateBusy !== null}
+                    onChange={(event) =>
+                      toggleIncludeSimilar(event.target.checked)
+                    }
+                    aria-label={t("cleanup.includeSimilar")}
+                  />
+                  <span>{t("cleanup.includeSimilar")}</span>
+                </label>
+                {duplicateBusy === "scan" ? (
+                  <>
+                    <span className="duplicate-scan-status" role="status">
+                      <Spinner size={12} />
+                      {cancelingDuplicates
+                        ? t("cleanup.cancelingDuplicates")
+                        : t("cleanup.duplicatesScanning")}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={cancelingDuplicates}
+                      onClick={cancelDuplicateScan}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                  </>
+                ) : null}
+                {duplicateBusy === "rule" ? (
+                  <span className="duplicate-scan-status" role="status">
+                    <Spinner size={12} />
+                    {t("cleanup.applyingKeepRule")}
+                  </span>
+                ) : null}
+              </div>
+              {duplicatesTruncated ? (
+                <Notice variant="note" className="cleanup-scan-note">
+                  {t("cleanup.duplicatesPartial")}
+                </Notice>
+              ) : null}
+              {similarSummary?.truncated ? (
+                <Notice
+                  variant="note"
+                  tone="warning"
+                  className="cleanup-scan-note"
+                >
+                  {t("cleanup.similarTruncated")}
+                </Notice>
+              ) : null}
+              {similarSummary?.canceled ? (
+                <Notice variant="note" className="cleanup-scan-note">
+                  {t("cleanup.similarCanceled")}
+                </Notice>
+              ) : null}
+              {includeSimilar &&
+              similarSummary &&
+              !similarSummary.enabled &&
+              duplicateBusy === null ? (
+                <Notice variant="note" className="cleanup-scan-note">
+                  {t("cleanup.similarUnavailable")}
+                </Notice>
+              ) : null}
+              {duplicateError ? (
+                <Notice
+                  variant="note"
+                  tone="warning"
+                  icon={AlertTriangle}
+                  className="cleanup-scan-note"
+                  actions={
+                    <TextButton
+                      type="button"
+                      onClick={() =>
+                        void runDuplicateScan(
+                          includeSimilar,
+                          keepRule,
+                          preferFolder,
+                        )
+                      }
+                    >
+                      {t("common.retry")}
+                    </TextButton>
+                  }
+                >
+                  {duplicateError}
+                </Notice>
+              ) : null}
+            </>
           ) : null}
 
           {category === "trash" && trashInfo.data?.supported ? (
@@ -1149,32 +1720,68 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             ) : null}
           </div>
 
-          <CleanupItemList
-            rows={rows}
-            selected={selected}
-            locale={locale}
-            truncated={Boolean(cleanup.data?.truncated)}
-            resetKey={category}
-            emptyLabel={
-              listFiltered && hasCategoryItems
-                ? t("cleanup.noMatches")
-                : undefined
-            }
-            emptyAction={
-              listFiltered && hasCategoryItems
-                ? {
-                    label: t("cleanup.clearFilters"),
-                    onClick: () => {
-                      setSearch("");
-                      setTypeFilter("all");
-                    },
-                  }
-                : undefined
-            }
-            onToggle={toggle}
-            onToggleGroup={toggleGroup}
-            menuItems={menuItems}
-          />
+          {category === "duplicates" ? (
+            <DuplicateGroupList
+              groups={visibleDuplicateGroups}
+              expandedGroups={expandedGroups}
+              selected={selected}
+              locale={locale}
+              truncated={duplicatesTruncated}
+              loading={
+                duplicateBusy === "scan" && duplicateGroupsForView.length === 0
+              }
+              resetKey={category}
+              emptyLabel={
+                listFiltered && hasCategoryItems
+                  ? t("cleanup.noMatches")
+                  : undefined
+              }
+              emptyAction={
+                listFiltered && hasCategoryItems
+                  ? {
+                      label: t("cleanup.clearFilters"),
+                      onClick: () => {
+                        setSearch("");
+                        setTypeFilter("all");
+                      },
+                    }
+                  : undefined
+              }
+              onToggleGroup={toggleGroup}
+              onToggleMember={toggle}
+              onKeep={keepDuplicateMember}
+              onReveal={reveal}
+              revealLabel={revealLabel}
+              menuItems={duplicateMenuItems}
+            />
+          ) : (
+            <CleanupItemList
+              rows={rows}
+              selected={selected}
+              locale={locale}
+              truncated={Boolean(cleanup.data?.truncated)}
+              resetKey={category}
+              emptyLabel={
+                listFiltered && hasCategoryItems
+                  ? t("cleanup.noMatches")
+                  : undefined
+              }
+              emptyAction={
+                listFiltered && hasCategoryItems
+                  ? {
+                      label: t("cleanup.clearFilters"),
+                      onClick: () => {
+                        setSearch("");
+                        setTypeFilter("all");
+                      },
+                    }
+                  : undefined
+              }
+              onToggle={toggle}
+              onToggleGroup={toggleGroup}
+              menuItems={menuItems}
+            />
+          )}
 
           <SelectionBar
             label={t("cleanup.selectedCount", { count: selectedItems.length })}

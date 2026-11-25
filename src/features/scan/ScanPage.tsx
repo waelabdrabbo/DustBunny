@@ -58,7 +58,11 @@ import {
   shortName,
   percentOf,
 } from "@/lib/format";
-import { buildHiddenNode, HIDDEN_NODE_ID } from "@/lib/hidden";
+import {
+  buildHiddenNode,
+  HIDDEN_NODE_ID,
+  hiddenKindLabelKey,
+} from "@/lib/hidden";
 import { liveLabelKey, liveState } from "@/lib/live";
 import { hasSeen, markSeen } from "@/lib/seen";
 import { volumeName } from "@/lib/volumes";
@@ -302,8 +306,9 @@ export default function ScanPage() {
         name:
           row.kind === "system_volume"
             ? t("coverage.hiddenSystemVolume", { name: row.name })
-            : t("coverage.hiddenUnreadable"),
+            : t(hiddenKindLabelKey(row.kind)),
         bytes: row.bytes,
+        kind: row.kind,
       })),
     );
   }, [coverageReport.data, chartMetric, t]);

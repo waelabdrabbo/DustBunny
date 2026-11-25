@@ -2,7 +2,8 @@
 
 use crate::coverage::{
     CoverageBytes, CoverageCounts, CoverageIssue, CoverageReport, IssueKind, LiveCoverage,
-    RootCoverage, ScanScope, compute_confidence, hidden_space, scope_completeness, volume_share,
+    PlatformSpace, RootCoverage, ScanScope, VolumeSpaceDetails, compute_confidence, hidden_space,
+    scope_completeness, volume_share,
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
@@ -782,7 +783,27 @@ where
             hidden_mounts.push((name, path.display().to_string(), usage.used_bytes));
         }
     }
-    let hidden = hidden_space(used_sum, tree_allocated, &hidden_mounts);
+    let space = if prepared.is_remote() {
+        VolumeSpaceDetails::default()
+    } else {
+        probe_volume_space(&prepared.roots)
+    };
+    let reserve_mounts: Vec<std::path::PathBuf> = prepared
+        .roots
+        .iter()
+        .filter(|root| root.is_volume_root)
+        .map(|root| root.path.clone())
+        .collect();
+    let platform = PlatformSpace {
+        snapshots_bytes: space.snapshots_bytes,
+        purgeable_bytes: space.purgeable_bytes,
+        reserve_bytes: if prepared.is_remote() {
+            None
+        } else {
+            crate::storage_hidden::system_reserve_bytes(&reserve_mounts)
+        },
+    };
+    let hidden = hidden_space(used_sum, tree_allocated, &hidden_mounts, &platform);
 
     let mut volumes = snapshot_volumes(&prepared.volumes);
     for volume in &mut volumes {
@@ -819,6 +840,7 @@ where
         volume_coverage,
         volume_used_bytes: used_sum,
         hidden,
+        space,
         confidence,
         issues: accumulator.issues,
         issue_count: accumulator.issue_count,
@@ -845,6 +867,53 @@ where
         coverage,
         duration_ms,
     })
+}
+
+/// Probe every scanned volume root at once; folder scans stay untouched.
+fn probe_volume_space(roots: &[PreparedRoot]) -> VolumeSpaceDetails {
+    let mounts: Vec<String> = roots
+        .iter()
+        .filter(|root| root.is_volume_root)
+        .map(|root| root.path.display().to_string())
+        .collect();
+    if mounts.is_empty() {
+        return VolumeSpaceDetails::default();
+    }
+    let probed: Vec<VolumeSpaceDetails> = thread::scope(|scope| {
+        let handles: Vec<_> = mounts
+            .iter()
+            .map(|mount| scope.spawn(move || crate::storage_hidden::volume_space_details(mount)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+    merge_space_details(probed)
+}
+
+fn merge_space_details(details: Vec<VolumeSpaceDetails>) -> VolumeSpaceDetails {
+    let mut snapshots: Vec<crate::coverage::LocalSnapshotInfo> = Vec::new();
+    let mut snapshots_bytes = 0u64;
+    let mut purgeable_bytes = 0u64;
+    let mut has_snapshots_bytes = false;
+    let mut has_purgeable_bytes = false;
+    for detail in details {
+        if let Some(bytes) = detail.snapshots_bytes {
+            snapshots_bytes = snapshots_bytes.saturating_add(bytes);
+            has_snapshots_bytes = true;
+        }
+        if let Some(bytes) = detail.purgeable_bytes {
+            purgeable_bytes = purgeable_bytes.saturating_add(bytes);
+            has_purgeable_bytes = true;
+        }
+        snapshots.extend(detail.snapshots);
+    }
+    VolumeSpaceDetails {
+        purgeable_bytes: has_purgeable_bytes.then_some(purgeable_bytes),
+        snapshots_bytes: has_snapshots_bytes.then_some(snapshots_bytes),
+        snapshots,
+    }
 }
 
 fn current_progress(prepared: &PreparedScan, accumulator: &ScanAccumulator) -> ScanProgress {

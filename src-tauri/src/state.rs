@@ -1,7 +1,9 @@
 use dustbunny_core::Error;
+use dustbunny_core::apps::{AppActionPlan, InstalledAppRecord};
 use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
+use dustbunny_core::duplicates::DuplicateScanResult;
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
 use dustbunny_core::settings::Settings;
@@ -10,10 +12,10 @@ use dustbunny_core::store::{
     LiveStateMeta, LoadedSnapshot, SnapshotMeta, SnapshotStore, SnapshotTotals,
 };
 use dustbunny_core::tree::Tree;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub struct ScanView {
     pub id: String,
@@ -277,6 +279,61 @@ pub struct CleanupCache {
     pub scan: CleanupScan,
 }
 
+/// The last application inventory, so reopening the Applications view within
+/// a minute does not walk every bundle and companion directory again.
+pub struct AppsCache {
+    pub loaded_at: Instant,
+    pub apps: Vec<InstalledAppRecord>,
+}
+
+const APPS_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// Bounded memory for preview thumbnails: a scan of a large library asks for
+/// the same pictures again whenever a group row scrolls back into view.
+pub struct ThumbnailCache {
+    entries: HashMap<String, String>,
+    order: VecDeque<String>,
+}
+
+impl ThumbnailCache {
+    const CAPACITY: usize = 64;
+
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    pub fn get(&mut self, key: &str) -> Option<String> {
+        let value = self.entries.get(key)?.clone();
+        if let Some(position) = self.order.iter().position(|existing| existing == key)
+            && let Some(key) = self.order.remove(position)
+        {
+            self.order.push_back(key);
+        }
+        Some(value)
+    }
+
+    pub fn insert(&mut self, key: String, value: String) {
+        if self.entries.insert(key.clone(), value).is_none() {
+            self.order.push_back(key);
+        }
+        while self.order.len() > Self::CAPACITY {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+}
+
+impl Default for ThumbnailCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct SshChallenge {
     pub host: String,
     pub port: u16,
@@ -303,6 +360,12 @@ pub struct AppState {
     pub index_dirty: AtomicBool,
     pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
+    pub duplicates_scans: Mutex<HashMap<String, Arc<DuplicateScanResult>>>,
+    pub duplicates_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub duplicates_revisions: Mutex<HashMap<String, u64>>,
+    pub duplicates_thumbnails: Mutex<ThumbnailCache>,
+    pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
+    pub apps_cache: Mutex<Option<AppsCache>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
     pub cloud_connect: Mutex<Option<Arc<CloudConnectJob>>>,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
@@ -398,6 +461,12 @@ impl AppState {
             index_dirty: AtomicBool::new(false),
             cleanup_plans: Mutex::new(HashMap::new()),
             cleanup_cache: Mutex::new(None),
+            duplicates_scans: Mutex::new(HashMap::new()),
+            duplicates_cancels: Mutex::new(HashMap::new()),
+            duplicates_revisions: Mutex::new(HashMap::new()),
+            duplicates_thumbnails: Mutex::new(ThumbnailCache::new()),
+            app_plans: Mutex::new(HashMap::new()),
+            apps_cache: Mutex::new(None),
             ssh_challenges: Mutex::new(HashMap::new()),
             cloud_connect: Mutex::new(None),
             cleanup_environment: Mutex::new(None),
@@ -446,12 +515,50 @@ impl AppState {
         Arc::new(CleanupEnvironment::discover(excluded))
     }
 
+    pub fn cached_apps(&self) -> Option<Vec<InstalledAppRecord>> {
+        let cache = self.apps_cache.lock().ok()?;
+        let cache = cache.as_ref()?;
+        (cache.loaded_at.elapsed() < APPS_CACHE_TTL).then(|| cache.apps.clone())
+    }
+
+    pub fn store_apps(&self, apps: Vec<InstalledAppRecord>) {
+        if let Ok(mut slot) = self.apps_cache.lock() {
+            *slot = Some(AppsCache {
+                loaded_at: Instant::now(),
+                apps,
+            });
+        }
+    }
+
+    pub fn invalidate_apps_cache(&self) {
+        if let Ok(mut slot) = self.apps_cache.lock() {
+            *slot = None;
+        }
+    }
+
     pub fn invalidate_cleanup_caches(&self) {
         if let Ok(mut slot) = self.cleanup_environment.lock() {
             *slot = None;
         }
         if let Ok(mut slot) = self.cleanup_cache.lock() {
             *slot = None;
+        }
+        if let Ok(mut slot) = self.duplicates_scans.lock() {
+            slot.clear();
+        }
+        if let Ok(mut slot) = self.duplicates_revisions.lock() {
+            slot.clear();
+        }
+    }
+
+    /// Drop the cached duplicate scan for one scan id: its tree changed, so the
+    /// groups and byte totals no longer describe it.
+    pub fn invalidate_duplicates(&self, scan_id: &str) {
+        if let Ok(mut slot) = self.duplicates_scans.lock() {
+            slot.remove(scan_id);
+        }
+        if let Ok(mut slot) = self.duplicates_revisions.lock() {
+            slot.remove(scan_id);
         }
     }
 
@@ -572,6 +679,19 @@ mod tests {
             .into_iter(),
         );
         assert_eq!(target.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn thumbnail_cache_keeps_the_most_recent_entries() {
+        let mut cache = ThumbnailCache::new();
+        for index in 0..ThumbnailCache::CAPACITY {
+            cache.insert(format!("key-{index}"), format!("value-{index}"));
+        }
+        assert_eq!(cache.get("key-0").as_deref(), Some("value-0"));
+        cache.insert("fresh".to_owned(), "value".to_owned());
+        assert_eq!(cache.get("key-0").as_deref(), Some("value-0"));
+        assert!(cache.get("key-1").is_none());
+        assert_eq!(cache.get("fresh").as_deref(), Some("value"));
     }
 
     #[test]

@@ -20,8 +20,10 @@ tauri-build = { version = "2.7", features = [] }
 [dependencies]
 dustbunny-core = { path = "../crates/dustbunny-core" }
 dustbunny-cli = { path = "../crates/dustbunny-cli" }
-tauri = { version = "2.12", features = [] }
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2.8"
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
 tauri-plugin-playwright = { version = "=0.4.1", optional = true }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = "2.14"

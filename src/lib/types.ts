@@ -6,12 +6,36 @@ export type DeleteMode = "trash" | "permanent";
 export type ScanStatus = "scanning" | "complete" | "canceled" | "failed";
 export type Confidence = "high" | "medium" | "low" | "unknown";
 
+export type HiddenKind =
+  | "system_volume"
+  | "local_snapshots"
+  | "purgeable"
+  | "system_reserve"
+  | "unreadable";
+
 /** One part of the used space that no scanned file accounts for. */
 export interface HiddenSpace {
-  kind: "system_volume" | "unreadable";
+  kind: HiddenKind;
   name: string;
   mount: string | null;
   bytes: number;
+}
+
+/** One local snapshot the volume reports, when the platform can list them. */
+export interface LocalSnapshotInfo {
+  id: string;
+  name: string;
+  volume: string;
+  created_at: string | null;
+  bytes: number | null;
+  deletable: boolean;
+}
+
+/** The platform's account of the space outside the scanned files. */
+export interface VolumeSpaceDetails {
+  purgeable_bytes: number | null;
+  snapshots_bytes: number | null;
+  snapshots: LocalSnapshotInfo[];
 }
 export type SortKey = "allocated" | "size" | "name" | "mtime";
 
@@ -77,6 +101,8 @@ export interface VolumeInfo {
   disk_name?: string;
   /** The platform's disk number, for systems that name disks by number. */
   disk_index?: number | null;
+  /** Capacity the OS reports as reclaimable, when the platform can tell. */
+  purgeable_bytes?: number | null;
 }
 
 /** A volume that appeared on or left the system between two listings. */
@@ -438,6 +464,8 @@ export interface CoverageReport {
   volume_coverage: number | null;
   volume_used_bytes: number;
   hidden: HiddenSpace[];
+  /** Missing on reports stored before the platform probes were added. */
+  space?: VolumeSpaceDetails;
   confidence: Confidence;
   issues: CoverageIssue[];
   issue_count: number;
@@ -473,6 +501,8 @@ export interface Settings {
   cleanup_large_file_mb?: number;
   cleanup_old_file_days?: number;
   cleanup_old_download_days?: number;
+  duplicate_keep_rule?: DuplicateKeepRule;
+  similar_media_enabled?: boolean;
   index_enabled: boolean;
   index_auto_sync: boolean;
   index_roots: string[];
@@ -482,7 +512,18 @@ export interface Settings {
   max_snapshot_age_days: number;
   global_search_shortcut?: string | null;
   os_context_menu_enabled?: boolean;
+  tray_enabled?: boolean;
+  launch_at_login?: boolean;
+  low_disk_alert_enabled?: boolean;
+  /** Percent of free space that triggers a low-disk alert. Defaults to 10. */
+  low_disk_threshold_pct?: number;
+  /** Free gigabytes that trigger a low-disk alert. Defaults to 15. */
+  low_disk_threshold_gb?: number;
+  /** 0 turns cleanup reminders off; 7, 14, and 30 are the supported cadence. */
+  maintenance_reminder_days?: number;
 }
+
+export type NotificationStatus = "granted" | "denied" | "prompt" | "unknown";
 
 export interface ShortcutStatus {
   supported: boolean;
@@ -540,6 +581,52 @@ export interface DuplicateInfo {
   kept_file_type: FileType;
   copies: number;
   kept?: boolean;
+}
+
+export type DuplicateKeepRule =
+  "oldest" | "newest" | "shortest_path" | "deepest_path" | "highest_resolution";
+
+/** Serde's externally tagged enum: the unit variant is a bare string. */
+export type MatchKind =
+  | "exact_bytes"
+  | { exact_bytes: null }
+  | { similar_image: { similarity_pct: number } };
+
+export interface DuplicateMember {
+  node_id: number;
+  path: string;
+  path_b64: string;
+  name: string;
+  allocated: number;
+  mtime: number;
+  file_type: string;
+  dimensions: [number, number] | null;
+  kept: boolean;
+}
+
+export interface DuplicateGroupDetail {
+  group_id: number;
+  match_kind: MatchKind;
+  members: DuplicateMember[];
+  reclaimable_bytes: number;
+}
+
+export interface SimilarScanSummary {
+  enabled: boolean;
+  truncated: boolean;
+  canceled: boolean;
+  scanned_images: number;
+  duration_ms: number;
+}
+
+export interface DuplicateScanResult {
+  scan_id: string;
+  groups: DuplicateGroupDetail[];
+  reclaimed_bytes: number;
+  hashed_files: number;
+  truncated: boolean;
+  similar: SimilarScanSummary;
+  duration_ms: number;
 }
 
 export interface CategorySummary {
@@ -601,6 +688,7 @@ export interface CleanupJournalEntry {
   at: string;
   scan_id: string;
   mode: "trash" | "permanent" | "trash_empty" | "unknown" | string;
+  category?: string | null;
   bytes: number;
   removed: number;
   failed: number;
@@ -651,6 +739,65 @@ export interface CleanupResult {
   bytes: number;
   errors: Array<{ path: string; message: string }>;
   finished_at: string;
+}
+
+export type AppArtifactKind =
+  | "bundle"
+  | "support"
+  | "cache"
+  | "container"
+  | "preferences"
+  | "logs"
+  | "saved_state"
+  | "launch_agent"
+  | "other";
+
+export type AppActionMode = "uninstall" | "reset";
+
+export interface AppArtifact {
+  path: string;
+  path_b64: string;
+  kind: AppArtifactKind;
+  allocated: number;
+  safety: SafetyLevel;
+  default_selected: boolean;
+  /** Other applications that also keep data in this path. */
+  shared_with: string[];
+}
+
+export interface InstalledAppRecord {
+  /** Bundle identifier, desktop id, or the platform's uninstall key. */
+  id: string;
+  name: string;
+  version: string | null;
+  publisher: string | null;
+  install_path: string;
+  source: string;
+  /** Unix seconds, when the platform records it. */
+  last_used: number | null;
+  bundle_bytes: number;
+  data_bytes: number;
+  total_bytes: number;
+  running: boolean;
+  protected: boolean;
+  artifacts: AppArtifact[];
+}
+
+export interface AppPlanItem {
+  path: string;
+  path_b64: string;
+  kind: AppArtifactKind;
+  safety: SafetyLevel;
+  allocated: number;
+}
+
+export interface AppActionPlan {
+  token: string;
+  app_id: string;
+  mode: AppActionMode;
+  items: AppPlanItem[];
+  total_allocated: number;
+  warnings: string[];
 }
 
 export interface HistoryEntry extends SnapshotMeta {

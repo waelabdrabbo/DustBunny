@@ -7,6 +7,7 @@ import type {
   CoverageReport,
   LayoutResponse,
   NodeSummary,
+  NotificationStatus,
   ScanSummary,
   Settings,
   SortKey,
@@ -16,6 +17,7 @@ import type {
   SshProbeResponse,
   SshTestRequest,
   VolumeInfo,
+  VolumeSpaceDetails,
 } from "./types";
 
 export function isTauri(): boolean {
@@ -224,8 +226,62 @@ export const api = {
     invoke<import("./types").CleanupResult>("cleanup_execute", {
       request: { token, mode, confirmed },
     }),
+  duplicatesScan: (
+    scanId: string,
+    includeSimilar: boolean,
+    keepRule: import("./types").DuplicateKeepRule,
+    preferFolder: string | null,
+  ) =>
+    invoke<import("./types").DuplicateScanResult>("duplicates_scan", {
+      scanId,
+      includeSimilar,
+      keepRule,
+      preferFolder,
+    }),
+  duplicatesApplyRule: (
+    scanId: string,
+    keepRule: import("./types").DuplicateKeepRule,
+    preferFolder: string | null,
+  ) =>
+    invoke<import("./types").DuplicateScanResult>("duplicates_apply_rule", {
+      scanId,
+      keepRule,
+      preferFolder,
+    }),
+  duplicatesCancel: (scanId: string) =>
+    invoke<void>("duplicates_cancel", { scanId }),
+  mediaThumbnail: (pathB64: string, maxPx: number) =>
+    invoke<string>("media_thumbnail", { pathB64, maxPx }),
+  appsList: (force = false) =>
+    invoke<import("./types").InstalledAppRecord[]>("apps_list", { force }),
+  appsPlan: (
+    appId: string,
+    mode: import("./types").AppActionMode,
+    selectedPathsB64: string[],
+  ) =>
+    invoke<import("./types").AppActionPlan>("apps_plan", {
+      appId,
+      mode,
+      selectedPathsB64,
+    }),
+  appsExecute: (
+    planToken: string,
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").CleanupResult>("apps_execute", {
+      planToken,
+      mode,
+      confirmed,
+    }),
   coverage: (scanId: string) =>
     invoke<CoverageReport>("coverage_get", { scanId }),
+  snapshotsList: (mount: string) =>
+    invoke<VolumeSpaceDetails>("snapshots_list", { mount }),
+  snapshotDelete: (mount: string, snapshotId: string) =>
+    invoke<VolumeSpaceDetails>("snapshot_delete", { mount, snapshotId }),
+  snapshotsThin: (mount: string, targetBytes: number) =>
+    invoke<VolumeSpaceDetails>("snapshots_thin", { mount, targetBytes }),
   historyList: () => invoke<import("./types").HistoryEntry[]>("history_list"),
   historyDelete: (scanId: string) => invoke<void>("history_delete", { scanId }),
   historyClear: () => invoke<number>("history_clear"),
@@ -241,6 +297,14 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) =>
     invoke<Settings>("settings_set", { settings }),
+  trayStatus: () => invoke<boolean>("tray_status"),
+  notificationsStatus: () => invoke<NotificationStatus>("notifications_status"),
+  notificationRequestPermission: () =>
+    invoke<NotificationStatus>("notification_request_permission"),
+  notificationTest: () => invoke<void>("notification_test"),
+  autostartStatus: () => invoke<boolean>("autostart_status"),
+  autostartSet: (enabled: boolean) =>
+    invoke<boolean>("autostart_set", { enabled }),
   shortcutStatus: () =>
     invoke<import("./types").ShortcutStatus>("shortcut_status"),
   shortcutSet: (chord: string | null) =>
@@ -357,6 +421,12 @@ export function onOpenPath(
 
 export function onOpenGlobalSearch(handler: () => void): Promise<() => void> {
   return listenEvent<void>("open-global-search", () => handler());
+}
+
+export function onTrayAction(
+  handler: (payload: unknown) => void,
+): Promise<() => void> {
+  return listenEvent<unknown>("tray-action", handler);
 }
 
 export type IndexStatusEvent = import("./types").IndexStatus;

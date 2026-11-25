@@ -8,6 +8,7 @@ import { useAppStore } from "@/lib/store";
 import type {
   AppInfo,
   CleanupScan,
+  InstalledAppRecord,
   ScanProgress,
   ScanStatus,
   ScanSummary,
@@ -44,6 +45,7 @@ const feed = vi.hoisted(() => ({
   accessStatus: vi.fn(),
   pickFolder: vi.fn(),
   historyList: vi.fn(),
+  appsList: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -63,6 +65,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       accessStatus: feed.accessStatus,
       pickFolder: feed.pickFolder,
       historyList: feed.historyList,
+      appsList: feed.appsList,
     },
   };
 });
@@ -152,6 +155,22 @@ function cleanupScan(overrides: Partial<CleanupScan> = {}): CleanupScan {
   };
 }
 
+const installedApp: InstalledAppRecord = {
+  id: "com.acme.photo",
+  name: "Photo Pro",
+  version: "3.2.1",
+  publisher: "Acme",
+  install_path: "/Applications/Photo Pro.app",
+  source: "app_bundle",
+  last_used: Math.floor(Date.now() / 1000) - 5 * 86_400,
+  bundle_bytes: 2_000_000_000,
+  data_bytes: 1_000_000_000,
+  total_bytes: 3_000_000_000,
+  running: false,
+  protected: false,
+  artifacts: [],
+};
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -189,6 +208,7 @@ describe("CleanupPage", () => {
     feed.cleanupScan.mockReset();
     feed.pickFolder.mockReset();
     feed.historyList.mockReset();
+    feed.appsList.mockReset();
     feed.startScan.mockResolvedValue(summary("scanning"));
     feed.scanGet.mockResolvedValue(summary("scanning"));
     feed.cleanupScan.mockResolvedValue(cleanupScan());
@@ -203,6 +223,7 @@ describe("CleanupPage", () => {
     feed.releaseScan.mockResolvedValue(true);
     feed.pickFolder.mockResolvedValue(null);
     feed.historyList.mockResolvedValue([]);
+    feed.appsList.mockResolvedValue([installedApp]);
   });
 
   afterEach(() => {
@@ -408,6 +429,43 @@ describe("CleanupPage", () => {
     expect(
       screen.getByRole("button", { name: "Start a new scan" }),
     ).toBeInTheDocument();
+  });
+
+  it("puts both cleanup views in one tab strip", async () => {
+    renderPage();
+
+    const tabs = await screen.findByRole("tablist", {
+      name: "Cleanup sections",
+    });
+    expect(
+      within(tabs).getByRole("tab", { name: "Smart Cleanup" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(tabs).getByRole("tab", { name: "Applications" }),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("keeps smart cleanup state while the Applications tab is open", async () => {
+    useAppStore.getState().setCleanupScanId("smart-1");
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    renderPage();
+
+    const search = await screen.findByRole("textbox", {
+      name: "Search files…",
+    });
+    await userEvent.type(search, "node");
+    expect(screen.getByText("node_modules")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Applications" }));
+    expect(await screen.findByText("Photo Pro")).toBeInTheDocument();
+    expect(feed.appsList).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Smart Cleanup" }));
+    expect(screen.getByRole("textbox", { name: "Search files…" })).toHaveValue(
+      "node",
+    );
+    expect(screen.getByText("node_modules")).toBeInTheDocument();
+    expect(feed.cleanupScan).toHaveBeenCalledTimes(1);
   });
 
   it("releases the previous smart scan when starting another", async () => {

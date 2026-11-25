@@ -165,6 +165,14 @@ export default function HelpPage() {
       group: "troubleshooting",
       keywords: "live updates watcher fsevents inotify network volume",
     };
+    const hiddenSpaceTopic: Topic = {
+      id: "hidden-space",
+      title: t("help.hiddenSpace"),
+      body: t("help.hiddenSpaceBody"),
+      group: "troubleshooting",
+      keywords:
+        "hidden purgeable snapshots system reserve vss hiberfil pagefile apfs time machine disk space",
+    };
     const updateFailedTopic: Topic = {
       id: "update-failed",
       title: t("help.updateFailed"),
@@ -176,8 +184,8 @@ export default function HelpPage() {
 
     const troubleshooting =
       platform === "macos"
-        ? [fdaTopic, watcherTopic, updateFailedTopic]
-        : [watcherTopic, updateFailedTopic, fdaTopic];
+        ? [fdaTopic, watcherTopic, hiddenSpaceTopic, updateFailedTopic]
+        : [watcherTopic, hiddenSpaceTopic, updateFailedTopic, fdaTopic];
 
     return [
       {

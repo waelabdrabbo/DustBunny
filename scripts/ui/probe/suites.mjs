@@ -5942,6 +5942,233 @@ export async function rtlSuite(page) {
         },
       ),
     );
+    const spaceSeed = readSeed();
+    if (spaceSeed?.coverageSpaceScanId) {
+      await goRoute(
+        page,
+        `#/scan/${spaceSeed.coverageSpaceScanId}?tab=coverage`,
+        ".coverage-panel",
+      );
+      await page.waitForSelector(".hidden-bar", 8000);
+      await ensureSnapshotsOpen(page);
+      await page.waitForSelector(".snapshot-row", 6000);
+      await sleep(300);
+      const coverageRtl = await page.evaluate(`(function(){
+        var bar = document.querySelector('.hidden-bar');
+        var segments = Array.prototype.slice.call(document.querySelectorAll('.hidden-bar-segment'));
+        var barRect = bar ? bar.getBoundingClientRect() : null;
+        var widthSum = segments.reduce(function(total, segment){
+          return total + segment.getBoundingClientRect().width;
+        }, 0);
+        var labels = Array.prototype.slice.call(document.querySelectorAll('.hidden-legend-label')).map(function(label){
+          return label.textContent.trim();
+        });
+        var names = Array.prototype.slice.call(document.querySelectorAll('.snapshot-name')).map(function(name){
+          return {
+            dir: name.getAttribute('dir'),
+            width: Math.round(name.getBoundingClientRect().width)
+          };
+        });
+        return {
+          dir: document.documentElement.dir,
+          barDirection: bar ? getComputedStyle(bar).direction : null,
+          overflowX: document.documentElement.scrollWidth - innerWidth,
+          barWidth: barRect ? Math.round(barRect.width) : 0,
+          widthSum: Math.round(widthSum),
+          arabicLabels: labels.filter(function(label){ return /[\u0600-\u06FF]/.test(label); }).length,
+          names: names
+        };
+      })()`);
+      checks.push(
+        check(
+          "rtl.coverage-hidden",
+          coverageRtl.dir === "rtl" &&
+            coverageRtl.overflowX <= 0 &&
+            coverageRtl.barDirection === "rtl" &&
+            coverageRtl.barWidth > 200 &&
+            Math.abs(coverageRtl.widthSum - coverageRtl.barWidth) <= 2 &&
+            coverageRtl.arabicLabels === 5 &&
+            coverageRtl.names.length === 2 &&
+            coverageRtl.names.every(
+              (name) => name.dir === "ltr" && name.width > 0,
+            ),
+          {
+            phase: 5,
+            expected:
+              "hidden-space bar mirrors in RTL, keeps Arabic labels, still tiles the bar, and isolates snapshot names",
+            actual: coverageRtl,
+            selector: ".hidden-bar",
+            target: "src/features/scan/CoveragePanel.tsx",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("rtl.coverage-hidden", {
+          phase: 5,
+          target: "scripts/ui/seed.mjs",
+        }),
+      );
+    }
+    await goRoute(page, "#/cleanup", ".cleanup-page");
+    await page.waitForSelector(".cleanup-tabs", 8000);
+    await page.click("#cleanup-tab-apps");
+    await page.waitForSelector(".apps-row", 25000);
+    await page.click(".apps-row-main");
+    await page.waitForSelector(".apps-drawer", 6000);
+    await sleep(300);
+    const appsRtl = await page.evaluate(`(function(){
+      var drawer = document.querySelector('.apps-drawer');
+      var row = document.querySelector('.apps-row');
+      var summary = document.querySelector('.apps-summary');
+      var tab = document.querySelector('#cleanup-tab-apps');
+      var paths = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-path'));
+      var footer = document.querySelector('.apps-footer');
+      var drawerRect = drawer ? drawer.getBoundingClientRect() : null;
+      var rowRect = row ? row.getBoundingClientRect() : null;
+      var footerRect = footer ? footer.getBoundingClientRect() : null;
+      return {
+        dir: document.documentElement.dir,
+        overflowX: document.documentElement.scrollWidth - innerWidth,
+        summary: summary ? summary.textContent.trim() : null,
+        tab: tab ? tab.textContent.trim() : null,
+        pathDirs: paths.map(function(path){ return path.getAttribute('dir'); }),
+        insideRow:
+          drawerRect && rowRect
+            ? drawerRect.left >= rowRect.left - 1 && drawerRect.right <= rowRect.right + 1
+            : false,
+        footerPinned: footerRect ? footerRect.bottom <= innerHeight + 1 : false
+      };
+    })()`);
+    checks.push(
+      check(
+        "rtl.apps",
+        appsRtl.dir === "rtl" &&
+          appsRtl.overflowX <= 0 &&
+          /[\u0600-\u06FF]/.test(appsRtl.summary || "") &&
+          /[\u0600-\u06FF]/.test(appsRtl.tab || "") &&
+          appsRtl.pathDirs.length > 0 &&
+          appsRtl.pathDirs.every((dir) => dir === "ltr") &&
+          appsRtl.insideRow &&
+          appsRtl.footerPinned,
+        {
+          phase: 5,
+          expected:
+            "Applications tab is Arabic, fits RTL without overflow, keeps artifact paths ltr and the footer pinned",
+          actual: appsRtl,
+          selector: ".apps-view",
+          target: "src/features/cleanup/AppsView.tsx",
+        },
+      ),
+    );
+    const duplicatesSeed = readSeed();
+    const duplicatesScanId =
+      duplicatesSeed?.scanId ?? duplicatesSeed?.scanIds?.[0] ?? null;
+    if (duplicatesScanId) {
+      await goRoute(
+        page,
+        `#/scan/${duplicatesScanId}?tab=cleanup`,
+        ".scan-tabs",
+      );
+      await page.click("#scan-tab-cleanup");
+      await page.waitForSelector("#scan-panel-cleanup", 8000);
+      await page.waitForSelector("[data-cleanup-category]", 10000);
+      await page.click('[data-cleanup-category="duplicates"]');
+      await page.waitForSelector(".duplicate-group-main", 25000);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await page.click(".duplicate-group-main");
+        await sleep(400);
+        const membersVisible = await page.evaluate(
+          `document.querySelectorAll('.duplicate-member-path').length > 0`,
+        );
+        if (membersVisible) break;
+      }
+      await page.waitForSelector(".duplicate-member-path", 8000);
+      const duplicatesRtl = await page.evaluate(`(function(){
+        var bar = document.querySelector('.cleanup-duplicates-bar');
+        var ledger = document.querySelector('.cleanup-ledger');
+        var paths = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-path'));
+        var pill = document.querySelector('.duplicate-match-pill');
+        var barRect = bar ? bar.getBoundingClientRect() : null;
+        var ledgerRect = ledger ? ledger.getBoundingClientRect() : null;
+        return {
+          dir: document.documentElement.dir,
+          overflowX: document.documentElement.scrollWidth - innerWidth,
+          barInside:
+            barRect && ledgerRect
+              ? barRect.left >= ledgerRect.left - 1 && barRect.right <= ledgerRect.right + 1
+              : false,
+          pathDirs: paths.map(function(path){ return path.getAttribute('dir'); }),
+          pill: pill ? pill.textContent.trim() : null
+        };
+      })()`);
+      checks.push(
+        check(
+          "rtl.duplicates",
+          duplicatesRtl.dir === "rtl" &&
+            duplicatesRtl.overflowX <= 0 &&
+            duplicatesRtl.barInside &&
+            duplicatesRtl.pathDirs.length > 0 &&
+            duplicatesRtl.pathDirs.every((dir) => dir === "ltr") &&
+            /[\u0600-\u06FF]/.test(duplicatesRtl.pill || ""),
+          {
+            phase: 5,
+            expected:
+              "duplicates toolbar and rows mirror in Arabic without overflow, paths and the match pill localized",
+            actual: duplicatesRtl,
+            selector: ".cleanup-duplicates-bar",
+            target: "src/features/cleanup/CleanupPanel.tsx",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("rtl.duplicates", {
+          phase: 5,
+          target: "scripts/ui/seed.mjs",
+        }),
+      );
+    }
+    await goRoute(page, "#/settings", ".settings-page");
+    await page.waitForSelector("#menu-bar", 8000);
+    await sleep(300);
+    const settingsRtl = await page.evaluate(`(function(){
+      var root = document.querySelector('#menu-bar');
+      var title = root ? root.querySelector('.settings-section-head h2') : null;
+      var hint = root ? root.querySelector('.settings-section-head p') : null;
+      var card = root ? root.querySelector('.settings-group-card') : null;
+      var thresholds = root ? root.querySelector('.settings-threshold-row') : null;
+      var cardRect = card ? card.getBoundingClientRect() : null;
+      var thresholdRect = thresholds ? thresholds.getBoundingClientRect() : null;
+      return {
+        dir: document.documentElement.dir,
+        overflowX: document.documentElement.scrollWidth - innerWidth,
+        title: title ? title.textContent.trim() : null,
+        hint: hint ? hint.textContent.trim() : null,
+        thresholdsInside:
+          cardRect && thresholdRect
+            ? thresholdRect.left >= cardRect.left - 1 && thresholdRect.right <= cardRect.right + 1
+            : false
+      };
+    })()`);
+    checks.push(
+      check(
+        "rtl.settings-tray",
+        settingsRtl.dir === "rtl" &&
+          settingsRtl.overflowX <= 0 &&
+          /[\u0600-\u06FF]/.test(settingsRtl.title || "") &&
+          /[\u0600-\u06FF]/.test(settingsRtl.hint || "") &&
+          settingsRtl.thresholdsInside,
+        {
+          phase: 5,
+          expected:
+            "Menu bar & alerts section is Arabic, fits RTL without overflow, and its fields stay inside the card",
+          actual: settingsRtl,
+          selector: "#menu-bar",
+          target: "src/features/settings/SettingsPage.tsx",
+        },
+      ),
+    );
   } finally {
     try {
       const settings = await appCommand(page, "settings_get");
@@ -7716,6 +7943,846 @@ export async function debloatSuite(page) {
   return checks;
 }
 
+async function ensureSnapshotsOpen(page) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const expanded = await page.evaluate(
+      `document.querySelector('.snapshot-toggle')?.getAttribute('aria-expanded') === 'true'`,
+    );
+    if (expanded) return true;
+    await page.click(".snapshot-toggle");
+    await sleep(350);
+  }
+  return page.evaluate(
+    `document.querySelector('.snapshot-toggle')?.getAttribute('aria-expanded') === 'true'`,
+  );
+}
+
+export async function coverageSpaceSuite(page) {
+  const checks = [];
+  const seed = readSeed();
+  const scanId = seed?.coverageSpaceScanId ?? null;
+  if (!scanId) {
+    return [
+      skipped("coverageSpace.seed", {
+        phase: 5,
+        expected: "seed.json carries coverageSpaceScanId",
+        target: "scripts/ui/seed.mjs",
+      }),
+    ];
+  }
+  try {
+    await goRoute(page, `#/scan/${scanId}?tab=coverage`, ".coverage-panel");
+    await page.waitForSelector(".hidden-bar", 8000);
+    await sleep(350);
+
+    const hidden = await page.evaluate(`(function(){
+      var bar = document.querySelector('.hidden-bar');
+      var segments = Array.prototype.slice.call(document.querySelectorAll('.hidden-bar-segment'));
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.hidden-legend > div'));
+      var barRect = bar ? bar.getBoundingClientRect() : null;
+      var widths = segments.map(function(segment){ return Math.round(segment.getBoundingClientRect().width); });
+      return {
+        segments: segments.length,
+        rows: rows.length,
+        labels: rows.map(function(row){
+          var label = row.querySelector('.hidden-legend-label');
+          return label ? label.textContent.trim() : '';
+        }),
+        hints: rows.map(function(row){
+          var hint = row.querySelector('.hidden-legend-hint');
+          return hint ? hint.textContent.trim() : '';
+        }),
+        tones: segments.map(function(segment){ return getComputedStyle(segment).backgroundColor; }),
+        barWidth: barRect ? Math.round(barRect.width) : 0,
+        barHeight: barRect ? Math.round(barRect.height) : 0,
+        widthSum: widths.reduce(function(total, width){ return total + width; }, 0),
+        minWidth: widths.length ? Math.min.apply(null, widths) : 0
+      };
+    })()`);
+
+    const expectedLabels = [
+      "Preboot (system volume)",
+      "Local snapshots",
+      "Purgeable space",
+      "System reserve",
+      "Unreadable folders and file system data",
+    ];
+    checks.push(
+      check(
+        "coverageSpace.hidden-categories",
+        hidden.segments === 5 &&
+          hidden.rows === 5 &&
+          expectedLabels.every((label) => hidden.labels.includes(label)) &&
+          hidden.hints.every((hint) => hint.length > 0),
+        {
+          phase: 5,
+          expected:
+            "five stacked segments with a labelled, explained legend row each",
+          actual: hidden,
+          selector: ".hidden-bar, .hidden-legend",
+          target: "src/features/scan/CoveragePanel.tsx",
+        },
+      ),
+    );
+    checks.push(
+      check(
+        "coverageSpace.hidden-bar-fills",
+        hidden.barWidth > 200 &&
+          hidden.barHeight >= 6 &&
+          hidden.minWidth > 4 &&
+          Math.abs(hidden.widthSum - hidden.barWidth) <= 2,
+        {
+          phase: 5,
+          expected: "segments tile the whole bar without gaps or overflow",
+          actual: hidden,
+          selector: ".hidden-bar",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+    checks.push(
+      check("coverageSpace.hidden-tones", new Set(hidden.tones).size === 5, {
+        phase: 5,
+        expected: "five distinct category tones",
+        actual: hidden.tones,
+        selector: ".hidden-bar-segment",
+        target: "src/styles/app.css",
+      }),
+    );
+
+    const snapshotsOpen = await ensureSnapshotsOpen(page);
+    await page.waitForSelector(".snapshot-row", 6000);
+    await sleep(250);
+    const snapshots = await page.evaluate(`(function(){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.snapshot-row')).map(function(row){
+        var name = row.querySelector('.snapshot-name');
+        return {
+          name: name ? name.textContent.trim() : '',
+          deleteButtons: row.querySelectorAll('button').length,
+          text: row.textContent
+        };
+      });
+      var toggle = document.querySelector('.snapshot-toggle');
+      return {
+        expanded: toggle ? toggle.getAttribute('aria-expanded') === 'true' : false,
+        rows: rows.length,
+        timeMachine: rows.filter(function(row){ return row.name.indexOf('com.apple.TimeMachine.') === 0; })[0] || null,
+        osUpdate: rows.filter(function(row){ return row.name.indexOf('com.apple.os.update-') === 0; })[0] || null,
+        sizeUnknown: rows.filter(function(row){ return row.text.indexOf('Size not reported') >= 0; }).length
+      };
+    })()`);
+    checks.push(
+      check(
+        "coverageSpace.snapshots-gate",
+        snapshotsOpen &&
+          snapshots.expanded &&
+          snapshots.rows === 2 &&
+          snapshots.timeMachine != null &&
+          snapshots.timeMachine.deleteButtons === 1 &&
+          snapshots.osUpdate != null &&
+          snapshots.osUpdate.deleteButtons === 0 &&
+          snapshots.sizeUnknown === 2,
+        {
+          phase: 5,
+          expected:
+            "Time Machine snapshot deletable, OS sealed snapshot kept, unknown sizes stated",
+          actual: snapshots,
+          selector: ".snapshot-row",
+          target: "src/features/scan/CoveragePanel.tsx",
+        },
+      ),
+    );
+
+    await page.click(".snapshot-actions button");
+    await page.waitForSelector(".thin-snapshots-dialog", 6000);
+    await sleep(250);
+    const dialog = await page.evaluate(`(function(){
+      var content = document.querySelector('.thin-snapshots-dialog');
+      if (!content) return { open: false };
+      return {
+        open: true,
+        role: content.getAttribute('role'),
+        text: content.textContent,
+        comboboxes: content.querySelectorAll('[role="combobox"]').length,
+        buttons: Array.prototype.slice.call(content.querySelectorAll('button')).map(function(button){
+          return button.textContent.trim();
+        })
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(350);
+    const closed = await page.evaluate(
+      `!document.querySelector('.thin-snapshots-dialog')`,
+    );
+    checks.push(
+      check(
+        "coverageSpace.thin-dialog",
+        dialog.open &&
+          dialog.role === "dialog" &&
+          dialog.text.indexOf("Thin snapshots") >= 0 &&
+          dialog.text.indexOf("oldest local snapshots first") >= 0 &&
+          dialog.comboboxes === 1 &&
+          dialog.buttons.includes("Thin snapshots") &&
+          closed,
+        {
+          phase: 5,
+          expected:
+            "explained thin dialog with size select and confirm, closable with Escape",
+          actual: { ...dialog, closed },
+          selector: ".thin-snapshots-dialog",
+          target: "src/features/scan/CoveragePanel.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      check("coverageSpace.error", false, {
+        phase: 5,
+        expected: "coverage-space suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  }
+  return checks;
+}
+
+export async function appsSuite(page) {
+  const checks = [];
+  try {
+    await goRoute(page, "#/cleanup", ".cleanup-page");
+    await page.waitForSelector(".cleanup-tabs", 8000);
+    await page.click("#cleanup-tab-apps");
+    await page.waitForSelector(".apps-view", 8000);
+    await page.waitForSelector(".apps-row", 25000);
+    await sleep(400);
+
+    const list = await page.evaluate(`(function(){
+      var panel = document.querySelector('.apps-view');
+      var rows = document.querySelectorAll('.apps-row');
+      var summary = document.querySelector('.apps-summary');
+      var tab = document.querySelector('#cleanup-tab-apps');
+      var search = document.querySelector('.cleanup-search input');
+      var filters = document.querySelectorAll('.apps-filters button');
+      var firstRow = document.querySelector('.apps-row');
+      var bar = document.querySelector('.apps-stack-bar');
+      var app = document.querySelector('.apps-stack-app');
+      var data = document.querySelector('.apps-stack-data');
+      var id = document.querySelector('.apps-row-id');
+      var actions = firstRow ? firstRow.querySelectorAll('.apps-row-actions button').length : 0;
+      return {
+        visible: !!panel && panel.getBoundingClientRect().height > 100,
+        selected: tab ? tab.getAttribute('aria-selected') === 'true' : false,
+        rows: rows.length,
+        summary: summary ? summary.textContent.trim() : null,
+        hasSearch: !!search,
+        filters: filters.length,
+        actions: actions,
+        idDir: id ? id.getAttribute('dir') : null,
+        barWidth: bar ? Math.round(bar.getBoundingClientRect().width) : 0,
+        segmentSum: [app, data].reduce(function(total, segment){
+          return total + (segment ? segment.getBoundingClientRect().width : 0);
+        }, 0),
+        overflowX: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "apps.tabs-and-list",
+        list.visible &&
+          list.selected &&
+          list.rows >= 5 &&
+          Boolean(list.summary) &&
+          list.hasSearch &&
+          list.filters === 3 &&
+          list.overflowX <= 0,
+        {
+          phase: 5,
+          expected:
+            "Applications tab shows a searchable, filterable app list with no page overflow",
+          actual: list,
+          selector: ".apps-view",
+          target: "src/features/cleanup/AppsView.tsx",
+        },
+      ),
+    );
+    checks.push(
+      check(
+        "apps.row-figures",
+        list.actions === 2 &&
+          list.idDir === "ltr" &&
+          list.barWidth >= 100 &&
+          Math.abs(list.segmentSum - list.barWidth) <= 2,
+        {
+          phase: 5,
+          expected:
+            "each row keeps its bundle id ltr, two actions, and a stacked bar that tiles",
+          actual: list,
+          selector: ".apps-row",
+          target: "src/features/cleanup/AppsView.tsx",
+        },
+      ),
+    );
+
+    await page.click(".apps-row-main");
+    await page.waitForSelector(".apps-drawer", 6000);
+    await sleep(250);
+    const drawer = await page.evaluate(`(function(){
+      var drawer = document.querySelector('.apps-drawer');
+      var paths = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-path'));
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-check input[type="checkbox"]'));
+      var footer = document.querySelector('.apps-footer');
+      var row = document.querySelector('.apps-row');
+      var drawerRect = drawer ? drawer.getBoundingClientRect() : null;
+      var rowRect = row ? row.getBoundingClientRect() : null;
+      var footerRect = footer ? footer.getBoundingClientRect() : null;
+      return {
+        open: !!drawer,
+        checks: boxes.length,
+        selected: boxes.filter(function(box){ return box.checked; }).length,
+        paths: paths.length,
+        pathDirs: paths.map(function(path){ return path.getAttribute('dir'); }),
+        insideRow:
+          drawerRect && rowRect
+            ? drawerRect.left >= rowRect.left - 1 && drawerRect.right <= rowRect.right + 1
+            : false,
+        footerPinned: footerRect ? footerRect.bottom <= innerHeight + 1 : false,
+        overflowX: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "apps.drawer",
+        drawer.open &&
+          drawer.checks > 0 &&
+          drawer.selected > 0 &&
+          drawer.paths > 0 &&
+          drawer.pathDirs.every((dir) => dir === "ltr") &&
+          drawer.insideRow &&
+          drawer.footerPinned &&
+          drawer.overflowX <= 0,
+        {
+          phase: 5,
+          expected:
+            "expanded drawer lists selectable artifacts with ltr paths, fits its row, and keeps the footer pinned",
+          actual: drawer,
+          selector: ".apps-drawer",
+          target: "src/features/cleanup/AppsView.tsx",
+        },
+      ),
+    );
+    await page.click(".apps-row-main");
+    await sleep(200);
+
+    await page.fill(".cleanup-search input", "zzzz-no-app");
+    await sleep(500);
+    const filtered = await page.evaluate(`(function(){
+      return {
+        rows: document.querySelectorAll('.apps-row').length,
+        empty: !!document.querySelector('.apps-list-empty')
+      };
+    })()`);
+    await page.fill(".cleanup-search input", "");
+    await page.waitForSelector(".apps-row", 8000);
+    checks.push(
+      check("apps.search", filtered.rows === 0 && filtered.empty, {
+        phase: 5,
+        expected:
+          "search filters the list to an empty state and clearing restores it",
+        actual: filtered,
+        selector: ".cleanup-search",
+        target: "src/features/cleanup/AppsView.tsx",
+      }),
+    );
+
+    const opened = await page.evaluate(`(function(){
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('.apps-row-actions button'));
+      var button = buttons.filter(function(candidate){ return !candidate.disabled; })[0] || null;
+      if (!button) return { found: false };
+      var row = button.closest('.apps-row');
+      var name = row ? row.querySelector('.apps-row-name') : null;
+      button.click();
+      return { found: true, label: button.textContent.trim(), name: name ? name.textContent.trim() : null };
+    })()`);
+    await page.waitForSelector(".apps-review-dialog", 8000);
+    await sleep(600);
+    const review = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.apps-review-dialog');
+      if (!dialog) return { open: false };
+      var active = document.activeElement;
+      return {
+        open: true,
+        role: dialog.getAttribute('role'),
+        inside: !!active && dialog.contains(active),
+        text: dialog.textContent,
+        buttons: Array.prototype.slice.call(dialog.querySelectorAll('button')).map(function(button){
+          return button.textContent.trim();
+        })
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(500);
+    const closed = await page.evaluate(
+      `!document.querySelector('.apps-review-dialog')`,
+    );
+    checks.push(
+      check(
+        "apps.review-dialog",
+        opened.found &&
+          review.open &&
+          review.role === "dialog" &&
+          review.inside &&
+          review.text.indexOf(opened.name) >= 0 &&
+          review.buttons.some((label) => label.length > 0) &&
+          closed,
+        {
+          phase: 5,
+          expected:
+            "review dialog opens focused for an actionable app, names it, and closes on Escape",
+          actual: { opened, review: { ...review, text: undefined }, closed },
+          selector: ".apps-review-dialog",
+          target: "src/features/cleanup/AppsView.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      check("apps.error", false, {
+        phase: 5,
+        expected: "applications suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  }
+  return checks;
+}
+
+export async function duplicatesSuite(page) {
+  const checks = [];
+  const seed = readSeed();
+  const scanId = seed?.scanId ?? seed?.scanIds?.[0] ?? null;
+  if (!scanId) {
+    return [
+      skipped("duplicates.seed", {
+        phase: 5,
+        expected: "seed.json carries a scan id",
+        target: "scripts/ui/seed.mjs",
+      }),
+    ];
+  }
+  try {
+    await goRoute(page, `#/scan/${scanId}?tab=cleanup`, ".scan-tabs");
+    await page.click("#scan-tab-cleanup");
+    await page.waitForSelector("#scan-panel-cleanup", 8000);
+    await page.waitForSelector("[data-cleanup-category]", 10000);
+    await page.click('[data-cleanup-category="duplicates"]');
+    await page.waitForSelector(".cleanup-duplicates-bar", 10000);
+    await page.waitForSelector(".duplicate-group-main", 25000);
+    await sleep(400);
+
+    const toolbar = await page.evaluate(`(function(){
+      var bar = document.querySelector('.cleanup-duplicates-bar');
+      var cat = document.querySelector('[data-cleanup-category="duplicates"]');
+      var comboboxes = bar ? bar.querySelectorAll('[role="combobox"]').length : 0;
+      var labels = bar
+        ? Array.prototype.map.call(bar.querySelectorAll('button'), function(button){
+            return button.textContent.trim();
+          })
+        : [];
+      var similar = bar ? bar.querySelector('.cleanup-similar-toggle input') : null;
+      return {
+        bar: !!bar,
+        active: cat ? cat.getAttribute('aria-pressed') === 'true' : false,
+        comboboxes: comboboxes,
+        labels: labels,
+        similar: similar ? similar.checked : null,
+        groups: document.querySelectorAll('.duplicate-group-main').length,
+        groupsOverflow: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "duplicates.toolbar",
+        toolbar.bar &&
+          toolbar.active &&
+          toolbar.comboboxes === 1 &&
+          toolbar.groups >= 1 &&
+          toolbar.labels.some((label) => label.length > 0) &&
+          toolbar.similar !== null &&
+          toolbar.groupsOverflow <= 0,
+        {
+          phase: 5,
+          expected:
+            "duplicates category exposes keep-rule, folder, selection and similar-photo controls without overflow",
+          actual: toolbar,
+          selector: ".cleanup-duplicates-bar",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
+
+    await page.click(".duplicate-group-main");
+    await page.waitForSelector(".duplicate-member", 8000);
+    await sleep(250);
+    const members = await page.evaluate(`(function(){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member'));
+      var paths = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-path'));
+      var kept = document.querySelectorAll('.duplicate-kept-tag');
+      var pill = document.querySelector('.duplicate-match-pill');
+      var keepButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(button){
+        return button.textContent.indexOf('Keep') >= 0;
+      });
+      var compareButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(button){
+        return button.textContent.indexOf('Compare') >= 0;
+      });
+      var keptRow = kept.length ? kept[0].closest('.duplicate-member') : null;
+      return {
+        rows: rows.length,
+        kept: kept.length,
+        keptChecked: keptRow ? keptRow.querySelector('input[type="checkbox"]').checked : null,
+        keepButtons: keepButtons.length,
+        compareButtons: compareButtons.length,
+        pill: pill ? pill.textContent.trim() : null,
+        pathDirs: paths.map(function(path){ return path.getAttribute('dir'); })
+      };
+    })()`);
+    checks.push(
+      check(
+        "duplicates.rich-rows",
+        members.rows >= 2 &&
+          members.kept === 1 &&
+          members.keptChecked === false &&
+          members.keepButtons === members.rows - 1 &&
+          members.compareButtons === members.rows - 1 &&
+          members.pill === "Exact match" &&
+          members.pathDirs.every((dir) => dir === "ltr"),
+        {
+          phase: 5,
+          expected:
+            "one kept copy stays unchecked, every extra offers Keep and Compare, exact match labelled",
+          actual: members,
+          selector: ".duplicate-member",
+          target: "src/features/cleanup/DuplicateGroupRow.tsx",
+        },
+      ),
+    );
+
+    const keepClicked = await page.evaluate(`(function(){
+      var button = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(candidate){
+        return candidate.textContent.indexOf('Keep') >= 0;
+      })[0] || null;
+      if (!button) return { clicked: false };
+      var row = button.closest('.duplicate-member');
+      var name = row.querySelector('.duplicate-member-copy .cleanup-item-name');
+      button.click();
+      return { clicked: true, name: name ? name.textContent.trim() : null };
+    })()`);
+    await sleep(400);
+    const swapped = await page.evaluate(`(function(){
+      var tags = Array.prototype.slice.call(document.querySelectorAll('.duplicate-kept-tag'));
+      var keptRow = tags.length ? tags[0].closest('.duplicate-member') : null;
+      var name = keptRow ? keptRow.querySelector('.cleanup-item-name') : null;
+      return {
+        tags: tags.length,
+        name: name ? name.textContent.trim() : null,
+        checked: keptRow ? keptRow.querySelector('input[type="checkbox"]').checked : null,
+        keptButtons: keptRow ? keptRow.querySelectorAll('.duplicate-member-actions button').length : null
+      };
+    })()`);
+    checks.push(
+      check(
+        "duplicates.keep-swap",
+        keepClicked.clicked &&
+          swapped.tags === 1 &&
+          swapped.name === keepClicked.name &&
+          swapped.checked === false &&
+          swapped.keptButtons === 0,
+        {
+          phase: 5,
+          expected:
+            "Keep this copy moves the kept badge to that member, leaves it unchecked, and hides its actions",
+          actual: { keepClicked, swapped },
+          selector: ".duplicate-kept-tag",
+          target: "src/features/cleanup/DuplicateGroupRow.tsx",
+        },
+      ),
+    );
+
+    await page.click(".duplicate-member-actions button:not(:first-child)");
+    await page.waitForSelector(".duplicate-compare-dialog", 8000);
+    await sleep(300);
+    const compare = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.duplicate-compare-dialog');
+      if (!dialog) return { open: false };
+      var active = document.activeElement;
+      return {
+        open: true,
+        role: dialog.getAttribute('role'),
+        inside: !!active && dialog.contains(active),
+        sides: dialog.querySelectorAll('.duplicate-compare-facts').length,
+        text: dialog.textContent
+      };
+    })()`);
+    await page.keyboard.press("Escape");
+    await sleep(400);
+    const closed = await page.evaluate(
+      `!document.querySelector('.duplicate-compare-dialog')`,
+    );
+    checks.push(
+      check(
+        "duplicates.compare",
+        compare.open &&
+          compare.role === "dialog" &&
+          compare.inside &&
+          compare.sides === 2 &&
+          compare.text.indexOf("Compare") >= 0 &&
+          closed,
+        {
+          phase: 5,
+          expected:
+            "Compare opens focus-trapped with both copies side by side and closes on Escape",
+          actual: { ...compare, text: undefined, closed },
+          selector: ".duplicate-compare-dialog",
+          target: "src/features/cleanup/DuplicateGroupRow.tsx",
+        },
+      ),
+    );
+
+    await page.click(".cleanup-similar-toggle input");
+    await sleep(900);
+    const similar = await page.evaluate(`(function(){
+      var toggle = document.querySelector('.cleanup-similar-toggle input');
+      var danger = document.querySelector('.cleanup-ledger .notice.danger');
+      var status = document.querySelector('.duplicate-scan-status');
+      return {
+        checked: toggle ? toggle.checked : null,
+        danger: !!danger,
+        scanning: status ? status.textContent.trim() : null,
+        groups: document.querySelectorAll('.duplicate-group-main').length
+      };
+    })()`);
+    checks.push(
+      check(
+        "duplicates.similar-toggle",
+        similar.checked === true && !similar.danger && similar.groups >= 1,
+        {
+          phase: 5,
+          expected:
+            "include-similar enables the opt-in pass without errors and keeps the groups",
+          actual: similar,
+          selector: ".cleanup-similar-toggle",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
+    await page.click(".cleanup-similar-toggle input");
+  } catch (error) {
+    checks.push(
+      check("duplicates.error", false, {
+        phase: 5,
+        expected: "duplicates suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  }
+  return checks;
+}
+
+export async function traySuite(page) {
+  const checks = [];
+  const reset = async () => {
+    try {
+      const settings = await appCommand(page, "settings_get");
+      settings.tray_enabled = false;
+      settings.launch_at_login = false;
+      settings.low_disk_alert_enabled = false;
+      settings.low_disk_threshold_pct = 10;
+      settings.low_disk_threshold_gb = 15;
+      settings.maintenance_reminder_days = 0;
+      await appCommand(page, "settings_set", { settings });
+    } catch {
+      // the app may be gone
+    }
+  };
+  try {
+    await reset();
+    await reloadFor(page, ".app-shell");
+    await goRoute(page, "#/settings", ".settings-page");
+    await page.waitForSelector("#menu-bar", 8000);
+    await sleep(400);
+    const section = await page.evaluate(`(function(){
+      var root = document.querySelector('#menu-bar');
+      if (!root) return { found: false };
+      var rows = root.querySelectorAll('.settings-group-card > .settings-row');
+      var checks = root.querySelectorAll('.check-row input[type="checkbox"]');
+      var nested = root.querySelector('.settings-row.is-nested');
+      var thresholdInputs = root.querySelectorAll('.settings-threshold-row input');
+      var combobox = root.querySelector('[role="combobox"]');
+      var card = root.querySelector('.settings-group-card');
+      return {
+        found: true,
+        rows: rows.length,
+        checks: checks.length,
+        nestedDisabled: nested
+          ? nested.querySelector('input[type="checkbox"]').disabled
+          : null,
+        thresholdsDisabled: Array.prototype.map.call(thresholdInputs, function(input){
+          return input.disabled;
+        }),
+        combobox: !!combobox,
+        cardWidth: card ? Math.round(card.getBoundingClientRect().width) : 0,
+        overflowX: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "tray.settings-section",
+        section.found &&
+          section.checks === 3 &&
+          section.nestedDisabled === true &&
+          section.thresholdsDisabled.length === 2 &&
+          section.thresholdsDisabled.every(Boolean) &&
+          section.combobox &&
+          section.cardWidth > 300 &&
+          section.overflowX <= 0,
+        {
+          phase: 5,
+          expected:
+            "Menu bar & alerts section nests the login toggle and gates thresholds behind the alerts toggle",
+          actual: section,
+          selector: "#menu-bar",
+          target: "src/features/settings/SettingsPage.tsx",
+        },
+      ),
+    );
+
+    await page.evaluate(
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('input[type="checkbox"]').click()`,
+    );
+    let enabledSettings = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await sleep(250);
+      enabledSettings = await appCommand(page, "settings_get");
+      if (enabledSettings?.tray_enabled === true) break;
+    }
+    const trayOn = await appCommand(page, "tray_status");
+    await page.evaluate(
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('input[type="checkbox"]').click()`,
+    );
+    let disabledSettings = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await sleep(250);
+      disabledSettings = await appCommand(page, "settings_get");
+      if (disabledSettings?.tray_enabled === false) break;
+    }
+    const trayOff = await appCommand(page, "tray_status");
+    checks.push(
+      check(
+        "tray.icon-lifecycle",
+        enabledSettings?.tray_enabled === true &&
+          trayOn === true &&
+          disabledSettings?.tray_enabled === false &&
+          trayOff === false,
+        {
+          phase: 5,
+          expected:
+            "enabling the tray creates the native icon without restart and disabling removes it",
+          actual: {
+            enabled: enabledSettings?.tray_enabled,
+            trayOn,
+            disabled: disabledSettings?.tray_enabled,
+            trayOff,
+          },
+          selector: "#menu-bar",
+          target: "src-tauri/src/tray.rs",
+        },
+      ),
+    );
+
+    await page.evaluate(
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[2].querySelector('input[type="checkbox"]').click()`,
+    );
+    await sleep(900);
+    const setThreshold = async (index, value) => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const state = await page.evaluate(`(async function(){
+          var input = document.querySelectorAll('#menu-bar .settings-threshold-row input')[${index}];
+          if (!input || input.disabled) return { ready: false };
+          var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(input, '${value}');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.focus();
+          input.blur();
+          await new Promise(function(resolve){ setTimeout(resolve, 1200); });
+          return { ready: true, value: input.value };
+        })()`);
+        if (state?.ready) return state;
+        await sleep(700);
+      }
+      return null;
+    };
+    await setThreshold(0, "999");
+    await setThreshold(1, "999");
+    const clampedSettings = await appCommand(page, "settings_get");
+    checks.push(
+      check(
+        "tray.thresholds-clamp",
+        clampedSettings?.low_disk_threshold_pct === 40 &&
+          clampedSettings?.low_disk_threshold_gb === 500,
+        {
+          phase: 5,
+          expected:
+            "out-of-range thresholds clamp to 40% and 500 GB before saving",
+          actual: {
+            pct: clampedSettings?.low_disk_threshold_pct,
+            gb: clampedSettings?.low_disk_threshold_gb,
+          },
+          selector: "#menu-bar .settings-threshold-row",
+          target: "src/features/settings/SettingsPage.tsx",
+        },
+      ),
+    );
+    await reset();
+    const restored = await appCommand(page, "settings_get");
+    checks.push(
+      check(
+        "tray.reset",
+        restored?.tray_enabled === false &&
+          restored?.low_disk_alert_enabled === false &&
+          restored?.low_disk_threshold_pct === 10 &&
+          restored?.low_disk_threshold_gb === 15,
+        {
+          phase: 5,
+          expected:
+            "the probe leaves the tray and alerts switched off with default thresholds",
+          actual: {
+            tray: restored?.tray_enabled,
+            alerts: restored?.low_disk_alert_enabled,
+            pct: restored?.low_disk_threshold_pct,
+            gb: restored?.low_disk_threshold_gb,
+          },
+          selector: "#menu-bar",
+          target: "src/features/settings/SettingsPage.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      check("tray.error", false, {
+        phase: 5,
+        expected: "tray suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  } finally {
+    await reset();
+  }
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -7729,4 +8796,8 @@ export const SUITES = {
   controls: controlsSuite,
   desktop: desktopSuite,
   debloat: debloatSuite,
+  coverageSpace: coverageSpaceSuite,
+  apps: appsSuite,
+  duplicates: duplicatesSuite,
+  tray: traySuite,
 };

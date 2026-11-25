@@ -1,20 +1,39 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useConfirmStore } from "@/lib/confirm";
 import { useAppStore } from "@/lib/store";
-import type { CoverageReport, RootCoverage } from "@/lib/types";
+import type {
+  CoverageReport,
+  LocalSnapshotInfo,
+  RootCoverage,
+  VolumeSpaceDetails,
+} from "@/lib/types";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import CoveragePanel from "./CoveragePanel";
 
 const GB = 1000 ** 3;
 
-const feed = vi.hoisted(() => ({ report: null as unknown as CoverageReport }));
+const feed = vi.hoisted(() => ({
+  report: null as unknown as CoverageReport,
+  snapshots: vi.fn(),
+  snapshotDelete: vi.fn(),
+  snapshotsThin: vi.fn(),
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, coverage: async () => feed.report },
+    api: {
+      ...actual.api,
+      coverage: async () => feed.report,
+      snapshotsList: feed.snapshots,
+      snapshotDelete: feed.snapshotDelete,
+      snapshotsThin: feed.snapshotsThin,
+    },
   };
 });
 
@@ -90,6 +109,47 @@ function root(isVolumeRoot: boolean): RootCoverage {
   };
 }
 
+function volume(): CoverageReport["volumes"][number] {
+  return {
+    volume_id: "disk-1",
+    name: "Macintosh HD",
+    mount: "/",
+    file_system: "apfs",
+    total_bytes: 500 * GB,
+    available_bytes: 80 * GB,
+    used_bytes: 420 * GB,
+  };
+}
+
+function snapshot(
+  overrides: Partial<LocalSnapshotInfo> = {},
+): LocalSnapshotInfo {
+  return {
+    id: "2026-11-23-184512",
+    name: "com.apple.TimeMachine.2026-11-23-184512.local",
+    volume: "/",
+    created_at: "2026-11-23T18:45:12Z",
+    bytes: 3 * GB,
+    deletable: true,
+    ...overrides,
+  };
+}
+
+function spaceDetails(
+  snapshots: LocalSnapshotInfo[],
+  overrides: Partial<VolumeSpaceDetails> = {},
+): VolumeSpaceDetails {
+  return {
+    purgeable_bytes: 12 * GB,
+    snapshots_bytes: snapshots.reduce(
+      (total, entry) => total + (entry.bytes ?? 0),
+      0,
+    ),
+    snapshots,
+    ...overrides,
+  };
+}
+
 function renderPanel(remote = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -102,8 +162,28 @@ function renderPanel(remote = false) {
         scanning={false}
         remote={remote}
       />
+      <ConfirmDialog />
     </QueryClientProvider>,
   );
+}
+
+function expandedReport(details: VolumeSpaceDetails): CoverageReport {
+  return report({
+    volumes: [volume()],
+    scope: {
+      ...report().scope,
+      roots: [root(true)],
+    },
+    hidden: [
+      {
+        kind: "local_snapshots",
+        name: "",
+        mount: "/",
+        bytes: details.snapshots_bytes ?? 0,
+      },
+    ],
+    space: details,
+  });
 }
 
 describe("CoveragePanel accounting", () => {
@@ -221,5 +301,190 @@ describe("CoveragePanel access advice", () => {
     expect(
       screen.queryByRole("button", { name: "Open System Settings" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("CoveragePanel hidden space breakdown", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    useAppStore.setState({ platform: "other", toasts: [] });
+    useConfirmStore.setState({ request: null, resolve: null });
+    feed.snapshots.mockReset();
+    feed.snapshotDelete.mockReset();
+    feed.snapshotsThin.mockReset();
+  });
+
+  afterEach(() => {
+    useAppStore.setState({ platform: "other" });
+  });
+
+  it("draws a segment and a localized legend row for every category", async () => {
+    feed.report = report({
+      hidden: [
+        {
+          kind: "system_volume",
+          name: "Preboot",
+          mount: "/System/Volumes/Preboot",
+          bytes: 20 * GB,
+        },
+        {
+          kind: "local_snapshots",
+          name: "",
+          mount: "/",
+          bytes: 12 * GB,
+        },
+        { kind: "purgeable", name: "", mount: "/", bytes: 30 * GB },
+        { kind: "system_reserve", name: "", mount: "C:\\", bytes: 8 * GB },
+        { kind: "unreadable", name: "", mount: null, bytes: 10 * GB },
+      ],
+    });
+    renderPanel();
+
+    expect(await screen.findByText("Local snapshots")).toBeInTheDocument();
+    expect(screen.getByText("Purgeable space")).toBeInTheDocument();
+    expect(screen.getByText("System reserve")).toBeInTheDocument();
+    expect(screen.getByText("Preboot (system volume)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Unreadable folders and file system data"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Space the system reclaims automatically when apps need it.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.querySelectorAll(".hidden-bar-segment")).toHaveLength(5);
+  });
+
+  it("lists snapshots and offers Delete only for deletable ones", async () => {
+    useAppStore.setState({ platform: "macos" });
+    const details = spaceDetails([
+      snapshot(),
+      snapshot({
+        id: "2026-11-22-101010",
+        name: "com.apple.os.update-2026-11-22-101010",
+        bytes: null,
+        deletable: false,
+      }),
+    ]);
+    feed.report = expandedReport(details);
+    feed.snapshots.mockResolvedValue(details);
+    renderPanel();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Local snapshots/ }),
+    );
+
+    expect(
+      await screen.findByText("com.apple.TimeMachine.2026-11-23-184512.local"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Size not reported")).toBeInTheDocument();
+    expect(screen.getByText("Kept")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Delete" })).toHaveLength(1);
+  });
+
+  it("confirms before deleting a snapshot, then notes the rescan", async () => {
+    useAppStore.setState({ platform: "macos" });
+    const details = spaceDetails([snapshot()]);
+    feed.report = expandedReport(details);
+    feed.snapshots.mockResolvedValue(details);
+    feed.snapshotDelete.mockResolvedValue(spaceDetails([]));
+    renderPanel();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Local snapshots/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Delete" }),
+    );
+
+    expect(feed.snapshotDelete).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(
+      screen.getByText(/will be removed from this disk/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete snapshot" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.snapshotDelete).toHaveBeenCalledWith(
+        "/",
+        "2026-11-23-184512",
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        useAppStore.getState().toasts.map((toast) => toast.title),
+      ).toContain("Snapshot deleted"),
+    );
+    expect(
+      screen.getByText(
+        "Coverage totals come from the finished scan. Rescan this volume to refresh them.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("thins snapshots with the size picked in the dialog", async () => {
+    useAppStore.setState({ platform: "macos" });
+    const details = spaceDetails([snapshot()]);
+    feed.report = expandedReport(details);
+    feed.snapshots.mockResolvedValue(details);
+    feed.snapshotsThin.mockResolvedValue(spaceDetails([]));
+    renderPanel();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Local snapshots/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Thin snapshots…" }),
+    );
+
+    const combo = await screen.findByRole("combobox", { name: "Free up" });
+    expect(combo).toHaveTextContent("2 GB");
+    await userEvent.click(combo);
+    await userEvent.click(screen.getByRole("option", { name: "5 GB" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Thin snapshots" }),
+    );
+
+    await waitFor(() =>
+      expect(feed.snapshotsThin).toHaveBeenCalledWith("/", 5 * GB),
+    );
+    await waitFor(() =>
+      expect(
+        useAppStore
+          .getState()
+          .toasts.some(
+            (toast) =>
+              toast.title.includes("Requested") &&
+              toast.title.includes("5 GB") &&
+              toast.title.includes("local snapshots"),
+          ),
+      ).toBe(true),
+    );
+  });
+
+  it("hides destructive controls for remote scans", async () => {
+    useAppStore.setState({ platform: "macos" });
+    const details = spaceDetails([snapshot()]);
+    feed.report = expandedReport(details);
+    feed.snapshots.mockResolvedValue(details);
+    renderPanel(true);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Local snapshots/ }),
+    );
+
+    expect(
+      await screen.findByText("com.apple.TimeMachine.2026-11-23-184512.local"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Thin snapshots…" }),
+    ).not.toBeInTheDocument();
+    expect(feed.snapshots).not.toHaveBeenCalled();
   });
 });

@@ -87,6 +87,12 @@ pub struct ScanScope {
 pub enum HiddenKind {
     /// A volume in the same pool that the walk never enters.
     SystemVolume,
+    /// Snapshots the filesystem keeps on the volume itself.
+    LocalSnapshots,
+    /// Capacity the OS reports as reclaimable on demand.
+    Purgeable,
+    /// Fixed system files such as hibernation, paging, and swap files.
+    SystemReserve,
     /// Used bytes no scanned path could reach: protected folders, metadata.
     Unreadable,
 }
@@ -97,6 +103,24 @@ pub struct HiddenSpace {
     pub name: String,
     pub mount: Option<String>,
     pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LocalSnapshotInfo {
+    pub id: String,
+    pub name: String,
+    pub volume: String,
+    pub created_at: Option<String>,
+    pub bytes: Option<u64>,
+    pub deletable: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VolumeSpaceDetails {
+    pub purgeable_bytes: Option<u64>,
+    pub snapshots_bytes: Option<u64>,
+    pub snapshots: Vec<LocalSnapshotInfo>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -140,6 +164,10 @@ pub struct CoverageReport {
     /// What makes up the used space no scanned file accounts for.
     #[serde(default)]
     pub hidden: Vec<HiddenSpace>,
+    /// The platform's snapshot, purgeable, and reserve figures for the
+    /// volumes in scope.
+    #[serde(default)]
+    pub space: VolumeSpaceDetails,
     pub confidence: Confidence,
     pub issues: Vec<CoverageIssue>,
     pub issue_count: u64,
@@ -169,15 +197,30 @@ pub fn volume_share(scanned: u64, used: u64) -> Option<f64> {
     (used > 0).then(|| scanned as f64 / used as f64)
 }
 
+/// Platform-reported hidden-space figures, already in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlatformSpace {
+    pub snapshots_bytes: Option<u64>,
+    pub purgeable_bytes: Option<u64>,
+    pub reserve_bytes: Option<u64>,
+}
+
 /// Split the used space no file accounts for into its named parts.
 ///
 /// `mounts` holds the volumes the walk skipped that share the scanned volume's
 /// pool, as `(name, mount, used bytes)`. Whatever they do not explain is the
-/// remainder: protected folders, snapshot blocks and file-system metadata.
+/// remainder: protected folders, file-system metadata.
+///
+/// Categories are filled in order and each one is capped by what the earlier
+/// ones left, so the rows always sum to exactly `used - accounted`. Purgeable
+/// bytes are the OS's reclaimable-capacity figure rather than a file total, so
+/// they only fill the gap that system volumes and snapshots do not already
+/// claim.
 pub fn hidden_space(
     used: u64,
     accounted: u64,
     mounts: &[(String, String, u64)],
+    platform: &PlatformSpace,
 ) -> Vec<HiddenSpace> {
     let mut remaining = used.saturating_sub(accounted);
     let mut rows = Vec::new();
@@ -195,6 +238,37 @@ pub fn hidden_space(
             kind: HiddenKind::SystemVolume,
             name,
             mount: Some(mount),
+            bytes,
+        });
+        remaining -= bytes;
+    }
+    for (kind, name, bytes) in [
+        (
+            HiddenKind::LocalSnapshots,
+            "Local snapshots",
+            platform.snapshots_bytes,
+        ),
+        (HiddenKind::Purgeable, "Purgeable", platform.purgeable_bytes),
+        (
+            HiddenKind::SystemReserve,
+            "System reserve",
+            platform.reserve_bytes,
+        ),
+    ] {
+        if remaining == 0 {
+            break;
+        }
+        let Some(bytes) = bytes else {
+            continue;
+        };
+        let bytes = bytes.min(remaining);
+        if bytes == 0 {
+            continue;
+        }
+        rows.push(HiddenSpace {
+            kind,
+            name: name.to_owned(),
+            mount: None,
             bytes,
         });
         remaining -= bytes;
@@ -265,7 +339,7 @@ mod tests {
             ),
             ("VM".to_owned(), "/System/Volumes/VM".to_owned(), 5),
         ];
-        let rows = hidden_space(100, 60, &mounts);
+        let rows = hidden_space(100, 60, &mounts, &PlatformSpace::default());
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].kind, HiddenKind::SystemVolume);
         assert_eq!(rows[0].name, "Preboot");
@@ -278,15 +352,108 @@ mod tests {
     #[test]
     fn hidden_space_never_exceeds_the_gap() {
         let mounts = vec![("Preboot".to_owned(), "/preboot".to_owned(), 50)];
-        let rows = hidden_space(100, 90, &mounts);
+        let rows = hidden_space(100, 90, &mounts, &PlatformSpace::default());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].bytes, 10);
     }
 
     #[test]
     fn hidden_space_is_empty_when_everything_is_accounted() {
-        assert!(hidden_space(100, 120, &[]).is_empty());
-        assert!(hidden_space(0, 0, &[]).is_empty());
+        assert!(hidden_space(100, 120, &[], &PlatformSpace::default()).is_empty());
+        assert!(hidden_space(0, 0, &[], &PlatformSpace::default()).is_empty());
+    }
+
+    #[test]
+    fn hidden_space_orders_platform_categories_before_the_remainder() {
+        let mounts = vec![("Preboot".to_owned(), "/preboot".to_owned(), 20)];
+        let platform = PlatformSpace {
+            snapshots_bytes: Some(10),
+            purgeable_bytes: Some(5),
+            reserve_bytes: Some(7),
+        };
+        let rows = hidden_space(100, 50, &mounts, &platform);
+        let kinds: Vec<HiddenKind> = rows.iter().map(|row| row.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                HiddenKind::SystemVolume,
+                HiddenKind::LocalSnapshots,
+                HiddenKind::Purgeable,
+                HiddenKind::SystemReserve,
+                HiddenKind::Unreadable,
+            ]
+        );
+        assert_eq!(rows[0].bytes, 20);
+        assert_eq!(rows[1].bytes, 10);
+        assert_eq!(rows[2].bytes, 5);
+        assert_eq!(rows[3].bytes, 7);
+        assert_eq!(rows[4].bytes, 8);
+    }
+
+    #[test]
+    fn hidden_space_reconciles_to_the_gap() {
+        let mounts = vec![
+            ("Preboot".to_owned(), "/preboot".to_owned(), 12),
+            ("Recovery".to_owned(), "/recovery".to_owned(), 3),
+        ];
+        let platform = PlatformSpace {
+            snapshots_bytes: Some(9),
+            purgeable_bytes: Some(4),
+            reserve_bytes: Some(6),
+        };
+        let rows = hidden_space(100, 40, &mounts, &platform);
+        let total: u64 = rows.iter().map(|row| row.bytes).sum();
+        assert_eq!(total, 60);
+    }
+
+    #[test]
+    fn purgeable_does_not_consume_bytes_already_attributed() {
+        let mounts = vec![("Preboot".to_owned(), "/preboot".to_owned(), 20)];
+        let platform = PlatformSpace {
+            snapshots_bytes: Some(15),
+            purgeable_bytes: Some(500),
+            reserve_bytes: None,
+        };
+        // The gap is 40: system volumes take 20 and snapshots 15, leaving 5.
+        let rows = hidden_space(60, 20, &mounts, &platform);
+        assert_eq!(rows[0].kind, HiddenKind::SystemVolume);
+        assert_eq!(rows[1].kind, HiddenKind::LocalSnapshots);
+        assert_eq!(rows[1].bytes, 15);
+        assert_eq!(rows[2].kind, HiddenKind::Purgeable);
+        assert_eq!(rows[2].bytes, 5);
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn hidden_space_categories_saturate_the_gap_in_order() {
+        let platform = PlatformSpace {
+            snapshots_bytes: Some(500),
+            purgeable_bytes: Some(500),
+            reserve_bytes: Some(500),
+        };
+        let rows = hidden_space(30, 0, &[], &platform);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, HiddenKind::LocalSnapshots);
+        assert_eq!(rows[0].bytes, 30);
+
+        let mounts = [("VM".to_owned(), "/vm".to_owned(), 100)];
+        let rows = hidden_space(25, 0, &mounts, &platform);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, HiddenKind::SystemVolume);
+        assert_eq!(rows[0].bytes, 25);
+    }
+
+    #[test]
+    fn zero_platform_figures_never_produce_rows() {
+        let platform = PlatformSpace {
+            snapshots_bytes: Some(0),
+            purgeable_bytes: Some(0),
+            reserve_bytes: Some(0),
+        };
+        let rows = hidden_space(40, 0, &[], &platform);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, HiddenKind::Unreadable);
+        assert_eq!(rows[0].bytes, 40);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,7 +10,15 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { CleanupItem, CleanupPlan, CleanupScan } from "@/lib/types";
+import type {
+  CleanupItem,
+  CleanupPlan,
+  CleanupScan,
+  DuplicateGroupDetail,
+  DuplicateMember,
+  DuplicateScanResult,
+  Settings,
+} from "@/lib/types";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import CleanupPanel from "./CleanupPanel";
 
@@ -22,6 +31,13 @@ const apiMock = vi.hoisted(() => ({
   openPath: vi.fn(),
   openTrash: vi.fn(),
   appInfo: vi.fn(),
+  settingsGet: vi.fn(),
+  settingsSet: vi.fn(),
+  duplicatesScan: vi.fn(),
+  duplicatesApplyRule: vi.fn(),
+  duplicatesCancel: vi.fn(),
+  mediaThumbnail: vi.fn(),
+  pickFolder: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -38,6 +54,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
       openPath: apiMock.openPath,
       openTrash: apiMock.openTrash,
       appInfo: apiMock.appInfo,
+      settingsGet: apiMock.settingsGet,
+      settingsSet: apiMock.settingsSet,
+      duplicatesScan: apiMock.duplicatesScan,
+      duplicatesApplyRule: apiMock.duplicatesApplyRule,
+      duplicatesCancel: apiMock.duplicatesCancel,
+      mediaThumbnail: apiMock.mediaThumbnail,
+      pickFolder: apiMock.pickFolder,
     },
   };
 });
@@ -108,6 +131,127 @@ function scan(overrides: Partial<CleanupScan> = {}): CleanupScan {
     duplicates_truncated: false,
     ...overrides,
   };
+}
+
+const settings: Settings = {
+  format: 1,
+  theme: "system",
+  locale: "en",
+  chart: "sunburst",
+  chart_depth: 4,
+  chart_max_children: 12,
+  chart_metric: "allocated",
+  include_hidden: true,
+  cross_filesystems: false,
+  exclude_patterns: [],
+  live_updates: true,
+  auto_update_check: true,
+  delete_mode: "trash",
+  protect_user_paths: [],
+  duplicate_keep_rule: "oldest",
+  similar_media_enabled: false,
+  index_enabled: false,
+  index_auto_sync: true,
+  index_roots: [],
+  index_exclude_patterns: [],
+  last_scan_root: null,
+  max_snapshots: 25,
+  max_snapshot_age_days: 365,
+};
+
+function dMember(
+  overrides: Partial<DuplicateMember> & Pick<DuplicateMember, "node_id">,
+): DuplicateMember {
+  return {
+    path: "/fixture/dupes/archive-a.mov",
+    path_b64: "YXJjaGl2ZS1h",
+    name: "archive-a.mov",
+    allocated: 12,
+    mtime: 1_700_000_000,
+    file_type: "video",
+    dimensions: null,
+    kept: false,
+    ...overrides,
+  };
+}
+
+function dGroup(
+  overrides: Partial<DuplicateGroupDetail> = {},
+): DuplicateGroupDetail {
+  const members = overrides.members ?? [
+    dMember({ node_id: 1, kept: true }),
+    dMember({
+      node_id: 2,
+      name: "archive-b.mov",
+      path: "/fixture/dupes/archive-b.mov",
+      path_b64: "YXJjaGl2ZS1i",
+    }),
+  ];
+  return {
+    group_id: 1,
+    match_kind: { exact_bytes: null },
+    reclaimable_bytes: members
+      .filter((member) => !member.kept)
+      .reduce((sum, member) => sum + member.allocated, 0),
+    ...overrides,
+    members,
+  };
+}
+
+function dResult(
+  groups: DuplicateGroupDetail[],
+  overrides: Partial<DuplicateScanResult> = {},
+): DuplicateScanResult {
+  return {
+    scan_id: "scan-1",
+    groups,
+    reclaimed_bytes: groups.reduce(
+      (sum, group) => sum + group.reclaimable_bytes,
+      0,
+    ),
+    hashed_files: 2,
+    truncated: false,
+    similar: {
+      enabled: false,
+      truncated: false,
+      canceled: false,
+      scanned_images: 0,
+      duration_ms: 0,
+    },
+    duration_ms: 8,
+    ...overrides,
+  };
+}
+
+/** A cleanup scan whose duplicate groups only exist in the rich result. */
+function richScan(): CleanupScan {
+  return scan({
+    categories: [
+      {
+        category: "duplicates",
+        label: "Duplicate files",
+        count: 1,
+        bytes: 12,
+        safe_bytes: 0,
+      },
+      {
+        category: "old_files",
+        label: "Old files",
+        count: 1,
+        bytes: 12,
+        safe_bytes: 0,
+      },
+    ],
+    items: [
+      item({
+        node_id: 9,
+        name: "old.log",
+        path: "/fixture/old.log",
+        allocated: 12,
+        size: 12,
+      }),
+    ],
+  });
 }
 
 const plan: CleanupPlan = {
@@ -181,6 +325,13 @@ describe("CleanupPanel", () => {
       debug: false,
       window_material: "solid",
     });
+    apiMock.settingsGet.mockResolvedValue(settings);
+    apiMock.settingsSet.mockResolvedValue(settings);
+    apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
+    apiMock.duplicatesApplyRule.mockResolvedValue(dResult([dGroup()]));
+    apiMock.duplicatesCancel.mockResolvedValue(undefined);
+    apiMock.mediaThumbnail.mockResolvedValue("data:image/png;base64,AAAA");
+    apiMock.pickFolder.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -293,9 +444,7 @@ describe("CleanupPanel", () => {
     expect(keptCheckbox).not.toBeChecked();
     expect(extraCheckbox).not.toBeChecked();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Select extra copies" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Select all extras" }));
     await waitFor(() => expect(extraCheckbox).toBeChecked());
     expect(keptCheckbox).not.toBeChecked();
 
@@ -531,6 +680,7 @@ describe("CleanupPanel", () => {
   });
 
   it("keeps the duplicate category visible when a partial pass found nothing", async () => {
+    apiMock.duplicatesScan.mockResolvedValue(dResult([]));
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
@@ -638,6 +788,221 @@ describe("CleanupPanel", () => {
         /Leftover app data may still contain settings or documents/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("applies a new keep rule in memory and never checks the kept copy", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(richScan());
+    const defaultGroup = dGroup();
+    const swapped = dResult([
+      {
+        ...defaultGroup,
+        members: [
+          { ...defaultGroup.members[0]!, kept: false },
+          { ...defaultGroup.members[1]!, kept: true },
+        ],
+      },
+    ]);
+    apiMock.duplicatesApplyRule.mockResolvedValue(swapped);
+
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+
+    const group = await screen.findByRole("button", {
+      name: /archive-a\.mov.*2 copies/,
+    });
+    await user.click(group);
+
+    const keptBox = await screen.findByLabelText(
+      "Select for cleanup archive-a.mov (Kept)",
+    );
+    const extraBox = screen.getByLabelText(
+      "Select for cleanup archive-b.mov (Extra copy)",
+    );
+    await user.click(screen.getByRole("button", { name: "Select all extras" }));
+    expect(extraBox).toBeChecked();
+    expect(keptBox).not.toBeChecked();
+
+    await user.click(screen.getByRole("combobox", { name: "Keep rule" }));
+    await user.click(screen.getByRole("option", { name: "Newest first" }));
+
+    await waitFor(() =>
+      expect(apiMock.duplicatesApplyRule).toHaveBeenCalledWith(
+        "scan-1",
+        "newest",
+        null,
+      ),
+    );
+    await waitFor(() => expect(extraBox).not.toBeChecked());
+    expect(keptBox).not.toBeChecked();
+    expect(
+      screen.getByLabelText("Select for cleanup archive-b.mov (Kept)"),
+    ).toBe(extraBox);
+    expect(
+      screen.getByLabelText("Select for cleanup archive-a.mov (Extra copy)"),
+    ).toBe(keptBox);
+    const copyRow = extraBox.closest(".duplicate-member");
+    expect(copyRow).not.toBeNull();
+    expect(
+      within(copyRow as HTMLElement).getByText("Kept"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Select all extras" }));
+    expect(keptBox).toBeChecked();
+    expect(extraBox).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    await waitFor(() => expect(apiMock.cleanupPreview).toHaveBeenCalled());
+    const previewCall = apiMock.cleanupPreview.mock.calls.at(-1);
+    expect(previewCall?.[0]).toBe("scan-1");
+    expect(
+      (previewCall?.[1] as Array<{ node_id: number }>).map(
+        (entry) => entry.node_id,
+      ),
+    ).toEqual([1]);
+  });
+
+  it("shows the similar-photo pass progress and cancels it", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(richScan());
+    apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
+
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    await screen.findByRole("button", {
+      name: /archive-a\.mov.*2 copies/,
+    });
+
+    let resolveScan: ((value: DuplicateScanResult) => void) | undefined;
+    apiMock.duplicatesScan.mockImplementationOnce(
+      () =>
+        new Promise<DuplicateScanResult>((resolve) => {
+          resolveScan = resolve;
+        }),
+    );
+    const similarResult = dResult([dGroup()], {
+      similar: {
+        enabled: true,
+        truncated: true,
+        canceled: true,
+        scanned_images: 4,
+        duration_ms: 120,
+      },
+    });
+
+    await user.click(screen.getByLabelText("Include similar photos"));
+    expect(apiMock.duplicatesScan).toHaveBeenLastCalledWith(
+      "scan-1",
+      true,
+      "oldest",
+      null,
+    );
+    expect(
+      await screen.findByText("Comparing duplicates…"),
+    ).toBeInTheDocument();
+    expect(apiMock.settingsSet).toHaveBeenCalledWith(
+      expect.objectContaining({ similar_media_enabled: true }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(apiMock.duplicatesCancel).toHaveBeenCalledWith("scan-1");
+
+    await act(async () => {
+      resolveScan?.(similarResult);
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Comparing duplicates…"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText(/similar-photo pass reached its budget/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/similar-photo pass was canceled/),
+    ).toBeInTheDocument();
+  });
+
+  it("selects and clears only duplicate extras", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(richScan());
+    const first = dGroup();
+    const second = dGroup({
+      group_id: 2,
+      members: [
+        dMember({
+          node_id: 3,
+          name: "photo-c.jpg",
+          path: "/fixture/dupes/photo-c.jpg",
+          file_type: "image",
+          dimensions: [1920, 1080],
+          kept: true,
+        }),
+        dMember({
+          node_id: 4,
+          name: "photo-d.jpg",
+          path: "/fixture/dupes/photo-d.jpg",
+          file_type: "image",
+          dimensions: [1280, 720],
+        }),
+      ],
+    });
+    apiMock.duplicatesScan.mockResolvedValue(dResult([first, second]));
+
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    const firstGroup = await screen.findByRole("button", {
+      name: /archive-a\.mov.*2 copies/,
+    });
+    const secondGroup = screen.getByRole("button", {
+      name: /photo-c\.jpg.*2 copies/,
+    });
+    await user.click(firstGroup);
+    await user.click(secondGroup);
+
+    const boxes = {
+      one: await screen.findByLabelText(
+        "Select for cleanup archive-a.mov (Kept)",
+      ),
+      two: screen.getByLabelText(
+        "Select for cleanup archive-b.mov (Extra copy)",
+      ),
+      three: screen.getByLabelText("Select for cleanup photo-c.jpg (Kept)"),
+      four: screen.getByLabelText(
+        "Select for cleanup photo-d.jpg (Extra copy)",
+      ),
+    };
+
+    await user.click(screen.getByRole("button", { name: "Select all extras" }));
+    expect(boxes.two).toBeChecked();
+    expect(boxes.four).toBeChecked();
+    expect(boxes.one).not.toBeChecked();
+    expect(boxes.three).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(boxes.two).not.toBeChecked();
+    expect(boxes.four).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: /Old files/ }));
+    const oldFile = await screen.findByLabelText("Select for cleanup old.log");
+    await user.click(oldFile);
+    expect(oldFile).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: /Duplicate files/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Select all extras" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    await user.click(screen.getByRole("button", { name: /Old files/ }));
+    expect(
+      await screen.findByLabelText("Select for cleanup old.log"),
+    ).toBeChecked();
   });
 });
 

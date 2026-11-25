@@ -19,6 +19,7 @@ pub struct VolumeInfo {
     pub used_bytes: u64,
     pub removable: bool,
     pub network: bool,
+    pub read_only: bool,
     pub kind: String,
     pub is_home: bool,
     /// The physical disk the volume lives on. Empty when the platform cannot
@@ -31,6 +32,10 @@ pub struct VolumeInfo {
     /// The platform's disk number, for systems that name disks by number.
     #[serde(default)]
     pub disk_index: Option<u32>,
+    /// Capacity the platform reports it can reclaim on demand. `None` when the
+    /// platform does not report it or reports none.
+    #[serde(default)]
+    pub purgeable_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +160,7 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
             let mount_key = path_key(disk.mount_point());
             let file_system = disk.file_system().to_string_lossy().into_owned();
             let network = is_network_filesystem(&file_system);
+            let purgeable_bytes = volume_purgeable_bytes(disk.mount_point(), network);
             VolumeInfo {
                 id: volume_id(&mount_key),
                 name: {
@@ -172,6 +178,7 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                 used_bytes: used,
                 removable: disk.is_removable(),
                 network,
+                read_only: is_read_only_mount(disk.mount_point()),
                 kind: match disk.kind() {
                     DiskKind::HDD => "hdd",
                     DiskKind::SSD => "ssd",
@@ -184,12 +191,26 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                 disk_id: String::new(),
                 disk_name: String::new(),
                 disk_index: None,
+                purgeable_bytes,
             }
         })
         .collect();
     volumes.sort_by(|a, b| a.mount.cmp(&b.mount));
     volumes.dedup_by(|a, b| a.mount == b.mount);
     volumes
+}
+
+#[cfg(target_os = "macos")]
+fn volume_purgeable_bytes(mount: &Path, network: bool) -> Option<u64> {
+    if network {
+        return None;
+    }
+    crate::storage_hidden::purgeable_bytes(&mount.display().to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn volume_purgeable_bytes(_mount: &Path, _network: bool) -> Option<u64> {
+    None
 }
 
 /// The mounted volumes with the physical disk each one belongs to.
@@ -1126,11 +1147,13 @@ mod tests {
             used_bytes,
             removable: true,
             network: false,
+            read_only: false,
             kind: "ssd".to_owned(),
             is_home: false,
             disk_id: String::new(),
             disk_name: String::new(),
             disk_index: None,
+            purgeable_bytes: None,
         }
     }
 

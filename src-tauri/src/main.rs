@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod access;
+mod alerts;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod app_icon;
 mod commands;
@@ -13,6 +14,7 @@ mod open;
 mod quick_look;
 mod shell_integration;
 mod state;
+mod tray;
 mod volumes;
 mod window_chrome;
 
@@ -23,6 +25,14 @@ use std::time::Duration;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_quitting() {
+    QUITTING.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -73,6 +83,11 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let state = AppState::new().map_err(|err| {
@@ -80,6 +95,13 @@ fn main() {
             })?;
             app.manage(state);
             app.manage(debloat::DebloatState::default());
+            tray::sync(app.handle());
+            if let Err(err) = commands::apply_autostart(
+                app.handle(),
+                app.state::<AppState>().settings().launch_at_login,
+            ) {
+                tracing::warn!(?err, "cannot apply launch at login");
+            }
             #[cfg(all(target_os = "macos", debug_assertions))]
             app_icon::install();
             window_chrome::init(app.handle());
@@ -113,10 +135,23 @@ fn main() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 window_chrome::save_window(window);
-                #[cfg(target_os = "macos")]
-                if !QUITTING.load(Ordering::SeqCst) {
+                if is_quitting() {
+                    return;
+                }
+                if window
+                    .app_handle()
+                    .state::<AppState>()
+                    .settings()
+                    .tray_enabled
+                {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    #[cfg(target_os = "macos")]
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -126,6 +161,9 @@ fn main() {
             access::app_relaunch,
             commands::app_info,
             commands::volumes_list,
+            commands::snapshots_list,
+            commands::snapshot_delete,
+            commands::snapshots_thin,
             commands::pick_folder,
             commands::pick_file,
             commands::pick_save_file,
@@ -163,6 +201,13 @@ fn main() {
             commands::cleanup_ignore_remove,
             commands::cleanup_preview,
             commands::cleanup_execute,
+            commands::duplicates_scan,
+            commands::duplicates_apply_rule,
+            commands::duplicates_cancel,
+            commands::media_thumbnail,
+            commands::apps_list,
+            commands::apps_plan,
+            commands::apps_execute,
             commands::coverage_get,
             debloat::debloat_overview,
             debloat::debloat_plan,
@@ -201,17 +246,23 @@ fn main() {
             commands::quit_now,
             commands::set_window_theme,
             commands::app_ready,
+            commands::tray_status,
+            commands::notifications_status,
+            commands::notification_request_permission,
+            commands::notification_test,
+            commands::autostart_status,
+            commands::autostart_set,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DustBunny")
         .run(|app_handle, event| match event {
             RunEvent::ExitRequested { api, .. } => {
-                if !QUITTING.load(Ordering::SeqCst) && commands::is_busy() {
+                if !is_quitting() && commands::is_busy() {
                     api.prevent_exit();
                     let _ = app_handle.emit("quit-blocked", ());
                     return;
                 }
-                QUITTING.store(true, Ordering::SeqCst);
+                mark_quitting();
                 index_live::shutdown(&app_handle.state::<AppState>());
                 if let Some(window) = app_handle.get_webview_window("main") {
                     window_chrome::save_webview(&window);

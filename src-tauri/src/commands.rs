@@ -8,6 +8,10 @@ use crate::state::{
 };
 use crate::window_chrome;
 use dustbunny_core::Error;
+use dustbunny_core::apps::{
+    AppActionMode, AppActionPlan, AppEnvironment, InstalledAppRecord, execute_app_action,
+    list_apps, list_apps_with, plan_app_action,
+};
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
     CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
@@ -15,7 +19,12 @@ use dustbunny_core::cleanup::{
     plan_from_nodes, read_journal_page, read_summary, scan_tree_for_cleanup_with_thresholds,
     summarize_journal, trash_paths, validate_path_for_cleanup, write_summary,
 };
-use dustbunny_core::coverage::{CoverageReport, RootCoverage};
+use dustbunny_core::cleanup_env::path_is_under;
+use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
+use dustbunny_core::duplicates::{
+    DuplicateCandidates, DuplicateKeepRule, DuplicateScanResult, apply_keep_rule,
+    collect_candidates_for_env, scan_groups_from_candidates, thumbnail_data_url,
+};
 use dustbunny_core::export::{
     ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_scan_tree,
 };
@@ -30,10 +39,11 @@ use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
 use dustbunny_core::scan::{
     ScanOptions, ScanProgress, ScanRequest, ScanStatus, prepare_remote_scan, prepare_scan, run_scan,
 };
-use dustbunny_core::settings::Settings;
+use dustbunny_core::settings::{DeleteMode, Settings};
 use dustbunny_core::source::{
     CloudTarget, RemoteSpec, ScanOrigin, SshAuthKind, SshConnect, SshSecret,
 };
+use dustbunny_core::storage_hidden;
 use dustbunny_core::store::{CoverageSummary, LiveStateMeta, SnapshotMeta, SnapshotTotals};
 use dustbunny_core::trash_ops::{self, TrashEmptyResult, TrashInfo};
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
@@ -879,6 +889,32 @@ pub async fn volumes_list() -> Vec<VolumeInfo> {
 }
 
 #[tauri::command]
+pub async fn snapshots_list(mount: String) -> ApiResult<VolumeSpaceDetails> {
+    off_thread("snapshots list", move || {
+        Ok(storage_hidden::volume_space_details(&mount))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn snapshot_delete(mount: String, snapshot_id: String) -> ApiResult<VolumeSpaceDetails> {
+    off_thread("snapshot delete", move || {
+        storage_hidden::delete_local_snapshot(&mount, &snapshot_id)?;
+        Ok(storage_hidden::volume_space_details(&mount))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn snapshots_thin(mount: String, target_bytes: u64) -> ApiResult<VolumeSpaceDetails> {
+    off_thread("snapshot thin", move || {
+        storage_hidden::thin_local_snapshots(&mount, target_bytes)?;
+        Ok(storage_hidden::volume_space_details(&mount))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
@@ -1696,7 +1732,11 @@ pub async fn scan_release(app: AppHandle, scan_id: String) -> ApiResult<bool> {
             return Ok(false);
         }
         view.stop_live();
-        Ok(state.remove(&scan_id).is_some())
+        let removed = state.remove(&scan_id).is_some();
+        if removed {
+            state.invalidate_duplicates(&scan_id);
+        }
+        Ok(removed)
     })
     .await
 }
@@ -2281,6 +2321,198 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
     .await
 }
 
+const MAX_THUMBNAIL_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Recompute the exact duplicate groups for a scan and, when asked, cluster its
+/// near-duplicate images. Candidates are collected under the scan-tree lock;
+/// content is read after it is released.
+#[tauri::command]
+pub async fn duplicates_scan(
+    app: AppHandle,
+    scan_id: String,
+    include_similar: bool,
+    keep_rule: DuplicateKeepRule,
+    prefer_folder: Option<String>,
+) -> ApiResult<DuplicateScanResult> {
+    off_thread("duplicates scan", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        if view.is_remote() {
+            return Err(ApiError {
+                code: "remote_read_only".to_owned(),
+                message: "duplicates are not available for remote scans".to_owned(),
+            });
+        }
+        if view.is_read_only_volume() {
+            return Err(ApiError {
+                code: "read_only_volume".to_owned(),
+                message: "duplicates are not available for read-only volumes".to_owned(),
+            });
+        }
+        let revision = view.revision();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut slot) = state.duplicates_cancels.lock() {
+            slot.insert(view.id.clone(), Arc::clone(&cancel));
+        }
+        let options = DuplicateOptions::default();
+        let candidates: DuplicateCandidates = {
+            let environment = state.cleanup_environment();
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            collect_candidates_for_env(&tree, &options, &environment)
+        };
+        let prefer_prefix = prefer_folder.as_deref().map(Path::new);
+        let result = scan_groups_from_candidates(
+            &view.id,
+            candidates,
+            &options,
+            include_similar,
+            keep_rule,
+            prefer_prefix,
+            &cancel,
+        );
+        if let Ok(mut slot) = state.duplicates_scans.lock() {
+            slot.insert(view.id.clone(), Arc::new(result.clone()));
+        }
+        if let Ok(mut slot) = state.duplicates_revisions.lock() {
+            slot.insert(view.id.clone(), revision);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+/// Re-elect the kept copy of every cached group. No file is read or hashed, so
+/// the answer is immediate.
+#[tauri::command]
+pub async fn duplicates_apply_rule(
+    app: AppHandle,
+    scan_id: String,
+    keep_rule: DuplicateKeepRule,
+    prefer_folder: Option<String>,
+) -> ApiResult<DuplicateScanResult> {
+    off_thread("duplicates rule", move || {
+        let state = app.state::<AppState>();
+        let cached = state
+            .duplicates_scans
+            .lock()
+            .ok()
+            .and_then(|slot| slot.get(&scan_id).cloned())
+            .ok_or_else(|| {
+                ApiError::from(Error::NotFound(format!("duplicates scan for {scan_id}")))
+            })?;
+        let stored_revision = state
+            .duplicates_revisions
+            .lock()
+            .ok()
+            .and_then(|slot| slot.get(&scan_id).copied());
+        if let (Some(view), Some(stored_revision)) = (state.get_loaded(&scan_id), stored_revision)
+            && view.revision() != stored_revision
+        {
+            state.invalidate_duplicates(&scan_id);
+            return Err(ApiError::from(Error::NotFound(format!(
+                "duplicates scan for {scan_id} is stale"
+            ))));
+        }
+        let mut result = (*cached).clone();
+        let prefer_prefix = prefer_folder.as_deref().map(Path::new);
+        apply_keep_rule(&mut result.groups, keep_rule, prefer_prefix);
+        result.reclaimed_bytes = result
+            .groups
+            .iter()
+            .map(|group| group.reclaimable_bytes)
+            .sum();
+        if let Ok(mut slot) = state.duplicates_scans.lock() {
+            slot.insert(scan_id, Arc::new(result.clone()));
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn duplicates_cancel(app: AppHandle, scan_id: String) -> ApiResult<()> {
+    off_thread("duplicates cancel", move || {
+        let state = app.state::<AppState>();
+        if let Ok(slot) = state.duplicates_cancels.lock()
+            && let Some(cancel) = slot.get(&scan_id)
+        {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        state.invalidate_duplicates(&scan_id);
+        Ok(())
+    })
+    .await
+}
+
+/// A downscaled PNG preview for a duplicate group row. The path must sit inside
+/// a loaded scan scope, so a crafted request cannot read arbitrary files.
+#[tauri::command]
+pub async fn media_thumbnail(app: AppHandle, path_b64: String, max_px: u32) -> ApiResult<String> {
+    off_thread("media thumbnail", move || {
+        let state = app.state::<AppState>();
+        let max_px = max_px.clamp(16, 1024);
+        let cache_key = format!("{path_b64}:{max_px}");
+        if let Ok(mut cache) = state.duplicates_thumbnails.lock()
+            && let Some(data) = cache.get(&cache_key)
+        {
+            return Ok(data);
+        }
+        let path = dustbunny_core::store::decode_path(&path_b64).map_err(ApiError::from)?;
+        if !path_in_active_scan(&state, &path) {
+            return Err(ApiError::from(Error::safety(format!(
+                "{} is outside the active scan",
+                path.display()
+            ))));
+        }
+        let metadata = std::fs::metadata(&path).map_err(|err| ApiError::from(Error::Io(err)))?;
+        if !metadata.is_file() || !is_thumbnail_extension(&path) {
+            return Err(ApiError::from(Error::UnsupportedFormat(format!(
+                "not a previewable image: {}",
+                path.display()
+            ))));
+        }
+        if metadata.len() > MAX_THUMBNAIL_FILE_BYTES {
+            return Err(ApiError::from(Error::UnsupportedFormat(format!(
+                "image is too large for a preview: {}",
+                path.display()
+            ))));
+        }
+        let data = thumbnail_data_url(&path, max_px).map_err(ApiError::from)?;
+        if let Ok(mut cache) = state.duplicates_thumbnails.lock() {
+            cache.insert(cache_key, data.clone());
+        }
+        Ok(data)
+    })
+    .await
+}
+
+fn path_in_active_scan(state: &AppState, path: &Path) -> bool {
+    let Ok(scans) = state.scans.lock() else {
+        return false;
+    };
+    let views: Vec<Arc<ScanView>> = scans.values().cloned().collect();
+    drop(scans);
+    views.iter().any(|view| {
+        cleanup_scope_roots(view)
+            .iter()
+            .any(|root| path_is_under(path, root))
+    })
+}
+
+fn is_thumbnail_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif"
+            )
+        })
+}
+
 #[tauri::command]
 pub async fn cleanup_last_summary(app: AppHandle) -> ApiResult<Option<CleanupSummaryRecord>> {
     off_thread("cleanup summary", move || {
@@ -2595,6 +2827,114 @@ fn execute_cleanup(
     Ok((result, removed_paths))
 }
 
+fn load_apps(state: &AppState) -> Vec<InstalledAppRecord> {
+    if let Some(apps) = state.cached_apps() {
+        return apps;
+    }
+    let apps = list_apps();
+    state.store_apps(apps.clone());
+    apps
+}
+
+#[tauri::command]
+pub async fn apps_list(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<InstalledAppRecord>> {
+    off_thread("apps list", move || {
+        let state = app.state::<AppState>();
+        if !force.unwrap_or(false)
+            && let Some(apps) = state.cached_apps()
+        {
+            return Ok(apps);
+        }
+        let apps = list_apps();
+        state.store_apps(apps.clone());
+        Ok(apps)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_plan(
+    app: AppHandle,
+    app_id: String,
+    mode: AppActionMode,
+    selected_paths_b64: Vec<String>,
+) -> ApiResult<AppActionPlan> {
+    off_thread("apps plan", move || {
+        let state = app.state::<AppState>();
+        let record = load_apps(&state)
+            .into_iter()
+            .find(|record| record.id == app_id)
+            .ok_or_else(|| ApiError {
+                code: "not_found".to_owned(),
+                message: format!("application {app_id} is not installed"),
+            })?;
+        let plan = Arc::new(plan_app_action(&record, mode, &selected_paths_b64)?);
+        if let Ok(mut slot) = state.app_plans.lock() {
+            slot.retain(|_, existing| existing.app_id != plan.app_id);
+            slot.insert(plan.token.clone(), Arc::clone(&plan));
+        }
+        Ok((*plan).clone())
+    })
+    .await
+}
+
+fn restore_app_plan(state: &AppState, plan: &Arc<AppActionPlan>) {
+    if let Ok(mut slot) = state.app_plans.lock() {
+        slot.insert(plan.token.clone(), Arc::clone(plan));
+    }
+}
+
+#[tauri::command]
+pub async fn apps_execute(
+    app: AppHandle,
+    plan_token: String,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("apps execute", move || {
+        let state = app.state::<AppState>();
+        let plan = state
+            .app_plans
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.remove(&plan_token))
+            .ok_or_else(|| ApiError::from("app action plan expired; review again".to_owned()))?;
+        match execute_app_plan(&state, &plan, mode, confirmed) {
+            Ok(result) => {
+                state.invalidate_cleanup_caches();
+                state.invalidate_apps_cache();
+                Ok(result)
+            }
+            Err(err) => {
+                restore_app_plan(&state, &plan);
+                Err(ApiError::from(err))
+            }
+        }
+    })
+    .await
+}
+
+fn execute_app_plan(
+    state: &AppState,
+    plan: &AppActionPlan,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> dustbunny_core::Result<CleanupResult> {
+    let environment = AppEnvironment::discover();
+    let record = list_apps_with(&environment)
+        .into_iter()
+        .find(|record| record.id == plan.app_id)
+        .ok_or_else(|| dustbunny_core::Error::NotFound(format!("application {}", plan.app_id)))?;
+    execute_app_action(
+        &environment,
+        &record,
+        plan,
+        mode,
+        confirmed,
+        &state.store.paths.root,
+    )
+}
+
 #[tauri::command]
 pub async fn search_scan(
     app: AppHandle,
@@ -2787,7 +3127,93 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
                 }
             }
         }
+        crate::tray::sync(&app);
+        if prev.launch_at_login != settings.launch_at_login
+            && let Err(err) = apply_autostart(&app, settings.launch_at_login)
+        {
+            tracing::warn!(?err, "cannot apply launch at login");
+        }
         Ok(settings)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn tray_status(app: AppHandle) -> bool {
+    crate::tray::status(&app)
+}
+
+#[tauri::command]
+pub async fn notifications_status(app: AppHandle) -> ApiResult<String> {
+    off_thread("notification status", move || {
+        Ok(crate::alerts::notification_status(&app))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn notification_request_permission(app: AppHandle) -> ApiResult<String> {
+    off_thread("notification permission", move || {
+        crate::alerts::request_notification_permission(&app)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn notification_test(app: AppHandle) -> ApiResult<()> {
+    off_thread("test notification", move || {
+        crate::alerts::send_test_notification(&app)
+    })
+    .await
+}
+
+/// Apply the launch-at-login setting to the OS, creating or removing the login
+/// item only when it differs from what the platform already has.
+pub fn apply_autostart(app: &AppHandle, enabled: bool) -> ApiResult<bool> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    let autolaunch = app.autolaunch();
+    let current = autolaunch.is_enabled().map_err(autostart_error)?;
+    if current != enabled {
+        let applied = if enabled {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        applied.map_err(autostart_error)?;
+    }
+    autolaunch.is_enabled().map_err(autostart_error)
+}
+
+fn autostart_error(err: tauri_plugin_autostart::Error) -> ApiError {
+    ApiError {
+        code: "autostart".to_owned(),
+        message: err.to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn autostart_status(app: AppHandle) -> ApiResult<bool> {
+    off_thread("autostart status", move || {
+        use tauri_plugin_autostart::ManagerExt as _;
+        app.autolaunch().is_enabled().map_err(autostart_error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn autostart_set(app: AppHandle, enabled: bool) -> ApiResult<bool> {
+    off_thread("autostart set", move || {
+        let applied = apply_autostart(&app, enabled)?;
+        let state = app.state::<AppState>();
+        let mut settings = state.settings();
+        if settings.launch_at_login != applied {
+            settings.launch_at_login = applied;
+            settings.save(&state.store.paths.settings_file)?;
+            if let Ok(mut slot) = state.settings.write() {
+                *slot = settings;
+            }
+        }
+        Ok(applied)
     })
     .await
 }

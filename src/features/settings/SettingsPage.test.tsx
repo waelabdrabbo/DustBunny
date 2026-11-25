@@ -15,6 +15,7 @@ import type {
   AccessStatus,
   AppInfo,
   IndexStatus,
+  NotificationStatus,
   Settings,
   ShortcutStatus,
 } from "@/lib/types";
@@ -31,6 +32,15 @@ const feed = vi.hoisted(() => ({
     error: null,
   } as ShortcutStatus,
   shortcutChords: [] as (string | null)[],
+  tray: true,
+  trayStatusCalls: 0,
+  notifications: "prompt" as NotificationStatus,
+  notificationStatusCalls: 0,
+  notificationRequests: 0,
+  notificationTests: 0,
+  autostart: false,
+  autostartSetCalls: [] as boolean[],
+  autostartStatusCalls: 0,
   access: {
     platform: "macos",
     full_disk_access: true,
@@ -70,6 +80,12 @@ const settings: Settings = {
   last_scan_root: null,
   max_snapshots: 25,
   max_snapshot_age_days: 365,
+  tray_enabled: false,
+  launch_at_login: false,
+  low_disk_alert_enabled: false,
+  low_disk_threshold_pct: 10,
+  low_disk_threshold_gb: 15,
+  maintenance_reminder_days: 0,
 };
 
 const appInfo: AppInfo = {
@@ -121,6 +137,31 @@ vi.mock("@/lib/api", async (importOriginal) => {
         };
         return feed.shortcut;
       },
+      trayStatus: async () => {
+        feed.trayStatusCalls += 1;
+        return feed.tray;
+      },
+      notificationsStatus: async () => {
+        feed.notificationStatusCalls += 1;
+        return feed.notifications;
+      },
+      notificationRequestPermission: async () => {
+        feed.notificationRequests += 1;
+        feed.notifications = "granted";
+        return feed.notifications;
+      },
+      notificationTest: async () => {
+        feed.notificationTests += 1;
+      },
+      autostartStatus: async () => {
+        feed.autostartStatusCalls += 1;
+        return feed.autostart;
+      },
+      autostartSet: async (enabled: boolean) => {
+        feed.autostartSetCalls.push(enabled);
+        feed.autostart = enabled;
+        return enabled;
+      },
       openUrl: async (url: string) => {
         feed.openedUrls.push(url);
       },
@@ -156,6 +197,15 @@ describe("SettingsPage", () => {
       error: null,
     };
     feed.shortcutChords = [];
+    feed.tray = true;
+    feed.trayStatusCalls = 0;
+    feed.notifications = "prompt";
+    feed.notificationStatusCalls = 0;
+    feed.notificationRequests = 0;
+    feed.notificationTests = 0;
+    feed.autostart = false;
+    feed.autostartSetCalls = [];
+    feed.autostartStatusCalls = 0;
     useAppStore.setState({ platform: "macos" });
     useAppStore.getState().setChart("sunburst");
     feed.access = {
@@ -458,5 +508,154 @@ describe("SettingsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "GitHub" }));
     expect(feed.openedUrls).toEqual(["https://github.com/waelabdrabbo"]);
+  });
+
+  it("persists the menu bar toggle and refreshes the tray status", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const toggle = await screen.findByRole("checkbox", { name: /menu bar/i });
+    expect(toggle).not.toBeChecked();
+    const callsBefore = feed.trayStatusCalls;
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+
+    await waitFor(() =>
+      expect(feed.savedSettings.at(-1)?.tray_enabled).toBe(true),
+    );
+    await waitFor(() =>
+      expect(feed.trayStatusCalls).toBeGreaterThan(callsBefore),
+    );
+  });
+
+  it("keeps the login item disabled until the tray is on, then applies it", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const autostart = await screen.findByRole("checkbox", {
+      name: "Start DustBunny at login",
+    });
+    expect(autostart).toBeDisabled();
+
+    await user.click(screen.getByRole("checkbox", { name: /menu bar/i }));
+    await waitFor(() => expect(autostart).not.toBeDisabled());
+    const statusCallsBefore = feed.autostartStatusCalls;
+
+    await user.click(autostart);
+    expect(feed.autostartSetCalls).toEqual([true]);
+
+    await waitFor(() =>
+      expect(feed.savedSettings.at(-1)?.launch_at_login).toBe(true),
+    );
+    expect(autostart).toBeChecked();
+    await waitFor(() =>
+      expect(feed.autostartStatusCalls).toBeGreaterThan(statusCallsBefore),
+    );
+  });
+
+  it("clamps out-of-range disk thresholds before saving them", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+    );
+    const pct = screen.getByRole("spinbutton", { name: "% free" });
+    const gb = screen.getByRole("spinbutton", { name: "GB free" });
+    await waitFor(() => expect(pct).not.toBeDisabled());
+
+    fireEvent.change(pct, { target: { value: "999" } });
+    fireEvent.blur(pct);
+    fireEvent.change(gb, { target: { value: "999" } });
+    fireEvent.blur(gb);
+
+    expect(pct).toHaveValue(40);
+    expect(gb).toHaveValue(500);
+    await waitFor(() =>
+      expect(feed.savedSettings.at(-1)?.low_disk_threshold_pct).toBe(40),
+    );
+    expect(feed.savedSettings.at(-1)?.low_disk_threshold_gb).toBe(500);
+    for (const saved of feed.savedSettings) {
+      expect(saved.low_disk_threshold_pct ?? 10).toBeLessThanOrEqual(40);
+      expect(saved.low_disk_threshold_gb ?? 15).toBeLessThanOrEqual(500);
+    }
+  });
+
+  it("offers the notifications permission action once alerts need it", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.notifications = "prompt";
+    renderPage();
+
+    expect(
+      screen.queryByRole("button", { name: "Allow notifications" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+    );
+
+    const allow = await screen.findByRole("button", {
+      name: "Allow notifications",
+    });
+    await user.click(allow);
+
+    expect(feed.notificationRequests).toBe(1);
+    expect(feed.notifications).toBe("granted");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Allow notifications" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("sends a test notification from the alerts row", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.notifications = "granted";
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Send test notification" }),
+    );
+
+    expect(feed.notificationTests).toBe(1);
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.at(-1)?.title).toBe(
+        "Test notification sent",
+      ),
+    );
+  });
+
+  it("maps every cleanup reminder choice to its day count", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const select = await screen.findByRole("combobox", {
+      name: "Cleanup reminder",
+    });
+    expect(select).toHaveTextContent("Off");
+
+    const cases = [
+      { label: "Every 14 days", days: 14 },
+      { label: "Every 7 days", days: 7 },
+      { label: "Every 30 days", days: 30 },
+      { label: "Off", days: 0 },
+    ];
+    for (const { label, days } of cases) {
+      await waitFor(() => expect(select).not.toBeDisabled());
+      await user.click(select);
+      await user.click(screen.getByRole("option", { name: label }));
+      await waitFor(() =>
+        expect(feed.savedSettings.at(-1)?.maintenance_reminder_days).toBe(days),
+      );
+    }
   });
 });

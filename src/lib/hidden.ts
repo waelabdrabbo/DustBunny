@@ -1,4 +1,4 @@
-import type { LayoutNode } from "@/lib/types";
+import type { HiddenKind, LayoutNode } from "@/lib/types";
 
 /** The slice that stands for used space no scanned file accounts for. */
 export const HIDDEN_NODE_ID = -1;
@@ -9,6 +9,21 @@ const HIDDEN_ROW_ID = -2;
 export interface HiddenSlice {
   name: string;
   bytes: number;
+  /** The coverage row the slice came from, kept for the chart's labels. */
+  kind?: HiddenKind;
+}
+
+const HIDDEN_LABEL_KEYS: Record<HiddenKind, string> = {
+  system_volume: "coverage.hiddenSystemVolume",
+  local_snapshots: "coverage.hiddenLocalSnapshots",
+  purgeable: "coverage.hiddenPurgeable",
+  system_reserve: "coverage.hiddenSystemReserve",
+  unreadable: "coverage.hiddenUnreadable",
+};
+
+/** The catalog key naming one hidden-space category. */
+export function hiddenKindLabelKey(kind: HiddenKind): string {
+  return HIDDEN_LABEL_KEYS[kind];
 }
 
 /**

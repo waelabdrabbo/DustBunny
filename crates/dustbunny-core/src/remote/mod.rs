@@ -10,7 +10,7 @@ pub mod ssh;
 
 use crate::coverage::{
     CoverageBytes, CoverageCounts, CoverageIssue, CoverageReport, IssueKind, LiveCoverage,
-    ScanScope, compute_confidence, scope_completeness,
+    ScanScope, VolumeSpaceDetails, compute_confidence, scope_completeness,
 };
 use crate::paths::OsBytes;
 use crate::scan::{PreparedRoot, PreparedScan, ScanOptions, ScanOutcome, ScanProgress, ScanStatus};
@@ -161,6 +161,7 @@ impl RemoteRun {
             volume_coverage: None,
             volume_used_bytes: 0,
             hidden: Vec::new(),
+            space: VolumeSpaceDetails::default(),
             confidence,
             issues: self.issues,
             issue_count: self.issue_count,

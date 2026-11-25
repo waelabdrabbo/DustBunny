@@ -85,7 +85,7 @@ for (let index = 1; index < RUNS; index += 1) {
 run(["index", "build", fixtureDir, "--no-progress"]);
 
 const scansDir = join(dataDir, "scans");
-const scans = existsSync(scansDir)
+const scanRecords = existsSync(scansDir)
   ? readdirSync(scansDir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => {
@@ -96,6 +96,7 @@ const scans = existsSync(scansDir)
           return {
             id: meta.id || entry.name,
             created_at: meta.created_at || "",
+            root: meta.roots?.[0]?.display_path || "",
           };
         } catch {
           return null;
@@ -103,12 +104,68 @@ const scans = existsSync(scansDir)
       })
       .filter(Boolean)
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
-      .map((scan) => scan.id)
   : [];
+const scans = scanRecords.map((scan) => scan.id);
 
 if (scans.length < 6) {
   throw new Error(`expected at least six seeded scans, found ${scans.length}`);
 }
+
+// A folder scan reports no hidden space, so the coverage-space suite opens a
+// seeded volume-scale record that carries every category and both snapshot kinds.
+const spaceScan = scanRecords.find((scan) => scan.root.endsWith("/docs"));
+if (!spaceScan) {
+  throw new Error("expected a seeded docs scan for the coverage-space fixture");
+}
+const gib = 1024 ** 3;
+const coveragePath = join(scansDir, spaceScan.id, "coverage.json");
+const coverageRecord = JSON.parse(readFileSync(coveragePath, "utf8"));
+const spaceVolume = coverageRecord.volumes?.[0]?.mount || "/";
+coverageRecord.hidden = [
+  {
+    kind: "system_volume",
+    name: "Preboot",
+    mount: "/System/Volumes/Preboot",
+    bytes: 2 * gib,
+  },
+  {
+    kind: "local_snapshots",
+    name: "Local snapshots",
+    mount: null,
+    bytes: 3 * gib,
+  },
+  { kind: "purgeable", name: "Purgeable", mount: null, bytes: 4 * gib },
+  {
+    kind: "system_reserve",
+    name: "System reserve",
+    mount: null,
+    bytes: 1 * gib,
+  },
+  { kind: "unreadable", name: "", mount: null, bytes: 5 * gib },
+];
+coverageRecord.space = {
+  purgeable_bytes: 4 * gib,
+  snapshots_bytes: 3 * gib,
+  snapshots: [
+    {
+      id: "2026-11-23-184512",
+      name: "com.apple.TimeMachine.2026-11-23-184512.local",
+      volume: spaceVolume,
+      created_at: "2026-11-23T18:45:12",
+      bytes: null,
+      deletable: true,
+    },
+    {
+      id: "5EAEB3CC027918533FF72C50AB959F1FB19B7F17D4D1B9C09329E5C04E193F54",
+      name: "com.apple.os.update-5EAEB3CC027918533FF72C50AB959F1FB19B7F17D4D1B9C09329E5C04E193F54",
+      volume: spaceVolume,
+      created_at: null,
+      bytes: null,
+      deletable: false,
+    },
+  ],
+};
+writeFileSync(coveragePath, `${JSON.stringify(coverageRecord)}\n`);
 
 mkdirSync(resultsRoot, { recursive: true });
 const seedPath = join(resultsRoot, "seed.json");
@@ -124,6 +181,7 @@ writeFileSync(
       paneScanId: scans[scans.length - 1],
       compareBaseId: scans[0],
       compareTargetId: scans[scans.length - 1],
+      coverageSpaceScanId: spaceScan.id,
     },
     null,
     2,

@@ -1,5 +1,5 @@
 use clap::Args;
-use dustbunny_core::coverage::IssueKind;
+use dustbunny_core::coverage::{HiddenKind, IssueKind};
 use dustbunny_core::format_bytes;
 use dustbunny_core::paths::format_duration_ms;
 use dustbunny_core::store::SnapshotStore;
@@ -54,6 +54,29 @@ pub fn run(store: &SnapshotStore, args: CoverageArgs) -> dustbunny_core::Result<
         format_bytes(coverage.bytes.allocated),
         format_bytes(coverage.bytes.logical)
     );
+    println!("  Hidden space");
+    if coverage.hidden.is_empty() {
+        println!("    none");
+    } else {
+        for hidden in &coverage.hidden {
+            let name = if hidden.name.is_empty() {
+                hidden_kind_label(hidden.kind)
+            } else {
+                hidden.name.as_str()
+            };
+            let mount = hidden
+                .mount
+                .as_ref()
+                .map(|mount| format!(" ({mount})"))
+                .unwrap_or_default();
+            println!(
+                "    {:<16} {:<28} {:>10}{mount}",
+                hidden_kind_label(hidden.kind),
+                name,
+                format_bytes(hidden.bytes)
+            );
+        }
+    }
     println!(
         "  Duration            {} · finished {}",
         format_duration_ms(coverage.duration_ms),
@@ -85,5 +108,15 @@ fn issue_label(kind: IssueKind) -> &'static str {
         IssueKind::Placeholder => "placeholder",
         IssueKind::Excluded => "excluded",
         IssueKind::Other => "other",
+    }
+}
+
+fn hidden_kind_label(kind: HiddenKind) -> &'static str {
+    match kind {
+        HiddenKind::SystemVolume => "system volume",
+        HiddenKind::LocalSnapshots => "local snapshots",
+        HiddenKind::Purgeable => "purgeable",
+        HiddenKind::SystemReserve => "system reserve",
+        HiddenKind::Unreadable => "unreadable",
     }
 }

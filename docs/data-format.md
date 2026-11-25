@@ -45,14 +45,37 @@ Desktop scans are history records: `meta.json` + `coverage.json` with no `tree.b
 
 Snapshot format 2 adds `origin` and the root source fields. Version 1 records load unchanged and are treated as local scans; there is no rewrite. The tree encoding stays at format 1.
 
+Snapshot format 3 adds the `local_snapshots`, `purgeable`, and `system_reserve` hidden kinds, the coverage `space` block (`purgeable_bytes`, `snapshots_bytes`, `snapshots`), and `purgeable_bytes` on each volume. Older records load unchanged because the additions default; older builds cannot read the new hidden kinds, so they reject format 3 records rather than mis-bucket that space. The tree encoding stays at format 1.
+
 ## Settings
 
 `data/settings.json` with a format version and defaults for missing fields.
+
+## Alerts state
+
+`data/alerts-state.json` with a format version, the last notification time and
+free-space reading per volume, and the last maintenance reminder. It keeps the
+low-disk alerts to one per volume per day and resets a volume only after its
+free space recovers above the threshold plus hysteresis, so a drive hovering at
+the line does not notify repeatedly. A corrupt or newer file is replaced with
+the default state; the file is rewritten atomically like the settings.
 
 ## Cleanup journal
 
 `data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, delete mode (`trash` or `permanent`), removed/failed counts, affected bytes, and failures. No file contents are stored. Bytes are summed per mode so a Trash-mode run never reads as reclaimed space; lines written before the field existed stay in a separate unknown bucket.
 
+An application uninstall or reset writes one entry here with a top-level `category` of `app_uninstall` or `app_reset`; entries without the field are ordinary cleanup sessions, so the activity and history views keep counting both.
+
 ## Live updates
 
 History records rewrite `meta.json` on a debounce to keep the live counters and their timestamp current; the recorded totals and catalog do not change. Snapshots that keep a tree (CLI) also rewrite `tree.bin`, and the CLI's clean rewrites their rolled-up numbers with it. Future versions can add an append-only live journal for crash replay without changing the public command surface.
+
+## Application inventory
+
+The Applications view derives the installed-app inventory and its companion paths on demand; it persists none of it.
+
+- macOS: `.app` bundles at depth 1–2 under `/Applications` and `~/Applications` (`/System/Applications` is excluded), with `Contents/Info.plist` supplying the bundle id, display name, and short version. Companion paths are exact matches under `~/Library`: `Application Support/<bundle id>`, `Caches/<bundle id>`, `Containers/<bundle id>`, `Group Containers/<name>`, `Preferences/<bundle id>.plist`, `Saved Application State/<bundle id>.savedState`, `Logs/<bundle name>`, `LaunchAgents/<bundle id>.plist` (plus plist stems that start with the id), `HTTPStorages/<bundle id>`, and `WebKit/<bundle id>`. A group container named for two installed bundle ids is marked risky, unchecked, and lists the other apps. Last-used comes from `mdls kMDItemLastUsedDate`; a missing or unreadable stamp stays empty.
+- Windows: the inventory is read-only `reg.exe query` output for the HKLM and HKCU uninstall keys (including `WOW6432Node`) plus MSIX package directories under `%LOCALAPPDATA%\Packages`. Companion folders in `%APPDATA%`, `%LOCALAPPDATA%`, and `%PROGRAMDATA%` only match exact installer-derived names; Start Menu `.lnk` files are not treated as leftovers. This version deliberately does not launch vendor uninstallers or request elevation: an executed uninstall trashes the recorded install directory and the matched data through the same validated, Trash-first cleanup path, so a system-wide install that the cleanup safety rules protect is refused rather than elevated.
+- Linux: `.desktop` entries from the standard and Flatpak export application directories, Flatpak app ids under the Flatpak app roots and `~/.var/app`, and snap directories under `~/snap`. The XDG cache, config, data, and state roots are matched by exact app id or name.
+
+A plan token is kept in memory only and is single use. Execution re-loads the app record, refuses a protected or running application, and validates every selected path through `cleanup::validate_path_for_cleanup` against the platform's data roots plus the bundle's parent directory before anything moves to the Trash.

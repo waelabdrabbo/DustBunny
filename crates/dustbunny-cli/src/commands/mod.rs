@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod clean;
 pub mod completions;
 pub mod coverage;
@@ -9,6 +10,7 @@ pub mod info;
 pub mod open;
 pub mod scan;
 pub mod search;
+pub mod snapshots;
 
 pub const JSON_SCHEMA_VERSION: u32 = 1;
 
