@@ -6632,7 +6632,7 @@ export async function connectionsSuite(page) {
     );
     var panel = document.querySelector('.remote-scan-dialog [role="tabpanel"]');
     var rect = dialog ? dialog.getBoundingClientRect() : null;
-    var railLinks = document.querySelectorAll('.rail-link');
+    var railLinks = document.querySelectorAll('nav.rail-nav .rail-link');
     return {
       dialog: Boolean(dialog),
       tabs: tabs,

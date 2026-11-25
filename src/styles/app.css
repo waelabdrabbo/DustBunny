@@ -365,7 +365,8 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
   flex: 0 0 var(--rail-width);
   display: flex;
   flex-direction: column;
-  padding: var(--space-4-5) var(--space-3) var(--page-end-pad);
+  padding: var(--space-4-5) var(--space-3)
+    calc(var(--page-end-pad) - (var(--control-lg) - var(--control-icon-sm)) / 2);
   border-inline-end: 1px solid var(--border);
   background: var(--bg-elevated);
   z-index: var(--z-rail);
@@ -394,8 +395,7 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail.is-collapsed .rail-link span,
 .rail.is-collapsed .search-launcher-label,
 .rail.is-collapsed .search-launcher .kbd,
-.rail.is-collapsed .rail-version,
-.rail.is-collapsed .rail-shortcuts {
+.rail.is-collapsed .rail-version {
   max-inline-size: 0;
   opacity: 0;
 }
@@ -437,20 +437,13 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   justify-content: center;
 }
 
-.rail.is-collapsed .rail-footer {
-  align-items: center;
-  padding-inline: 0;
+.rail.is-collapsed .rail-utility-row {
+  justify-content: center;
   gap: 0;
 }
 
-.rail.is-collapsed .rail-shortcuts {
-  gap: 0;
-  visibility: hidden;
-  transition:
-    max-inline-size var(--motion-base) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    gap var(--motion-base) var(--ease-out),
-    visibility 0s linear var(--motion-base);
+.rail.is-collapsed .rail-utility .rail-link {
+  align-self: center;
 }
 
 .rail-brand {
@@ -507,7 +500,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   align-items: center;
   gap: var(--space-2);
   inline-size: 100%;
-  padding: var(--space-2) var(--space-2);
+  block-size: var(--control-lg);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -554,15 +548,25 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   color: var(--accent-text);
 }
 
-.rail-footer {
+.rail-utility {
   margin-block-start: auto;
+}
+
+.rail-utility .rail-link {
+  inline-size: auto;
+  align-self: flex-start;
+}
+
+.rail-utility-row {
   display: flex;
-  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3-5);
-  padding: var(--space-3) var(--space-2) 0;
+  gap: var(--space-2);
   transition: gap var(--motion-base) var(--ease-out);
+}
+
+.rail-utility-row .rail-link {
+  min-inline-size: 0;
 }
 
 .rail-version {
@@ -575,37 +579,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   transition:
     max-inline-size var(--motion-base) var(--ease-out),
     opacity var(--motion-fast) var(--ease-out);
-}
-
-.rail-shortcuts {
-  min-block-size: var(--control-icon-sm);
-  padding: 0 var(--space-1-5);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted);
-  text-align: start;
-  font-size: var(--fs-meta);
-  max-inline-size: 160px;
-  overflow: hidden;
-  white-space: nowrap;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    max-inline-size var(--motion-base) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    gap var(--motion-base) var(--ease-out),
-    visibility 0s linear;
-}
-
-.rail-shortcuts:hover:not(:disabled) {
-  background: var(--row-hover);
-  color: var(--text);
-}
-
-.rail-shortcuts:hover:not(:disabled) .kbd {
-  border-color: var(--muted);
-  color: var(--text);
 }
 
 .scan-status[data-tone="scanning"],

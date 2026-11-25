@@ -5,6 +5,7 @@ import {
   CircleHelp,
   Eraser,
   History,
+  Keyboard,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,7 +21,6 @@ import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
 import Tooltip from "@/components/Tooltip";
 import IconButton from "@/components/IconButton";
-import TextButton from "@/components/TextButton";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -82,6 +82,7 @@ export default function AppShell({ version }: Props) {
   const openSettings = useAppStore((state) => state.openSettings);
   const helpOpen = useAppStore((state) => state.helpOpen);
   const openHelp = useAppStore((state) => state.openHelp);
+  const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   if (settingsOpen && !settingsLoaded) setSettingsLoaded(true);
   const [helpLoaded, setHelpLoaded] = useState(false);
@@ -148,6 +149,8 @@ export default function AppShell({ version }: Props) {
               <span>{t(key)}</span>
             </NavLink>
           ))}
+        </nav>
+        <div className="rail-nav rail-utility">
           <button
             type="button"
             className={cn("rail-link", helpOpen && "is-active")}
@@ -172,17 +175,19 @@ export default function AppShell({ version }: Props) {
             <Settings size={18} strokeWidth={1.8} aria-hidden="true" />
             <span>{t("nav.settings")}</span>
           </button>
-        </nav>
-        <div className="rail-footer">
-          <span className="rail-version">v{version}</span>
-          <TextButton
-            type="button"
-            className="rail-shortcuts"
-            onClick={() => useAppStore.getState().setShortcutsOpen(true)}
-          >
-            <span className="kbd">?</span>
-            {t("help.shortcutsTitle")}
-          </TextButton>
+          <div className="rail-utility-row">
+            <button
+              type="button"
+              className={cn("rail-link", shortcutsOpen && "is-active")}
+              aria-haspopup="dialog"
+              aria-expanded={shortcutsOpen}
+              onClick={() => useAppStore.getState().setShortcutsOpen(true)}
+            >
+              <Keyboard size={18} strokeWidth={1.8} aria-hidden="true" />
+              <span>{t("help.shortcutsTitle")}</span>
+            </button>
+            <span className="rail-version">v{version}</span>
+          </div>
         </div>
       </aside>
       <main className="app-main">
