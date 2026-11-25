@@ -21,6 +21,7 @@ pub mod index;
 pub mod paths;
 pub mod platform;
 pub mod remote;
+pub mod runtimes;
 pub mod scan;
 pub mod search;
 pub mod settings;

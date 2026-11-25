@@ -62,7 +62,7 @@ the default state; the file is rewritten atomically like the settings.
 
 ## Cleanup journal
 
-`data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, delete mode (`trash` or `permanent`), removed/failed counts, affected bytes, and failures. No file contents are stored. Bytes are summed per mode so a Trash-mode run never reads as reclaimed space; lines written before the field existed stay in a separate unknown bucket.
+`data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, delete mode (`trash` or `permanent`), removed/failed counts, affected bytes, and failures. No file contents are stored. Bytes are summed per mode so a Trash-mode run never reads as reclaimed space; lines written before the field existed stay in a separate unknown bucket. Dev & AI runtime cleanups append with `category: "runtime_cleanup"`, one line per mode: steps that moved files to the Trash write `mode: "trash"`, and steps run by the owning tool (`docker … prune`, `xcrun simctl …`, `ollama rm`, `pnpm store prune`) write `mode: "permanent"` because those tools free the space directly. Each item’s `path` is the trashed path or the command that ran, and `allocated` is the bytes that step reclaimed.
 
 An application uninstall or reset writes one entry here with a top-level `category` of `app_uninstall` or `app_reset`; entries without the field are ordinary cleanup sessions, so the activity and history views keep counting both.
 

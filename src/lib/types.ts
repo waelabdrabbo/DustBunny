@@ -1195,3 +1195,102 @@ export interface DebloatProgressEvent {
   status: string;
   message: string;
 }
+
+export type RuntimeKind =
+  | "ollama"
+  | "lm_studio"
+  | "hugging_face"
+  | "comfy_ui"
+  | "docker"
+  | "podman"
+  | "xcode"
+  | "package_manager";
+
+export type RuntimeStatus = "ready" | "daemon_stopped" | "timed_out" | "failed";
+
+export type RuntimeItemKind =
+  | "model"
+  | "dataset"
+  | "build_cache"
+  | "images"
+  | "containers"
+  | "volumes"
+  | "unavailable_simulators"
+  | "simulator_runtime"
+  | "simulator_caches"
+  | "derived_data"
+  | "device_support"
+  | "archives"
+  | "package_cache";
+
+export interface RuntimeItem {
+  id: string;
+  runtime: RuntimeKind;
+  kind: RuntimeItemKind;
+  name: string;
+  detail: string | null;
+  bytes: number;
+  measuring: boolean;
+  shared_bytes: number;
+  count: number | null;
+  mtime: number | null;
+  safety: SafetyLevel;
+  default_selected: boolean;
+  command: string[] | null;
+  path: string | null;
+  requires_daemon: boolean;
+  in_use: boolean;
+}
+
+export interface RuntimeGroup {
+  runtime: RuntimeKind;
+  status: RuntimeStatus;
+  location: string | null;
+  total_bytes: number;
+  items: RuntimeItem[];
+}
+
+export interface RuntimePlanStep {
+  id: string;
+  runtime: RuntimeKind;
+  kind: RuntimeItemKind;
+  name: string;
+  bytes: number;
+  safety: SafetyLevel;
+  command: string[] | null;
+  paths: string[];
+}
+
+export interface RuntimePlan {
+  token: string;
+  steps: RuntimePlanStep[];
+  total_bytes: number;
+  warnings: string[];
+}
+
+export interface RuntimeProgress {
+  token: string;
+  index: number;
+  total: number;
+  id: string;
+  phase: "started" | "finished";
+  ok: boolean | null;
+}
+
+export interface RuntimeStepResult {
+  id: string;
+  ok: boolean;
+  bytes: number;
+  trashed: boolean;
+  message: string | null;
+}
+
+export interface RuntimeExecuteResult {
+  token: string;
+  steps: RuntimeStepResult[];
+  bytes: number;
+  trashed_bytes: number;
+  removed: number;
+  failed: number;
+  finished_at: string;
+}

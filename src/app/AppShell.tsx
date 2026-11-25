@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   BroomIcon,
   ClockCounterClockwiseIcon,
+  CodeIcon,
   GearSixIcon,
   KeyboardIcon,
   PackageIcon,
@@ -31,6 +32,7 @@ import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog"
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
   "/apps": () => import("@/features/apps/AppsPage"),
+  "/runtimes": () => import("@/features/runtimes/RuntimesPage"),
   "/debloat": () => import("@/features/debloat/DebloatPage"),
   "/history": () => import("@/features/history/HistoryPage"),
 };
@@ -49,6 +51,7 @@ const items = [
   { to: "/", key: "nav.scan", icon: ScanIcon, end: true },
   { to: "/cleanup", key: "nav.cleanup", icon: BroomIcon },
   { to: "/apps", key: "nav.apps", icon: PackageIcon },
+  { to: "/runtimes", key: "nav.runtimes", icon: CodeIcon },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontalIcon },
   { to: "/history", key: "nav.history", icon: ClockCounterClockwiseIcon },
 ];

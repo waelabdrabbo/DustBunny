@@ -5,6 +5,7 @@ use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::duplicates::DuplicateScanResult;
 use dustbunny_core::index::IndexStore;
+use dustbunny_core::runtimes::{RuntimePlan, RuntimeProbe, SharedSizeCache, SizeCache};
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
 use dustbunny_core::settings::Settings;
 use dustbunny_core::source::ScanOrigin;
@@ -365,6 +366,19 @@ pub struct AppState {
     pub duplicates_revisions: Mutex<HashMap<String, u64>>,
     pub duplicates_thumbnails: Mutex<ThumbnailCache>,
     pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
+    pub runtime_probe: Mutex<Option<Arc<RuntimeProbe>>>,
+    pub runtime_plans: Mutex<HashMap<String, Arc<RuntimePlan>>>,
+    /// Store sizes measured by an earlier probe, shared with the background
+    /// measuring pass.
+    pub runtime_sizes: SharedSizeCache,
+    /// Set while a measuring pass runs, so a probe never starts a second one.
+    pub runtime_sizing: AtomicBool,
+    /// Set when a forced refresh should replace every recorded size.
+    pub runtime_refresh: AtomicBool,
+    /// Serializes measuring passes and the plan that waits for one.
+    pub runtime_probe_gate: Mutex<()>,
+    /// Bumped after a cleanup so an in-flight pass cannot store stale groups.
+    pub runtime_generation: AtomicU64,
     pub apps_cache: Mutex<Option<AppsCache>>,
     pub apps_size_cache: Mutex<Option<AppSizeCache>>,
     pub apps_generation: AtomicU64,
@@ -397,6 +411,7 @@ impl AppState {
         }
         let settings_existed = store.paths.settings_file.exists();
         let settings = Settings::load_or_default(&store.paths.settings_file);
+        let runtime_sizes = Arc::new(Mutex::new(SizeCache::load(&store.paths.root)));
         if !settings_existed && let Err(err) = settings.save(&store.paths.settings_file) {
             tracing::warn!(?err, "cannot persist settings on startup");
         }
@@ -469,7 +484,14 @@ impl AppState {
             duplicates_revisions: Mutex::new(HashMap::new()),
             duplicates_thumbnails: Mutex::new(ThumbnailCache::new()),
             app_plans: Mutex::new(HashMap::new()),
+            runtime_probe: Mutex::new(None),
+            runtime_plans: Mutex::new(HashMap::new()),
             apps_cache: Mutex::new(None),
+            runtime_sizes,
+            runtime_sizing: AtomicBool::new(false),
+            runtime_refresh: AtomicBool::new(false),
+            runtime_probe_gate: Mutex::new(()),
+            runtime_generation: AtomicU64::new(0),
             apps_size_cache: Mutex::new(None),
             apps_generation: AtomicU64::new(0),
             app_icons: Mutex::new(HashMap::new()),

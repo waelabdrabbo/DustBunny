@@ -18,6 +18,7 @@ import {
   onOpenPath,
   onOpenScan,
   onQuitBlocked,
+  onRuntimesUpdated,
   onScanFinished,
   onScanLiveChanged,
   onScanProgress,
@@ -63,6 +64,7 @@ const ScanPage = lazy(() => import("@/features/scan/ScanPage"));
 const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
+const RuntimesPage = lazy(() => import("@/features/runtimes/RuntimesPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { IndexStatus, ScanSummary } from "@/lib/types";
 
@@ -73,6 +75,7 @@ const STATIC_ROUTES = new Set([
   "/",
   "/cleanup",
   "/apps",
+  "/runtimes",
   "/debloat",
   "/history",
 ]);
@@ -176,6 +179,11 @@ export default function App() {
       void queryClient.prefetchQuery({
         queryKey: ["apps"],
         queryFn: () => api.appsList(false),
+        staleTime: 60_000,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: ["runtimes"],
+        queryFn: () => api.runtimesProbe(false),
         staleTime: 60_000,
       });
     };
@@ -488,6 +496,10 @@ export default function App() {
         if (disposed) return;
         queryClient.setQueryData(["apps"], apps);
       }),
+      onRuntimesUpdated((groups) => {
+        if (disposed) return;
+        queryClient.setQueryData(["runtimes"], groups);
+      }),
       onVolumesChanged(({ added, removed }) => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
@@ -598,6 +610,7 @@ export default function App() {
                 <Route path="scan/:scanId" element={<ScanPage />} />
                 <Route path="cleanup" element={<CleanupPage />} />
                 <Route path="apps" element={<AppsPage />} />
+                <Route path="runtimes" element={<RuntimesPage />} />
                 <Route path="debloat" element={<DebloatPage />} />
                 <Route path="history" element={<HistoryPage />} />
                 <Route path="settings" element={<SettingsRedirect />} />

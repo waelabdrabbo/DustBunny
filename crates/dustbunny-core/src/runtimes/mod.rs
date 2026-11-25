@@ -1,0 +1,1348 @@
+//! Managed developer and local-AI runtimes: discovery and reviewed cleanup.
+//!
+//! A probe reads model stores, container engines, Xcode, and package-manager
+//! caches concurrently and skips any tool that is not installed. Each item it
+//! reports is bound server-side to a typed [`RuntimeOp`]; a plan names items
+//! by id only, so the frontend never supplies a path, program, or argument.
+//! File removals go through [`validate_path_for_cleanup`] against the item's
+//! own store root and land in the Trash; tool-owned state is released through
+//! the tool's own allowlisted command.
+
+mod ai;
+mod containers;
+mod packages;
+pub mod runner;
+mod sizes;
+mod xcode;
+
+pub use sizes::{SIZE_TTL, SharedSizeCache, SizeCache, SizeMode, shared_size_cache};
+
+use crate::cleanup::{
+    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
+    validate_path_for_cleanup,
+};
+use crate::cleanup_env::{KnownDirs, PlatformKind};
+use crate::debloat::runner::CommandOutput;
+use crate::error::{Error, Result};
+use crate::paths::OsBytes;
+use runner::{SharedTimedRunner, system_timed_runner};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const XCRUN_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const EXECUTE_TIMEOUT: Duration = Duration::from_secs(600);
+const OLLAMA_RM_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a reviewed plan stays executable.
+pub const PLAN_TTL: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeKind {
+    Ollama,
+    LmStudio,
+    HuggingFace,
+    ComfyUi,
+    Docker,
+    Podman,
+    Xcode,
+    PackageManager,
+}
+
+impl RuntimeKind {
+    fn category(self) -> CleanupCategory {
+        match self {
+            Self::Ollama | Self::LmStudio | Self::HuggingFace | Self::ComfyUi => {
+                CleanupCategory::AiTools
+            }
+            Self::Docker | Self::Podman | Self::Xcode | Self::PackageManager => {
+                CleanupCategory::DeveloperArtifacts
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeStatus {
+    Ready,
+    DaemonStopped,
+    TimedOut,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeItemKind {
+    Model,
+    Dataset,
+    BuildCache,
+    Images,
+    Containers,
+    Volumes,
+    UnavailableSimulators,
+    SimulatorRuntime,
+    SimulatorCaches,
+    DerivedData,
+    DeviceSupport,
+    Archives,
+    PackageCache,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeItem {
+    pub id: String,
+    pub runtime: RuntimeKind,
+    pub kind: RuntimeItemKind,
+    /// Model reference, runtime version, or package-manager name.
+    pub name: String,
+    /// Quantization, model category, or format.
+    pub detail: Option<String>,
+    /// Bytes removing this item reclaims.
+    pub bytes: u64,
+    /// True while this item's size is still being measured.
+    pub measuring: bool,
+    /// Bytes this item references that another item also needs.
+    pub shared_bytes: u64,
+    pub count: Option<u64>,
+    pub mtime: Option<i64>,
+    pub safety: SafetyLevel,
+    pub default_selected: bool,
+    /// The command a cleanup runs, as an argument array led by the tool name.
+    pub command: Option<Vec<String>>,
+    pub path: Option<String>,
+    pub requires_daemon: bool,
+    pub in_use: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeGroup {
+    pub runtime: RuntimeKind,
+    pub status: RuntimeStatus,
+    pub location: Option<String>,
+    pub total_bytes: u64,
+    pub items: Vec<RuntimeItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Tool {
+    Ollama,
+    Docker,
+    Podman,
+    Xcrun,
+    Pnpm,
+    Uv,
+    Conda,
+}
+
+impl Tool {
+    fn program(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::Docker => "docker",
+            Self::Podman => "podman",
+            Self::Xcrun => "xcrun",
+            Self::Pnpm => "pnpm",
+            Self::Uv => "uv",
+            Self::Conda => "conda",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PruneTarget {
+    BuildCache,
+    Images,
+    Containers,
+    Volumes,
+}
+
+/// A command a cleanup may run. Argument arrays are fixed per variant; the
+/// only variable parts are values the probe read and validated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CommandOp {
+    EnginePrune { tool: Tool, target: PruneTarget },
+    SimctlDeleteUnavailable,
+    SimctlRuntimeDelete { identifier: String },
+    PnpmStorePrune,
+    UvCachePrune,
+    CondaClean { program: PathBuf },
+}
+
+impl CommandOp {
+    fn tool(&self) -> Tool {
+        match self {
+            Self::EnginePrune { tool, .. } => *tool,
+            Self::SimctlDeleteUnavailable | Self::SimctlRuntimeDelete { .. } => Tool::Xcrun,
+            Self::PnpmStorePrune => Tool::Pnpm,
+            Self::UvCachePrune => Tool::Uv,
+            Self::CondaClean { .. } => Tool::Conda,
+        }
+    }
+
+    fn args(&self) -> Vec<String> {
+        let parts: Vec<&str> = match self {
+            Self::EnginePrune { tool, target } => match (tool, target) {
+                (_, PruneTarget::BuildCache) => vec!["builder", "prune", "-a", "-f"],
+                (_, PruneTarget::Images) => vec!["image", "prune", "-a", "-f"],
+                (_, PruneTarget::Containers) => vec!["container", "prune", "-f"],
+                (Tool::Docker, PruneTarget::Volumes) => vec!["volume", "prune", "-a", "-f"],
+                (_, PruneTarget::Volumes) => vec!["volume", "prune", "-f"],
+            },
+            Self::SimctlDeleteUnavailable => vec!["simctl", "delete", "unavailable"],
+            Self::SimctlRuntimeDelete { identifier } => {
+                return vec![
+                    "simctl".to_owned(),
+                    "runtime".to_owned(),
+                    "delete".to_owned(),
+                    identifier.clone(),
+                ];
+            }
+            Self::PnpmStorePrune => vec!["store", "prune"],
+            Self::UvCachePrune => vec!["cache", "prune"],
+            Self::CondaClean { .. } => vec!["clean", "--all", "--yes"],
+        };
+        parts.into_iter().map(str::to_owned).collect()
+    }
+
+    fn preview(&self) -> Vec<String> {
+        let mut preview = vec![self.tool().program().to_owned()];
+        preview.extend(self.args());
+        preview
+    }
+}
+
+/// The removal a runtime item is bound to.
+#[derive(Clone, Debug)]
+pub(crate) enum RuntimeOp {
+    /// Trash paths that each sit strictly inside `root`.
+    TrashPaths { root: PathBuf, paths: Vec<PathBuf> },
+    /// Remove one Ollama model, through the CLI when it answers and otherwise
+    /// by reference-counting manifests so shared blobs stay.
+    OllamaRemove {
+        models_dir: PathBuf,
+        name: String,
+        manifest: PathBuf,
+    },
+    /// Run a typed command, measuring `measure` before and after when the
+    /// command does not report what it reclaimed.
+    Command {
+        op: CommandOp,
+        measure: Option<PathBuf>,
+        expected_bytes: u64,
+    },
+}
+
+/// Binaries resolved once per environment. A tool that is absent is never
+/// probed or run.
+#[derive(Clone, Debug, Default)]
+pub struct ToolPaths {
+    paths: HashMap<Tool, PathBuf>,
+}
+
+impl ToolPaths {
+    pub(crate) fn get(&self, tool: Tool) -> Option<&Path> {
+        self.paths.get(&tool).map(PathBuf::as_path)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with(mut self, tool: Tool, path: impl Into<PathBuf>) -> Self {
+        self.paths.insert(tool, path.into());
+        self
+    }
+
+    fn discover(platform: PlatformKind, home: Option<&Path>) -> Self {
+        let mut directories: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        let home_join = |parts: &[&str]| {
+            home.map(|home| {
+                let mut path = home.to_path_buf();
+                path.extend(parts);
+                path
+            })
+        };
+        match platform {
+            PlatformKind::Macos => {
+                directories.extend(
+                    [
+                        "/opt/homebrew/bin",
+                        "/usr/local/bin",
+                        "/usr/bin",
+                        "/Applications/Docker.app/Contents/Resources/bin",
+                        "/Applications/OrbStack.app/Contents/MacOS/xbin",
+                        "/Applications/Ollama.app/Contents/Resources",
+                        "/opt/podman/bin",
+                    ]
+                    .map(PathBuf::from),
+                );
+                directories.extend(
+                    [
+                        home_join(&[".orbstack", "bin"]),
+                        home_join(&[".docker", "bin"]),
+                        home_join(&[".local", "bin"]),
+                        home_join(&[".cargo", "bin"]),
+                        home_join(&["Library", "pnpm"]),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+            }
+            PlatformKind::Linux => {
+                directories.extend(["/usr/local/bin", "/usr/bin", "/snap/bin"].map(PathBuf::from));
+                directories.extend(
+                    [
+                        home_join(&[".local", "bin"]),
+                        home_join(&[".cargo", "bin"]),
+                        home_join(&[".local", "share", "pnpm"]),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+            }
+            PlatformKind::Windows => {
+                if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+                    directories.push(local.join("Programs").join("Ollama"));
+                    directories.push(local.join("pnpm"));
+                }
+                if let Some(files) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+                    directories.push(
+                        files
+                            .join("Docker")
+                            .join("Docker")
+                            .join("resources")
+                            .join("bin"),
+                    );
+                    directories.push(files.join("RedHat").join("Podman"));
+                }
+            }
+        }
+        let mut paths = HashMap::new();
+        for tool in [
+            Tool::Ollama,
+            Tool::Docker,
+            Tool::Podman,
+            Tool::Xcrun,
+            Tool::Pnpm,
+            Tool::Uv,
+            Tool::Conda,
+        ] {
+            if tool == Tool::Xcrun && platform != PlatformKind::Macos {
+                continue;
+            }
+            let file = if platform == PlatformKind::Windows {
+                format!("{}.exe", tool.program())
+            } else {
+                tool.program().to_owned()
+            };
+            if let Some(found) = directories
+                .iter()
+                .map(|directory| directory.join(&file))
+                .find(|candidate| is_executable(candidate))
+            {
+                paths.insert(tool, found);
+            }
+        }
+        Self { paths }
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub type Trasher = fn(&CleanupPlan) -> CleanupResult;
+
+/// Where a probe looks. The host fills it from [`RuntimeEnvironment::discover`];
+/// tests point every root at a fixture.
+#[derive(Clone)]
+pub struct RuntimeEnvironment {
+    pub platform: PlatformKind,
+    pub home: Option<PathBuf>,
+    /// The platform cache directory (`~/Library/Caches`, `~/.cache`, or
+    /// `%LOCALAPPDATA%`).
+    pub cache_dir: Option<PathBuf>,
+    pub data_local_dir: Option<PathBuf>,
+    pub ollama_models: Option<PathBuf>,
+    pub hf_hub: Option<PathBuf>,
+    pub lmstudio_models: Vec<PathBuf>,
+    pub comfyui_models: Vec<PathBuf>,
+    pub cargo_home: Option<PathBuf>,
+    pub(crate) tools: ToolPaths,
+    pub runner: SharedTimedRunner,
+    pub trasher: Trasher,
+    sizes: Option<SharedSizeCache>,
+    size_mode: SizeMode,
+}
+
+impl RuntimeEnvironment {
+    pub fn discover() -> Self {
+        let known = KnownDirs::discover();
+        let platform = PlatformKind::current();
+        let home = known.home.clone();
+        let env_path = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let ollama_models = env_path("OLLAMA_MODELS").or_else(|| {
+            home.as_ref()
+                .map(|home| home.join(".ollama").join("models"))
+        });
+        let hf_hub = env_path("HF_HUB_CACHE")
+            .or_else(|| env_path("HUGGINGFACE_HUB_CACHE"))
+            .or_else(|| env_path("HF_HOME").map(|home| home.join("hub")))
+            .or_else(|| {
+                home.as_ref()
+                    .map(|home| home.join(".cache").join("huggingface").join("hub"))
+            });
+        let mut lmstudio_models = Vec::new();
+        let mut comfyui_models = Vec::new();
+        if let Some(home) = home.as_deref() {
+            lmstudio_models.extend(ai::lmstudio_custom_dirs(home));
+            lmstudio_models.push(home.join(".lmstudio").join("models"));
+            lmstudio_models.push(home.join(".cache").join("lm-studio").join("models"));
+            comfyui_models.push(home.join("ComfyUI").join("models"));
+            comfyui_models.push(home.join("Documents").join("ComfyUI").join("models"));
+        }
+        let cargo_home =
+            env_path("CARGO_HOME").or_else(|| home.as_ref().map(|home| home.join(".cargo")));
+        let tools = ToolPaths::discover(platform, home.as_deref());
+        Self {
+            platform,
+            home,
+            cache_dir: known.cache,
+            data_local_dir: known.data_local,
+            ollama_models,
+            hf_hub,
+            lmstudio_models: dedupe(lmstudio_models),
+            comfyui_models: dedupe(comfyui_models),
+            cargo_home,
+            tools,
+            runner: system_timed_runner(),
+            trasher: crate::cleanup::trash_paths,
+            sizes: None,
+            size_mode: SizeMode::Refresh,
+        }
+    }
+
+    /// Read and record sizes through a shared cache. `Cached` answers from it
+    /// without touching the disk; `Measure` walks only paths it has no fresh
+    /// size for; `Refresh` walks every path.
+    pub fn with_sizes(mut self, sizes: SharedSizeCache, mode: SizeMode) -> Self {
+        self.sizes = Some(sizes);
+        self.size_mode = mode;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(platform: PlatformKind, home: &Path, runner: SharedTimedRunner) -> Self {
+        Self {
+            platform,
+            home: Some(home.to_path_buf()),
+            cache_dir: Some(match platform {
+                PlatformKind::Macos => home.join("Library").join("Caches"),
+                PlatformKind::Linux => home.join(".cache"),
+                PlatformKind::Windows => home.join("AppData").join("Local"),
+            }),
+            data_local_dir: Some(match platform {
+                PlatformKind::Macos => home.join("Library").join("Application Support"),
+                PlatformKind::Linux => home.join(".local").join("share"),
+                PlatformKind::Windows => home.join("AppData").join("Local"),
+            }),
+            ollama_models: Some(home.join(".ollama").join("models")),
+            hf_hub: Some(home.join(".cache").join("huggingface").join("hub")),
+            lmstudio_models: vec![home.join(".lmstudio").join("models")],
+            comfyui_models: vec![home.join("ComfyUI").join("models")],
+            cargo_home: Some(home.join(".cargo")),
+            tools: ToolPaths::default(),
+            runner,
+            trasher: crate::cleanup::delete_paths_permanently,
+            sizes: None,
+            size_mode: SizeMode::Refresh,
+        }
+    }
+
+    pub(crate) fn run(
+        &self,
+        tool: Tool,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Option<Result<CommandOutput>> {
+        let program = self.tools.get(tool)?;
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        Some(self.runner.run(program, &args, timeout))
+    }
+
+    /// The size of `path`, or `None` while the mode leaves it unmeasured.
+    pub(crate) fn measure(&self, path: &Path) -> Option<u64> {
+        if let Some(sizes) = self.sizes.as_ref() {
+            match self.size_mode {
+                SizeMode::Cached => return cached_size(Some(sizes), path),
+                SizeMode::Measure => {
+                    if let Some(size) = cached_size(Some(sizes), path) {
+                        return Some(size);
+                    }
+                }
+                SizeMode::Refresh => {}
+            }
+        } else if self.size_mode == SizeMode::Cached {
+            return None;
+        }
+        let size = tree_allocated(path);
+        if let Some(sizes) = self.sizes.as_ref()
+            && let Ok(mut sizes) = sizes.lock()
+        {
+            sizes.insert(path, size);
+        }
+        Some(size)
+    }
+
+    /// Measure independent paths on their own threads.
+    pub(crate) fn measure_many(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        if self.size_mode == SizeMode::Cached {
+            let sizes = self.sizes.as_ref();
+            return paths.iter().map(|path| cached_size(sizes, path)).collect();
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = paths
+                .iter()
+                .map(|path| scope.spawn(move || self.measure(path)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().ok().flatten())
+                .collect()
+        })
+    }
+}
+
+fn cached_size(sizes: Option<&SharedSizeCache>, path: &Path) -> Option<u64> {
+    sizes.and_then(|sizes| sizes.lock().ok().and_then(|sizes| sizes.get(path)))
+}
+
+fn dedupe(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    paths
+        .into_iter()
+        .filter(|path| seen.insert(crate::paths::path_key(path)))
+        .collect()
+}
+
+/// One family's findings: the groups it reports and the operation bound to
+/// each item id.
+#[derive(Default)]
+pub(crate) struct ProbeOutput {
+    pub groups: Vec<RuntimeGroup>,
+    pub ops: Vec<(String, RuntimeOp)>,
+}
+
+impl ProbeOutput {
+    pub(crate) fn push_group(&mut self, mut group: RuntimeGroup, ops: Vec<(String, RuntimeOp)>) {
+        if group.total_bytes == 0 {
+            group.total_bytes = group
+                .items
+                .iter()
+                .fold(0u64, |total, item| total.saturating_add(item.bytes));
+        }
+        self.groups.push(group);
+        self.ops.extend(ops);
+    }
+}
+
+/// Everything one probe found. The operations stay on the backend; only the
+/// groups are sent to the UI.
+#[derive(Clone, Default)]
+pub struct RuntimeProbe {
+    pub groups: Vec<RuntimeGroup>,
+    ops: HashMap<String, RuntimeOp>,
+}
+
+impl RuntimeProbe {
+    pub fn item(&self, id: &str) -> Option<&RuntimeItem> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.items.iter())
+            .find(|item| item.id == id)
+    }
+
+    /// True when every item's size has been measured.
+    pub fn is_sized(&self) -> bool {
+        self.groups
+            .iter()
+            .flat_map(|group| group.items.iter())
+            .all(|item| !item.measuring)
+    }
+
+    /// True when the named items' sizes are measured.
+    pub fn is_sized_for(&self, ids: &[String]) -> bool {
+        ids.iter()
+            .all(|id| self.item(id).is_some_and(|item| !item.measuring))
+    }
+}
+
+/// Probe every runtime family concurrently.
+pub fn probe(environment: &RuntimeEnvironment) -> RuntimeProbe {
+    type Probe = fn(&RuntimeEnvironment) -> ProbeOutput;
+    let probes: [Probe; 8] = [
+        ai::probe_ollama,
+        ai::probe_lmstudio,
+        ai::probe_huggingface,
+        ai::probe_comfyui,
+        containers::probe_docker,
+        containers::probe_podman,
+        xcode::probe_xcode,
+        packages::probe_packages,
+    ];
+    let outputs: Vec<ProbeOutput> = std::thread::scope(|scope| {
+        let handles: Vec<_> = probes
+            .iter()
+            .map(|probe| scope.spawn(move || probe(environment)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+    let mut result = RuntimeProbe::default();
+    for output in outputs {
+        result.groups.extend(output.groups);
+        result.ops.extend(output.ops);
+    }
+    result
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimePlanStep {
+    pub id: String,
+    pub runtime: RuntimeKind,
+    pub kind: RuntimeItemKind,
+    pub name: String,
+    pub bytes: u64,
+    pub safety: SafetyLevel,
+    /// The command this step runs, led by the tool name.
+    pub command: Option<Vec<String>>,
+    /// The paths this step moves to the Trash.
+    pub paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimePlan {
+    pub token: String,
+    pub steps: Vec<RuntimePlanStep>,
+    pub total_bytes: u64,
+    pub warnings: Vec<String>,
+    #[serde(skip)]
+    ops: Vec<RuntimeOp>,
+    #[serde(skip)]
+    created: Option<Instant>,
+}
+
+/// Bind the selected item ids to their operations. Unknown ids are refused
+/// rather than skipped, so a stale selection never shrinks silently.
+pub fn plan(
+    environment: &RuntimeEnvironment,
+    probe: &RuntimeProbe,
+    ids: &[String],
+) -> Result<RuntimePlan> {
+    if ids.is_empty() {
+        return Err(Error::safety("nothing is selected"));
+    }
+    let mut seen = HashSet::new();
+    let mut steps = Vec::new();
+    let mut ops = Vec::new();
+    let mut warnings = Vec::new();
+    for id in ids {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
+        let item = probe
+            .item(id)
+            .ok_or_else(|| Error::safety(format!("{id} is not a detected runtime item")))?;
+        let op = probe
+            .ops
+            .get(id)
+            .ok_or_else(|| Error::safety(format!("{id} has no cleanup action")))?;
+        let (command, paths) = match op {
+            RuntimeOp::TrashPaths { paths, .. } => (None, paths.iter().map(display).collect()),
+            RuntimeOp::OllamaRemove { name, manifest, .. } => {
+                if environment.tools.get(Tool::Ollama).is_some() {
+                    (
+                        Some(vec!["ollama".to_owned(), "rm".to_owned(), name.clone()]),
+                        Vec::new(),
+                    )
+                } else {
+                    (None, vec![display(manifest)])
+                }
+            }
+            RuntimeOp::Command { op, .. } => (Some(op.preview()), Vec::new()),
+        };
+        if item.safety == SafetyLevel::Risky {
+            warnings.push(format!("{} holds data that cannot be rebuilt.", item.name));
+        }
+        if item.shared_bytes > 0 {
+            warnings.push(format!(
+                "{} shares layers with other models; shared layers stay.",
+                item.name
+            ));
+        }
+        steps.push(RuntimePlanStep {
+            id: item.id.clone(),
+            runtime: item.runtime,
+            kind: item.kind,
+            name: item.name.clone(),
+            bytes: item.bytes,
+            safety: item.safety,
+            command,
+            paths,
+        });
+        ops.push(op.clone());
+    }
+    let total_bytes = steps
+        .iter()
+        .fold(0u64, |total, step| total.saturating_add(step.bytes));
+    Ok(RuntimePlan {
+        token: uuid::Uuid::now_v7().to_string(),
+        steps,
+        total_bytes,
+        warnings,
+        ops,
+        created: Some(Instant::now()),
+    })
+}
+
+impl RuntimePlan {
+    /// The store roots this cleanup can change, so their recorded sizes are
+    /// dropped afterwards.
+    pub fn measured_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        for op in &self.ops {
+            match op {
+                RuntimeOp::TrashPaths { paths, .. } => roots.extend(paths.iter().cloned()),
+                RuntimeOp::OllamaRemove { models_dir, .. } => roots.push(models_dir.clone()),
+                RuntimeOp::Command { measure, .. } => roots.extend(measure.clone()),
+            }
+        }
+        roots
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.created
+            .is_none_or(|created| created.elapsed() > PLAN_TTL)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire(&mut self) {
+        self.created = None;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeStepPhase {
+    Started,
+    Finished,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeProgress {
+    pub token: String,
+    pub index: usize,
+    pub total: usize,
+    pub id: String,
+    pub phase: RuntimeStepPhase,
+    pub ok: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeStepResult {
+    pub id: String,
+    pub ok: bool,
+    pub bytes: u64,
+    pub trashed: bool,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeExecuteResult {
+    pub token: String,
+    pub steps: Vec<RuntimeStepResult>,
+    pub bytes: u64,
+    pub trashed_bytes: u64,
+    pub removed: usize,
+    pub failed: usize,
+    pub finished_at: String,
+}
+
+/// Run a reviewed plan step by step, reporting progress and appending the
+/// outcome to `cleanup/journal.jsonl`.
+pub fn execute(
+    environment: &RuntimeEnvironment,
+    plan: &RuntimePlan,
+    data_dir: &Path,
+    on_progress: &mut dyn FnMut(RuntimeProgress),
+) -> Result<RuntimeExecuteResult> {
+    if plan.is_expired() {
+        return Err(Error::safety(
+            "the runtime cleanup plan expired; review again",
+        ));
+    }
+    let total = plan.steps.len();
+    let mut results = Vec::with_capacity(total);
+    for (index, (step, op)) in plan.steps.iter().zip(&plan.ops).enumerate() {
+        on_progress(RuntimeProgress {
+            token: plan.token.clone(),
+            index,
+            total,
+            id: step.id.clone(),
+            phase: RuntimeStepPhase::Started,
+            ok: None,
+        });
+        let outcome = run_op(environment, step, op, &plan.token, data_dir);
+        let result = match outcome {
+            Ok(result) => result,
+            Err(err) => RuntimeStepResult {
+                id: step.id.clone(),
+                ok: false,
+                bytes: 0,
+                trashed: false,
+                message: Some(err.to_string()),
+            },
+        };
+        on_progress(RuntimeProgress {
+            token: plan.token.clone(),
+            index,
+            total,
+            id: step.id.clone(),
+            phase: RuntimeStepPhase::Finished,
+            ok: Some(result.ok),
+        });
+        results.push(result);
+    }
+    let result = RuntimeExecuteResult {
+        token: plan.token.clone(),
+        bytes: results
+            .iter()
+            .fold(0u64, |total, step| total.saturating_add(step.bytes)),
+        trashed_bytes: results
+            .iter()
+            .filter(|step| step.trashed)
+            .fold(0u64, |total, step| total.saturating_add(step.bytes)),
+        removed: results.iter().filter(|step| step.ok).count(),
+        failed: results.iter().filter(|step| !step.ok).count(),
+        steps: results,
+        finished_at: crate::now_rfc3339(),
+    };
+    if let Err(err) = append_journal(data_dir, plan, &result) {
+        tracing::warn!(?err, "cannot write runtime cleanup journal entry");
+    }
+    Ok(result)
+}
+
+fn run_op(
+    environment: &RuntimeEnvironment,
+    step: &RuntimePlanStep,
+    op: &RuntimeOp,
+    token: &str,
+    data_dir: &Path,
+) -> Result<RuntimeStepResult> {
+    match op {
+        RuntimeOp::TrashPaths { root, paths } => {
+            let result = trash_validated(environment, step.runtime, root, paths, token, data_dir)?;
+            Ok(step_from_cleanup(step, &result, true))
+        }
+        RuntimeOp::OllamaRemove {
+            models_dir,
+            name,
+            manifest,
+        } => ai::remove_ollama_model(
+            environment,
+            step,
+            models_dir,
+            name,
+            manifest,
+            token,
+            data_dir,
+        ),
+        RuntimeOp::Command {
+            op,
+            measure,
+            expected_bytes,
+        } => run_command_op(environment, step, op, measure.as_deref(), *expected_bytes),
+    }
+}
+
+pub(crate) fn step_from_cleanup(
+    step: &RuntimePlanStep,
+    result: &CleanupResult,
+    trashed: bool,
+) -> RuntimeStepResult {
+    RuntimeStepResult {
+        id: step.id.clone(),
+        ok: result.failed == 0 && result.removed > 0,
+        bytes: result.bytes,
+        trashed,
+        message: result
+            .errors
+            .first()
+            .map(|failure| format!("{}: {}", failure.path, failure.message)),
+    }
+}
+
+/// Validate every path against its store root, measure it, and move it to the
+/// Trash.
+pub(crate) fn trash_validated(
+    environment: &RuntimeEnvironment,
+    runtime: RuntimeKind,
+    root: &Path,
+    paths: &[PathBuf],
+    token: &str,
+    data_dir: &Path,
+) -> Result<CleanupResult> {
+    let root = std::fs::canonicalize(root)?;
+    let roots = [root];
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        validate_path_for_cleanup(path, &roots, data_dir)?;
+        let metadata = std::fs::symlink_metadata(path)?;
+        items.push(CleanupPlanItem {
+            node_id: 0,
+            path: display(path),
+            path_b64: encode_path(path),
+            category: runtime.category(),
+            safety: SafetyLevel::Review,
+            allocated: tree_allocated(path),
+            is_dir: metadata.is_dir(),
+        });
+    }
+    let total_allocated = items
+        .iter()
+        .fold(0u64, |total, item| total.saturating_add(item.allocated));
+    let plan = CleanupPlan {
+        token: token.to_owned(),
+        scan_id: String::new(),
+        items,
+        total_allocated,
+        warnings: Vec::new(),
+    };
+    Ok((environment.trasher)(&plan))
+}
+
+fn run_command_op(
+    environment: &RuntimeEnvironment,
+    step: &RuntimePlanStep,
+    op: &CommandOp,
+    measure: Option<&Path>,
+    expected_bytes: u64,
+) -> Result<RuntimeStepResult> {
+    let program = match op {
+        CommandOp::CondaClean { program } => program.clone(),
+        _ => environment
+            .tools
+            .get(op.tool())
+            .map(Path::to_path_buf)
+            .ok_or_else(|| Error::NotFound(format!("{} is not installed", op.tool().program())))?,
+    };
+    let before = match (measure, expected_bytes) {
+        (Some(path), 0) => Some(tree_allocated(path)),
+        (Some(_), expected) => Some(expected),
+        (None, _) => None,
+    };
+    let output = environment
+        .runner
+        .run(&program, &op.args(), EXECUTE_TIMEOUT)?;
+    if !output.success {
+        return Ok(RuntimeStepResult {
+            id: step.id.clone(),
+            ok: false,
+            bytes: 0,
+            trashed: false,
+            message: Some(output.combined()),
+        });
+    }
+    let bytes = match (op, before) {
+        (CommandOp::EnginePrune { .. }, _) => {
+            containers::parse_reclaimed(&output.stdout).unwrap_or(expected_bytes)
+        }
+        (_, Some(before)) => {
+            let after = measure.map(tree_allocated).unwrap_or(0);
+            before.saturating_sub(after)
+        }
+        (_, None) => expected_bytes,
+    };
+    Ok(RuntimeStepResult {
+        id: step.id.clone(),
+        ok: true,
+        bytes,
+        trashed: false,
+        message: None,
+    })
+}
+
+/// Append one journal session per delete mode so Trash-mode bytes never read
+/// as reclaimed space.
+fn append_journal(
+    data_root: &Path,
+    plan: &RuntimePlan,
+    result: &RuntimeExecuteResult,
+) -> Result<()> {
+    use std::io::Write;
+    let directory = data_root.join("cleanup");
+    std::fs::create_dir_all(&directory)?;
+    let path = directory.join("journal.jsonl");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    for trashed in [true, false] {
+        let pairs: Vec<(&RuntimePlanStep, &RuntimeStepResult)> = plan
+            .steps
+            .iter()
+            .zip(&result.steps)
+            .filter(|(_, outcome)| outcome.trashed == trashed)
+            .collect();
+        if pairs.is_empty() {
+            continue;
+        }
+        let items: Vec<serde_json::Value> = pairs
+            .iter()
+            .map(|(step, outcome)| {
+                serde_json::json!({
+                    "path": step.paths.first().cloned().unwrap_or_else(|| step.command.as_ref().map(|command| command.join(" ")).unwrap_or_default()),
+                    "category": step.runtime.category(),
+                    "allocated": outcome.bytes,
+                })
+            })
+            .collect();
+        let errors: Vec<serde_json::Value> = pairs
+            .iter()
+            .filter_map(|(step, outcome)| {
+                outcome
+                    .message
+                    .as_ref()
+                    .filter(|_| !outcome.ok)
+                    .map(|message| serde_json::json!({ "path": step.name, "message": message }))
+            })
+            .collect();
+        let entry = serde_json::json!({
+            "at": crate::now_rfc3339(),
+            "scan_id": "",
+            "token": plan.token,
+            "items": items,
+            "mode": if trashed { "trash" } else { "permanent" },
+            "category": "runtime_cleanup",
+            "removed": pairs.iter().filter(|(_, outcome)| outcome.ok).count(),
+            "failed": pairs.iter().filter(|(_, outcome)| !outcome.ok).count(),
+            "bytes": pairs.iter().fold(0u64, |total, (_, outcome)| total.saturating_add(outcome.bytes)),
+            "errors": errors,
+        });
+        writeln!(file, "{entry}")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn display(path: impl AsRef<Path>) -> String {
+    path.as_ref().to_string_lossy().into_owned()
+}
+
+fn encode_path(path: &Path) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(OsBytes::from_path(path).0)
+}
+
+pub(crate) fn mtime_secs(path: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let secs = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    i64::try_from(secs).ok()
+}
+
+pub(crate) fn child_dirs(directory: &Path) -> Vec<PathBuf> {
+    let Ok(reader) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = reader
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+
+    pub struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        pub fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "dustbunny-runtimes-{label}-{}",
+                uuid::Uuid::now_v7()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            let path = std::fs::canonicalize(&path).expect("canonical temp dir");
+            Self { path }
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    pub fn write_file(path: &Path, bytes: usize) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent");
+        }
+        std::fs::write(path, vec![7u8; bytes]).expect("write fixture file");
+    }
+
+    pub fn write_text(path: &Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent");
+        }
+        std::fs::write(path, text).expect("write fixture text");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runner::ScriptedRunner;
+    use super::test_support::*;
+    use super::*;
+
+    fn environment(home: &Path) -> RuntimeEnvironment {
+        RuntimeEnvironment::for_test(PlatformKind::Macos, home, ScriptedRunner::new(Vec::new()))
+    }
+
+    #[test]
+    fn plan_refuses_unknown_ids() {
+        let dir = TempDir::new("unknown");
+        let env = environment(dir.path());
+        let probe = probe(&env);
+        let err = plan(&env, &probe, &["ollama:../../etc".to_owned()]).expect_err("unknown id");
+        assert_eq!(err.kind().code(), "safety_refused");
+        let err = plan(&env, &probe, &[]).expect_err("empty selection");
+        assert_eq!(err.kind().code(), "safety_refused");
+    }
+
+    #[test]
+    fn execute_refuses_an_expired_plan() {
+        let dir = TempDir::new("expired");
+        let cache = dir.path().join(".npm").join("_cacache");
+        write_file(&cache.join("index").join("a"), 4096);
+        let env = environment(dir.path());
+        let probe = probe(&env);
+        let mut plan = plan(&env, &probe, &["pkg:npm".to_owned()]).expect("plan");
+        plan.expire();
+        let data = dir.path().join("data");
+        let err = execute(&env, &plan, &data, &mut |_| {}).expect_err("expired");
+        assert_eq!(err.kind().code(), "safety_refused");
+        assert!(cache.exists());
+    }
+
+    #[test]
+    fn execute_trashes_a_cache_and_journals_it() {
+        let dir = TempDir::new("journal");
+        let cache = dir.path().join(".npm").join("_cacache");
+        write_file(&cache.join("content").join("blob"), 8192);
+        let env = environment(dir.path());
+        let probe = probe(&env);
+        let plan = plan(&env, &probe, &["pkg:npm".to_owned()]).expect("plan");
+        let data = dir.path().join("data");
+        let mut events = Vec::new();
+        let result =
+            execute(&env, &plan, &data, &mut |event| events.push(event.phase)).expect("execute");
+        assert_eq!(result.removed, 1);
+        assert!(result.bytes >= 8192);
+        assert!(!cache.exists());
+        assert_eq!(
+            events,
+            vec![RuntimeStepPhase::Started, RuntimeStepPhase::Finished]
+        );
+        let journal =
+            std::fs::read_to_string(data.join("cleanup").join("journal.jsonl")).expect("journal");
+        assert!(journal.contains("\"category\":\"runtime_cleanup\""));
+        assert!(journal.contains("\"mode\":\"trash\""));
+    }
+
+    #[test]
+    fn a_cached_probe_reports_recorded_sizes_and_marks_the_rest() {
+        let dir = TempDir::new("sizes");
+        write_file(
+            &dir.path().join(".cargo/registry/cache/index/a.crate"),
+            8192,
+        );
+        let cache = shared_size_cache();
+        let measured_env = environment(dir.path()).with_sizes(cache.clone(), SizeMode::Measure);
+        let full = probe(&measured_env);
+        assert!(full.is_sized());
+        let cargo_bytes = full.item("pkg:cargo").expect("cargo").bytes;
+        assert!(cargo_bytes >= 8192);
+
+        write_file(&dir.path().join(".npm/_cacache/content/b"), 4096);
+        let fast_env = environment(dir.path()).with_sizes(cache.clone(), SizeMode::Cached);
+        let fast = probe(&fast_env);
+        let cargo = fast.item("pkg:cargo").expect("cargo");
+        assert!(!cargo.measuring);
+        assert_eq!(cargo.bytes, cargo_bytes);
+        let npm = fast.item("pkg:npm").expect("npm");
+        assert!(npm.measuring);
+        assert_eq!(npm.bytes, 0);
+        assert!(!fast.is_sized());
+
+        let sized_env = environment(dir.path()).with_sizes(cache, SizeMode::Measure);
+        let sized = probe(&sized_env);
+        assert!(sized.is_sized());
+        assert!(sized.item("pkg:npm").expect("npm").bytes >= 4096);
+    }
+
+    #[test]
+    fn sizes_are_saved_and_dropped_for_a_cleaned_root() {
+        let dir = TempDir::new("size-file");
+        let store = dir.path().join("store");
+        std::fs::create_dir_all(&store).expect("store");
+        let mut cache = SizeCache::default();
+        cache.insert(&store, 12_345);
+        let data = dir.path().join("data");
+        cache.save(&data).expect("save");
+        assert_eq!(SizeCache::load(&data).get(&store), Some(12_345));
+        cache.remove_under(std::slice::from_ref(&store));
+        assert_eq!(cache.get(&store), None);
+    }
+
+    #[test]
+    fn a_plan_names_the_roots_its_sizes_belong_to() {
+        let dir = TempDir::new("roots");
+        write_file(&dir.path().join(".npm/_cacache/content/a"), 4096);
+        let env = environment(dir.path());
+        let probed = probe(&env);
+        let prepared = plan(&env, &probed, &["pkg:npm".to_owned()]).expect("plan");
+        assert_eq!(
+            prepared.measured_roots(),
+            vec![dir.path().join(".npm").join("_cacache")]
+        );
+    }
+
+    #[test]
+    fn trash_paths_refuses_a_path_outside_its_root() {
+        let dir = TempDir::new("escape");
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).expect("root");
+        let outside = dir.path().join("outside");
+        write_file(&outside.join("keep"), 10);
+        let env = environment(dir.path());
+        let err = trash_validated(
+            &env,
+            RuntimeKind::PackageManager,
+            &root,
+            std::slice::from_ref(&outside),
+            "token",
+            &dir.path().join("data"),
+        )
+        .expect_err("outside root");
+        assert_eq!(err.kind().code(), "safety_refused");
+        assert!(outside.exists());
+    }
+
+    #[test]
+    fn command_previews_are_fixed_argument_arrays() {
+        let prune = CommandOp::EnginePrune {
+            tool: Tool::Docker,
+            target: PruneTarget::BuildCache,
+        };
+        assert_eq!(prune.preview(), ["docker", "builder", "prune", "-a", "-f"]);
+        assert_eq!(
+            CommandOp::SimctlDeleteUnavailable.preview(),
+            ["xcrun", "simctl", "delete", "unavailable"]
+        );
+    }
+}
+
+/// Allocated bytes under `path`, never following symlinks. macOS lists each
+/// directory with `getattrlistbulk`, which returns every entry's size in one
+/// call instead of an `lstat` per file; that matters for stores such as the
+/// npm cache that hold millions of small files.
+pub(crate) fn tree_allocated(path: &Path) -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(total) = bulk_tree_allocated(path) {
+            return total;
+        }
+    }
+    crate::apps::allocated_size(path)
+}
+
+#[cfg(target_os = "macos")]
+fn bulk_tree_allocated(path: &Path) -> Option<u64> {
+    use crate::dir_bulk::{BUFFER_BYTES, BulkError, BulkItem, read_dir_bulk};
+    use crate::platform::EntryKind;
+    use std::os::unix::ffi::OsStrExt;
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_dir() {
+        return Some(crate::platform::sized_meta(&metadata, path).allocated);
+    }
+    let mut buffer = vec![0u8; BUFFER_BYTES];
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let outcome = read_dir_bulk(&directory, &mut buffer, |item| {
+            if let BulkItem::Entry {
+                name,
+                meta,
+                mount_point,
+            } = item
+            {
+                if mount_point {
+                    return true;
+                }
+                match meta.kind {
+                    EntryKind::Directory => {
+                        stack.push(directory.join(std::ffi::OsStr::from_bytes(&name)));
+                    }
+                    _ => total = total.saturating_add(meta.allocated),
+                }
+            }
+            true
+        });
+        if matches!(outcome, Err(BulkError::Unsupported)) && directory == path {
+            return None;
+        }
+    }
+    Some(total)
+}

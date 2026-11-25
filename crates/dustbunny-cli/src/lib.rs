@@ -45,6 +45,8 @@ pub enum Command {
     },
     /// List installed applications and inspect their associated paths.
     Apps(commands::apps::AppsArgs),
+    /// List and clean developer and local-AI runtimes.
+    Runtimes(commands::runtimes::RuntimesArgs),
     /// Scan a directory or volume without opening the GUI.
     Scan(commands::scan::ScanArgs),
     /// List local filesystem snapshots.
@@ -86,6 +88,7 @@ pub fn should_run_cli(args: &[OsString]) -> bool {
         first,
         "open"
             | "apps"
+            | "runtimes"
             | "scan"
             | "snapshots"
             | "history"
@@ -127,6 +130,7 @@ fn run(cli: Cli) -> dustbunny_core::Result<i32> {
     match command {
         Command::Open { target } => commands::open::run(&store, target),
         Command::Apps(args) => commands::apps::run(args),
+        Command::Runtimes(args) => commands::runtimes::run(&store, args),
         Command::Scan(args) => commands::scan::run(&store, args, cli.no_color),
         Command::Snapshots(args) => commands::snapshots::run(args),
         Command::History(args) => commands::history::run(&store, args),

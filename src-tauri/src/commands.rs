@@ -37,6 +37,9 @@ use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
 use dustbunny_core::remote::rclone;
 use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
+use dustbunny_core::runtimes::{
+    RuntimeEnvironment, RuntimeExecuteResult, RuntimeGroup, RuntimePlan, RuntimeProbe, SizeMode,
+};
 use dustbunny_core::scan::{
     ScanOptions, ScanProgress, ScanRequest, ScanStatus, prepare_remote_scan, prepare_scan, run_scan,
 };
@@ -4461,5 +4464,193 @@ mod tests {
         assert_eq!(busy.code, "busy");
         let other = ApiError::from(std::io::Error::other("boom"));
         assert_eq!(other.code, "io");
+    }
+}
+
+#[tauri::command]
+pub async fn runtimes_probe(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<RuntimeGroup>> {
+    let worker = app.clone();
+    off_thread("runtimes probe", move || {
+        let state = app.state::<AppState>();
+        let environment = RuntimeEnvironment::discover()
+            .with_sizes(Arc::clone(&state.runtime_sizes), SizeMode::Cached);
+        let probe = Arc::new(dustbunny_core::runtimes::probe(&environment));
+        let groups = probe.groups.clone();
+        if let Ok(mut slot) = state.runtime_probe.lock()
+            && slot.as_ref().is_none_or(|current| !current.is_sized())
+        {
+            *slot = Some(Arc::clone(&probe));
+        }
+        if force.unwrap_or(false) || !probe.is_sized() {
+            spawn_runtime_size_pass(&worker, force.unwrap_or(false));
+        }
+        Ok(groups)
+    })
+    .await
+}
+
+/// Measure the stores a cached probe left unmeasured, then tell the UI.
+fn spawn_runtime_size_pass(app: &AppHandle, refresh: bool) {
+    let state = app.state::<AppState>();
+    if refresh {
+        state.runtime_refresh.store(true, Ordering::Release);
+    }
+    if state.runtime_sizing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let worker = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("dustbunny-runtimes-size".to_owned())
+        .spawn(move || {
+            let state = worker.state::<AppState>();
+            let _sizing = SizingPass(&state.runtime_sizing);
+            loop {
+                let generation = state.runtime_generation.load(Ordering::Acquire);
+                let refresh = state.runtime_refresh.swap(false, Ordering::AcqRel);
+                let mode = if refresh {
+                    SizeMode::Refresh
+                } else {
+                    SizeMode::Measure
+                };
+                let environment = RuntimeEnvironment::discover()
+                    .with_sizes(Arc::clone(&state.runtime_sizes), mode);
+                let _gate = state
+                    .runtime_probe_gate
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
+                let probe = Arc::new(dustbunny_core::runtimes::probe(&environment));
+                if state.runtime_generation.load(Ordering::Acquire) == generation {
+                    if let Ok(mut slot) = state.runtime_probe.lock() {
+                        *slot = Some(Arc::clone(&probe));
+                    }
+                    if let Ok(sizes) = state.runtime_sizes.lock()
+                        && let Err(err) = sizes.save(&state.store.paths.root)
+                    {
+                        tracing::warn!(?err, "cannot save runtime size cache");
+                    }
+                    let _ = worker.emit("runtimes-updated", &probe.groups);
+                }
+                if !state.runtime_refresh.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+        });
+    if spawned.is_err() {
+        state.runtime_sizing.store(false, Ordering::Release);
+    }
+}
+
+struct SizingPass<'a>(&'a AtomicBool);
+
+impl Drop for SizingPass<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// A probe whose every item size is measured, so a plan never prices an item
+/// it has not sized. Waits for a measuring pass already in flight instead of
+/// walking the same stores twice.
+fn sized_runtime_probe(
+    state: &AppState,
+    environment: &RuntimeEnvironment,
+    ids: &[String],
+) -> Arc<RuntimeProbe> {
+    let generation = state.runtime_generation.load(Ordering::Acquire);
+    let _gate = state
+        .runtime_probe_gate
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if let Some(probe) = state
+        .runtime_probe
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned())
+        .filter(|probe| probe.is_sized_for(ids))
+    {
+        return probe;
+    }
+    let probe = Arc::new(dustbunny_core::runtimes::probe(environment));
+    if state.runtime_generation.load(Ordering::Acquire) == generation
+        && let Ok(mut slot) = state.runtime_probe.lock()
+    {
+        *slot = Some(Arc::clone(&probe));
+    }
+    probe
+}
+
+#[tauri::command]
+pub async fn runtimes_plan(app: AppHandle, item_ids: Vec<String>) -> ApiResult<RuntimePlan> {
+    off_thread("runtimes plan", move || {
+        let state = app.state::<AppState>();
+        let environment = RuntimeEnvironment::discover()
+            .with_sizes(Arc::clone(&state.runtime_sizes), SizeMode::Measure);
+        let probe = sized_runtime_probe(&state, &environment, &item_ids);
+        let plan = Arc::new(dustbunny_core::runtimes::plan(
+            &environment,
+            &probe,
+            &item_ids,
+        )?);
+        if let Ok(mut slot) = state.runtime_plans.lock() {
+            slot.retain(|_, existing| !existing.is_expired());
+            slot.insert(plan.token.clone(), Arc::clone(&plan));
+        }
+        Ok((*plan).clone())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn runtimes_execute(
+    app: AppHandle,
+    plan_token: String,
+) -> ApiResult<RuntimeExecuteResult> {
+    off_thread("runtimes execute", move || {
+        let state = app.state::<AppState>();
+        let plan = state
+            .runtime_plans
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.remove(&plan_token))
+            .ok_or_else(|| {
+                ApiError::from("runtime cleanup plan expired; review again".to_owned())
+            })?;
+        let environment = RuntimeEnvironment::discover();
+        let progress_app = app.clone();
+        // A measuring pass that started before this review must not publish
+        // groups that describe what is about to be removed.
+        state.runtime_generation.fetch_add(1, Ordering::AcqRel);
+        let measured_roots = plan.measured_roots();
+        let result = dustbunny_core::runtimes::execute(
+            &environment,
+            &plan,
+            &state.store.paths.root,
+            &mut |event| {
+                let _ = progress_app.emit("runtimes-progress", event);
+            },
+        )?;
+        drop_measured_sizes(&state, &measured_roots);
+        state.invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+/// Forget the sizes of stores a cleanup changed, so the next probe measures
+/// them again instead of reporting what was just removed.
+fn drop_measured_sizes(state: &AppState, roots: &[PathBuf]) {
+    state.runtime_generation.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut slot) = state.runtime_probe.lock() {
+        *slot = None;
+    }
+    let _gate = state
+        .runtime_probe_gate
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if let Ok(mut sizes) = state.runtime_sizes.lock() {
+        sizes.remove_under(roots);
+        if let Err(err) = sizes.save(&state.store.paths.root) {
+            tracing::warn!(?err, "cannot save runtime size cache");
+        }
     }
 }

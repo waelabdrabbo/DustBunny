@@ -8872,6 +8872,285 @@ export async function traySuite(page) {
   return checks;
 }
 
+const RUNTIMES_LAYOUT = `(function(){
+  var view = document.querySelector('.runtimes-view');
+  var scroller = document.querySelector('.runtimes-scroll');
+  var panel = document.querySelector('.runtimes-panel');
+  var panelRect = panel ? panel.getBoundingClientRect() : null;
+  var pageScroll = document.querySelector('.runtimes-page .page-scroll');
+  var body = document.querySelector('.runtimes-page .page-body');
+  var bodyRect = body ? body.getBoundingClientRect() : null;
+  var commands = Array.prototype.slice.call(document.querySelectorAll('.runtimes-view .runtimes-command'));
+  var footer = document.querySelector('.runtimes-footer');
+  var footerRect = footer ? footer.getBoundingClientRect() : null;
+  var scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+  var first = commands[0] ? getComputedStyle(commands[0]) : null;
+  var title = document.querySelector('.runtimes-page .page-head h1');
+  return {
+    ready: !!view && view.getAttribute('aria-busy') !== 'true',
+    sections: document.querySelectorAll('.runtimes-section').length,
+    empty: !!document.querySelector('.runtimes-view .empty-state'),
+    railActive: !!document.querySelector('.rail-link.is-active[href="#/runtimes"]'),
+    scrollOwner: scroller ? getComputedStyle(scroller).overflowY : null,
+    pageScroll: pageScroll ? getComputedStyle(pageScroll).overflowY : null,
+    sectionsClipped: Array.prototype.slice.call(document.querySelectorAll('.runtimes-section')).some(function(section){
+      return section.scrollHeight > section.clientHeight + 1;
+    }),
+    panelFixed: !!panelRect && !!bodyRect && panelRect.bottom <= bodyRect.bottom + 1,
+    scrollerOverflows: !!scroller && scroller.scrollHeight > scroller.clientHeight + 1,
+    overflowX: document.documentElement.scrollWidth - innerWidth,
+    commands: commands.length,
+    commandDirs: commands.map(function(node){ return node.getAttribute('dir'); }),
+    commandDirection: first ? first.direction : null,
+    commandFont: first ? first.fontFamily : null,
+    commandColor: first ? first.color : null,
+    commandBackground: first ? first.backgroundColor : null,
+    commandsClipped: commands.every(function(node){
+      var row = node.closest('.runtimes-row');
+      if (!row) return false;
+      var a = node.getBoundingClientRect(), b = row.getBoundingClientRect();
+      return a.left >= b.left - 1 && a.right <= b.right + 1;
+    }),
+    footerInside: !!footerRect && !!scrollerRect && !!panelRect && footerRect.top >= scrollerRect.bottom - 1 && footerRect.bottom <= panelRect.bottom + 1,
+    dir: document.documentElement.dir,
+    title: title ? title.textContent.trim() : null,
+    checked: document.querySelectorAll('.runtimes-row input[type=checkbox]:checked').length
+  };
+})()`;
+
+async function openRuntimes(page) {
+  await goRoute(page, "#/runtimes", ".runtimes-page");
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const ready = await page.evaluate(
+      `(function(){ var v = document.querySelector('.runtimes-view'); return !!v && v.getAttribute('aria-busy') !== 'true'; })()`,
+    );
+    if (ready) break;
+    await sleep(250);
+  }
+  await sleep(300);
+  return page.evaluate(RUNTIMES_LAYOUT);
+}
+
+export async function runtimesSuite(page) {
+  const checks = [];
+  let originalSettings = null;
+  try {
+    originalSettings = await appCommand(page, "settings_get");
+    if ((originalSettings.locale || "en") !== "en") {
+      await appCommand(page, "settings_set", {
+        settings: { ...originalSettings, locale: "en" },
+      });
+      await page.reload();
+      await page.waitForSelector(".app-shell", 8000);
+    }
+    const layout = await openRuntimes(page);
+    checks.push(
+      check(
+        "runtimes.layout",
+        layout.ready &&
+          layout.railActive &&
+          (layout.sections > 0 || layout.empty) &&
+          layout.pageScroll === "hidden" &&
+          !layout.sectionsClipped &&
+          (layout.empty || layout.panelFixed) &&
+          (layout.empty ||
+            layout.scrollOwner === "auto" ||
+            layout.scrollOwner === "scroll") &&
+          layout.overflowX <= 0 &&
+          (layout.empty || layout.footerInside),
+        {
+          phase: 5,
+          expected:
+            "Dev & AI page fills the window: the panel stays fixed, its inner list owns the scroll, the selection footer is docked below the list, and the page does not overflow",
+          actual: layout,
+          selector: ".runtimes-page",
+          target: "src/features/runtimes/RuntimesPanel.tsx",
+        },
+      ),
+    );
+    checks.push(
+      layout.commands > 0
+        ? check(
+            "runtimes.command-preview",
+            layout.commandDirs.every((dir) => dir === "ltr") &&
+              layout.commandDirection === "ltr" &&
+              /mono|Menlo/i.test(layout.commandFont || "") &&
+              layout.commandsClipped,
+            {
+              phase: 5,
+              expected:
+                "command previews are isolated LTR monospace text clipped inside their row",
+              actual: layout,
+              selector: ".runtimes-command",
+              target: "src/styles/app.css",
+            },
+          )
+        : skipped("runtimes.command-preview", {
+            phase: 5,
+            expected: "a detected runtime with a command preview",
+            target: "src/features/runtimes/RuntimesPanel.tsx",
+          }),
+    );
+
+    const reviewReady =
+      layout.checked > 0 &&
+      (await page
+        .waitForFunction(
+          `(function(){
+            var button = document.querySelector('.runtimes-footer .button.primary');
+            return !!button && !button.disabled;
+          })()`,
+          30000,
+        )
+        .then(() => true)
+        .catch(() => false));
+
+    if (reviewReady) {
+      await page.click(".runtimes-footer .button.primary");
+      await page.waitForSelector(".runtimes-review-dialog", 8000);
+      await page
+        .waitForSelector(".runtimes-review-step", 10000)
+        .catch(() => {});
+      const review = await page.evaluate(`(function(){
+        var dialog = document.querySelector('.runtimes-review-dialog');
+        var cmds = Array.prototype.slice.call(dialog.querySelectorAll('.runtimes-command'));
+        return {
+          role: dialog.getAttribute('role'),
+          steps: dialog.querySelectorAll('.runtimes-review-step').length,
+          focusInside: dialog.contains(document.activeElement),
+          commandDirs: cmds.map(function(node){ return node.getAttribute('dir'); })
+        };
+      })()`);
+      await page.keyboard.press("Escape");
+      for (let waited = 0; waited < 3000; waited += 100) {
+        const open = await page.evaluate(
+          `!!document.querySelector(".runtimes-review-dialog")`,
+        );
+        if (!open) break;
+        await sleep(100);
+      }
+      await sleep(150);
+      const focus = await page.evaluate(`(function(){
+        var active = document.activeElement;
+        return {
+          dialogGone: !document.querySelector('.runtimes-review-dialog'),
+          onReview: !!active && active.matches('.runtimes-footer .button.primary')
+        };
+      })()`);
+      checks.push(
+        check(
+          "runtimes.review-focus",
+          review.role === "dialog" &&
+            review.steps > 0 &&
+            review.focusInside &&
+            review.commandDirs.every((dir) => dir === "ltr") &&
+            focus.dialogGone &&
+            focus.onReview,
+          {
+            phase: 5,
+            expected:
+              "review dialog traps focus, previews LTR commands, and returns focus to Review on Escape",
+            actual: { review, focus },
+            selector: ".runtimes-review-dialog",
+            target: "src/features/runtimes/RuntimesPanel.tsx",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("runtimes.review-focus", {
+          phase: 5,
+          expected: "a default-selected runtime item to review",
+          target: "src/features/runtimes/RuntimesPanel.tsx",
+        }),
+      );
+    }
+
+    const themes = {};
+    for (const theme of ["light", "dark"]) {
+      await appCommand(page, "settings_set", {
+        settings: { ...originalSettings, locale: "en", theme },
+      });
+      await page.reload();
+      await page.waitForSelector(".app-shell", 8000);
+      themes[theme] = await openRuntimes(page);
+    }
+    checks.push(
+      layout.commands > 0
+        ? check(
+            "runtimes.themes",
+            themes.light.commandColor !== themes.dark.commandColor &&
+              themes.light.commandBackground !==
+                themes.dark.commandBackground &&
+              themes.light.overflowX <= 0 &&
+              themes.dark.overflowX <= 0,
+            {
+              phase: 5,
+              expected:
+                "command previews follow the theme tokens in light and dark",
+              actual: {
+                light: [
+                  themes.light.commandColor,
+                  themes.light.commandBackground,
+                ],
+                dark: [themes.dark.commandColor, themes.dark.commandBackground],
+              },
+              selector: ".runtimes-command",
+              target: "src/styles/app.css",
+            },
+          )
+        : skipped("runtimes.themes", {
+            phase: 5,
+            expected: "a detected runtime with a command preview",
+            target: "src/features/runtimes/RuntimesPanel.tsx",
+          }),
+    );
+
+    await appCommand(page, "settings_set", {
+      settings: { ...originalSettings, locale: "ar" },
+    });
+    await page.reload();
+    await page.waitForSelector(".app-shell", 8000);
+    const rtl = await openRuntimes(page);
+    checks.push(
+      check(
+        "runtimes.rtl",
+        rtl.dir === "rtl" &&
+          /[؀-ۿ]/.test(rtl.title || "") &&
+          rtl.overflowX <= 0 &&
+          rtl.commandDirs.every((dir) => dir === "ltr") &&
+          (rtl.commands === 0 || rtl.commandDirection === "ltr"),
+        {
+          phase: 5,
+          expected:
+            "Arabic layout mirrors the page while commands and model ids stay LTR",
+          actual: rtl,
+          selector: ".runtimes-page",
+          target: "src/features/runtimes/RuntimesPanel.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      check("runtimes.error", false, {
+        phase: 5,
+        expected: "runtimes suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  } finally {
+    if (originalSettings) {
+      await appCommand(page, "settings_set", {
+        settings: originalSettings,
+      }).catch(() => {});
+      await page.reload().catch(() => {});
+    }
+  }
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -8889,4 +9168,5 @@ export const SUITES = {
   apps: appsSuite,
   duplicates: duplicatesSuite,
   tray: traySuite,
+  runtimes: runtimesSuite,
 };

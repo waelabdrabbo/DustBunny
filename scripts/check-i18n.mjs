@@ -141,7 +141,17 @@ const englishRules = [
 ];
 
 // Arabic copy standard: MSA, one term per concept, Arabic punctuation.
-const arabicIdenticalAllowed = new Set(["app.name"]);
+const arabicIdenticalAllowed = new Set([
+  "app.name",
+  "runtimes.runtime.ollama",
+  "runtimes.runtime.lm_studio",
+  "runtimes.runtime.hugging_face",
+  "runtimes.runtime.comfy_ui",
+  "runtimes.runtime.docker",
+  "runtimes.runtime.podman",
+  "runtimes.runtime.xcode",
+  "runtimes.kind.derived_data",
+]);
 const sharedRules = [
   [/\.\.\./, "use an ellipsis character (…) instead of three dots"],
   [/!/, "no exclamation marks"],

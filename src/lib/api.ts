@@ -276,6 +276,14 @@ export const api = {
       mode,
       confirmed,
     }),
+  runtimesProbe: (force = false) =>
+    invoke<import("./types").RuntimeGroup[]>("runtimes_probe", { force }),
+  runtimesPlan: (itemIds: string[]) =>
+    invoke<import("./types").RuntimePlan>("runtimes_plan", { itemIds }),
+  runtimesExecute: (planToken: string) =>
+    invoke<import("./types").RuntimeExecuteResult>("runtimes_execute", {
+      planToken,
+    }),
   coverage: (scanId: string) =>
     invoke<CoverageReport>("coverage_get", { scanId }),
   snapshotsList: (mount: string) =>
@@ -496,4 +504,22 @@ export function onAppsUpdated(
 
 export function onQuitBlocked(handler: () => void): Promise<() => void> {
   return listenEvent<null>("quit-blocked", () => handler());
+}
+
+export function onRuntimesUpdated(
+  handler: (groups: import("./types").RuntimeGroup[]) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").RuntimeGroup[]>(
+    "runtimes-updated",
+    handler,
+  );
+}
+
+export function onRuntimesProgress(
+  handler: (event: import("./types").RuntimeProgress) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").RuntimeProgress>(
+    "runtimes-progress",
+    handler,
+  );
 }

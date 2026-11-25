@@ -1275,7 +1275,7 @@ fn decode_path(encoded: &str) -> Option<PathBuf> {
     Some(OsBytes::from(bytes).into_path_buf())
 }
 
-fn measure_paths(paths: &[PathBuf]) -> Vec<u64> {
+pub(crate) fn measure_paths(paths: &[PathBuf]) -> Vec<u64> {
     let workers = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(4)
@@ -1314,7 +1314,7 @@ where
         .collect()
 }
 
-fn allocated_size(path: &Path) -> u64 {
+pub(crate) fn allocated_size(path: &Path) -> u64 {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return 0;
     };

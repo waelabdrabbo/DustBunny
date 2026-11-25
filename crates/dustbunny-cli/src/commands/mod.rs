@@ -8,6 +8,7 @@ pub mod history;
 pub mod index;
 pub mod info;
 pub mod open;
+pub mod runtimes;
 pub mod scan;
 pub mod search;
 pub mod snapshots;
