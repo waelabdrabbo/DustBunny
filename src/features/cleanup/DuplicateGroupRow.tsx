@@ -42,6 +42,7 @@ import type {
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
@@ -55,7 +56,6 @@ import RowMark from "@/components/RowMark";
 const THUMBNAIL_MAX_PX = 160;
 const THUMBNAIL_CACHE_LIMIT = 256;
 const GROUP_ROW_HEIGHT = 56;
-const MEMBER_ROW_HEIGHT = 64;
 
 const thumbnailCache = new Map<string, string | null>();
 const thumbnailRequests = new Map<string, Promise<string | null>>();
@@ -181,7 +181,6 @@ function DuplicateThumbnail({
           src={url}
           alt=""
           draggable={false}
-          loading="lazy"
           onError={() => setFailed(true)}
         />
       ) : (
@@ -204,7 +203,8 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
 }: {
   group: DuplicateGroupDetail;
   member: DuplicateMember;
-  index: number;
+  /** The row's place in keyboard order; absent while its group is closed. */
+  index: number | undefined;
   checked: boolean;
   locale: string;
   onToggle: (nodeId: number) => void;
@@ -328,6 +328,14 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
       : t("cleanup.similarPercent", {
           percent: formatPercent(similarity / 100, locale, 0),
         });
+
+  useEffect(() => {
+    for (const member of group.members) {
+      if (member.file_type === "image" && member.path_b64) {
+        void loadThumbnail(member.path_b64);
+      }
+    }
+  }, [group.members]);
 
   return (
     <button
@@ -566,10 +574,6 @@ function DuplicateCompareDialog({
   );
 }
 
-type DuplicateListRow =
-  | { kind: "group"; group: DuplicateGroupDetail }
-  | { kind: "member"; group: DuplicateGroupDetail; member: DuplicateMember };
-
 export interface DuplicateGroupListProps {
   groups: DuplicateGroupDetail[];
   expandedGroups: ReadonlySet<number>;
@@ -612,44 +616,42 @@ export default function DuplicateGroupList({
     nodeId: number;
   } | null>(null);
 
-  const rows = useMemo(() => {
-    const next: DuplicateListRow[] = [];
-    for (const group of groups) {
-      next.push({ kind: "group", group });
-      if (!expandedGroups.has(group.group_id)) continue;
-      for (const member of group.members) {
-        next.push({ kind: "member", group, member });
+  const layout = useMemo(() => {
+    const headerIndex: number[] = [];
+    const groupOfRow: number[] = [];
+    groups.forEach((group, groupIndex) => {
+      headerIndex.push(groupOfRow.length);
+      groupOfRow.push(groupIndex);
+      if (!expandedGroups.has(group.group_id)) return;
+      for (let member = 0; member < group.members.length; member += 1) {
+        groupOfRow.push(groupIndex);
       }
-    }
-    return next;
+    });
+    return { headerIndex, groupOfRow, rowCount: groupOfRow.length };
   }, [groups, expandedGroups]);
 
   const { containerRef, onKeyDown } = useListNavigation<HTMLDivElement>({
     itemSelector: ".cleanup-row-button",
-    count: rows.length,
+    count: layout.rowCount,
     onActivate: (index) => scrollToIndex.current(index),
   });
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: groups.length,
     getScrollElement: () => containerRef.current,
-    estimateSize: (index) =>
-      rows[index]?.kind === "member" ? MEMBER_ROW_HEIGHT : GROUP_ROW_HEIGHT,
-    overscan: 8,
-    getItemKey: (index) => {
-      const row = rows[index];
-      if (!row) return index;
-      return row.kind === "group"
-        ? `group-${row.group.group_id}`
-        : `member-${row.member.node_id}`;
-    },
+    estimateSize: () => GROUP_ROW_HEIGHT,
+    overscan: 6,
+    getItemKey: (index) => groups[index]?.group_id ?? index,
   });
 
   useEffect(() => {
-    scrollToIndex.current = (index) =>
-      virtualizer.scrollToIndex(index, { align: "auto" });
-  }, [virtualizer]);
+    scrollToIndex.current = (index) => {
+      const groupIndex = layout.groupOfRow[index];
+      if (groupIndex === undefined) return;
+      virtualizer.scrollToIndex(groupIndex, { align: "auto" });
+    };
+  }, [virtualizer, layout]);
 
   const previousResetKey = useRef(resetKey);
   useEffect(() => {
@@ -678,47 +680,64 @@ export default function DuplicateGroupList({
         style={{ height: `${virtualizer.getTotalSize()}px` }}
       >
         {virtualizer.getVirtualItems().map((row) => {
-          const entry = rows[row.index];
-          if (!entry) return null;
-          const selectedCount =
-            entry.kind === "group"
-              ? entry.group.members.filter((member) =>
-                  selected.has(member.node_id),
-                ).length
-              : 0;
+          const group = groups[row.index];
+          if (!group) return null;
+          const expanded = expandedGroups.has(group.group_id);
+          const header = layout.headerIndex[row.index] ?? 0;
+          const selectedCount = group.members.filter((member) =>
+            selected.has(member.node_id),
+          ).length;
           return (
             <div
               key={row.key}
-              className="cleanup-item-slot"
-              role="listitem"
-              aria-posinset={row.index + 1}
-              aria-setsize={rows.length}
+              ref={virtualizer.measureElement}
+              data-index={row.index}
+              className={cn(
+                "cleanup-item-slot duplicate-group",
+                expanded && "is-open",
+              )}
               style={{ transform: `translateY(${row.start}px)` }}
             >
-              {entry.kind === "group" ? (
+              <div
+                role="listitem"
+                aria-posinset={header + 1}
+                aria-setsize={layout.rowCount}
+              >
                 <DuplicateGroupRow
-                  group={entry.group}
-                  index={row.index}
-                  expanded={expandedGroups.has(entry.group.group_id)}
+                  group={group}
+                  index={header}
+                  expanded={expanded}
                   selectedCount={selectedCount}
                   locale={locale}
                   onToggleGroup={onToggleGroup}
                 />
-              ) : (
-                <DuplicateMemberRow
-                  group={entry.group}
-                  member={entry.member}
-                  index={row.index}
-                  checked={selected.has(entry.member.node_id)}
-                  locale={locale}
-                  onToggle={onToggleMember}
-                  onKeep={onKeep}
-                  onCompare={(groupId, nodeId) =>
-                    setCompare({ groupId, nodeId })
-                  }
-                  menuItems={menuItems}
-                />
-              )}
+              </div>
+              <Collapse open={expanded}>
+                {group.members.map((member, memberIndex) => (
+                  <div
+                    key={member.node_id}
+                    role="listitem"
+                    aria-posinset={
+                      expanded ? header + memberIndex + 2 : undefined
+                    }
+                    aria-setsize={expanded ? layout.rowCount : undefined}
+                  >
+                    <DuplicateMemberRow
+                      group={group}
+                      member={member}
+                      index={expanded ? header + memberIndex + 1 : undefined}
+                      checked={selected.has(member.node_id)}
+                      locale={locale}
+                      onToggle={onToggleMember}
+                      onKeep={onKeep}
+                      onCompare={(groupId, nodeId) =>
+                        setCompare({ groupId, nodeId })
+                      }
+                      menuItems={menuItems}
+                    />
+                  </div>
+                ))}
+              </Collapse>
             </div>
           );
         })}

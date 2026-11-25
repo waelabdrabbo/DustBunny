@@ -37,6 +37,18 @@ const duplicateTwo = write("dupes/archive-copy-b.mov", 12 * 1024 * 1024, 61);
 const stale = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
 utimesSync(duplicateOne, stale, stale);
 utimesSync(duplicateTwo, stale, stale);
+const duplicateSets = [
+  { name: "invoice", copies: 2, size: 320 * 1024, seed: 101 },
+  { name: "slides", copies: 3, size: 640 * 1024, seed: 103 },
+  { name: "dataset", copies: 2, size: 900 * 1024, seed: 107 },
+  { name: "backup", copies: 3, size: 256 * 1024, seed: 109 },
+  { name: "export", copies: 2, size: 480 * 1024, seed: 113 },
+];
+for (const set of duplicateSets) {
+  for (let copy = 1; copy <= set.copies; copy += 1) {
+    write(`dupes/sets/${set.name}-${copy}.bin`, set.size, set.seed);
+  }
+}
 write("projects/web/node_modules/left-pad/index.js", 4 * 1024, 67);
 write("projects/web/node_modules/left-pad/package.json", 512, 71);
 write("projects/web/src/app.ts", 3 * 1024, 73);

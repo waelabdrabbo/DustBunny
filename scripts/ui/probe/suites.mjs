@@ -4411,6 +4411,44 @@ export async function densitySuite(page) {
     ),
   );
 
+  const historySeed = readSeed();
+  const historyScanId =
+    historySeed?.scanId ?? historySeed?.scanIds?.[0] ?? null;
+  if (historyScanId) {
+    await goRoute(
+      page,
+      `#/scan/${historyScanId}?tab=history`,
+      ".history-panel-list",
+    );
+    await sleep(500);
+    const panelRows = await page.evaluate(`(function(){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.history-panel-list .history-row'));
+      var date = document.querySelector('.history-panel-list .history-date strong');
+      return {
+        rows: rows.length,
+        tallest: rows.reduce(function(max, row){ return Math.max(max, Math.round(row.getBoundingClientRect().height)); }, 0),
+        dateGrow: date ? getComputedStyle(date).flexGrow : null
+      };
+    })()`);
+    checks.push(
+      check(
+        "density.history-panel-rows",
+        panelRows.rows >= 2 &&
+          panelRows.tallest > 0 &&
+          panelRows.tallest <= 72 &&
+          panelRows.dateGrow === "0",
+        {
+          phase: 5,
+          expected:
+            "the scan History tab lists compact rows whose date does not stretch",
+          actual: panelRows,
+          selector: ".history-panel-list .history-row",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+  }
+
   // ---------- Settings, cleanup, help, search ----------
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
@@ -8503,7 +8541,18 @@ export async function duplicatesSuite(page) {
           })
         : [];
       var similar = bar ? bar.querySelector('.cleanup-similar-toggle input') : null;
+      var keepLabel = bar ? bar.querySelector('.cleanup-duplicates-field > span') : null;
+      var keepLines = 0;
+      if (keepLabel) {
+        var range = document.createRange();
+        range.selectNodeContents(keepLabel);
+        var tops = Array.prototype.map.call(range.getClientRects(), function(rect){
+          return Math.round(rect.top);
+        });
+        keepLines = tops.filter(function(top, index){ return tops.indexOf(top) === index; }).length;
+      }
       return {
+        keepLabelLines: keepLines,
         bar: !!bar,
         active: cat ? cat.getAttribute('aria-pressed') === 'true' : false,
         comboboxes: comboboxes,
@@ -8522,11 +8571,12 @@ export async function duplicatesSuite(page) {
           toolbar.groups >= 1 &&
           toolbar.labels.some((label) => label.length > 0) &&
           toolbar.similar !== null &&
+          toolbar.keepLabelLines === 1 &&
           toolbar.groupsOverflow <= 0,
         {
           phase: 5,
           expected:
-            "duplicates category exposes keep-rule, folder, selection and similar-photo controls without overflow",
+            "duplicates category exposes keep-rule, folder, selection and similar-photo controls without overflow, the keep-rule label on one line",
           actual: toolbar,
           selector: ".cleanup-duplicates-bar",
           target: "src/features/cleanup/CleanupPanel.tsx",
@@ -8534,18 +8584,112 @@ export async function duplicatesSuite(page) {
       ),
     );
 
+    await page.click('.cleanup-duplicates-field [role="combobox"]');
+    await page.waitForSelector('.select-content [role="option"]', 4000);
+    await page.keyboard.press("Escape");
+    await sleep(250);
+    const closedSelect = await page.evaluate(`(function(){
+      var trigger = document.querySelector('.cleanup-duplicates-field [role="combobox"]');
+      if (!trigger) return null;
+      var style = getComputedStyle(trigger);
+      return {
+        focused: document.activeElement === trigger,
+        state: trigger.getAttribute('data-state'),
+        outline: style.outlineStyle,
+        shadow: style.boxShadow
+      };
+    })()`);
+    checks.push(
+      check(
+        "duplicates.select-closed-quiet",
+        Boolean(
+          closedSelect &&
+          closedSelect.state === "closed" &&
+          closedSelect.outline === "none" &&
+          closedSelect.shadow === "none",
+        ),
+        {
+          phase: 5,
+          expected:
+            "a keep-rule menu closed after a click hands focus back without drawing a ring",
+          actual: closedSelect,
+          selector: ".cleanup-duplicates-field .select-trigger",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+
+    const firstOpen = await page.evaluate(`new Promise(function(resolve){
+      var heads = document.querySelectorAll('.duplicate-group-main');
+      if (heads.length < 2) { resolve(null); return; }
+      var head = heads[heads.length - 2];
+      var item = head.closest('.duplicate-group');
+      var slots = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group'));
+      var next = slots[slots.indexOf(item) + 1];
+      var headHeight = Math.round(item.getBoundingClientRect().height);
+      var offsets = [];
+      var start = performance.now();
+      head.click();
+      function tick(){
+        offsets.push(Math.round(next.getBoundingClientRect().top - item.getBoundingClientRect().top));
+        if (performance.now() - start < 330) requestAnimationFrame(tick);
+        else { head.click(); resolve({ headHeight: headHeight, offsets: offsets }); }
+      }
+      requestAnimationFrame(tick);
+    })`);
+    await sleep(400);
+    checks.push(
+      check(
+        "duplicates.first-open-steady",
+        Boolean(
+          firstOpen &&
+          firstOpen.offsets.length > 4 &&
+          firstOpen.offsets[0] <= firstOpen.headHeight + 1 &&
+          firstOpen.offsets.every(
+            (offset, index, all) => index === 0 || offset >= all[index - 1],
+          ) &&
+          firstOpen.offsets[firstOpen.offsets.length - 1] >
+            firstOpen.headHeight,
+        ),
+        {
+          phase: 5,
+          expected:
+            "a group opened for the first time pushes the groups below down with its animation, never jumping ahead to the open height",
+          actual: firstOpen,
+          selector: ".duplicate-group",
+          target: "src/features/cleanup/DuplicateGroupRow.tsx",
+        },
+      ),
+    );
+
+    const groupDisclosure = await probeDisclosure(page, {
+      head: ".duplicate-group-main",
+      item: ".duplicate-group",
+      chevron: ".disclosure-chevron",
+    });
+    checks.push(
+      check("duplicates.disclosure", disclosureUnified(groupDisclosure), {
+        phase: 5,
+        expected:
+          "a duplicate group opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and copies, inert when closed",
+        actual: groupDisclosure,
+        selector: ".duplicate-group",
+        target: "src/features/cleanup/DuplicateGroupRow.tsx",
+      }),
+    );
+
     await page.click(".duplicate-group-main");
     await page.waitForSelector(".duplicate-member", 8000);
     await sleep(250);
     const members = await page.evaluate(`(function(){
-      var rows = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member'));
-      var paths = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-path'));
-      var kept = document.querySelectorAll('.duplicate-kept-tag');
-      var pill = document.querySelector('.duplicate-match-pill');
-      var keepButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(button){
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member'));
+      var paths = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member-path'));
+      var kept = document.querySelectorAll('.duplicate-group.is-open .duplicate-kept-tag');
+      var pill = document.querySelector('.duplicate-group.is-open .duplicate-match-pill');
+      var keepButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member-actions button')).filter(function(button){
         return button.textContent.indexOf('Keep') >= 0;
       });
-      var compareButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(button){
+      var compareButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member-actions button')).filter(function(button){
         return button.textContent.indexOf('Compare') >= 0;
       });
       var keptRow = kept.length ? kept[0].closest('.duplicate-member') : null;
@@ -8581,7 +8725,7 @@ export async function duplicatesSuite(page) {
     );
 
     const keepClicked = await page.evaluate(`(function(){
-      var button = Array.prototype.slice.call(document.querySelectorAll('.duplicate-member-actions button')).filter(function(candidate){
+      var button = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member-actions button')).filter(function(candidate){
         return candidate.textContent.indexOf('Keep') >= 0;
       })[0] || null;
       if (!button) return { clicked: false };
@@ -8592,14 +8736,14 @@ export async function duplicatesSuite(page) {
     })()`);
     await sleep(400);
     const swapped = await page.evaluate(`(function(){
-      var tags = Array.prototype.slice.call(document.querySelectorAll('.duplicate-kept-tag'));
+      var tags = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-kept-tag'));
       var keptRow = tags.length ? tags[0].closest('.duplicate-member') : null;
       var name = keptRow ? keptRow.querySelector('.cleanup-item-name') : null;
       return {
         tags: tags.length,
         name: name ? name.textContent.trim() : null,
         checked: keptRow ? keptRow.querySelector('input[type="checkbox"]').checked : null,
-        keptButtons: keptRow ? keptRow.querySelectorAll('.duplicate-member-actions button').length : null
+        keptButtons: keptRow ? keptRow.querySelectorAll('.duplicate-group.is-open .duplicate-member-actions button').length : null
       };
     })()`);
     checks.push(

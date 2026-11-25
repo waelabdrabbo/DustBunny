@@ -1187,7 +1187,6 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 }
 
 .field:focus,
-.select:focus,
 .textarea:focus,
 .search-field:focus-within {
   border-color: var(--focus);
@@ -4374,7 +4373,12 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .history-compare-head strong,
-.history-date strong,
+.history-date strong {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+}
+
 .pane-empty {
   flex: 1;
   align-items: center;
@@ -7907,6 +7911,11 @@ button.chip:hover svg {
   font-size: var(--fs-micro);
 }
 
+.cleanup-duplicates-field > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .cleanup-duplicates-field .select-trigger {
   min-inline-size: 148px;
 }
@@ -7947,6 +7956,14 @@ button.chip:hover svg {
   color: var(--muted);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
+}
+
+.duplicate-group {
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.duplicate-group.is-open {
+  background: var(--row-open);
 }
 
 .duplicate-group-main {

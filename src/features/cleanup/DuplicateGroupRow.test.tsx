@@ -268,6 +268,69 @@ describe("DuplicateGroupRow", () => {
     expect(onToggleMember).toHaveBeenCalledWith(2);
   });
 
+  it("opens a group's copies in the animated region and drops them from key order when closed", () => {
+    const props = {
+      groups: [group()],
+      selected: new Set<number>(),
+      locale: "en",
+      truncated: false,
+      onToggleGroup: () => {},
+      onToggleMember: () => {},
+      onKeep: () => {},
+      onReveal: () => {},
+      revealLabel: "Reveal in Finder",
+    };
+    const { rerender } = render(
+      <DuplicateGroupList {...props} expandedGroups={new Set([1])} />,
+    );
+
+    const region = document.querySelector(".motion-collapse");
+    expect(region).not.toBeNull();
+    const memberButtons = region!.querySelectorAll(".cleanup-row-button");
+    expect(memberButtons).toHaveLength(2);
+    expect(
+      Array.from(memberButtons, (button) => button.getAttribute("data-index")),
+    ).toEqual(["1", "2"]);
+
+    rerender(<DuplicateGroupList {...props} expandedGroups={new Set()} />);
+
+    expect(region).toHaveAttribute("inert");
+    expect(region!.querySelector(".cleanup-row-button[data-index]")).toBeNull();
+    expect(screen.getByRole("button", { expanded: false })).toHaveAttribute(
+      "data-index",
+      "0",
+    );
+  });
+
+  it("loads a closed group's thumbnails so its first opening draws them at once", async () => {
+    render(
+      <DuplicateGroupList
+        groups={[
+          group({
+            members: [
+              member({ node_id: 7, kept: true, path_b64: "cHJlZmV0Y2g=" }),
+              member({ node_id: 8, path_b64: "cHJlZmV0Y2gy" }),
+            ],
+          }),
+        ]}
+        expandedGroups={new Set()}
+        selected={new Set()}
+        locale="en"
+        truncated={false}
+        onToggleGroup={() => {}}
+        onToggleMember={() => {}}
+        onKeep={() => {}}
+        onReveal={() => {}}
+        revealLabel="Reveal in Finder"
+      />,
+    );
+
+    expect(document.querySelector(".duplicate-member")).toBeNull();
+    await waitFor(() =>
+      expect(apiMock.mediaThumbnail).toHaveBeenCalledWith("cHJlZmV0Y2g=", 160),
+    );
+  });
+
   it("labels a similar group with its similarity and review caution", () => {
     render(
       <DuplicateGroupList
