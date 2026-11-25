@@ -44,6 +44,7 @@ import Tooltip from "@/components/Tooltip";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
 import DialogShell from "@/components/DialogShell";
+import RowMark from "@/components/RowMark";
 interface SshForm {
   host: string;
   port: string;
@@ -606,12 +607,9 @@ export default function RemoteScanDialog({
                     {cloud.data?.remotes.length ? (
                       cloud.data.remotes.map((remote) => (
                         <div className="cloud-remote-row" key={remote.name}>
-                          <span
-                            className="cloud-remote-mark"
-                            aria-hidden="true"
-                          >
+                          <RowMark className="cloud-remote-mark">
                             <CloudIcon size={16} />
-                          </span>
+                          </RowMark>
                           <span className="cloud-remote-copy">
                             <strong dir="ltr">{remote.name}</strong>
                             <small>
@@ -706,9 +704,9 @@ function LocalSyncList({
       <div className="cloud-remotes">
         {folders.map((folder) => (
           <div className="cloud-remote-row" key={folder.path}>
-            <span className="cloud-remote-mark" aria-hidden="true">
+            <RowMark className="cloud-remote-mark">
               <HardDriveIcon size={16} />
-            </span>
+            </RowMark>
             <span className="cloud-remote-copy">
               <strong dir="ltr">{folder.name}</strong>
               <small>

@@ -100,6 +100,7 @@ import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import SegmentedControl from "@/components/SegmentedControl";
+import Chip from "@/components/Chip";
 const SCAN_TABS = ["results", "coverage", "history", "cleanup"] as const;
 type Tab = (typeof SCAN_TABS)[number];
 
@@ -1363,12 +1364,12 @@ export default function ScanPage() {
                       {t("scan.heaviestSoFar")}
                     </span>
                     {heavyFinds.map((item) => (
-                      <span className="scan-heavy-chip" key={item.id}>
+                      <Chip className="scan-heavy-chip" key={item.id}>
                         <span className="scan-heavy-name" dir="auto">
                           {shortName(item.name)}
                         </span>
                         <strong>{formatBytes(item.allocated, locale)}</strong>
-                      </span>
+                      </Chip>
                     ))}
                   </div>
                 ) : biggest ? (

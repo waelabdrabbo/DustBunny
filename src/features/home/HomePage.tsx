@@ -68,6 +68,7 @@ import RetryAction from "@/components/RetryAction";
 import Tag from "@/components/Tag";
 import PageHeader from "@/components/PageHeader";
 import SectionHeading from "@/components/SectionHeading";
+import SizeFigure from "@/components/SizeFigure";
 /**
  * The home panel is a glance: the three latest places, each with its latest
  * run. Whole-volume runs stay on their disk rows instead.
@@ -794,9 +795,11 @@ function RecentRow({
             ) : null}
           </span>
         </span>
-        <span className="recent-figures">
-          <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
-        </span>
+        <SizeFigure
+          className="recent-figures"
+          value={formatBytes(scan.totals.allocated, locale)}
+          size="md"
+        />
         <span className="recent-action">
           {action}
           {scan.available ? (

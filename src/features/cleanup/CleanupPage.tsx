@@ -33,6 +33,7 @@ import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import Tooltip from "@/components/Tooltip";
+import Chip from "@/components/Chip";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -136,7 +137,7 @@ export default function CleanupPage() {
         >
           <div className="cleanup-start-main">
             {homeDir ? (
-              <div className="cleanup-scope-chip">
+              <Chip className="cleanup-scope-chip">
                 <FolderOpenIcon size={13} aria-hidden="true" />
                 <span className="cleanup-scope-tag">
                   {t("cleanup.scopeLabel")}
@@ -146,7 +147,7 @@ export default function CleanupPage() {
                     {compactPath(homeDir, 48)}
                   </span>
                 </Tooltip>
-              </div>
+              </Chip>
             ) : null}
             <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
             <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>

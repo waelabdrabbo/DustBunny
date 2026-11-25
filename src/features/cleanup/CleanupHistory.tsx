@@ -14,6 +14,7 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
 import { useToggleSet } from "@/lib/useToggleSet";
+import StatList from "@/components/StatList";
 
 interface Props {
   open: boolean;
@@ -63,32 +64,24 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
       >
         <div className="dialog-body">
           {activity.data && activity.data.session_count > 0 ? (
-            <div className="cleanup-history-totals">
-              <div>
-                <span className="micro-label">
-                  {t("cleanup.historyTrashed")}
-                </span>
-                <strong>
-                  {formatBytes(activity.data.trashed_bytes, locale)}
-                </strong>
-              </div>
-              <div>
-                <span className="micro-label">
-                  {t("cleanup.historyReclaimed")}
-                </span>
-                <strong>
-                  {formatBytes(activity.data.deleted_bytes, locale)}
-                </strong>
-              </div>
-              <div>
-                <span className="micro-label">
-                  {t("cleanup.historySessions")}
-                </span>
-                <strong>
-                  {formatCount(activity.data.session_count, locale)}
-                </strong>
-              </div>
-            </div>
+            <StatList
+              className="cleanup-history-totals"
+              variant="band"
+              items={[
+                {
+                  label: t("cleanup.historyTrashed"),
+                  value: formatBytes(activity.data.trashed_bytes, locale),
+                },
+                {
+                  label: t("cleanup.historyReclaimed"),
+                  value: formatBytes(activity.data.deleted_bytes, locale),
+                },
+                {
+                  label: t("cleanup.historySessions"),
+                  value: formatCount(activity.data.session_count, locale),
+                },
+              ]}
+            />
           ) : null}
 
           {journal.isLoading ? (

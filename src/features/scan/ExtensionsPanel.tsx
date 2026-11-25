@@ -66,6 +66,8 @@ import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import TextButton from "@/components/TextButton";
 import Tooltip from "@/components/Tooltip";
+import SizeFigure from "@/components/SizeFigure";
+import RowMark from "@/components/RowMark";
 
 type ExtSort = "size" | "files" | "name";
 type FileSort = "size" | "name" | "mtime";
@@ -804,12 +806,12 @@ function ExtensionsList({
                   onClick={() => onSelectExt(row.ext)}
                   {...getItemProps(index)}
                 >
-                  <span className="child-icon" aria-hidden="true">
+                  <RowMark className="child-icon" tile>
                     <span
                       className="ext-swatch"
                       style={{ backgroundColor: color }}
                     />
-                  </span>
+                  </RowMark>
                   <span className="child-copy">
                     <span className="child-name" dir="ltr">
                       {label}
@@ -821,10 +823,11 @@ function ExtensionsList({
                       })}
                     </span>
                   </span>
-                  <span className="child-figures">
-                    <strong>{formatBytes(bytes, locale)}</strong>
-                    <small>{formatPercent(share, locale)}</small>
-                  </span>
+                  <SizeFigure
+                    className="child-figures"
+                    value={formatBytes(bytes, locale)}
+                    caption={formatPercent(share, locale)}
+                  />
                   <CaretRightIcon
                     size={14}
                     className="rtl-flip child-chevron"
@@ -867,9 +870,9 @@ function ExtensionsList({
                 className="child-main is-folder"
                 onClick={pageSlice.moreGroup.onOpen}
               >
-                <span className="child-icon">
+                <RowMark className="child-icon" tile>
                   <StackIcon size={15} />
-                </span>
+                </RowMark>
                 <span className="child-copy">
                   <span className="child-name">
                     {t("chart.otherShort", {
@@ -877,17 +880,14 @@ function ExtensionsList({
                     })}
                   </span>
                 </span>
-                <span className="child-figures">
-                  <strong>
-                    {formatBytes(pageSlice.moreGroup.bytes, locale)}
-                  </strong>
-                  <small>
-                    {formatPercent(
-                      percentOf(pageSlice.moreGroup.bytes, totalBytes || 1),
-                      locale,
-                    )}
-                  </small>
-                </span>
+                <SizeFigure
+                  className="child-figures"
+                  value={formatBytes(pageSlice.moreGroup.bytes, locale)}
+                  caption={formatPercent(
+                    percentOf(pageSlice.moreGroup.bytes, totalBytes || 1),
+                    locale,
+                  )}
+                />
                 <CaretRightIcon size={14} className="rtl-flip child-chevron" />
                 <span
                   className="child-bar"
@@ -1414,9 +1414,9 @@ function ExtensionFilesInspector({
                     onDragStart={(event) => event.preventDefault()}
                     {...getItemProps(index)}
                   >
-                    <span className="child-icon" aria-hidden="true">
+                    <RowMark className="child-icon" tile>
                       <FileIcon size={15} />
-                    </span>
+                    </RowMark>
                     <span className="child-copy">
                       <span className="child-name" dir="auto">
                         {row.name}
@@ -1425,10 +1425,11 @@ function ExtensionFilesInspector({
                         {compactPath(row.path, 48)}
                       </span>
                     </span>
-                    <span className="child-figures">
-                      <strong>{formatBytes(bytes, locale)}</strong>
-                      <small>{formatPercent(share, locale)}</small>
-                    </span>
+                    <SizeFigure
+                      className="child-figures"
+                      value={formatBytes(bytes, locale)}
+                      caption={formatPercent(share, locale)}
+                    />
                     <ArrowUpRightIcon
                       size={13}
                       className="child-chevron"

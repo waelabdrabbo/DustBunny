@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 import DialogShell from "@/components/DialogShell";
+import Kbd from "@/components/Kbd";
 
 export interface ShortcutItem {
   chords: string[][];
@@ -66,9 +67,7 @@ export function ShortcutChords({ chords }: { chords: string[][] }) {
           ) : null}
           <span className="shortcut-chord">
             {keys.map((key) => (
-              <kbd className="kbd" key={key}>
-                {key}
-              </kbd>
+              <Kbd key={key}>{key}</Kbd>
             ))}
           </span>
         </Fragment>

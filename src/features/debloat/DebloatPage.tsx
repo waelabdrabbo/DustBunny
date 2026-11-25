@@ -60,6 +60,7 @@ import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
 import "./debloat.css";
 import Rail, { RailHead } from "@/components/Rail";
+import Toolbar from "@/components/Toolbar";
 
 const ALL_CATEGORIES = "__all__";
 
@@ -998,7 +999,7 @@ export default function DebloatPage() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="debloat-toolbar">
+                    <Toolbar variant="inline" className="debloat-toolbar">
                       <SearchField
                         containerClassName="debloat-search"
                         value={search}
@@ -1061,7 +1062,7 @@ export default function DebloatPage() {
                           {t("debloat.clearSelection")}
                         </TextButton>
                       ) : null}
-                    </div>
+                    </Toolbar>
                   </div>
 
                   <div className="debloat-ledger-scroll" ref={ledgerScrollRef}>

@@ -16,6 +16,7 @@ import Notice from "@/components/Notice";
 
 import { useAccessStatus } from "./useAccessStatus";
 import "./access.css";
+import { SettingsGroup } from "@/components/Settings";
 
 const DISMISSED_KEY = "dustbunny.accessNoticeDismissedAt";
 const DISMISS_MS = 14 * 24 * 60 * 60 * 1000;
@@ -209,52 +210,51 @@ export function AccessSettings() {
   if (platform !== "macos") return null;
 
   return (
-    <section className="settings-section access-settings" id="access">
-      <div className="settings-section-head">
-        <h4>{t("access.settingsTitle")}</h4>
-      </div>
-      <div className="settings-group-card">
-        <div className="settings-row">
-          <div className="settings-row-copy">
-            <div className="settings-readonly">
-              <ShieldCheckIcon size={16} />
-              <div>
-                <span>{t("access.statusLabel")}</span>
-                <strong
-                  className={
-                    state === false ? "access-status is-denied" : undefined
-                  }
-                >
-                  {label}
-                </strong>
-              </div>
+    <SettingsGroup
+      title={t("access.settingsTitle")}
+      id="access"
+      className="access-settings"
+    >
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          <div className="settings-readonly">
+            <ShieldCheckIcon size={16} />
+            <div>
+              <span>{t("access.statusLabel")}</span>
+              <strong
+                className={
+                  state === false ? "access-status is-denied" : undefined
+                }
+              >
+                {label}
+              </strong>
             </div>
-            <p className="field-hint">{t("access.relaunchHint")}</p>
           </div>
-          <div className="settings-action-row">
-            <Button
-              type="button"
-              onClick={openSettings}
-              variant={state === false ? "primary" : "subtle"}
-              size="sm"
-            >
-              {t("access.openSettings")}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => void status.refetch()}
-              disabled={status.isFetching}
-              variant="subtle"
-              size="sm"
-            >
-              {t("access.checkAgain")}
-            </Button>
-            <Button type="button" onClick={relaunch} variant="ghost" size="sm">
-              {t("access.relaunch")}
-            </Button>
-          </div>
+          <p className="field-hint">{t("access.relaunchHint")}</p>
+        </div>
+        <div className="settings-action-row">
+          <Button
+            type="button"
+            onClick={openSettings}
+            variant={state === false ? "primary" : "subtle"}
+            size="sm"
+          >
+            {t("access.openSettings")}
+          </Button>
+          <Button
+            type="button"
+            onClick={() => void status.refetch()}
+            disabled={status.isFetching}
+            variant="subtle"
+            size="sm"
+          >
+            {t("access.checkAgain")}
+          </Button>
+          <Button type="button" onClick={relaunch} variant="ghost" size="sm">
+            {t("access.relaunch")}
+          </Button>
         </div>
       </div>
-    </section>
+    </SettingsGroup>
   );
 }

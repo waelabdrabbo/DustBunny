@@ -49,6 +49,8 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
 import { DisclosureChevron } from "@/components/Disclosure";
+import SizeFigure from "@/components/SizeFigure";
+import RowMark from "@/components/RowMark";
 
 const THUMBNAIL_MAX_PX = 160;
 const THUMBNAIL_CACHE_LIMIT = 256;
@@ -266,10 +268,12 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
               </span>
             </Tooltip>
           </span>
-          <span className="duplicate-member-figures">
-            <strong>{formatBytes(member.allocated, locale)}</strong>
-            <small>{relative}</small>
-          </span>
+          <SizeFigure
+            className="duplicate-member-figures"
+            value={formatBytes(member.allocated, locale)}
+            caption={relative}
+            size="md"
+          />
         </button>
         <span className="duplicate-member-actions">
           {member.kept ? null : (
@@ -335,13 +339,13 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
       data-name={kept?.name}
       onClick={() => onToggleGroup(group.group_id)}
     >
-      <span className="cleanup-item-icon">
+      <RowMark className="cleanup-item-icon">
         {similarity === null ? (
           <CopyIcon size={15} />
         ) : (
           <ImagesIcon size={15} />
         )}
-      </span>
+      </RowMark>
       <span className="cleanup-item-copy">
         <span className="cleanup-item-title">
           <span className="cleanup-item-name" dir="auto">
@@ -367,10 +371,11 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
           {t("cleanup.selectedCount", { count: selectedCount })}
         </span>
       </span>
-      <span className="cleanup-item-figures">
-        <strong>{formatBytes(group.reclaimable_bytes, locale)}</strong>
-        <small>{t("cleanup.reclaimableLabel")}</small>
-      </span>
+      <SizeFigure
+        className="cleanup-item-figures"
+        value={formatBytes(group.reclaimable_bytes, locale)}
+        caption={t("cleanup.reclaimableLabel")}
+      />
       <DisclosureChevron open={expanded} />
     </button>
   );

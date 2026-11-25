@@ -74,6 +74,7 @@ import {
   ReviewWarning,
 } from "@/components/Review";
 import { DisclosureChevron } from "@/components/Disclosure";
+import Toolbar from "@/components/Toolbar";
 
 type AppSort = "total" | "data" | "recent" | "name";
 type AppFilter = "all" | "large" | "unused";
@@ -809,7 +810,7 @@ function AppsContent() {
   return (
     <div className="apps-view">
       <section className="apps-panel" aria-label={t("apps.title")}>
-        <div className="apps-toolbar">
+        <Toolbar className="apps-toolbar">
           <SearchField
             containerClassName="cleanup-search"
             value={search}
@@ -850,7 +851,7 @@ function AppsContent() {
           >
             {t("apps.refresh")}
           </Button>
-        </div>
+        </Toolbar>
         <p className="apps-summary">
           <span>
             {t("apps.summary", {

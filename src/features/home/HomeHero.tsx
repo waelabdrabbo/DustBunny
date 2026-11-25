@@ -8,6 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { formatBytes } from "@/lib/format";
 import type { CommonDir, VolumeInfo } from "@/lib/types";
+import RowMark from "@/components/RowMark";
 
 /** The folders the first screen offers beside the home folder. */
 type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
@@ -54,9 +55,9 @@ function StartCard({
         disabled={disabled}
         onClick={onClick}
       >
-        <span className="start-card-mark" aria-hidden="true">
+        <RowMark className="start-card-mark">
           <Icon size={18} />
-        </span>
+        </RowMark>
         <span className="start-card-copy">
           <span className="start-card-title">{title}</span>
           <span className="start-card-meta">{meta}</span>

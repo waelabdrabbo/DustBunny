@@ -11,6 +11,7 @@ import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
 import Tag from "@/components/Tag";
 import LoadingState from "@/components/LoadingState";
+import SizeFigure from "@/components/SizeFigure";
 export default function HistoryPanel({
   currentId,
   roots,
@@ -180,10 +181,11 @@ function RowBody({ scan, locale }: { scan: HistoryEntry; locale: string }) {
           <Tag tone="warning">{t(`coverage.${scan.coverage.confidence}`)}</Tag>
         ) : null}
       </span>
-      <span className="history-figures">
-        <strong>{formatBytes(scan.totals.allocated, locale)}</strong>
-        <small>{formatPercent(scan.coverage.scope_completeness, locale)}</small>
-      </span>
+      <SizeFigure
+        className="history-figures"
+        value={formatBytes(scan.totals.allocated, locale)}
+        caption={formatPercent(scan.coverage.scope_completeness, locale)}
+      />
     </>
   );
 }

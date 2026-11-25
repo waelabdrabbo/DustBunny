@@ -137,14 +137,6 @@
   min-inline-size: 0;
 }
 
-.cloud-remote-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  flex: none;
-}
-
 .cloud-remote-copy {
   display: grid;
   gap: var(--space-0-5);

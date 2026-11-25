@@ -62,6 +62,10 @@ import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
 import InlineLoading from "@/components/InlineLoading";
+import SizeFigure from "@/components/SizeFigure";
+import RowMark from "@/components/RowMark";
+import Kbd from "@/components/Kbd";
+import { ChipButton } from "@/components/Chip";
 function kindKey(hit: SearchHit): string {
   if (hit.is_dir || hit.kind === "dir") return "search.kindFolder";
   if (hit.kind === "symlink") return "search.kindSymlink";
@@ -734,9 +738,9 @@ function SearchOverlayContent() {
                     className="search-command-row"
                     onClick={action.run}
                   >
-                    <span className="search-result-icon" aria-hidden="true">
+                    <RowMark className="search-result-icon" tile size="md">
                       <ActionIcon size={15} />
-                    </span>
+                    </RowMark>
                     <span className="search-command-label">{action.label}</span>
                     <span className="search-command-tag">
                       {t("search.actionBadge")}
@@ -768,15 +772,14 @@ function SearchOverlayContent() {
                 {paletteActions.slice(0, 6).map((action) => {
                   const ActionIcon = action.icon;
                   return (
-                    <button
-                      type="button"
+                    <ChipButton
                       key={action.id}
                       className="search-quick-chip"
                       onClick={action.run}
                     >
                       <ActionIcon size={13} aria-hidden="true" />
                       <span>{action.label}</span>
-                    </button>
+                    </ChipButton>
                   );
                 })}
               </div>
@@ -839,15 +842,14 @@ function SearchOverlayContent() {
               {matchedCommands.map((action) => {
                 const ActionIcon = action.icon;
                 return (
-                  <button
-                    type="button"
+                  <ChipButton
                     key={action.id}
                     className="search-quick-chip"
                     onClick={action.run}
                   >
                     <ActionIcon size={13} aria-hidden="true" />
                     <span>{action.label}</span>
-                  </button>
+                  </ChipButton>
                 );
               })}
             </div>
@@ -924,14 +926,16 @@ function SearchOverlayContent() {
                     }}
                     onClick={() => void openHit(hit)}
                   >
-                    <span
+                    <RowMark
                       className={cn(
                         "search-result-icon",
                         hit.is_dir && "folder",
                       )}
+                      tile
+                      size="md"
                     >
                       <Icon size={15} />
-                    </span>
+                    </RowMark>
                     <span className="search-result-copy">
                       <span className="search-result-name" dir="auto">
                         {hit.name}
@@ -940,12 +944,11 @@ function SearchOverlayContent() {
                         {hit.path}
                       </span>
                     </span>
-                    <span className="search-result-figures">
-                      <strong>
-                        {formatBytes(hit.allocated, i18n.language)}
-                      </strong>
-                      <small>{t(kindKey(hit))}</small>
-                    </span>
+                    <SizeFigure
+                      className="search-result-figures"
+                      value={formatBytes(hit.allocated, i18n.language)}
+                      caption={t(kindKey(hit))}
+                    />
                   </div>
                 </ContextMenu>
               );
@@ -966,22 +969,22 @@ function SearchOverlayContent() {
 
         <div className="search-footer">
           <span>
-            <kbd className="kbd">↑</kbd>
-            <kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd> {t("shortcuts.navigateResults")}
           </span>
           <span>
-            <kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}
+            <Kbd>↵</Kbd> {t("shortcuts.openResult")}
           </span>
           <span>
-            <kbd className="kbd">{mod}</kbd>
-            <kbd className="kbd">↵</kbd> {revealLabel}
+            <Kbd>{mod}</Kbd>
+            <Kbd>↵</Kbd> {revealLabel}
           </span>
           <button
             type="button"
             className="search-footer-close"
             onClick={() => setOpen(false)}
           >
-            <kbd className="kbd">esc</kbd> {t("common.close")}
+            <Kbd>esc</Kbd> {t("common.close")}
           </button>
         </div>
       </DialogShell>

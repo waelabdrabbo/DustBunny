@@ -88,6 +88,8 @@ import {
   ReviewRow,
   ReviewWarning,
 } from "@/components/Review";
+import RowMark from "@/components/RowMark";
+import Toolbar from "@/components/Toolbar";
 interface Props {
   scanId: string;
   embedded?: boolean;
@@ -1339,9 +1341,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     aria-pressed={category === value}
                     onClick={() => setCategory(value)}
                   >
-                    <span className="cleanup-cat-icon">
+                    <RowMark className="cleanup-cat-icon">
                       <Icon size={15} />
-                    </span>
+                    </RowMark>
                     <span className="cleanup-cat-copy">
                       <strong>{label}</strong>
                       <small dir={value === "duplicates" ? undefined : "ltr"}>
@@ -1681,7 +1683,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
           ) : null}
 
-          <div className="cleanup-list-tools">
+          <Toolbar className="cleanup-list-tools">
             <SearchField
               containerClassName="cleanup-search"
               value={search}
@@ -1702,7 +1704,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 }))}
               />
             ) : null}
-          </div>
+          </Toolbar>
 
           {category === "duplicates" ? (
             <DuplicateGroupList

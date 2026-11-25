@@ -58,6 +58,8 @@ import TextButton from "@/components/TextButton";
 import { DEFAULT_INSPECTOR_ROW_HEIGHT, fitItemCount } from "@/lib/moreGroup";
 import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
 import LoadingState from "@/components/LoadingState";
+import SizeFigure from "@/components/SizeFigure";
+import RowMark from "@/components/RowMark";
 interface Props {
   scanId: string;
   focus: LayoutNode;
@@ -901,25 +903,22 @@ export default function Inspector({
               className="child-main is-folder"
               onClick={pageSlice.moreGroup.onOpen}
             >
-              <span className="child-icon">
+              <RowMark className="child-icon" tile>
                 <StackIcon size={15} />
-              </span>
+              </RowMark>
               <span className="child-copy">
                 <span className="child-name">
                   {t("chart.otherShort", { count: pageSlice.moreGroup.count })}
                 </span>
               </span>
-              <span className="child-figures">
-                <strong>
-                  {formatBytes(pageSlice.moreGroup.bytes, locale)}
-                </strong>
-                <small>
-                  {formatPercent(
-                    percentOf(pageSlice.moreGroup.bytes, total),
-                    locale,
-                  )}
-                </small>
-              </span>
+              <SizeFigure
+                className="child-figures"
+                value={formatBytes(pageSlice.moreGroup.bytes, locale)}
+                caption={formatPercent(
+                  percentOf(pageSlice.moreGroup.bytes, total),
+                  locale,
+                )}
+              />
               <CaretRightIcon size={14} className="rtl-flip child-chevron" />
               <span
                 className="child-bar"
@@ -939,17 +938,18 @@ export default function Inspector({
                 className="child-main"
                 onClick={hiddenSpace.onOpen}
               >
-                <span className="child-icon">
+                <RowMark className="child-icon" tile>
                   <WarningCircleIcon size={15} />
-                </span>
+                </RowMark>
                 <span className="child-copy">
                   <span className="child-name">
                     {t("coverage.hiddenTitle")}
                   </span>
                 </span>
-                <span className="child-figures">
-                  <strong>{formatBytes(hiddenSpace.bytes, locale)}</strong>
-                </span>
+                <SizeFigure
+                  className="child-figures"
+                  value={formatBytes(hiddenSpace.bytes, locale)}
+                />
                 <CaretRightIcon size={14} className="rtl-flip child-chevron" />
               </button>
             </Tooltip>
@@ -1105,18 +1105,19 @@ const ChildRow = memo(function ChildRow({
           aria-keyshortcuts={stage ? "Delete" : undefined}
           {...itemProps}
         >
-          <span className="child-icon">
+          <RowMark className="child-icon" tile>
             <Icon size={15} />
-          </span>
+          </RowMark>
           <span className="child-copy">
             <span className="child-name" dir="auto">
               {row.name}
             </span>
           </span>
-          <span className="child-figures">
-            <strong>{formatBytes(bytes, locale)}</strong>
-            <small>{formatPercent(fraction, locale)}</small>
-          </span>
+          <SizeFigure
+            className="child-figures"
+            value={formatBytes(bytes, locale)}
+            caption={formatPercent(fraction, locale)}
+          />
           {row.is_dir ? (
             <CaretRightIcon size={14} className="rtl-flip child-chevron" />
           ) : (

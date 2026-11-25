@@ -31,6 +31,8 @@ import { buildShortcutGroups, ShortcutChords } from "./ShortcutSheet";
 import "./help.css";
 import DialogShell from "@/components/DialogShell";
 import { DisclosureChevron } from "@/components/Disclosure";
+import Kbd from "@/components/Kbd";
+import { ChipButton } from "@/components/Chip";
 
 type TopicGroupKey = "start" | "cleanup" | "system" | "troubleshooting";
 
@@ -550,7 +552,7 @@ function HelpBody() {
                             <div className="help-inline-hints">
                               {CHART_KEY_HINTS.map((hint) => (
                                 <span className="help-key-hint" key={hint.key}>
-                                  <kbd className="kbd">{hint.key}</kbd>
+                                  <Kbd>{hint.key}</Kbd>
                                   <span>{t(hint.labelKey)}</span>
                                 </span>
                               ))}
@@ -564,8 +566,7 @@ function HelpBody() {
                                   key={example}
                                   hint={t("help.trySearch", { example })}
                                 >
-                                  <button
-                                    type="button"
+                                  <ChipButton
                                     dir="ltr"
                                     className="help-operator-chip"
                                     onClick={() => trySearchExample(example)}
@@ -575,7 +576,7 @@ function HelpBody() {
                                       aria-hidden="true"
                                     />
                                     <code>{example}</code>
-                                  </button>
+                                  </ChipButton>
                                 </Tooltip>
                               ))}
                             </div>

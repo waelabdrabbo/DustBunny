@@ -2,6 +2,7 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
+import Kbd from "@/components/Kbd";
 
 export default function SearchLauncher() {
   const { t } = useTranslation();
@@ -24,9 +25,7 @@ export default function SearchLauncher() {
       <span className="search-launcher-label" dir="auto">
         {t("common.search")}
       </span>
-      <span className="kbd" aria-hidden="true">
-        {mod} K
-      </span>
+      <Kbd aria-hidden="true">{mod} K</Kbd>
     </button>
   );
 }

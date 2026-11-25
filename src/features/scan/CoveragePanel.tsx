@@ -46,6 +46,7 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SectionHeading from "@/components/SectionHeading";
 import { DisclosureChevron } from "@/components/Disclosure";
+import StatList from "@/components/StatList";
 
 const THIN_SIZES_GB = [1, 2, 5, 10] as const;
 const BYTES_PER_GB = 1000 ** 3;
@@ -387,28 +388,28 @@ export default function CoveragePanel({
             {confidenceLabel}
           </span>
           <p className="coverage-copy">{confidenceCopy}</p>
-          <div className="coverage-facts">
-            <div>
-              <span>{t("coverage.bytes")}</span>
-              <strong>{formatBytes(report.bytes.allocated, locale)}</strong>
-            </div>
-            <div>
-              <span>{t("coverage.volumeUsed")}</span>
-              <strong className={showVolume ? undefined : "fact-missing"}>
-                {showVolume
+          <StatList
+            className="coverage-facts"
+            variant="figures"
+            items={[
+              {
+                label: t("coverage.bytes"),
+                value: formatBytes(report.bytes.allocated, locale),
+              },
+              {
+                label: t("coverage.volumeUsed"),
+                value: showVolume
                   ? formatBytes(volume.used, locale)
-                  : volumeMissingLabel}
-              </strong>
-            </div>
-            <div>
-              <span>{t("coverage.duration")}</span>
-              <strong>{formatDuration(report.duration_ms)}</strong>
-            </div>
-            <div>
-              <span>{t("coverage.issues")}</span>
-              <strong>{report.issue_count}</strong>
-            </div>
-          </div>
+                  : volumeMissingLabel,
+                muted: !showVolume,
+              },
+              {
+                label: t("coverage.duration"),
+                value: formatDuration(report.duration_ms),
+              },
+              { label: t("coverage.issues"), value: report.issue_count },
+            ]}
+          />
         </div>
       </div>
 
@@ -565,58 +566,51 @@ export default function CoveragePanel({
 
       <section className="coverage-card">
         <SectionHeading title={t("coverage.counts")} level={3} compact />
-        <dl className="coverage-counts">
-          <Count
-            label={t("coverage.dirsVisited")}
-            value={report.counts.dirs_visited}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.files")}
-            value={report.counts.files}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.denied")}
-            value={report.counts.dirs_denied}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.errors")}
-            value={report.counts.errors}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.symlinks")}
-            value={report.counts.symlinks}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.hardlinks")}
-            value={report.counts.hardlinks}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.placeholders")}
-            value={report.counts.placeholders}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.excluded")}
-            value={report.counts.excluded_entries}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.mounts")}
-            value={report.counts.skipped_mounts}
-            locale={locale}
-          />
-          <Count
-            label={t("coverage.mountAliases")}
-            value={report.counts.mount_aliases ?? 0}
-            locale={locale}
-          />
-        </dl>
+        <StatList
+          className="coverage-counts"
+          items={[
+            {
+              label: t("coverage.dirsVisited"),
+              value: formatCount(report.counts.dirs_visited, locale),
+            },
+            {
+              label: t("coverage.files"),
+              value: formatCount(report.counts.files, locale),
+            },
+            {
+              label: t("coverage.denied"),
+              value: formatCount(report.counts.dirs_denied, locale),
+            },
+            {
+              label: t("coverage.errors"),
+              value: formatCount(report.counts.errors, locale),
+            },
+            {
+              label: t("coverage.symlinks"),
+              value: formatCount(report.counts.symlinks, locale),
+            },
+            {
+              label: t("coverage.hardlinks"),
+              value: formatCount(report.counts.hardlinks, locale),
+            },
+            {
+              label: t("coverage.placeholders"),
+              value: formatCount(report.counts.placeholders, locale),
+            },
+            {
+              label: t("coverage.excluded"),
+              value: formatCount(report.counts.excluded_entries, locale),
+            },
+            {
+              label: t("coverage.mounts"),
+              value: formatCount(report.counts.skipped_mounts, locale),
+            },
+            {
+              label: t("coverage.mountAliases"),
+              value: formatCount(report.counts.mount_aliases ?? 0, locale),
+            },
+          ]}
+        />
         <div className="volume-note">
           <HardDriveIcon size={14} />
           <span>
@@ -744,21 +738,4 @@ function ConfidenceIcon({ confidence }: { confidence: Confidence }) {
   if (confidence === "high") return <CheckCircleIcon size={13} />;
   if (confidence === "low") return <ShieldWarningIcon size={13} />;
   return <WarningIcon size={13} />;
-}
-
-function Count({
-  label,
-  value,
-  locale,
-}: {
-  label: string;
-  value: number;
-  locale: string;
-}) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{formatCount(value, locale)}</dd>
-    </div>
-  );
 }

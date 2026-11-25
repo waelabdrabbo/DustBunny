@@ -16,6 +16,8 @@ import Tooltip from "@/components/Tooltip";
 import EmptyState from "@/components/EmptyState";
 import type { CleanupItem } from "@/lib/types";
 import { DisclosureChevron } from "@/components/Disclosure";
+import SizeFigure from "@/components/SizeFigure";
+import RowMark from "@/components/RowMark";
 
 export type CleanupListRow =
   | { kind: "item"; item: CleanupItem; nested?: boolean }
@@ -186,9 +188,9 @@ const GroupRow = memo(function GroupRow({
       aria-expanded={row.expanded}
       onClick={() => onToggleGroup(row.key)}
     >
-      <span className="cleanup-item-icon">
+      <RowMark className="cleanup-item-icon">
         <CopyIcon size={15} />
-      </span>
+      </RowMark>
       <span className="cleanup-item-copy">
         <span className="cleanup-item-title">
           <span className="cleanup-item-name" dir="auto">
@@ -202,9 +204,10 @@ const GroupRow = memo(function GroupRow({
           {t("cleanup.selectedCount", { count: row.selected })}
         </span>
       </span>
-      <span className="cleanup-item-figures">
-        <strong>{formatBytes(row.allocated, locale)}</strong>
-      </span>
+      <SizeFigure
+        className="cleanup-item-figures"
+        value={formatBytes(row.allocated, locale)}
+      />
       <DisclosureChevron open={row.expanded} />
     </button>
   );
@@ -258,9 +261,9 @@ const CleanupRow = memo(function CleanupRow({
           data-index={index}
           onClick={() => onToggle(item.node_id)}
         >
-          <span className={cn("cleanup-item-icon", item.is_dir && "folder")}>
+          <RowMark className={cn("cleanup-item-icon", item.is_dir && "folder")}>
             <Icon size={15} />
-          </span>
+          </RowMark>
           <span className="cleanup-item-copy">
             <span className="cleanup-item-title">
               <span className="cleanup-item-name" dir="auto">
@@ -292,18 +295,19 @@ const CleanupRow = memo(function CleanupRow({
               {t(`cleanup.${item.safety}`)}
             </span>
           ) : null}
-          <span className="cleanup-item-figures">
-            <strong>{formatBytes(item.allocated, locale)}</strong>
-            <small>
-              {date
+          <SizeFigure
+            className="cleanup-item-figures"
+            value={formatBytes(item.allocated, locale)}
+            caption={
+              date
                 ? formatDate(date, locale, {
                     year: "numeric",
                     month: "short",
                     day: "numeric",
                   })
-                : "—"}
-            </small>
-          </span>
+                : "—"
+            }
+          />
         </button>
       </div>
     </ContextMenu>
