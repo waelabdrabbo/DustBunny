@@ -1058,7 +1058,6 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                 <section className="settings-section" id="menu-bar">
                   <div className="settings-section-head">
                     <h4>{t("settings.traySectionTitle")}</h4>
-                    <p>{t("settings.traySectionHint")}</p>
                   </div>
                   <div className="settings-group-card">
                     <ToggleRow
@@ -1243,6 +1242,9 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
             {activeTab === "scanning" ? (
               <>
                 <section className="settings-section" id="scanning">
+                  <div className="settings-section-head">
+                    <h4>{t("settings.scanOptions")}</h4>
+                  </div>
                   <div className="settings-group-card settings-scanning-card">
                     <ScanSettingsFields
                       settings={draft}
@@ -1472,6 +1474,9 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                   className="settings-section danger-zone-section"
                   id="danger"
                 >
+                  <div className="settings-section-head">
+                    <h4>{t("settings.dangerZoneTitle")}</h4>
+                  </div>
                   <div className="settings-group-card">
                     <div className="settings-row">
                       <div className="settings-row-copy">
@@ -1505,7 +1510,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
             {activeTab === "index" ? (
               <section className="settings-section index-settings" id="index">
                 <div className="settings-section-head">
-                  <p>{t("settings.indexSubtitle")}</p>
+                  <h4>{t("settings.indexSection")}</h4>
                 </div>
                 <div className="settings-group-card">
                   <div className="settings-row is-stacked">
@@ -1698,6 +1703,9 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
             {activeTab === "about" ? (
               <section className="settings-section about-section" id="about">
+                <div className="settings-section-head">
+                  <h4>{t("settings.aboutSection")}</h4>
+                </div>
                 <div className="settings-group-card">
                   <div className="settings-row is-stacked">
                     <div className="settings-row-head">

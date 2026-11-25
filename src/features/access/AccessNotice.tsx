@@ -212,7 +212,6 @@ export function AccessSettings() {
     <section className="settings-section access-settings" id="access">
       <div className="settings-section-head">
         <h4>{t("access.settingsTitle")}</h4>
-        <p>{t("access.settingsHint")}</p>
       </div>
       <div className="settings-group-card">
         <div className="settings-row">

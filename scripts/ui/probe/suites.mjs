@@ -4244,35 +4244,33 @@ export async function densitySuite(page) {
   await goRoute(page, "#/help", ".help-dialog");
   await sleep(300);
   const helpIndex = await page.evaluate(`(function(){
-    var nav = document.querySelector('.help-side nav');
-    var links = Array.from(document.querySelectorAll('.help-side nav a')).filter(function(link){
-      return link.getBoundingClientRect().width > 0;
+    var list = document.querySelector('.help-side [role="tablist"]');
+    var tabs = Array.from(document.querySelectorAll('.help-side [role="tab"]')).filter(function(tab){
+      return tab.getBoundingClientRect().width > 0;
     });
-    var button = document.querySelector('.help-main-head .help-shortcuts-button');
+    var panel = document.getElementById('help-panel');
     return {
-      navDisplay: nav ? getComputedStyle(nav).display : null,
-      navWidth: nav ? nav.getBoundingClientRect().width : 0,
-      links: links.length,
-      buttonVisible: button ? button.getBoundingClientRect().width > 0 : false,
-      captionVisible: Array.from(document.querySelectorAll('.help-nav-group > span')).some(function(caption){
-        return getComputedStyle(caption).display !== 'none';
-      })
+      listDisplay: list ? getComputedStyle(list).display : null,
+      listWidth: list ? list.getBoundingClientRect().width : 0,
+      tabs: tabs.length,
+      orientation: list ? list.getAttribute('aria-orientation') : null,
+      panelVisible: panel ? panel.getBoundingClientRect().width > 0 : false
     };
   })()`);
   checks.push(
     check(
       "density.help-index",
-      helpIndex.navDisplay !== "none" &&
-        helpIndex.navWidth > 0 &&
-        helpIndex.links >= 5 &&
-        helpIndex.buttonVisible &&
-        helpIndex.captionVisible,
+      helpIndex.listDisplay !== "none" &&
+        helpIndex.listWidth > 0 &&
+        helpIndex.tabs === 4 &&
+        helpIndex.orientation === "vertical" &&
+        helpIndex.panelVisible,
       {
         phase: 5,
         expected:
-          "grouped topic list in the dialog sidebar plus the Shortcuts button in the header at 980px",
+          "a vertical group list beside the visible topics panel at 980px",
         actual: helpIndex,
-        selector: ".help-side nav",
+        selector: '.help-side [role="tablist"]',
         target: "src/styles/app.css",
       },
     ),
@@ -4750,18 +4748,18 @@ export async function densitySuite(page) {
   await goRoute(page, "#/help", ".help-dialog");
   await sleep(600);
   const helpState = await page.evaluate(`(function(){
-    var dupes = [];
-    Array.prototype.forEach.call(document.querySelectorAll('.help-nav-group'), function (group) {
-      var label = group.querySelector(':scope > span');
-      var link = group.querySelector('a');
-      if (label && link && label.textContent.trim() === link.textContent.trim()) {
-        dupes.push(label.textContent.trim());
-      }
+    var labels = Array.prototype.map.call(document.querySelectorAll('.help-side [role="tab"]'), function (tab) {
+      return tab.textContent.trim();
     });
+    var dupes = labels.filter(function (label, index) {
+      return labels.indexOf(label) !== index;
+    });
+    var title = document.querySelector('.help-dialog-title');
     var body = document.querySelector('.help-topic p');
     return {
       icons: document.querySelectorAll('.help-topic-icon').length,
-      headerButton: !!document.querySelector('.help-main-head .help-shortcuts-button'),
+      title: title ? title.textContent.trim() : null,
+      tabs: labels.length,
       dupes: dupes,
       bodySize: body ? parseFloat(getComputedStyle(body).fontSize) : null
     };
@@ -4770,14 +4768,15 @@ export async function densitySuite(page) {
     check(
       "density.help-dialog",
       helpState.icons === 0 &&
-        helpState.headerButton &&
+        helpState.title === "Help" &&
+        helpState.tabs === 4 &&
         helpState.dupes.length === 0 &&
         helpState.bodySize != null &&
         helpState.bodySize >= 14,
       {
         phase: 5,
         expected:
-          "text-only topics, no version/duplicate labels, shortcuts in the header, readable body",
+          "text-only topics, one title, four unique group tabs, readable body",
         actual: helpState,
         selector: ".help-dialog",
         target: "src/features/help/HelpDialog.tsx",
@@ -5083,11 +5082,11 @@ export async function densitySuite(page) {
   await sleep(500);
   const narrowHelp = await page.evaluate(`(function(){
     var layout = document.querySelector('.help-layout');
-    var button = document.querySelector('.help-main-head .help-shortcuts-button');
+    var field = document.querySelector('.help-main-head .help-search');
     return {
       overflowX: document.documentElement.scrollWidth - innerWidth,
       columns: layout ? getComputedStyle(layout).gridTemplateColumns : null,
-      headerButton: button ? button.getBoundingClientRect().width > 0 : false,
+      searchVisible: field ? field.getBoundingClientRect().width > 0 : false,
       bodySize: (function () {
         var p = document.querySelector('.help-topic p');
         return p ? parseFloat(getComputedStyle(p).fontSize) : null;
@@ -5100,13 +5099,13 @@ export async function densitySuite(page) {
       narrowHelp.overflowX <= 0 &&
         narrowHelp.columns != null &&
         narrowHelp.columns.trim().split(/\s+/).length === 2 &&
-        narrowHelp.headerButton &&
+        narrowHelp.searchVisible &&
         narrowHelp.bodySize != null &&
         narrowHelp.bodySize >= 14,
       {
         phase: 5,
         expected:
-          "topic list beside the topics, header action visible, no overflow",
+          "topic list beside the topics at 980px, filter field in the header, no overflow",
         actual: narrowHelp,
         selector: ".help-layout",
         target: "src/features/help/HelpDialog.tsx",
@@ -6162,7 +6161,6 @@ export async function rtlSuite(page) {
     const settingsRtl = await page.evaluate(`(function(){
       var root = document.querySelector('#menu-bar');
       var title = root ? root.querySelector('.settings-section-head h4') : null;
-      var hint = root ? root.querySelector('.settings-section-head p') : null;
       var card = root ? root.querySelector('.settings-group-card') : null;
       var thresholds = root ? root.querySelector('.settings-threshold-row') : null;
       var cardRect = card ? card.getBoundingClientRect() : null;
@@ -6171,7 +6169,6 @@ export async function rtlSuite(page) {
         dir: document.documentElement.dir,
         overflowX: document.documentElement.scrollWidth - innerWidth,
         title: title ? title.textContent.trim() : null,
-        hint: hint ? hint.textContent.trim() : null,
         thresholdsInside:
           cardRect && thresholdRect
             ? thresholdRect.left >= cardRect.left - 1 && thresholdRect.right <= cardRect.right + 1
@@ -6184,7 +6181,6 @@ export async function rtlSuite(page) {
         settingsRtl.dir === "rtl" &&
           settingsRtl.overflowX <= 0 &&
           /[\u0600-\u06FF]/.test(settingsRtl.title || "") &&
-          /[\u0600-\u06FF]/.test(settingsRtl.hint || "") &&
           settingsRtl.thresholdsInside,
         {
           phase: 5,

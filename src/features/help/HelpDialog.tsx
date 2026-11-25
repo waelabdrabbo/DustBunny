@@ -5,7 +5,6 @@ import {
   BookOpenText,
   Check,
   ChevronDown,
-  Command,
   Copy,
   ExternalLink,
   Search,
@@ -19,7 +18,6 @@ import { cn } from "@/lib/format";
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 import { useReturnFocus } from "@/lib/useReturnFocus";
-import { useReducedMotion } from "@/lib/useReducedMotion";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
@@ -27,6 +25,7 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import SearchField from "@/components/SearchField";
+import Tabs from "@/components/Tabs";
 import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
 import Tooltip from "@/components/Tooltip";
@@ -69,43 +68,6 @@ const CHART_KEY_HINTS = [
   { key: "Backspace", labelKey: "shortcuts.zoomOut" },
 ];
 
-const TOP_ANCHOR_PX = 48;
-
-export interface TopicOffset {
-  id: string;
-  top: number;
-}
-
-export function resolveActiveTopicId(
-  items: TopicOffset[],
-  scrollTop: number,
-  clientHeight: number,
-  scrollHeight: number,
-): string | null {
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (!first || !last) return null;
-  const maxScroll = Math.max(0, scrollHeight - clientHeight);
-  if (maxScroll <= 0) return first.id;
-
-  const remaining = Math.max(0, maxScroll - scrollTop);
-  const glideDistance = Math.min(clientHeight * 0.6, maxScroll);
-  const progress =
-    glideDistance > 0 && remaining < glideDistance
-      ? 1 - remaining / glideDistance
-      : 0;
-
-  const endLine = Math.max(TOP_ANCHOR_PX, last.top + 2);
-  const readingLine = TOP_ANCHOR_PX + (endLine - TOP_ANCHOR_PX) * progress;
-
-  let active = first.id;
-  for (const item of items) {
-    if (item.top <= readingLine) active = item.id;
-    else break;
-  }
-  return active;
-}
-
 export default function HelpDialog() {
   const open = useAppStore((state) => state.helpOpen);
   const closeHelp = useAppStore((state) => state.closeHelp);
@@ -135,7 +97,6 @@ export default function HelpDialog() {
 function HelpBody() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const setShortcutsOpen = useAppStore((state) => state.setShortcutsOpen);
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
   const setSearchOpen = useAppStore((state) => state.setSearchOpen);
   const platform = useAppStore((state) => state.platform);
@@ -151,16 +112,14 @@ function HelpBody() {
     closeHelp();
     navigate(action.to);
   };
-  const reducedMotion = useReducedMotion();
   const mod = useModifierLabel();
   const accessStatus = useAccessStatus();
   const fdaState = accessStatus.data?.full_disk_access;
 
   const [query, setQuery] = useState("");
-  const [activeId, setActiveId] = useState("getting-started");
+  const [activeGroup, setActiveGroup] = useState<TopicGroupKey>("start");
   const [copiedCli, setCopiedCli] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
-  const clickLockedRef = useRef(false);
   const [openTrouble, setOpenTrouble] = useState<Record<string, boolean>>(
     () => ({
       [platform === "macos" ? "fda" : "watcher"]: true,
@@ -334,11 +293,6 @@ function HelpBody() {
     );
   }, [needle, topics]);
 
-  const filteredIds = useMemo(
-    () => new Set(filtered.map((topic) => topic.id)),
-    [filtered],
-  );
-
   const matchedShortcuts = useMemo(() => {
     if (!needle) return [];
     const shortcutGroups = buildShortcutGroups(mod);
@@ -370,98 +324,10 @@ function HelpBody() {
     return hits;
   }, [mod, needle, t]);
 
-  useEffect(() => {
-    const scroller = scrollRef.current;
-    if (!scroller || filtered.length === 0) return;
-
-    let frame = 0;
-
-    const updateActive = () => {
-      frame = 0;
-      if (clickLockedRef.current) return;
-      const scrollerTop = scroller.getBoundingClientRect().top;
-      const offsets: TopicOffset[] = [];
-      for (const topic of filtered) {
-        const element = document.getElementById(topic.id);
-        if (!element) continue;
-        offsets.push({
-          id: topic.id,
-          top: element.getBoundingClientRect().top - scrollerTop,
-        });
-      }
-      const next = resolveActiveTopicId(
-        offsets,
-        scroller.scrollTop,
-        scroller.clientHeight,
-        scroller.scrollHeight,
-      );
-      if (next) setActiveId((current) => (current === next ? current : next));
-    };
-
-    const scheduleUpdate = () => {
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(updateActive);
-    };
-
-    const unlock = () => {
-      if (!clickLockedRef.current) return;
-      clickLockedRef.current = false;
-      scheduleUpdate();
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target === scroller) unlock();
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "ArrowDown" ||
-        event.key === "ArrowUp" ||
-        event.key === "PageDown" ||
-        event.key === "PageUp" ||
-        event.key === "Home" ||
-        event.key === "End" ||
-        event.key === " "
-      ) {
-        unlock();
-      }
-    };
-
-    scroller.addEventListener("scroll", scheduleUpdate, { passive: true });
-    scroller.addEventListener("wheel", unlock, { passive: true });
-    scroller.addEventListener("touchstart", unlock, { passive: true });
-    scroller.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("resize", scheduleUpdate, { passive: true });
-    window.addEventListener("keydown", onKeyDown);
-
-    scheduleUpdate();
-
-    return () => {
-      if (frame !== 0) cancelAnimationFrame(frame);
-      scroller.removeEventListener("scroll", scheduleUpdate);
-      scroller.removeEventListener("wheel", unlock);
-      scroller.removeEventListener("touchstart", unlock);
-      scroller.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("resize", scheduleUpdate);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [filtered, openTrouble]);
-
-  const jumpTo = (topic: Topic) => {
+  const selectGroup = (value: string) => {
     setQuery("");
-    clickLockedRef.current = true;
-    setActiveId(topic.id);
-    if (topic.group === "troubleshooting") {
-      setOpenTrouble((current) =>
-        current[topic.id] ? current : { ...current, [topic.id]: true },
-      );
-    }
-    requestAnimationFrame(() => {
-      document.getElementById(topic.id)?.scrollIntoView({
-        block: "start",
-        behavior: reducedMotion ? "auto" : "smooth",
-      });
-    });
+    setActiveGroup(value as TopicGroupKey);
+    scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const toggleTrouble = (id: string) => {
@@ -509,38 +375,19 @@ function HelpBody() {
         <Dialog.Title className="help-dialog-title">
           {t("help.title")}
         </Dialog.Title>
-        <nav aria-label={t("help.onThisPage")}>
-          {groups.map((group) => {
-            const items = topics.filter((topic) => topic.group === group.key);
-            return (
-              <div className="help-nav-group" key={group.key}>
-                <span>{group.label}</span>
-                {items.map((topic) => {
-                  const isActive = activeId === topic.id;
-                  const isDimmed =
-                    Boolean(needle) && !filteredIds.has(topic.id);
-                  return (
-                    <a
-                      key={topic.id}
-                      href={`#${topic.id}`}
-                      className={cn(
-                        isActive && "is-active",
-                        isDimmed && "is-dimmed",
-                      )}
-                      aria-current={isActive ? "location" : undefined}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        jumpTo(topic);
-                      }}
-                    >
-                      {topic.title}
-                    </a>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
+        <Tabs
+          className="help-nav"
+          orientation="vertical"
+          items={groups.map((group) => ({
+            value: group.key,
+            label: group.label,
+          }))}
+          value={activeGroup}
+          onChange={selectGroup}
+          label={t("help.title")}
+          idPrefix="help-tab"
+          controlsId={() => "help-panel"}
+        />
       </aside>
 
       <div className="help-main">
@@ -561,21 +408,17 @@ function HelpBody() {
               })}
             </p>
           ) : null}
-          <Button
-            type="button"
-            className="help-shortcuts-button"
-            onClick={() => setShortcutsOpen(true)}
-            variant="ghost"
-          >
-            <Command size={14} aria-hidden="true" />
-            {t("help.shortcutsTitle")}
-            <kbd className="kbd">?</kbd>
-          </Button>
           <DialogCloseButton />
         </div>
 
         <div className="help-scroll" ref={scrollRef}>
-          <div className="help-content selectable">
+          <div
+            className="help-content selectable"
+            role="tabpanel"
+            id="help-panel"
+            aria-labelledby={needle ? undefined : `help-tab-${activeGroup}`}
+            aria-label={needle ? t("help.title") : undefined}
+          >
             {!hasResults ? (
               <EmptyState
                 icon={BookOpenText}
@@ -589,6 +432,7 @@ function HelpBody() {
             ) : null}
 
             {groups.map((group) => {
+              if (!needle && group.key !== activeGroup) return null;
               const items = filtered.filter(
                 (topic) => topic.group === group.key,
               );
@@ -800,20 +644,7 @@ function HelpBody() {
 
             {matchedShortcuts.length > 0 ? (
               <section className="help-group help-shortcut-matches">
-                <div className="help-group-head">
-                  <h3>{t("help.matchingShortcuts")}</h3>
-                  <TextButton
-                    type="button"
-                    onClick={() => setShortcutsOpen(true)}
-                  >
-                    {t("help.allShortcuts")}
-                    <ArrowRight
-                      size={13}
-                      className="rtl-flip"
-                      aria-hidden="true"
-                    />
-                  </TextButton>
-                </div>
+                <h3>{t("help.matchingShortcuts")}</h3>
                 <div className="help-topic-grid">
                   {matchedShortcuts.map((item) => (
                     <div className="shortcut-row" key={item.key}>

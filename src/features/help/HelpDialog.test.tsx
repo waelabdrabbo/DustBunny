@@ -5,17 +5,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { TooltipProvider } from "@/components/Tooltip";
 import { useAppStore } from "@/lib/store";
-import HelpDialog, { resolveActiveTopicId } from "./HelpDialog";
+import HelpDialog from "./HelpDialog";
 import ShortcutSheet from "./ShortcutSheet";
 
-const scrollIntoView = vi.fn();
 const writeText = vi.fn();
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  scrollIntoView.mockReset();
   writeText.mockReset().mockResolvedValue(undefined);
-  Element.prototype.scrollIntoView = scrollIntoView;
+  Element.prototype.scrollTo = vi.fn();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText },
@@ -48,34 +46,45 @@ function renderPage() {
 }
 
 describe("HelpDialog", () => {
-  it("scrolls to a topic without taking over the route hash", async () => {
+  it("lists only the topic groups, like Settings, with no shortcuts button", () => {
     renderPage();
-    const hash = window.location.hash;
 
-    screen.getByRole("link", { name: "Reading the charts" }).click();
-
-    await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    expect(scrollIntoView).toHaveBeenCalledWith(
-      expect.objectContaining({ block: "start" }),
-    );
-    expect(window.location.hash).toBe(hash);
-    expect(document.getElementById("charts")).not.toBeNull();
+    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    expect(tabs).toEqual(["Basics", "Cleanup", "System", "Troubleshooting"]);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Shortcuts/ })).toBeNull();
   });
 
-  it("clears the search so a filtered topic can be reached", async () => {
+  it("shows one group at a time and switches from the side list", () => {
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Basics" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(document.getElementById("charts")).not.toBeNull();
+    expect(document.getElementById("cleanup")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
+
+    expect(screen.getByRole("tab", { name: "Cleanup" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(document.getElementById("cleanup")).not.toBeNull();
+    expect(document.getElementById("charts")).toBeNull();
+  });
+
+  it("clears the search when a group is chosen", () => {
     renderPage();
     const input = screen.getByLabelText("Filter help topics");
 
     fireEvent.change(input, { target: { value: "sunburst" } });
     expect(document.getElementById("cleanup")).toBeNull();
 
-    screen.getByRole("link", { name: "Cleaning safely" }).click();
+    fireEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 
-    await vi.waitFor(() =>
-      expect(document.getElementById("cleanup")).not.toBeNull(),
-    );
     expect((input as HTMLInputElement).value).toBe("");
-    expect(scrollIntoView).toHaveBeenCalled();
+    expect(document.getElementById("cleanup")).not.toBeNull();
   });
 
   it("indexes troubleshooting in search and hides it when nothing matches", () => {
@@ -97,6 +106,7 @@ describe("HelpDialog", () => {
 
   it("includes System Optimization, History, and searchable shortcuts", () => {
     renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
     expect(document.getElementById("debloat")).not.toBeNull();
     expect(document.getElementById("history")).not.toBeNull();
 
@@ -118,6 +128,7 @@ describe("HelpDialog", () => {
 
   it("copies CLI examples when clicking the copy button", async () => {
     renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "System" }));
     fireEvent.click(screen.getByRole("button", { name: "Copy commands" }));
 
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
@@ -136,67 +147,11 @@ describe("HelpDialog", () => {
     );
   });
 
-  it("glides through bottom topics in order and activates the last topic at scroll end", () => {
-    const itemsAt = (scrollTop: number) =>
-      [
-        { id: "privacy", docTop: 1200 },
-        { id: "fda", docTop: 1420 },
-        { id: "watcher", docTop: 1580 },
-        { id: "update-failed", docTop: 1720 },
-      ].map(({ id, docTop }) => ({ id, top: docTop - scrollTop }));
-
-    const clientHeight = 700;
-    const scrollHeight = 1900;
-    const maxScroll = scrollHeight - clientHeight;
-
-    const visited: string[] = [];
-    for (
-      let scrollTop = maxScroll - 420;
-      scrollTop <= maxScroll;
-      scrollTop += 20
-    ) {
-      const active = resolveActiveTopicId(
-        itemsAt(scrollTop),
-        scrollTop,
-        clientHeight,
-        scrollHeight,
-      );
-      if (active && visited[visited.length - 1] !== active) {
-        visited.push(active);
-      }
-    }
-
-    expect(visited).toEqual(["privacy", "fda", "watcher", "update-failed"]);
-    expect(
-      resolveActiveTopicId(
-        itemsAt(maxScroll),
-        maxScroll,
-        clientHeight,
-        scrollHeight,
-      ),
-    ).toBe("update-failed");
-  });
-
-  it("keeps a clicked bottom TOC item active until the user scrolls", async () => {
-    renderPage();
-
-    const link = screen.getByRole("link", { name: "Live updates stopped" });
-    fireEvent.click(link);
-
-    expect(link).toHaveAttribute("aria-current", "location");
-
-    const scroller = document.querySelector(".help-scroll")!;
-    fireEvent.scroll(scroller);
-    await vi.waitFor(() =>
-      expect(link).toHaveAttribute("aria-current", "location"),
-    );
-  });
-
   it("opens as a dialog with the topic list beside the scrolling topics", async () => {
     renderPage();
 
     const dialog = screen.getByRole("dialog", { name: "Help" });
-    const nav = screen.getByRole("navigation");
+    const nav = screen.getByRole("tablist", { name: "Help" });
     const scroller = document.querySelector(".help-scroll")!;
     expect(dialog.contains(nav)).toBe(true);
     expect(scroller.contains(nav)).toBe(false);
