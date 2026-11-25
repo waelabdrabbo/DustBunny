@@ -241,7 +241,7 @@ function SearchOverlayContent() {
         icon: Settings,
         run: () => {
           setOpen(false);
-          navigate("/settings");
+          useAppStore.getState().openSettings();
         },
       },
     ],
@@ -674,7 +674,7 @@ function SearchOverlayContent() {
                   type="button"
                   onClick={() => {
                     setOpen(false);
-                    navigate("/settings#index");
+                    useAppStore.getState().openSettings("index");
                   }}
                 >
                   {t("search.manage")}

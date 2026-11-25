@@ -24,6 +24,18 @@ export interface Toast {
   action?: ToastAction;
 }
 
+export type SettingsSection =
+  "general" | "scanning" | "cleanup" | "index" | "about";
+
+export function settingsSectionFromHash(hash: string): SettingsSection {
+  const id = hash.replace(/^#/, "").toLowerCase();
+  if (id === "scanning" || id === "access") return "scanning";
+  if (id === "cleanup" || id === "storage" || id === "danger") return "cleanup";
+  if (id === "index") return "index";
+  if (id === "about" || id === "updates") return "about";
+  return "general";
+}
+
 interface AppUiState {
   theme: Theme;
   locale: string;
@@ -36,6 +48,8 @@ interface AppUiState {
   chartMetric: ChartMetric;
   liveUpdates: boolean;
   shortcutsOpen: boolean;
+  settingsSection: SettingsSection | null;
+  helpOpen: boolean;
   searchOpen: boolean;
   searchEntry: "pointer" | "keyboard";
   searchSeed: string;
@@ -56,6 +70,10 @@ interface AppUiState {
   setChartMetric: (metric: ChartMetric) => void;
   setLiveUpdates: (enabled: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
+  openSettings: (section?: SettingsSection) => void;
+  closeSettings: () => void;
+  openHelp: () => void;
+  closeHelp: () => void;
   setSearchOpen: (open: boolean, entry?: "pointer" | "keyboard") => void;
   setSearchSeed: (seed: string, sourceHint?: SearchSource | null) => void;
   openSearchInFolder: (folder: string) => void;
@@ -113,6 +131,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   chartMetric: "allocated",
   liveUpdates: true,
   shortcutsOpen: false,
+  settingsSection: null,
+  helpOpen: false,
   searchOpen: false,
   searchEntry: "pointer",
   searchSeed: "",
@@ -152,6 +172,11 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setChartMetric: (chartMetric) => set({ chartMetric }),
   setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  openSettings: (settingsSection = "general") =>
+    set({ settingsSection, helpOpen: false }),
+  closeSettings: () => set({ settingsSection: null }),
+  openHelp: () => set({ helpOpen: true, settingsSection: null }),
+  closeHelp: () => set({ helpOpen: false }),
   setSearchOpen: (searchOpen, entry) =>
     set(entry ? { searchOpen, searchEntry: entry } : { searchOpen }),
   setSearchSeed: (searchSeed, searchSourceHint = null) =>

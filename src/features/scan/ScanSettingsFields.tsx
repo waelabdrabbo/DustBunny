@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import FormField from "@/components/FormField";
+import Switch from "@/components/Switch";
 import type { Settings } from "@/lib/types";
 
 interface Props {
@@ -18,31 +19,26 @@ export default function ScanSettingsFields({
   return (
     <>
       <div className="option-stack">
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={settings.include_hidden}
-            onChange={(event) => update("include_hidden", event.target.checked)}
-          />
+        <label className="switch-row">
           <span>{t("settings.includeHidden")}</span>
-        </label>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={settings.cross_filesystems}
-            onChange={(event) =>
-              update("cross_filesystems", event.target.checked)
-            }
+          <Switch
+            checked={settings.include_hidden}
+            onCheckedChange={(checked) => update("include_hidden", checked)}
           />
+        </label>
+        <label className="switch-row">
           <span>{t("settings.crossFilesystems")}</span>
-        </label>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={settings.live_updates}
-            onChange={(event) => update("live_updates", event.target.checked)}
+          <Switch
+            checked={settings.cross_filesystems}
+            onCheckedChange={(checked) => update("cross_filesystems", checked)}
           />
+        </label>
+        <label className="switch-row">
           <span>{t("settings.liveUpdates")}</span>
+          <Switch
+            checked={settings.live_updates}
+            onCheckedChange={(checked) => update("live_updates", checked)}
+          />
         </label>
       </div>
       <div className="scan-exclude-block">

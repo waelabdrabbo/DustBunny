@@ -126,7 +126,7 @@ on macOS.
    zooms. The rail and page start below the strip.
 3. The rail shows the desktop through vibrancy in light, dark, and system appearance; content
    stays opaque and readable.
-4. The menu bar shows DustBunny, File, Edit, View, Window, Help; Settings… opens the settings page
+4. The menu bar shows DustBunny, File, Edit, View, Window, Help; Settings… opens the settings dialog
    with `Cmd+,`; every menu item routes correctly.
 5. `Cmd+K`, `Cmd+N`, `Cmd+O`, `Cmd+,`, `Cmd+/`, `F1`, `?`, `Esc` behave; they do nothing while a
    modal is open or a select is focused. `Cmd+O` opens the folder picker and starts the scan.

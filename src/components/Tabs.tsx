@@ -21,12 +21,13 @@ interface Props {
   idPrefix: string;
   /** The panel a tab controls, for `aria-controls`. */
   controlsId?: (value: string) => string;
+  orientation?: "horizontal" | "vertical";
   className?: string;
 }
 
 /**
  * The app's tab strip: one skin, one roving tab stop and one arrow-key model,
- * shared by the scan workspace and the remote scan dialog.
+ * shared by the scan workspace, the remote scan dialog and the settings dialog.
  */
 export default function Tabs({
   items,
@@ -35,17 +36,21 @@ export default function Tabs({
   label,
   idPrefix,
   controlsId,
+  orientation = "horizontal",
   className,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const rtl = document.documentElement.dir === "rtl";
+    const vertical = orientation === "vertical";
+    const forward = vertical ? "ArrowDown" : rtl ? "ArrowLeft" : "ArrowRight";
+    const backward = vertical ? "ArrowUp" : rtl ? "ArrowRight" : "ArrowLeft";
     const current = items.findIndex((item) => item.value === value);
     let next = current;
-    if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
+    if (event.key === forward) {
       next = (current + 1) % items.length;
-    } else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+    } else if (event.key === backward) {
       next = (current - 1 + items.length) % items.length;
     } else if (event.key === "Home") {
       next = 0;
@@ -69,6 +74,7 @@ export default function Tabs({
       className={cn("scan-tabs", className)}
       role="tablist"
       aria-label={label}
+      aria-orientation={orientation}
       onKeyDown={onKeyDown}
     >
       {items.map((item) => (

@@ -792,15 +792,18 @@ export async function interactionsSuite(page) {
 
   await page.keyboard.press(`${mod}+,`);
   await sleep(400);
-  const settingsHash = await page.evaluate("location.hash");
+  const settingsDialog = await page.evaluate(
+    `!!document.querySelector('[role="dialog"].settings-dialog')`,
+  );
   checks.push(
-    check("shortcut.settings", settingsHash.includes("/settings"), {
+    check("shortcut.settings", settingsDialog, {
       phase: 0,
-      expected: "#/settings",
-      actual: settingsHash,
+      expected: "the settings dialog opens",
+      actual: settingsDialog,
       target: "src/app/App.tsx",
     }),
   );
+  await closeDialogs(page);
   await goRoute(page, "#/", ".app-shell");
 
   await openSearch(page);
@@ -952,7 +955,7 @@ export async function interactionsSuite(page) {
     return {
       role: dialog.getAttribute('role'),
       title: dialog.querySelector('.dialog-title') ? dialog.querySelector('.dialog-title').textContent.trim() : null,
-      checkboxes: dialog.querySelectorAll('input[type="checkbox"]').length,
+      switches: dialog.querySelectorAll('[role="switch"]').length,
       patterns: area ? area.value : null,
       placeholder: area ? area.placeholder : null,
       save: !!Array.prototype.find.call(dialog.querySelectorAll('button'), function (b) { return /save/i.test(b.textContent); })
@@ -1004,7 +1007,7 @@ export async function interactionsSuite(page) {
       !!scanSettings &&
         scanSettings.role === "dialog" &&
         scanSettings.title === "Scan settings" &&
-        scanSettings.checkboxes === 3 &&
+        scanSettings.switches === 3 &&
         typeof scanSettings.patterns === "string" &&
         typeof scanSettings.placeholder === "string" &&
         scanSettings.placeholder.indexOf("**/node_modules/**") >= 0 &&
@@ -1858,30 +1861,30 @@ export async function interactionsSuite(page) {
           "Dark applies to the app and native frame without pressing Save",
         actual: { themeLive, nativeTheme, persistedTheme },
         selector: ".theme-options",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
 
   await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page input[type=checkbox]');
-    if (box && !box.checked) box.click();
-    return box ? box.checked : null;
+    var box = document.querySelector('.settings-page [role=switch]');
+    if (box && box.getAttribute('aria-checked') !== 'true') box.click();
+    return box ? box.getAttribute('aria-checked') === 'true' : null;
   })()`);
   await sleep(250);
   const draftChecked = await page.evaluate(
-    `(function(){ var box = document.querySelector('.settings-page input[type=checkbox]'); return box ? box.checked : null; })()`,
+    `(function(){ var box = document.querySelector('.settings-page [role=switch]'); return box ? box.getAttribute('aria-checked') === 'true' : null; })()`,
   );
   await page.click(".theme-options .theme-option:nth-child(3)");
   await sleep(700);
   const draftAfter = await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page input[type=checkbox]');
-    return { checked: box ? box.checked : null, theme: document.documentElement.dataset.theme };
+    var box = document.querySelector('.settings-page [role=switch]');
+    return { checked: box ? box.getAttribute('aria-checked') === 'true' : null, theme: document.documentElement.dataset.theme };
   })()`);
   await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page input[type=checkbox]');
-    if (box && box.checked) box.click();
-    return box ? box.checked : null;
+    var box = document.querySelector('.settings-page [role=switch]');
+    if (box && box.getAttribute('aria-checked') === 'true') box.click();
+    return box ? box.getAttribute('aria-checked') === 'true' : null;
   })()`);
   await page.click(".theme-options .theme-option:nth-child(2)");
   await sleep(600);
@@ -1893,10 +1896,10 @@ export async function interactionsSuite(page) {
         draftAfter.theme === "light",
       {
         phase: 5,
-        expected: "a checkbox edit survives a live theme change",
+        expected: "a switch edit survives a live theme change",
         actual: { draftChecked, draftAfter },
-        selector: ".settings-page input[type=checkbox]",
-        target: "src/features/settings/SettingsPage.tsx",
+        selector: ".settings-page [role=switch]",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
@@ -1954,7 +1957,7 @@ export async function interactionsSuite(page) {
         expected: "English is not duplicated; Arabic shows English — العربية",
         actual: languageOptions,
         selector: ".settings-page .select-trigger",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
@@ -1990,7 +1993,7 @@ export async function interactionsSuite(page) {
           "Default chart offers Sunburst and Treemap and persists Treemap immediately",
         actual: { chartClicked, persistedChart: chartAfter.chart },
         selector: '.settings-page [role="group"][aria-label="Default chart"]',
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
@@ -3015,14 +3018,14 @@ export async function densitySuite(page) {
   );
 
   // ---------- Fixed page frame (scroll mode) ----------
-  await goRoute(page, "#/help", ".help-page");
+  await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(400);
   const frame = await page.evaluate(`(function(){
-    var head = document.querySelector('.help-page .page-head');
-    var action = document.querySelector('.help-page .head-actions');
-    var scroller = document.querySelector('.help-page .page-scroll');
-    var body = document.querySelector('.help-page .page-body');
-    var card = document.querySelector('.help-page .help-topic');
+    var head = document.querySelector('.cleanup-page .page-head');
+    var action = document.querySelector('.cleanup-page .head-actions');
+    var scroller = document.querySelector('.cleanup-page .page-scroll');
+    var body = document.querySelector('.cleanup-page .page-body');
+    var card = document.querySelector('.cleanup-page .page-body > *');
     var main = document.querySelector('.app-main');
     var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
     function rect(el){ if(!el) return null; var r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
@@ -3050,7 +3053,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: ".app-main clipped, .page-scroll owns the scrollbar",
         actual: frame,
-        selector: ".help-page .page-scroll",
+        selector: ".cleanup-page .page-scroll",
         target: "src/app/Page.tsx",
       },
     ),
@@ -3078,7 +3081,7 @@ export async function densitySuite(page) {
   );
 
   await page.evaluate(`(function(){
-    var scroller = document.querySelector('.help-page .page-scroll');
+    var scroller = document.querySelector('.cleanup-page .page-scroll');
     if (!scroller) return null;
     scroller.scrollTop = 600;
     // A hidden webview may defer its native scroll event; the app reacts to the
@@ -3088,9 +3091,9 @@ export async function densitySuite(page) {
   })()`);
   await sleep(350);
   const scrolledFrame = await page.evaluate(`(function(){
-    var head = document.querySelector('.help-page .page-head');
-    var action = document.querySelector('.help-page .head-actions');
-    var scroller = document.querySelector('.help-page .page-scroll');
+    var head = document.querySelector('.cleanup-page .page-head');
+    var action = document.querySelector('.cleanup-page .head-actions');
+    var scroller = document.querySelector('.cleanup-page .page-scroll');
     return {
       scrollTop: scroller ? scroller.scrollTop : null,
       headTop: head ? head.getBoundingClientRect().top : null,
@@ -3111,7 +3114,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "header and actions stay put while the body scrolls",
         actual: { before: frame.head, after: scrolledFrame },
-        selector: ".help-page .page-head",
+        selector: ".cleanup-page .page-head",
         target: "src/app/Page.tsx",
       },
     ),
@@ -3165,11 +3168,11 @@ export async function densitySuite(page) {
   try {
     await page.waitForSelector(".settings-page", 6000);
   } catch {
-    // the check reports a missing settings page
+    // the check reports a missing settings dialog
   }
   await sleep(700);
   const hashLink = await page.evaluate(`(function(){
-    var header = document.querySelector('.settings-page .settings-header');
+    var header = document.querySelector('.settings-main-head');
     var tab = document.getElementById('settings-tab-index');
     var card = document.getElementById('index');
     var cardRect = card ? card.getBoundingClientRect() : null;
@@ -3200,7 +3203,7 @@ export async function densitySuite(page) {
           "Settings#index selects the Dust Index tab and shows it fully visible below the header",
         actual: hashLink,
         selector: ".index-settings",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
@@ -4060,12 +4063,6 @@ export async function densitySuite(page) {
       selector: ".history-page",
       head: ".history-page .page-head",
     },
-    { hash: "#/help", selector: ".help-page", head: ".help-page .page-head" },
-    {
-      hash: "#/settings",
-      selector: ".settings-page",
-      head: ".settings-page .page-head",
-    },
   ];
   if (scanId) {
     routes.push({
@@ -4118,11 +4115,7 @@ export async function densitySuite(page) {
   );
 
   const documentPages = [];
-  for (const route of [
-    { hash: "#/settings", selector: ".settings-page" },
-    { hash: "#/help", selector: ".help-page" },
-    { hash: "#/", selector: ".home-page" },
-  ]) {
+  for (const route of [{ hash: "#/", selector: ".home-page" }]) {
     await goRoute(page, route.hash, route.selector);
     await sleep(300);
     const metrics = await pageOverflowMetrics(page);
@@ -4134,10 +4127,10 @@ export async function densitySuite(page) {
       documentPages.every(
         (pageInfo) =>
           pageInfo.overflowY === "auto" || pageInfo.overflowY === "scroll",
-      ) && documentPages.slice(0, 2).every((pageInfo) => pageInfo.overflow > 0),
+      ),
       {
         phase: 5,
-        expected: "Settings, Help, and Home keep the body scroller",
+        expected: "Home keeps the body scroller",
         actual: documentPages,
         selector: ".page-scroll",
         target: "src/app/Page.tsx",
@@ -4248,14 +4241,14 @@ export async function densitySuite(page) {
   );
   await setWindowSize(page, 980, 640);
 
-  await goRoute(page, "#/help", ".help-page");
+  await goRoute(page, "#/help", ".help-dialog");
   await sleep(300);
   const helpIndex = await page.evaluate(`(function(){
     var nav = document.querySelector('.help-side nav');
     var links = Array.from(document.querySelectorAll('.help-side nav a')).filter(function(link){
       return link.getBoundingClientRect().width > 0;
     });
-    var button = document.querySelector('.help-page .page-head .button');
+    var button = document.querySelector('.help-main-head .help-shortcuts-button');
     return {
       navDisplay: nav ? getComputedStyle(nav).display : null,
       navWidth: nav ? nav.getBoundingClientRect().width : 0,
@@ -4273,11 +4266,11 @@ export async function densitySuite(page) {
         helpIndex.navWidth > 0 &&
         helpIndex.links >= 5 &&
         helpIndex.buttonVisible &&
-        !helpIndex.captionVisible,
+        helpIndex.captionVisible,
       {
         phase: 5,
         expected:
-          "wrapped contents chips plus the Shortcuts button in the header at 980px",
+          "grouped topic list in the dialog sidebar plus the Shortcuts button in the header at 980px",
         actual: helpIndex,
         selector: ".help-side nav",
         target: "src/styles/app.css",
@@ -4429,7 +4422,7 @@ export async function densitySuite(page) {
     await page.click(`#settings-tab-${tabId}`);
     await sleep(180);
     const metrics = await page.evaluate(`(function(){
-      var scroller = document.querySelector('.settings-page .page-scroll');
+      var scroller = document.querySelector('.settings-scroll');
       var panel = document.querySelector('.settings-page .settings-panel');
       var sections = document.querySelectorAll('.settings-page .settings-section').length;
       return {
@@ -4446,20 +4439,20 @@ export async function densitySuite(page) {
   await sleep(250);
   const settingsLayout = await page.evaluate(`(function(){
     return {
-      saveButton: !!document.querySelector('.settings-page .page-head .button.primary'),
+      saveButton: !!document.querySelector('.settings-main-head .button.primary'),
       stamp: document.querySelector('.settings-save-state')
         ? document.querySelector('.settings-save-state').textContent.trim()
         : null,
-      tabCount: document.querySelectorAll('.settings-tabs [role="tab"]').length
+      tabCount: document.querySelectorAll('.settings-nav [role="tab"]').length
     };
   })()`);
   const toggled = await page.evaluate(`(function(){
-    var rows = Array.prototype.slice.call(document.querySelectorAll('.settings-page .check-row'));
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.settings-page .switch-row'));
     var row = rows.find(function (r) { return /hidden/i.test(r.textContent); });
-    var input = row ? row.querySelector('input[type=checkbox]') : null;
+    var input = row ? row.querySelector('.switch') : null;
     if (!input) return null;
     input.click();
-    return { before: input.checked };
+    return { before: input.getAttribute('aria-checked') === 'true' };
   })()`);
   await sleep(900);
   const settingsAfter = await appCommand(page, "settings_get");
@@ -4467,8 +4460,8 @@ export async function densitySuite(page) {
   await sleep(400);
 
   const checkRowWide = await page.evaluate(`(function(){
-    var row = document.querySelector('.settings-page .check-row');
-    var input = document.querySelector('.settings-page .check-row input[type=checkbox]');
+    var input = document.querySelector('.settings-page .switch');
+    var row = input ? input.closest('.switch-row, .settings-toggle') : null;
     var rect = input ? input.getBoundingClientRect() : null;
     return {
       checkRowHeight: row ? Math.round(row.getBoundingClientRect().height) : null,
@@ -4495,8 +4488,8 @@ export async function densitySuite(page) {
     document.body.removeChild(negative);
     return {
       sections: sections.length,
-      lastTitle: last ? (last.querySelector('h2') || {}).textContent || null : null,
-      sectionTitle: section ? (section.querySelector('h2') || {}).textContent || null : null,
+      lastTitle: last ? (last.querySelector('h4') || {}).textContent || null : null,
+      sectionTitle: section ? (section.querySelector('h4') || {}).textContent || null : null,
       control: control ? control.textContent.trim() : null,
       controlColor: control ? getComputedStyle(control).color : null,
       negativeColor: negativeColor,
@@ -4523,25 +4516,23 @@ export async function densitySuite(page) {
           persisted: settingsAfter.include_hidden,
         },
         selector: ".settings-save-state",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
     check(
-      "density.settings-tabs",
+      "density.settings-sections",
       settingsLayout.tabCount === 5 &&
         settingsTabsAudit.every(
           (tab) =>
-            tab.sections >= 1 &&
-            tab.overflowX <= 0 &&
-            tab.scrollHeight <= tab.clientHeight + 80,
+            tab.sections >= 1 && tab.overflowX <= 0 && tab.clientHeight > 0,
         ),
       {
         phase: 5,
         expected:
-          "5 category tabs; every tab stays compact without long scrolling or horizontal overflow",
+          "5 sections in the settings sidebar; each scrolls inside the dialog without horizontal overflow",
         actual: { tabCount: settingsLayout.tabCount, tabs: settingsTabsAudit },
-        selector: ".settings-tabs",
-        target: "src/features/settings/SettingsPage.tsx",
+        selector: ".settings-nav",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
     check(
@@ -4555,7 +4546,7 @@ export async function densitySuite(page) {
           "Clear history is the last settings section on Cleanup & data and uses the negative colour",
         actual: destructive,
         selector: ".danger-zone-section",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
@@ -4756,7 +4747,7 @@ export async function densitySuite(page) {
     }),
   );
 
-  await goRoute(page, "#/help", ".help-page");
+  await goRoute(page, "#/help", ".help-dialog");
   await sleep(600);
   const helpState = await page.evaluate(`(function(){
     var dupes = [];
@@ -4770,14 +4761,14 @@ export async function densitySuite(page) {
     var body = document.querySelector('.help-topic p');
     return {
       icons: document.querySelectorAll('.help-topic-icon').length,
-      headerButton: !!document.querySelector('.help-page .page-head .button'),
+      headerButton: !!document.querySelector('.help-main-head .help-shortcuts-button'),
       dupes: dupes,
       bodySize: body ? parseFloat(getComputedStyle(body).fontSize) : null
     };
   })()`);
   checks.push(
     check(
-      "density.help-page",
+      "density.help-dialog",
       helpState.icons === 0 &&
         helpState.headerButton &&
         helpState.dupes.length === 0 &&
@@ -4788,8 +4779,8 @@ export async function densitySuite(page) {
         expected:
           "text-only topics, no version/duplicate labels, shortcuts in the header, readable body",
         actual: helpState,
-        selector: ".help-page",
-        target: "src/features/help/HelpPage.tsx",
+        selector: ".help-dialog",
+        target: "src/features/help/HelpDialog.tsx",
       },
     ),
   );
@@ -4998,7 +4989,7 @@ export async function densitySuite(page) {
   await sleep(250);
   const narrowSettings = await page.evaluate(`(function(){
     var panel = document.querySelector('.settings-panel');
-    var tabs = document.querySelector('.settings-tabs');
+    var tabs = document.querySelector('.settings-nav');
     var sections = Array.prototype.slice.call(document.querySelectorAll('.settings-section'));
     var panelWidth = panel ? panel.getBoundingClientRect().width : 0;
     return {
@@ -5009,7 +5000,8 @@ export async function densitySuite(page) {
         : null,
       panelWidth: Math.round(panelWidth),
       checkRowHeight: (function(){
-        var row = document.querySelector('.settings-page .check-row');
+        var input = document.querySelector('.settings-page .switch');
+        var row = input ? input.closest('.switch-row, .settings-toggle') : null;
         return row ? Math.round(row.getBoundingClientRect().height) : null;
       })()
     };
@@ -5024,23 +5016,24 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "tab bar and settings panel fit 980px with no horizontal overflow",
+          "settings sidebar and panel fit 980px with no horizontal overflow",
         actual: narrowSettings,
         selector: ".settings-panel",
-        target: "src/features/settings/SettingsPage.tsx",
+        target: "src/features/settings/SettingsDialog.tsx",
       },
     ),
   );
   checks.push(
     check(
-      "settings.check-row-target",
-      destructive.checkRowHeight === 32 &&
-        narrowSettings.checkRowHeight === 32 &&
-        destructive.checkInput?.width === 15 &&
-        destructive.checkInput?.height === 15,
+      "settings.switch-target",
+      destructive.checkRowHeight >= 32 &&
+        narrowSettings.checkRowHeight >= 32 &&
+        destructive.checkInput?.width === 34 &&
+        destructive.checkInput?.height === 20,
       {
         phase: 4,
-        expected: "32px checkbox rows at 1440 and 980, with a 15px control",
+        expected:
+          "switch rows at least 32px tall at 1440 and 980, with a 34x20 switch",
         actual: {
           wide: {
             row: destructive.checkRowHeight,
@@ -5048,7 +5041,7 @@ export async function densitySuite(page) {
           },
           narrow: { row: narrowSettings.checkRowHeight },
         },
-        selector: ".check-row",
+        selector: ".switch",
         target: "src/styles/app.css",
       },
     ),
@@ -5086,11 +5079,11 @@ export async function densitySuite(page) {
     ),
   );
 
-  await goRoute(page, "#/help", ".help-page");
+  await goRoute(page, "#/help", ".help-dialog");
   await sleep(500);
   const narrowHelp = await page.evaluate(`(function(){
     var layout = document.querySelector('.help-layout');
-    var button = document.querySelector('.help-page .page-head .button');
+    var button = document.querySelector('.help-main-head .help-shortcuts-button');
     return {
       overflowX: document.documentElement.scrollWidth - innerWidth,
       columns: layout ? getComputedStyle(layout).gridTemplateColumns : null,
@@ -5106,17 +5099,17 @@ export async function densitySuite(page) {
       "layout.narrow-help",
       narrowHelp.overflowX <= 0 &&
         narrowHelp.columns != null &&
-        narrowHelp.columns.trim().split(/\s+/).length === 1 &&
+        narrowHelp.columns.trim().split(/\s+/).length === 2 &&
         narrowHelp.headerButton &&
         narrowHelp.bodySize != null &&
         narrowHelp.bodySize >= 14,
       {
         phase: 5,
         expected:
-          "contents above the document, header action visible, no overflow",
+          "topic list beside the topics, header action visible, no overflow",
         actual: narrowHelp,
         selector: ".help-layout",
-        target: "src/features/help/HelpPage.tsx",
+        target: "src/features/help/HelpDialog.tsx",
       },
     ),
   );
@@ -6168,7 +6161,7 @@ export async function rtlSuite(page) {
     await sleep(300);
     const settingsRtl = await page.evaluate(`(function(){
       var root = document.querySelector('#menu-bar');
-      var title = root ? root.querySelector('.settings-section-head h2') : null;
+      var title = root ? root.querySelector('.settings-section-head h4') : null;
       var hint = root ? root.querySelector('.settings-section-head p') : null;
       var card = root ? root.querySelector('.settings-group-card') : null;
       var thresholds = root ? root.querySelector('.settings-threshold-row') : null;
@@ -6199,7 +6192,7 @@ export async function rtlSuite(page) {
             "Menu bar & alerts section is Arabic, fits RTL without overflow, and its fields stay inside the card",
           actual: settingsRtl,
           selector: "#menu-bar",
-          target: "src/features/settings/SettingsPage.tsx",
+          target: "src/features/settings/SettingsDialog.tsx",
         },
       ),
     );
@@ -8657,8 +8650,8 @@ export async function traySuite(page) {
       var root = document.querySelector('#menu-bar');
       if (!root) return { found: false };
       var rows = root.querySelectorAll('.settings-group-card > .settings-row');
-      var checks = root.querySelectorAll('.check-row input[type="checkbox"]');
-      var nested = root.querySelector('.settings-row.is-nested');
+      var checks = root.querySelectorAll('.switch');
+      var nested = rows[1] || null;
       var thresholdInputs = root.querySelectorAll('.settings-threshold-row input');
       var combobox = root.querySelector('[role="combobox"]');
       var card = root.querySelector('.settings-group-card');
@@ -8666,8 +8659,8 @@ export async function traySuite(page) {
         found: true,
         rows: rows.length,
         checks: checks.length,
-        nestedDisabled: nested
-          ? nested.querySelector('input[type="checkbox"]').disabled
+        nestedDisabled: nested && nested.querySelector('.switch')
+          ? nested.querySelector('.switch').disabled
           : null,
         thresholdsDisabled: Array.prototype.map.call(thresholdInputs, function(input){
           return input.disabled;
@@ -8691,16 +8684,16 @@ export async function traySuite(page) {
         {
           phase: 5,
           expected:
-            "Menu bar & alerts section nests the login toggle and gates thresholds behind the alerts toggle",
+            "Menu bar & alerts section disables the login switch and gates thresholds behind the alerts toggle",
           actual: section,
           selector: "#menu-bar",
-          target: "src/features/settings/SettingsPage.tsx",
+          target: "src/features/settings/SettingsDialog.tsx",
         },
       ),
     );
 
     await page.evaluate(
-      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('input[type="checkbox"]').click()`,
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('[role="switch"]').click()`,
     );
     let enabledSettings = null;
     for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -8710,7 +8703,7 @@ export async function traySuite(page) {
     }
     const trayOn = await appCommand(page, "tray_status");
     await page.evaluate(
-      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('input[type="checkbox"]').click()`,
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[0].querySelector('[role="switch"]').click()`,
     );
     let disabledSettings = null;
     for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -8743,7 +8736,7 @@ export async function traySuite(page) {
     );
 
     await page.evaluate(
-      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[2].querySelector('input[type="checkbox"]').click()`,
+      `document.querySelectorAll('#menu-bar .settings-group-card > .settings-row')[2].querySelector('[role="switch"]').click()`,
     );
     await sleep(900);
     const setThreshold = async (index, value) => {
@@ -8781,7 +8774,7 @@ export async function traySuite(page) {
             gb: clampedSettings?.low_disk_threshold_gb,
           },
           selector: "#menu-bar .settings-threshold-row",
-          target: "src/features/settings/SettingsPage.tsx",
+          target: "src/features/settings/SettingsDialog.tsx",
         },
       ),
     );
@@ -8805,7 +8798,7 @@ export async function traySuite(page) {
             gb: restored?.low_disk_threshold_gb,
           },
           selector: "#menu-bar",
-          target: "src/features/settings/SettingsPage.tsx",
+          target: "src/features/settings/SettingsDialog.tsx",
         },
       ),
     );

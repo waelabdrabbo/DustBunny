@@ -780,7 +780,6 @@
   },
   "settings": {
     "title": "Settings",
-    "subtitle": "Tailor DustBunny to this computer.",
     "tabGeneral": "General",
     "tabCleanup": "Cleanup & data",
     "historyStorage": "History & storage",
@@ -911,12 +910,10 @@
     "reminderWeekly": "Every 7 days",
     "reminderBiweekly": "Every 14 days",
     "reminderMonthly": "Every 30 days",
-    "footerNote": "Preferences are stored in your local DustBunny data folder.",
     "notificationsNotGranted": "Notifications are not allowed yet"
   },
   "help": {
     "title": "Help",
-    "subtitle": "Answers to common questions about scanning and reclaiming space.",
     "gettingStarted": "Getting started",
     "groupBasics": "Basics",
     "groupCleanup": "Cleanup",
@@ -979,8 +976,7 @@
     "openIndexSettings": "Search index settings",
     "openUpdates": "Check for updates",
     "openDataFolder": "About and data folder",
-    "openScanningSettings": "Scanning settings",
-    "footerNote": "Topics adapt to this computer. Follow the links under each section to open the matching view."
+    "openScanningSettings": "Scanning settings"
   },
   "shortcuts": {
     "search": "Open global search",

@@ -11,6 +11,7 @@ import { localizedState, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
 import IconButton from "@/components/IconButton";
+import Switch from "@/components/Switch";
 import Tag, { type TagTone } from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 
@@ -82,17 +83,12 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
     >
       <Tooltip hint={switchHint} side="left">
         <span className="debloat-switch-slot">
-          <button
-            type="button"
-            role="switch"
-            className={cn("debloat-switch", desired && "is-on")}
-            aria-checked={desired}
+          <Switch
+            checked={desired}
             aria-label={t("debloat.toggleLabel", { name: tweak.name })}
             disabled={switchDisabled}
-            onClick={onToggle}
-          >
-            <span aria-hidden="true" />
-          </button>
+            onCheckedChange={onToggle}
+          />
         </span>
       </Tooltip>
       <div className="debloat-tweak-main">

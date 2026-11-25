@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import { useAppStore } from "@/lib/store";
+import { settingsSectionFromHash, useAppStore } from "@/lib/store";
 import type {
   AccessStatus,
   AppInfo,
@@ -19,7 +19,7 @@ import type {
   Settings,
   ShortcutStatus,
 } from "@/lib/types";
-import SettingsPage from "./SettingsPage";
+import SettingsDialog from "./SettingsDialog";
 
 const feed = vi.hoisted(() => ({
   settingsFails: true,
@@ -173,10 +173,14 @@ function renderPage(initialEntry = "/settings") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const hash = initialEntry.includes("#")
+    ? initialEntry.slice(initialEntry.indexOf("#"))
+    : "";
+  useAppStore.getState().openSettings(settingsSectionFromHash(hash));
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <SettingsPage />
+      <MemoryRouter>
+        <SettingsDialog />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -185,7 +189,7 @@ function renderPage(initialEntry = "/settings") {
 const daysAgo = (days: number) =>
   new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
-describe("SettingsPage", () => {
+describe("SettingsDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.settingsFails = true;
@@ -273,10 +277,37 @@ describe("SettingsPage", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "About" }));
-    expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "About" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(
       screen.getByRole("button", { name: "Check for updates" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens as a dialog with a vertical section list and closes from the store", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const list = await within(dialog).findByRole("tablist", {
+      name: "Settings",
+    });
+    expect(list).toHaveAttribute("aria-orientation", "vertical");
+
+    const general = within(dialog).getByRole("tab", { name: "General" });
+    general.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(useAppStore.getState().settingsSection).toBe("scanning");
+    expect(within(dialog).getByRole("tab", { name: "Scanning" })).toHaveFocus();
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(useAppStore.getState().settingsSection).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
   it("flags denied Full Disk Access on the Scanning tab", async () => {
@@ -485,7 +516,7 @@ describe("SettingsPage", () => {
       screen.queryByText(/New files may be missing/),
     ).not.toBeInTheDocument();
 
-    const toggle = screen.getByRole("checkbox", {
+    const toggle = screen.getByRole("switch", {
       name: "Keep index synced automatically",
     });
     expect(toggle).toBeChecked();
@@ -515,7 +546,7 @@ describe("SettingsPage", () => {
     feed.settingsFails = false;
     renderPage();
 
-    const toggle = await screen.findByRole("checkbox", { name: /menu bar/i });
+    const toggle = await screen.findByRole("switch", { name: /menu bar/i });
     expect(toggle).not.toBeChecked();
     const callsBefore = feed.trayStatusCalls;
 
@@ -535,12 +566,12 @@ describe("SettingsPage", () => {
     feed.settingsFails = false;
     renderPage();
 
-    const autostart = await screen.findByRole("checkbox", {
+    const autostart = await screen.findByRole("switch", {
       name: "Start DustBunny at login",
     });
     expect(autostart).toBeDisabled();
 
-    await user.click(screen.getByRole("checkbox", { name: /menu bar/i }));
+    await user.click(screen.getByRole("switch", { name: /menu bar/i }));
     await waitFor(() => expect(autostart).not.toBeDisabled());
     const statusCallsBefore = feed.autostartStatusCalls;
 
@@ -562,7 +593,7 @@ describe("SettingsPage", () => {
     renderPage();
 
     await user.click(
-      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+      await screen.findByRole("switch", { name: "Low disk space alerts" }),
     );
     const pct = screen.getByRole("spinbutton", { name: "% free" });
     const gb = screen.getByRole("spinbutton", { name: "GB free" });
@@ -595,7 +626,7 @@ describe("SettingsPage", () => {
       screen.queryByRole("button", { name: "Allow notifications" }),
     ).not.toBeInTheDocument();
     await user.click(
-      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+      await screen.findByRole("switch", { name: "Low disk space alerts" }),
     );
 
     const allow = await screen.findByRole("button", {
@@ -619,7 +650,7 @@ describe("SettingsPage", () => {
     renderPage();
 
     await user.click(
-      await screen.findByRole("checkbox", { name: "Low disk space alerts" }),
+      await screen.findByRole("switch", { name: "Low disk space alerts" }),
     );
     await user.click(
       await screen.findByRole("button", { name: "Send test notification" }),

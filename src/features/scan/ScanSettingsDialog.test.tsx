@@ -81,13 +81,13 @@ describe("ScanSettingsDialog", () => {
       await screen.findByRole("dialog", { name: "Scan settings" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("checkbox", { name: "Include hidden files" }),
+      await screen.findByRole("switch", { name: "Include hidden files" }),
     ).toBeChecked();
     expect(
-      screen.getByRole("checkbox", { name: "Cross filesystem boundaries" }),
+      screen.getByRole("switch", { name: "Cross filesystem boundaries" }),
     ).not.toBeChecked();
     expect(
-      screen.getByRole("checkbox", {
+      screen.getByRole("switch", {
         name: "Keep scan results live after completion",
       }),
     ).toBeChecked();
@@ -103,10 +103,10 @@ describe("ScanSettingsDialog", () => {
   it("saves edits with the rest of the settings and closes", async () => {
     const { trigger } = renderDialog();
     await userEvent.click(trigger);
-    await screen.findByRole("checkbox", { name: "Include hidden files" });
+    await screen.findByRole("switch", { name: "Include hidden files" });
 
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Include hidden files" }),
+      screen.getByRole("switch", { name: "Include hidden files" }),
     );
     fireEvent.change(screen.getByLabelText("Exclude patterns"), {
       target: { value: "**/target/**\n\n  **/.git/**  " },

@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   CircleHelp,
@@ -33,8 +34,6 @@ const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/apps": () => import("@/features/apps/AppsPage"),
   "/debloat": () => import("@/features/debloat/DebloatPage"),
   "/history": () => import("@/features/history/HistoryPage"),
-  "/help": () => import("@/features/help/HelpPage"),
-  "/settings": () => import("@/features/settings/SettingsPage"),
 };
 
 const prefetchedRoutes = new Set<string>();
@@ -53,9 +52,19 @@ const items = [
   { to: "/apps", key: "nav.apps", icon: Package },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontal },
   { to: "/history", key: "nav.history", icon: History },
-  { to: "/help", key: "nav.help", icon: CircleHelp },
-  { to: "/settings", key: "nav.settings", icon: Settings },
 ];
+
+const SettingsDialog = lazy(() => import("@/features/settings/SettingsDialog"));
+
+const HelpDialog = lazy(() => import("@/features/help/HelpDialog"));
+
+function prefetchSettings() {
+  void import("@/features/settings/SettingsDialog");
+}
+
+function prefetchHelp() {
+  void import("@/features/help/HelpDialog");
+}
 
 interface Props {
   version: string;
@@ -69,6 +78,25 @@ export default function AppShell({ version }: Props) {
   const dragging = useDragDrop(scan);
   const theme = useResolvedTheme();
   const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
+  const settingsOpen = useAppStore((state) => state.settingsSection !== null);
+  const openSettings = useAppStore((state) => state.openSettings);
+  const helpOpen = useAppStore((state) => state.helpOpen);
+  const openHelp = useAppStore((state) => state.openHelp);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  if (settingsOpen && !settingsLoaded) setSettingsLoaded(true);
+  const [helpLoaded, setHelpLoaded] = useState(false);
+  if (helpOpen && !helpLoaded) setHelpLoaded(true);
+  const { pathname } = useLocation();
+  const previousPath = useRef(pathname);
+
+  useEffect(() => {
+    const from = previousPath.current;
+    previousPath.current = pathname;
+    if (from !== pathname && from !== "/settings" && from !== "/help") {
+      useAppStore.getState().closeSettings();
+      useAppStore.getState().closeHelp();
+    }
+  }, [pathname]);
 
   return (
     <div className={cn("app-shell", collapsed && "rail-collapsed")}>
@@ -120,6 +148,30 @@ export default function AppShell({ version }: Props) {
               <span>{t(key)}</span>
             </NavLink>
           ))}
+          <button
+            type="button"
+            className={cn("rail-link", helpOpen && "is-active")}
+            aria-haspopup="dialog"
+            aria-expanded={helpOpen}
+            onPointerEnter={prefetchHelp}
+            onFocus={prefetchHelp}
+            onClick={openHelp}
+          >
+            <CircleHelp size={18} strokeWidth={1.8} aria-hidden="true" />
+            <span>{t("nav.help")}</span>
+          </button>
+          <button
+            type="button"
+            className={cn("rail-link", settingsOpen && "is-active")}
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onPointerEnter={prefetchSettings}
+            onFocus={prefetchSettings}
+            onClick={() => openSettings()}
+          >
+            <Settings size={18} strokeWidth={1.8} aria-hidden="true" />
+            <span>{t("nav.settings")}</span>
+          </button>
         </nav>
         <div className="rail-footer">
           <span className="rail-version">v{version}</span>
@@ -140,6 +192,16 @@ export default function AppShell({ version }: Props) {
       <ShortcutSheet />
       <ConfirmDialog />
       <RemoteReconnectDialog />
+      {helpLoaded ? (
+        <Suspense fallback={null}>
+          <HelpDialog />
+        </Suspense>
+      ) : null}
+      {settingsLoaded ? (
+        <Suspense fallback={null}>
+          <SettingsDialog />
+        </Suspense>
+      ) : null}
       <DropOverlay active={dragging} />
       <ToastViewport />
     </div>

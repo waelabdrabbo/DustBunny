@@ -800,7 +800,6 @@
   },
   "settings": {
     "title": "الإعدادات",
-    "subtitle": "خصّص DustBunny لهذا الجهاز.",
     "tabGeneral": "عام",
     "tabCleanup": "التنظيف والبيانات",
     "historyStorage": "السجل والتخزين",
@@ -935,12 +934,10 @@
     "reminderWeekly": "كل 7 أيام",
     "reminderBiweekly": "كل 14 يومًا",
     "reminderMonthly": "كل 30 يومًا",
-    "footerNote": "تُحفظ التفضيلات في مجلد بيانات ⁦DustBunny⁩ المحلي على هذا الجهاز.",
     "notificationsNotGranted": "لم يُسمح بالإشعارات بعد"
   },
   "help": {
     "title": "المساعدة",
-    "subtitle": "إجابات عن الأسئلة الشائعة حول الفحص واسترداد المساحة.",
     "gettingStarted": "البدء",
     "groupBasics": "الأساسيات",
     "groupCleanup": "التنظيف",
@@ -1003,8 +1000,7 @@
     "openIndexSettings": "إعدادات فهرس البحث",
     "openUpdates": "التحقق من التحديثات",
     "openDataFolder": "حول التطبيق ومجلد البيانات",
-    "openScanningSettings": "إعدادات الفحص",
-    "footerNote": "تتكيّف المواضيع مع هذا الجهاز. اتبع الروابط أسفل كل قسم لفتح الصفحة المطابقة."
+    "openScanningSettings": "إعدادات الفحص"
   },
   "shortcuts": {
     "search": "فتح البحث الشامل",

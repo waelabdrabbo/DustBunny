@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { TooltipProvider } from "@/components/Tooltip";
 import { useAppStore } from "@/lib/store";
-import HelpPage, { resolveActiveTopicId } from "./HelpPage";
+import HelpDialog, { resolveActiveTopicId } from "./HelpDialog";
 import ShortcutSheet from "./ShortcutSheet";
 
 const scrollIntoView = vi.fn();
@@ -25,6 +25,8 @@ beforeEach(async () => {
     searchOpen: false,
     searchSeed: "",
     shortcutsOpen: false,
+    helpOpen: true,
+    settingsSection: null,
     toasts: [],
   });
 });
@@ -37,7 +39,7 @@ function renderPage() {
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <MemoryRouter initialEntries={["/help"]}>
-          <HelpPage />
+          <HelpDialog />
           <ShortcutSheet />
         </MemoryRouter>
       </TooltipProvider>
@@ -45,7 +47,7 @@ function renderPage() {
   );
 }
 
-describe("HelpPage", () => {
+describe("HelpDialog", () => {
   it("scrolls to a topic without taking over the route hash", async () => {
     renderPage();
     const hash = window.location.hash;
@@ -183,19 +185,37 @@ describe("HelpPage", () => {
 
     expect(link).toHaveAttribute("aria-current", "location");
 
-    const scroller = document.querySelector(".help-page .page-scroll")!;
+    const scroller = document.querySelector(".help-scroll")!;
     fireEvent.scroll(scroller);
     await vi.waitFor(() =>
       expect(link).toHaveAttribute("aria-current", "location"),
     );
   });
 
-  it("pins the footer outside the scroll container so it stays visible", () => {
+  it("opens as a dialog with the topic list beside the scrolling topics", async () => {
     renderPage();
 
-    const scroller = document.querySelector(".help-page .page-scroll")!;
-    const footer = document.querySelector(".help-page > .page-footer");
-    expect(footer).not.toBeNull();
-    expect(scroller.contains(footer)).toBe(false);
+    const dialog = screen.getByRole("dialog", { name: "Help" });
+    const nav = screen.getByRole("navigation");
+    const scroller = document.querySelector(".help-scroll")!;
+    expect(dialog.contains(nav)).toBe(true);
+    expect(scroller.contains(nav)).toBe(false);
+    expect(scroller.contains(document.getElementById("charts"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(useAppStore.getState().helpOpen).toBe(false);
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Help" })).toBeNull(),
+    );
+  });
+
+  it("closes Help when a topic opens Settings", () => {
+    renderPage();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Search index settings" })[0]!,
+    );
+    expect(useAppStore.getState().helpOpen).toBe(false);
+    expect(useAppStore.getState().settingsSection).toBe("index");
   });
 });

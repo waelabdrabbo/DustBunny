@@ -20,13 +20,13 @@ describe("button skin", () => {
     }
   });
 
-  it("guards icon-button, segmented, select, and debloat control hovers against disabled", () => {
+  it("guards icon-button, segmented, select, switch, and debloat control hovers against disabled", () => {
     const guarded = [
       ...appCss.matchAll(
-        /\.(?:icon-button(?:\.[a-z-]+)*|segmented button|select-trigger):hover([^{]*)\{/g,
+        /\.(?:icon-button(?:\.[a-z-]+)*|segmented button|select-trigger|switch(?:\[data-state="checked"\])?):hover([^{]*)\{/g,
       ),
       ...debloatCss.matchAll(
-        /\.(?:debloat-preset|debloat-posture-item|debloat-switch(?:\.is-on)?):hover([^{]*)\{/g,
+        /\.(?:debloat-preset|debloat-posture-item):hover([^{]*)\{/g,
       ),
     ];
 

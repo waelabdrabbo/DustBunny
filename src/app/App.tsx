@@ -48,7 +48,7 @@ import {
   setWindowTheme,
   signalBackgroundCompletion,
 } from "@/lib/window";
-import { applyTheme, useAppStore } from "@/lib/store";
+import { applyTheme, settingsSectionFromHash, useAppStore } from "@/lib/store";
 import { useScanActions } from "@/lib/scan-actions";
 import { isRemoteSummary } from "@/lib/remote";
 import { useRescan } from "@/features/history/useRescan";
@@ -60,8 +60,6 @@ import { useStartScan } from "@/features/scan/useStartScan";
 
 const ScanPage = lazy(() => import("@/features/scan/ScanPage"));
 const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
-const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
-const HelpPage = lazy(() => import("@/features/help/HelpPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
@@ -74,8 +72,6 @@ const STATIC_ROUTES = new Set([
   "/apps",
   "/debloat",
   "/history",
-  "/settings",
-  "/help",
 ]);
 
 export default function App() {
@@ -210,8 +206,8 @@ export default function App() {
       search: () => useAppStore.getState().setSearchOpen(true, "keyboard"),
       "new-scan": () => void choose(),
       "open-folder": () => void choose(t("menu.openFolder")),
-      settings: () => navigate("/settings"),
-      help: () => navigate("/help"),
+      settings: () => useAppStore.getState().openSettings(),
+      help: () => useAppStore.getState().openHelp(),
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
       scan: () => navigate("/"),
       cleanup: () => navigate("/cleanup"),
@@ -598,8 +594,8 @@ export default function App() {
               <Route path="apps" element={<AppsPage />} />
               <Route path="debloat" element={<DebloatPage />} />
               <Route path="history" element={<HistoryPage />} />
-              <Route path="settings" element={<SettingsPage />} />
-              <Route path="help" element={<HelpPage />} />
+              <Route path="settings" element={<SettingsRedirect />} />
+              <Route path="help" element={<HelpRedirect />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
@@ -607,4 +603,21 @@ export default function App() {
       </TooltipProvider>
     </DirectionProvider>
   );
+}
+
+function SettingsRedirect() {
+  const { hash } = useLocation();
+  const openSettings = useAppStore((state) => state.openSettings);
+  useEffect(() => {
+    openSettings(settingsSectionFromHash(hash));
+  }, [hash, openSettings]);
+  return <Navigate to="/" replace />;
+}
+
+function HelpRedirect() {
+  const openHelp = useAppStore((state) => state.openHelp);
+  useEffect(() => {
+    openHelp();
+  }, [openHelp]);
+  return <Navigate to="/" replace />;
 }
