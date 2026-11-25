@@ -163,6 +163,22 @@ function UpdatedPanel() {
   return <RuntimesPanel />;
 }
 
+/** i18next isolates interpolated values with bidi marks; tests compare prose. */
+function plainText(node: Element | null): string {
+  return (node?.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
+}
+
+async function expandGroup(
+  user: ReturnType<typeof userEvent.setup>,
+  name: RegExp,
+) {
+  const header = await screen.findByRole("button", { name });
+  if (header.getAttribute("aria-expanded") === "false") {
+    await user.click(header);
+  }
+  return header;
+}
+
 function renderPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -186,26 +202,129 @@ describe("RuntimesPanel", () => {
     vi.clearAllMocks();
   });
 
-  it("lists models largest first with runtime pills and shared-layer notes", async () => {
+  it("groups models under their app, largest first, with shared-layer notes", async () => {
+    const user = userEvent.setup();
     renderPanel();
-    const section = await screen.findByRole("region", {
-      name: "Local AI models",
-    });
+    const ollama = await screen.findByRole("button", { name: /Ollama/ });
+    expect(ollama.getAttribute("aria-expanded")).toBe("false");
+    await expandGroup(user, /Ollama/);
+    await expandGroup(user, /Hugging Face/);
+    const section = screen.getByRole("region", { name: "Local AI models" });
     const titles = within(section)
       .getAllByRole("listitem")
       .map((row) => row.querySelector("strong")?.textContent);
     expect(titles).toEqual([
       "llama3.3:70b",
-      "meta-llama/Llama-3-8B",
       "qwen2.5-coder:7b",
+      "meta-llama/Llama-3-8B",
     ]);
-    expect(within(section).getAllByText("Ollama").length).toBe(2);
-    expect(within(section).getByText("Hugging Face")).toBeTruthy();
     expect(within(section).getByText(/shared with other models/)).toBeTruthy();
   });
 
-  it("flags Docker volumes as risky and leaves them unselected", async () => {
+  it("collapses every app store and selects one from its own header", async () => {
+    const user = userEvent.setup();
     renderPanel();
+    const header = await screen.findByRole("button", { name: /Ollama/ });
+    expect(
+      screen.queryByRole("checkbox", { name: "Select qwen2.5-coder:7b" }),
+    ).toBeNull();
+    const groupCheck = screen.getByRole("checkbox", {
+      name: "Select all in Ollama",
+    }) as HTMLInputElement;
+    expect(groupCheck.checked).toBe(false);
+    await user.click(groupCheck);
+    expect(groupCheck.checked).toBe(true);
+    await user.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Select qwen2.5-coder:7b",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    const sectionCheck = screen.getByRole("checkbox", {
+      name: "Select all in Local AI models",
+    }) as HTMLInputElement;
+    expect(sectionCheck.indeterminate).toBe(true);
+    await user.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByRole("checkbox", { name: "Select qwen2.5-coder:7b" }),
+    ).toBeNull();
+  });
+
+  it("shows the store total and how many items are selected in the header", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const header = await expandGroup(user, /Ollama/);
+    expect(
+      within(header).getByText(formatBytes(50_000_000_000, "en")),
+    ).toBeTruthy();
+    const subtitle = header.querySelector(".runtimes-group-subtitle");
+    expect(plainText(subtitle)).toBe("2 items·/Users/me/.ollama/models");
+    expect(within(header).queryByText(/selected/)).toBeNull();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select qwen2.5-coder:7b" }),
+    );
+    expect(plainText(header.querySelector(".runtimes-group-selected"))).toBe(
+      "1 selected",
+    );
+  });
+
+  it("toggles selection from anywhere on the row", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await expandGroup(user, /Ollama/);
+    const row = (await screen.findByRole("button", {
+      name: /qwen2\.5-coder:7b/,
+    })) as HTMLButtonElement;
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+    await user.click(row);
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Select qwen2.5-coder:7b",
+    }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    await user.click(row);
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it("selects every model in a section with the bulk control", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await expandGroup(user, /Ollama/);
+    await expandGroup(user, /Hugging Face/);
+    const bulk = (await screen.findByRole("checkbox", {
+      name: "Select all in Local AI models",
+    })) as HTMLInputElement;
+    expect(bulk.checked).toBe(false);
+    await user.click(bulk);
+    expect(bulk.checked).toBe(true);
+    for (const name of [
+      "Select llama3.3:70b",
+      "Select qwen2.5-coder:7b",
+      "Select meta-llama/Llama-3-8B",
+    ]) {
+      expect(
+        (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked,
+      ).toBe(true);
+    }
+    await user.click(bulk);
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Select llama3.3:70b",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  });
+
+  it("flags Docker volumes as risky and leaves them unselected", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await expandGroup(user, /Docker/);
     const volumes = await screen.findByRole("checkbox", {
       name: "Select Unused volumes",
     });
@@ -281,6 +400,7 @@ describe("RuntimesPanel", () => {
   });
 
   it("paints rows before sizes arrive and fills them from the measuring pass", async () => {
+    const user = userEvent.setup();
     let report: ((next: RuntimeGroup[]) => void) | null = null;
     apiMock.updates.mockImplementation((handler) => {
       report = handler;
@@ -293,6 +413,7 @@ describe("RuntimesPanel", () => {
     apiMock.runtimesProbe.mockResolvedValue(pending);
     renderPanel();
     await screen.findByRole("region", { name: "Local AI models" });
+    await expandGroup(user, /Docker/);
     expect(screen.getByText("Measuring store sizes…")).toBeTruthy();
     const review = screen.getByRole("button", { name: "Review cleanup" });
     expect((review as HTMLButtonElement).disabled).toBe(true);
@@ -318,6 +439,7 @@ describe("RuntimesPanel", () => {
   it("keeps a selection when a refresh replaces the list", async () => {
     const user = userEvent.setup();
     renderPanel();
+    await expandGroup(user, /Docker/);
     const volumes = await screen.findByRole("checkbox", {
       name: "Select Unused volumes",
     });

@@ -5,9 +5,10 @@ import {
   ArrowsClockwiseIcon,
   BrainIcon,
   CheckCircleIcon,
+  CaretDownIcon,
   CircleIcon,
+  CodeIcon,
   CubeIcon,
-  HammerIcon,
   ShieldCheckIcon,
   TerminalIcon,
   WarningIcon,
@@ -37,6 +38,7 @@ import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
+import RuntimeMark from "./RuntimeMark";
 
 export const runtimesQueryKey = ["runtimes"] as const;
 
@@ -91,24 +93,17 @@ function CommandPreview({ command }: { command: string[] }) {
 
 function SafetyTag({ item }: { item: Pick<RuntimeItem, "safety"> }) {
   const { t } = useTranslation();
-  if (item.safety === "risky") {
-    return <Tag tone="danger">{t("apps.safetyRisky")}</Tag>;
-  }
-  if (item.safety === "review") {
-    return <Tag tone="warning">{t("apps.safetyReview")}</Tag>;
-  }
-  return null;
+  if (item.safety !== "risky") return null;
+  return <Tag tone="danger">{t("apps.safetyRisky")}</Tag>;
 }
 
 function RuntimeRow({
   item,
   checked,
-  showRuntime,
   onToggle,
 }: {
   item: RuntimeItem;
   checked: boolean;
-  showRuntime: boolean;
   onToggle: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -129,54 +124,61 @@ function RuntimeRow({
   const when = mtimeIso(item.mtime);
   return (
     <li
-      className={cn("runtimes-row", item.safety === "risky" && "is-risky")}
+      className={cn("runtimes-row", checked && "is-selected")}
       data-runtime-item={item.id}
     >
       <label className="runtimes-row-check">
         <input
           type="checkbox"
+          className="runtimes-check"
           checked={checked}
           onChange={() => onToggle(item.id)}
           aria-label={t("runtimes.selectItem", { name: title })}
         />
       </label>
-      <div className="runtimes-row-copy">
-        <span className="runtimes-row-title">
-          <strong dir={ltrTitle ? "ltr" : "auto"}>{title}</strong>
-          {showRuntime ? (
-            <Tag tone="quiet">{t(`runtimes.runtime.${item.runtime}`)}</Tag>
-          ) : null}
-          <SafetyTag item={item} />
-          {item.in_use ? <Tag tone="warning">{t("runtimes.inUse")}</Tag> : null}
+      <button
+        type="button"
+        className="runtimes-row-main"
+        aria-pressed={checked}
+        onClick={() => onToggle(item.id)}
+      >
+        <span className="runtimes-row-copy">
+          <span className="runtimes-row-title">
+            <strong dir={ltrTitle ? "ltr" : "auto"}>{title}</strong>
+            <SafetyTag item={item} />
+            {item.in_use ? (
+              <Tag tone="warning">{t("runtimes.inUse")}</Tag>
+            ) : null}
+          </span>
+          <span className="runtimes-row-meta">
+            {meta.map((part, index) => (
+              <span key={`${part}-${index}`} dir="auto">
+                {part}
+              </span>
+            ))}
+            {when ? (
+              <span dir="auto">
+                {t("runtimes.modified", { when: formatRelative(when, locale) })}
+              </span>
+            ) : null}
+            {item.shared_bytes > 0 ? (
+              <span className="runtimes-shared" dir="auto">
+                {t("runtimes.sharedLayers", {
+                  size: formatBytes(item.shared_bytes, locale),
+                })}
+              </span>
+            ) : null}
+          </span>
+          {item.command ? <CommandPreview command={item.command} /> : null}
         </span>
-        <span className="runtimes-row-meta">
-          {meta.map((part, index) => (
-            <span key={`${part}-${index}`} dir="auto">
-              {part}
-            </span>
-          ))}
-          {when ? (
-            <span>
-              {t("runtimes.modified", { when: formatRelative(when, locale) })}
-            </span>
-          ) : null}
-          {item.shared_bytes > 0 ? (
-            <span className="runtimes-shared">
-              {t("runtimes.sharedLayers", {
-                size: formatBytes(item.shared_bytes, locale),
-              })}
-            </span>
-          ) : null}
+        <span className="runtimes-row-size">
+          {item.measuring ? (
+            <Spinner size={12} />
+          ) : (
+            formatBytes(item.bytes, locale)
+          )}
         </span>
-        {item.command ? <CommandPreview command={item.command} /> : null}
-      </div>
-      <span className="runtimes-row-size">
-        {item.measuring ? (
-          <Spinner size={12} />
-        ) : (
-          formatBytes(item.bytes, locale)
-        )}
-      </span>
+      </button>
     </li>
   );
 }
@@ -194,16 +196,163 @@ function GroupStatus({ group }: { group: RuntimeGroup }) {
   );
 }
 
-function GroupSize({ group }: { group: RuntimeGroup }) {
-  const { i18n } = useTranslation();
+function TriCheckbox({
+  ids,
+  selected,
+  label,
+  onToggle,
+}: {
+  ids: string[];
+  selected: Set<string>;
+  label: string;
+  onToggle: (on: boolean) => void;
+}) {
+  const picked = ids.filter((id) => selected.has(id)).length;
+  const all = ids.length > 0 && picked === ids.length;
+  const some = picked > 0 && !all;
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (input.current) input.current.indeterminate = some;
+  }, [some]);
   return (
-    <span className="runtimes-group-size">
-      {group.items.some((item) => item.measuring) ? (
-        <Spinner size={11} />
-      ) : (
-        formatBytes(group.total_bytes, i18n.language)
-      )}
-    </span>
+    <input
+      ref={input}
+      type="checkbox"
+      className="runtimes-check"
+      checked={all}
+      disabled={ids.length === 0}
+      onChange={() => onToggle(!all)}
+      aria-label={label}
+    />
+  );
+}
+
+function GroupHead({
+  group,
+  open,
+  selected,
+  onToggleOpen,
+  onToggleItems,
+}: {
+  group: RuntimeGroup;
+  open: boolean;
+  selected: Set<string>;
+  onToggleOpen: () => void;
+  onToggleItems: (on: boolean) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const runtime = t(`runtimes.runtime.${group.runtime}`);
+  const daemon = containerRuntimes.includes(group.runtime);
+  const ids = group.items.filter((item) => !item.in_use).map((item) => item.id);
+  const count = group.items.length;
+  const picked = ids.filter((id) => selected.has(id)).length;
+  const toggle = (
+    <button
+      type="button"
+      className="runtimes-group-main"
+      aria-expanded={open}
+      aria-controls={count > 0 ? `runtimes-group-${group.runtime}` : undefined}
+      onClick={onToggleOpen}
+    >
+      <RuntimeMark runtime={group.runtime} />
+      <span className="runtimes-group-identity">
+        <span className="runtimes-group-title">
+          <strong>{runtime}</strong>
+          {daemon ? (
+            <Tag tone={group.status === "ready" ? "live" : "warning"}>
+              {t(
+                group.status === "ready"
+                  ? "runtimes.daemonRunning"
+                  : "runtimes.daemonStopped",
+              )}
+            </Tag>
+          ) : null}
+          {picked > 0 ? (
+            <span className="runtimes-group-selected">
+              {t("runtimes.groupSelected", {
+                count: picked,
+                formatted: formatCount(picked, locale),
+              })}
+            </span>
+          ) : null}
+        </span>
+        {count > 0 ? (
+          <span className="runtimes-group-subtitle">
+            <span>
+              {t("runtimes.groupItems", {
+                count,
+                formatted: formatCount(count, locale),
+              })}
+            </span>
+            {group.location ? (
+              <>
+                <span className="runtimes-group-dot" aria-hidden="true">
+                  ·
+                </span>
+                <span className="runtimes-group-path" dir="ltr">
+                  {group.location}
+                </span>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+      </span>
+      <span className="runtimes-group-size">
+        {group.items.some((item) => item.measuring) ? (
+          <Spinner size={10} />
+        ) : (
+          formatBytes(group.total_bytes, locale)
+        )}
+      </span>
+      <CaretDownIcon
+        size={14}
+        className={cn(
+          "runtimes-group-chevron",
+          open && "is-open",
+          count === 0 && "is-idle",
+        )}
+        aria-hidden="true"
+      />
+    </button>
+  );
+  return (
+    <div className="runtimes-group-head">
+      <label className="runtimes-group-check">
+        <TriCheckbox
+          ids={ids}
+          selected={selected}
+          label={t("runtimes.selectAllIn", { section: runtime })}
+          onToggle={onToggleItems}
+        />
+      </label>
+      <Tooltip value={group.location ?? undefined}>{toggle}</Tooltip>
+    </div>
+  );
+}
+
+function SelectAll({
+  ids,
+  selected,
+  label,
+  onToggle,
+}: {
+  ids: string[];
+  selected: Set<string>;
+  label: string;
+  onToggle: (on: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <label className="runtimes-bulk">
+      <TriCheckbox
+        ids={ids}
+        selected={selected}
+        label={label}
+        onToggle={onToggle}
+      />
+      <span>{t("common.all")}</span>
+    </label>
   );
 }
 
@@ -223,7 +372,7 @@ function SectionHead({
   return (
     <header className={cn("runtimes-section-head", className)}>
       <h2 id={id}>
-        <Icon size={16} aria-hidden="true" />
+        <Icon size={18} aria-hidden="true" />
         {title}
       </h2>
       {actions ? (
@@ -390,30 +539,33 @@ function RuntimeReviewDialog({
                           {stepIcon(step)}
                         </span>
                         <div className="runtimes-review-copy">
-                          <strong
-                            dir={
-                              step.kind === "model" || step.kind === "dataset"
-                                ? "ltr"
-                                : "auto"
-                            }
-                          >
-                            {itemTitle(
-                              {
-                                ...step,
-                                detail: null,
-                                measuring: false,
-                                shared_bytes: 0,
-                                count: null,
-                                mtime: null,
-                                default_selected: false,
-                                command: step.command,
-                                path: null,
-                                requires_daemon: false,
-                                in_use: false,
-                              },
-                              t,
-                            )}
-                          </strong>
+                          <span className="runtimes-review-title">
+                            <RuntimeMark runtime={step.runtime} />
+                            <strong
+                              dir={
+                                step.kind === "model" || step.kind === "dataset"
+                                  ? "ltr"
+                                  : "auto"
+                              }
+                            >
+                              {itemTitle(
+                                {
+                                  ...step,
+                                  detail: null,
+                                  measuring: false,
+                                  shared_bytes: 0,
+                                  count: null,
+                                  mtime: null,
+                                  default_selected: false,
+                                  command: step.command,
+                                  path: null,
+                                  requires_daemon: false,
+                                  in_use: false,
+                                },
+                                t,
+                              )}
+                            </strong>
+                          </span>
                           {step.command ? (
                             <span className="runtimes-review-action">
                               <TerminalIcon size={13} aria-hidden="true" />
@@ -511,6 +663,7 @@ export default function RuntimesPanel() {
       }),
   });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<RuntimeKind>>(new Set());
   const [sort, setSort] = useState<ModelSort>("size");
   const [review, setReview] = useState<string[] | null>(null);
   const seen = useRef<Set<string>>(new Set());
@@ -541,6 +694,38 @@ export default function RuntimesPanel() {
       return next;
     });
 
+  const setMany = (ids: string[], on: boolean) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+
+  const toggleGroup = (runtime: RuntimeKind) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(runtime)) next.delete(runtime);
+      else next.add(runtime);
+      return next;
+    });
+
+  const bulkControl = (title: string, groupItems: RuntimeItem[]) => {
+    const ids = groupItems
+      .filter((item) => !item.in_use)
+      .map((item) => item.id);
+    return (
+      <SelectAll
+        ids={ids}
+        selected={selected}
+        label={t("runtimes.selectAllIn", { section: title })}
+        onToggle={(on) => setMany(ids, on)}
+      />
+    );
+  };
+
   const selectedItems = items.filter((item) => selected.has(item.id));
   const selectedBytes = selectedItems.reduce(
     (total, item) => total + item.bytes,
@@ -548,11 +733,11 @@ export default function RuntimesPanel() {
   );
   const inGroups = (kinds: RuntimeKind[]) =>
     groups.filter((group) => kinds.includes(group.runtime));
-  const aiGroups = inGroups(aiRuntimes);
-  const models = sortModels(
-    aiGroups.flatMap((group) => group.items),
-    sort,
-  );
+  const aiGroups = inGroups(aiRuntimes).map((group) => ({
+    ...group,
+    items: sortModels(group.items, sort),
+  }));
+  const aiItems = aiGroups.flatMap((group) => group.items);
   const containerGroups = inGroups(containerRuntimes);
   const sdkGroups = inGroups(sdkRuntimes);
   const measuring = items.some((item) => item.measuring);
@@ -624,6 +809,51 @@ export default function RuntimesPanel() {
     </>
   );
 
+  const groupBlocks = (
+    list: RuntimeGroup[],
+    emptyNote: (group: RuntimeGroup) => string | null,
+  ) =>
+    list.map((group) => {
+      const note = emptyNote(group);
+      const open = expanded.has(group.runtime);
+      const ids = group.items
+        .filter((item) => !item.in_use)
+        .map((item) => item.id);
+      return (
+        <div
+          className={cn("runtimes-group", open && "is-open")}
+          key={group.runtime}
+        >
+          <GroupHead
+            group={group}
+            open={open}
+            selected={selected}
+            onToggleOpen={() => toggleGroup(group.runtime)}
+            onToggleItems={(on) => setMany(ids, on)}
+          />
+          <GroupStatus group={group} />
+          {group.items.length === 0 && note ? (
+            <p className="runtimes-note">{note}</p>
+          ) : null}
+          {open && group.items.length > 0 ? (
+            <ul
+              className="runtimes-list runtimes-group-items"
+              id={`runtimes-group-${group.runtime}`}
+            >
+              {group.items.map((item) => (
+                <RuntimeRow
+                  key={item.id}
+                  item={item}
+                  checked={selected.has(item.id)}
+                  onToggle={toggle}
+                />
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      );
+    });
+
   const sections: {
     id: string;
     icon: typeof BrainIcon;
@@ -638,32 +868,23 @@ export default function RuntimesPanel() {
       icon: BrainIcon,
       title: t("runtimes.sectionAi"),
       actions: (
-        <div className="runtimes-sort">
-          <span className="field-label">{t("apps.sortLabel")}</span>
-          <Select
-            aria-label={t("apps.sortLabel")}
-            value={sort}
-            onValueChange={(value) => setSort(value as ModelSort)}
-            options={[
-              { value: "size", label: t("runtimes.sortSize") },
-              { value: "recent", label: t("runtimes.sortRecent") },
-            ]}
-          />
-        </div>
-      ),
-      content: (
-        <ul className="runtimes-list">
-          {models.map((item) => (
-            <RuntimeRow
-              key={item.id}
-              item={item}
-              checked={selected.has(item.id)}
-              showRuntime
-              onToggle={toggle}
+        <>
+          <div className="runtimes-sort">
+            <span className="field-label">{t("apps.sortLabel")}</span>
+            <Select
+              aria-label={t("apps.sortLabel")}
+              value={sort}
+              onValueChange={(value) => setSort(value as ModelSort)}
+              options={[
+                { value: "size", label: t("runtimes.sortSize") },
+                { value: "recent", label: t("runtimes.sortRecent") },
+              ]}
             />
-          ))}
-        </ul>
+          </div>
+          {bulkControl(t("runtimes.sectionAi"), aiItems)}
+        </>
       ),
+      content: groupBlocks(aiGroups, () => t("runtimes.nothingStored")),
     });
   }
 
@@ -672,65 +893,26 @@ export default function RuntimesPanel() {
       id: "runtimes-containers",
       icon: CubeIcon,
       title: t("runtimes.sectionContainers"),
-      content: containerGroups.map((group) => (
-        <div className="runtimes-group" key={group.runtime}>
-          <h3>
-            {t(`runtimes.runtime.${group.runtime}`)}
-            <Tag tone={group.status === "ready" ? "live" : "warning"}>
-              {t(
-                group.status === "ready"
-                  ? "runtimes.daemonRunning"
-                  : "runtimes.daemonStopped",
-              )}
-            </Tag>
-            <GroupSize group={group} />
-          </h3>
-          <GroupStatus group={group} />
-          {group.items.length > 0 ? (
-            <ul className="runtimes-list">
-              {group.items.map((item) => (
-                <RuntimeRow
-                  key={item.id}
-                  item={item}
-                  checked={selected.has(item.id)}
-                  showRuntime={false}
-                  onToggle={toggle}
-                />
-              ))}
-            </ul>
-          ) : group.status === "ready" ? (
-            <p className="runtimes-note">{t("runtimes.nothingToPrune")}</p>
-          ) : null}
-        </div>
-      )),
+      actions: bulkControl(
+        t("runtimes.sectionContainers"),
+        containerGroups.flatMap((group) => group.items),
+      ),
+      content: groupBlocks(containerGroups, (group) =>
+        group.status === "ready" ? t("runtimes.nothingToPrune") : null,
+      ),
     });
   }
 
   if (sdkGroups.length > 0) {
     sections.push({
       id: "runtimes-sdks",
-      icon: HammerIcon,
+      icon: CodeIcon,
       title: t("runtimes.sectionSdks"),
-      content: sdkGroups.map((group) => (
-        <div className="runtimes-group" key={group.runtime}>
-          <h3>
-            {t(`runtimes.runtime.${group.runtime}`)}
-            <GroupSize group={group} />
-          </h3>
-          <GroupStatus group={group} />
-          <ul className="runtimes-list">
-            {group.items.map((item) => (
-              <RuntimeRow
-                key={item.id}
-                item={item}
-                checked={selected.has(item.id)}
-                showRuntime={false}
-                onToggle={toggle}
-              />
-            ))}
-          </ul>
-        </div>
-      )),
+      actions: bulkControl(
+        t("runtimes.sectionSdks"),
+        sdkGroups.flatMap((group) => group.items),
+      ),
+      content: groupBlocks(sdkGroups, () => t("runtimes.nothingStored")),
     });
   }
 
@@ -766,6 +948,7 @@ export default function RuntimesPanel() {
                 id={section.id}
                 icon={section.icon}
                 title={section.title}
+                actions={section.actions}
               />
               {section.content}
             </section>
