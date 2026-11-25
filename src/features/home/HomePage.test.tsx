@@ -775,6 +775,19 @@ describe("HomePage recent scans", () => {
     expect(rows[1]).toHaveTextContent("/Users/me/Pictures");
   });
 
+  it("titles a folder run by its name and keeps the path beside it", async () => {
+    feed.history = [
+      scan("pictures", "2026-10-29T11:00:00+00:00", "/Users/me/Pictures", GB),
+    ];
+    const [row] = await renderRecentRows();
+
+    expect(row!.querySelector(".recent-root")).toHaveTextContent(/^Pictures$/);
+    expect(row!.querySelector(".recent-path")).toHaveTextContent(
+      "/Users/me/Pictures",
+    );
+    expect(row).toHaveAccessibleName(/\/Users\/me\/Pictures/);
+  });
+
   it("lists the newest locations first up to three of them", async () => {
     feed.history = Array.from({ length: 8 }, (_, index) =>
       scan(

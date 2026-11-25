@@ -718,6 +718,14 @@ function RecentRow({
   const labels = roots.map(
     (root, index) => names[index] ?? compactPath(root, 64),
   );
+  const single = scan.roots.length === 1 ? scan.roots[0] : undefined;
+  const folderPath =
+    single &&
+    (!single.source || single.source === "local") &&
+    labels[0] === single.display_path
+      ? single.display_path
+      : null;
+  const folderName = folderPath ? baseName(folderPath) : null;
   const accessible = roots
     .map((root, index) => names[index] ?? root)
     .join(", ");
@@ -742,10 +750,15 @@ function RecentRow({
       >
         <span className="recent-main">
           <span className="recent-root" aria-hidden="true">
-            {labels.join(", ")}
+            {folderName ?? labels.join(", ")}
           </span>
           <span className="sr-only">{accessible}</span>
           <span className="recent-meta">
+            {folderPath && folderName !== folderPath ? (
+              <span className="recent-path" dir="ltr" aria-hidden="true">
+                {folderPath}
+              </span>
+            ) : null}
             <span>{formatDate(scan.created_at, locale)}</span>
             {remote && scan.roots[0] ? (
               <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
@@ -788,6 +801,12 @@ function RecentRow({
       </button>
     </ContextMenu>
   );
+}
+
+function baseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const name = trimmed.split(/[\\/]/).pop();
+  return name || path;
 }
 
 function LiveBadge({ state }: { state: LiveStateKey }) {

@@ -3,11 +3,12 @@
   flex-direction: column;
   gap: var(--space-3-5);
   margin-block-end: var(--space-8);
+  container-type: inline-size;
 }
 
 .start-cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2-5);
   margin: 0;
   padding: 0;
@@ -129,14 +130,14 @@
   flex: 0 0 auto;
 }
 
-@media (max-width: 1100px) {
+@container (inline-size >= 860px) {
   .start-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 600px) {
+@container (inline-size < 440px) {
   .start-cards {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

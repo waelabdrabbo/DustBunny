@@ -2326,6 +2326,42 @@ export async function densitySuite(page) {
     lg: Number.parseFloat(home.radiusLg),
   };
 
+  const startRows = async () =>
+    page.evaluate(`(function(){
+      var cards = Array.from(document.querySelectorAll('.home-start .start-card'));
+      var rows = [];
+      cards.forEach(function(card){
+        var top = Math.round(card.getBoundingClientRect().top);
+        var row = rows.find(function(r){ return Math.abs(r.top - top) < 2; });
+        if (row) row.count += 1; else rows.push({ top: top, count: 1 });
+      });
+      return { cards: cards.length, perRow: rows.map(function(r){ return r.count; }) };
+    })()`);
+  const startSize = await page.evaluate(
+    "({ width: window.outerWidth, height: window.outerHeight })",
+  );
+  await setWindowSize(page, 1600, 900);
+  const startWide = await startRows();
+  await setWindowSize(page, 980, 900);
+  const startSmall = await startRows();
+  await setWindowSize(page, startSize.width, startSize.height);
+  checks.push(
+    check(
+      "density.home-start-columns",
+      startWide.cards === 4 &&
+        startWide.perRow.join() === "4" &&
+        startSmall.perRow.join() === "2,2",
+      {
+        phase: 5,
+        expected:
+          "four quick starts in one row when wide, two by two when small",
+        actual: { wide: startWide, small: startSmall },
+        selector: ".start-cards",
+        target: "src/features/home/home.css",
+      },
+    ),
+  );
+
   checks.push(
     check(
       "density.title-size",
