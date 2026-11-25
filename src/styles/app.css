@@ -8555,12 +8555,10 @@ input[type="radio"]:active:not(:disabled) {
   border-block-start: 1px solid var(--border);
 }
 
+.runtimes-panel-head,
 .runtimes-section-head {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  background: var(--surface);
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -8568,6 +8566,7 @@ input[type="radio"]:active:not(:disabled) {
   border-block-end: 1px solid var(--border);
 }
 
+.runtimes-panel-head h2,
 .runtimes-section-head h2 {
   display: flex;
   align-items: center;
@@ -8575,6 +8574,12 @@ input[type="radio"]:active:not(:disabled) {
   margin: 0;
   font-size: var(--fs-body);
   font-weight: 600;
+}
+
+.runtimes-section-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .runtimes-sort {
@@ -8765,20 +8770,10 @@ input[type="radio"]:active:not(:disabled) {
   color: var(--muted);
 }
 
-.runtimes-toolbar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-3);
-  border-block-end: 1px solid var(--border);
-}
-
 .runtimes-measuring {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  margin-inline-end: auto;
   color: var(--muted);
   font-size: var(--fs-micro);
 }

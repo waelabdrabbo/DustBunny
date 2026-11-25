@@ -6,7 +6,7 @@
 - Remote scans are read-only: `origin` comes from `ScanOrigin`, SSH auth is memory-only, and cloud scans use the external `rclone` binary. The desktop Remote scans dialog is `src/features/connections/RemoteScanDialog.tsx`.
 - `crates/dustbunny-cli` — clap CLI over core; `dustbunny-cli` is the development/test binary.
 - `src-tauri` — Tauri commands, scan/index/cleanup/update services; binary name `dustbunny`.
-- `crates/dustbunny-core/src/runtimes` — managed AI models, container engines, Xcode, and package caches. `probe` answers from `runtimes/size-cache.json` first (`SizeMode::Cached`), a background pass measures unknown stores and emits `runtimes-updated`, and a plan waits for a fully sized probe. The page and panel are `src/features/runtimes`.
+- `crates/dustbunny-core/src/runtimes` — managed AI models, container engines, Xcode, and package caches. `probe` answers from `runtimes/size-cache.json` first (`SizeMode::Cached`), a background pass measures unknown stores and emits `runtimes-updated`, and a plan waits for a fully sized probe. The page and panel are `src/features/runtimes`; the panel's card header sits above `.runtimes-scroll`, so the list owns the whole scrollbar.
 - `src` — React 19 UI, charts, i18n. Vite alias `@` → `src`.
 - `crates/dustbunny-core/src/debloat` — OS detection, per-platform catalogs, plan/token, baseline/history, and isolated macOS/Windows executors. Tauri commands are in `src-tauri/src/debloat.rs`; the page is `src/features/debloat`.
   - Catalog operations are typed and validated against `safety.rs`; never add Windows Defender, firewall, UAC, update, BitLocker, or macOS SIP/security/update/network entries. Presets are cumulative and exclude high-risk or consent-required entries.

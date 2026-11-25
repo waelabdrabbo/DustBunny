@@ -8884,6 +8884,8 @@ const RUNTIMES_LAYOUT = `(function(){
   var footer = document.querySelector('.runtimes-footer');
   var footerRect = footer ? footer.getBoundingClientRect() : null;
   var scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+  var head = document.querySelector('.runtimes-panel-head');
+  var headRect = head ? head.getBoundingClientRect() : null;
   var first = commands[0] ? getComputedStyle(commands[0]) : null;
   var title = document.querySelector('.runtimes-page .page-head h1');
   return {
@@ -8912,6 +8914,7 @@ const RUNTIMES_LAYOUT = `(function(){
       return a.left >= b.left - 1 && a.right <= b.right + 1;
     }),
     footerInside: !!footerRect && !!scrollerRect && !!panelRect && footerRect.top >= scrollerRect.bottom - 1 && footerRect.bottom <= panelRect.bottom + 1,
+    headAboveList: !!head && !!scroller && !scroller.contains(head) && !!headRect && !!scrollerRect && headRect.bottom <= scrollerRect.top + 1,
     dir: document.documentElement.dir,
     title: title ? title.textContent.trim() : null,
     checked: document.querySelectorAll('.runtimes-row input[type=checkbox]:checked').length
@@ -8958,11 +8961,12 @@ export async function runtimesSuite(page) {
             layout.scrollOwner === "auto" ||
             layout.scrollOwner === "scroll") &&
           layout.overflowX <= 0 &&
-          (layout.empty || layout.footerInside),
+          (layout.empty || layout.footerInside) &&
+          (layout.empty || layout.headAboveList),
         {
           phase: 5,
           expected:
-            "Dev & AI page fills the window: the panel stays fixed, its inner list owns the scroll, the selection footer is docked below the list, and the page does not overflow",
+            "Dev & AI page fills the window: the panel stays fixed, its header sits above the scroller so the list owns the whole scrollbar, the selection footer is docked below the list, and the page does not overflow",
           actual: layout,
           selector: ".runtimes-page",
           target: "src/features/runtimes/RuntimesPanel.tsx",

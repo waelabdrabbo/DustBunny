@@ -338,7 +338,7 @@ describe("RuntimesPanel", () => {
     );
   });
 
-  it("offers refresh when no container engine is installed", async () => {
+  it("keeps the section title and refresh in the panel header above the list", async () => {
     apiMock.runtimesProbe.mockResolvedValue([
       {
         runtime: "xcode",
@@ -359,7 +359,17 @@ describe("RuntimesPanel", () => {
       },
     ]);
     renderPanel();
-    expect(await screen.findByRole("button", { name: "Refresh" })).toBeTruthy();
+    const heading = await screen.findByRole("heading", {
+      name: "SDKs and package caches",
+    });
+    const header = heading.closest("header")!;
+    expect(
+      within(header).getByRole("button", { name: "Refresh" }),
+    ).toBeTruthy();
+    const list = screen.getByRole("region", {
+      name: "SDKs and package caches",
+    });
+    expect(within(list).queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 
   it("shows a compact empty state when no runtimes are installed", async () => {
