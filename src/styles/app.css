@@ -379,10 +379,10 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .rail.is-collapsed {
+  --rail-icon-inset: 15px;
   width: 64px;
   flex-basis: 64px;
   padding-inline: var(--space-2);
-  align-items: center;
   border-inline-end-color: transparent;
   background: transparent;
 }
@@ -402,11 +402,11 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 
 .rail.is-collapsed .rail-link {
   gap: 0;
+  padding-inline: var(--rail-icon-inset);
 }
 
 .rail.is-collapsed .rail-brand {
-  justify-content: center;
-  padding-inline: 0;
+  padding-inline: var(--space-1);
   gap: 0;
 }
 
@@ -422,28 +422,13 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   border-width: 0;
 }
 
-.rail.is-collapsed .rail-nav {
-  width: 100%;
-}
-
 .rail.is-collapsed .search-launcher {
-  block-size: var(--control-lg);
-  padding: 0;
+  padding-inline: var(--rail-icon-inset) 0;
   gap: 0;
-  justify-content: center;
-}
-
-.rail.is-collapsed .rail-link {
-  justify-content: center;
 }
 
 .rail.is-collapsed .rail-utility-row {
-  justify-content: center;
   gap: 0;
-}
-
-.rail.is-collapsed .rail-utility .rail-link {
-  align-self: center;
 }
 
 .rail-brand {
@@ -451,10 +436,12 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   align-items: center;
   gap: var(--space-3);
   padding-inline: var(--space-1-5);
+  block-size: 56px;
   margin-block-end: var(--space-3-5);
   transition:
-    gap var(--motion-base) var(--ease-out),
-    padding-inline var(--motion-base) var(--ease-out);
+    gap var(--motion-layout) var(--ease-out),
+    padding-inline var(--motion-layout) var(--ease-out),
+    margin-block-start var(--motion-layout) var(--ease-out);
 }
 
 .rail-mark {
@@ -463,9 +450,9 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   padding: var(--space-1-5);
   object-fit: contain;
   transition:
-    width var(--motion-base) var(--ease-out),
-    height var(--motion-base) var(--ease-out),
-    padding var(--motion-base) var(--ease-out);
+    width var(--motion-layout) var(--ease-out),
+    height var(--motion-layout) var(--ease-out),
+    padding var(--motion-layout) var(--ease-out);
 }
 
 .rail-wordmark {
@@ -511,7 +498,8 @@ html[data-material="vibrancy"] .rail.is-collapsed {
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
-    gap var(--motion-base) var(--ease-out);
+    gap var(--motion-layout) var(--ease-out),
+    padding-inline var(--motion-layout) var(--ease-out);
 }
 
 .rail-link span {
@@ -532,6 +520,10 @@ html[data-material="vibrancy"] .rail.is-collapsed {
 .rail-link.is-active:hover {
   background: var(--active);
   color: var(--text);
+}
+
+.rail-link svg {
+  flex: 0 0 auto;
 }
 
 .rail-link.is-active svg {
@@ -5484,7 +5476,9 @@ input[type="radio"]:active:not(:disabled) {
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
+    color var(--motion-fast) var(--ease-standard),
+    gap var(--motion-layout) var(--ease-out),
+    padding-inline var(--motion-layout) var(--ease-out);
 }
 
 .search-launcher:hover {

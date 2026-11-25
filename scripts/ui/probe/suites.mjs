@@ -5239,9 +5239,68 @@ export async function densitySuite(page) {
 
   // Manual rail collapse must be available and reversible.
   await goRoute(page, "#/", ".home-page");
+  const railGeometry = `(function(){
+    var rail = document.querySelector('.rail');
+    if (!rail) return null;
+    var box = rail.getBoundingClientRect();
+    var center = (box.left + box.right) / 2;
+    var items = Array.prototype.slice.call(
+      rail.querySelectorAll('.search-launcher, .rail-link')
+    );
+    return items.map(function(item){
+      var icon = item.querySelector('svg');
+      var iconBox = icon ? icon.getBoundingClientRect() : null;
+      return {
+        top: Math.round(item.getBoundingClientRect().top),
+        iconWidth: iconBox ? Math.round(iconBox.width) : null,
+        iconOffset: iconBox
+          ? Math.round((iconBox.left + iconBox.right) / 2 - center)
+          : null
+      };
+    });
+  })()`;
   try {
+    const before = await page.evaluate(railGeometry);
     await page.click(".rail-toggle");
+    await sleep(90);
+    const during = await page.evaluate(railGeometry);
     await sleep(250);
+    const after = await page.evaluate(railGeometry);
+    const drift = (sample) =>
+      Math.max(
+        ...sample.map((item, index) => Math.abs(item.top - before[index].top)),
+      );
+    const steady = {
+      count: before?.length ?? 0,
+      duringDrift: during ? drift(during) : null,
+      afterDrift: after ? drift(after) : null,
+      iconOffsets: after ? after.map((item) => item.iconOffset) : null,
+      iconResized: during
+        ? during.some(
+            (item, index) => item.iconWidth !== before[index].iconWidth,
+          )
+        : null,
+    };
+    checks.push(
+      check(
+        "density.rail-collapse-steady",
+        steady.count > 0 &&
+          steady.duringDrift <= 1 &&
+          steady.afterDrift <= 1 &&
+          steady.iconResized === false &&
+          steady.iconOffsets.every(
+            (offset) => offset !== null && Math.abs(offset) <= 1,
+          ),
+        {
+          phase: 5,
+          expected:
+            "rail items keep their position and icon size while collapsing and end with centred icons",
+          actual: steady,
+          selector: ".rail",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
     const collapsed = await page.evaluate(`(function(){
       var rail = document.querySelector('.rail');
       var label = document.querySelector('.rail-link span');
