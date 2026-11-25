@@ -6100,10 +6100,13 @@ export async function rtlSuite(page) {
     await goRoute(page, "#/apps", ".apps-page");
     await page.waitForSelector(".apps-row", 10000);
     await page.click(".apps-row-main");
-    await page.waitForSelector(".apps-drawer", 6000);
-    await sleep(300);
+    await page.waitForSelector(
+      '.motion-collapse[data-state="open"] .apps-drawer',
+      6000,
+    );
+    await sleep(400);
     const appsRtl = await page.evaluate(`(function(){
-      var drawer = document.querySelector('.apps-drawer');
+      var drawer = document.querySelector('.motion-collapse[data-state="open"] .apps-drawer');
       var row = document.querySelector('.apps-row');
       var summary = document.querySelector('.apps-summary');
       var title = document.querySelector('.apps-page .page-head h1');
@@ -8248,8 +8251,6 @@ export async function appsSuite(page) {
       var filters = document.querySelectorAll('.apps-filters button');
       var firstRow = document.querySelector('.apps-row');
       var bar = document.querySelector('.apps-stack-bar');
-      var app = document.querySelector('.apps-stack-app');
-      var data = document.querySelector('.apps-stack-data');
       var id = document.querySelector('.apps-row-id');
       var iconImgs = Array.prototype.slice.call(document.querySelectorAll('.apps-row-icon-img'));
       var loadedIcons = iconImgs.filter(function(img){ return img.complete && img.naturalWidth > 0; }).length;
@@ -8265,10 +8266,7 @@ export async function appsSuite(page) {
         filters: filters.length,
         actions: actions,
         idDir: id ? id.getAttribute('dir') : null,
-        barWidth: bar ? Math.round(bar.getBoundingClientRect().width) : 0,
-        segmentSum: [app, data].reduce(function(total, segment){
-          return total + (segment ? segment.getBoundingClientRect().width : 0);
-        }, 0),
+        hasBar: !!bar,
         overflowX: document.documentElement.scrollWidth - innerWidth
       };
     })()`);
@@ -8295,17 +8293,29 @@ export async function appsSuite(page) {
         },
       ),
     );
+    const appsDisclosure = await probeDisclosure(page, {
+      head: ".apps-row-main",
+      item: ".apps-item",
+      chevron: ".apps-row-chevron",
+    });
+    checks.push(
+      check("apps.disclosure", disclosureUnified(appsDisclosure), {
+        phase: 5,
+        expected:
+          "an app row opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and drawer, inert when closed",
+        actual: appsDisclosure,
+        selector: ".apps-item",
+        target: "src/features/apps/AppsPage.tsx",
+      }),
+    );
     checks.push(
       check(
         "apps.row-figures",
-        list.actions === 2 &&
-          list.idDir === "ltr" &&
-          list.barWidth >= 100 &&
-          Math.abs(list.segmentSum - list.barWidth) <= 2,
+        list.actions === 2 && list.idDir === "ltr" && !list.hasBar,
         {
           phase: 5,
           expected:
-            "each row keeps its bundle id ltr, two actions, and a stacked bar that tiles",
+            "each row keeps its bundle id ltr and two actions, with the size and app/data split as text only",
           actual: list,
           selector: ".apps-row",
           target: "src/features/apps/AppsPage.tsx",
@@ -8314,10 +8324,13 @@ export async function appsSuite(page) {
     );
 
     await page.click(".apps-row-main");
-    await page.waitForSelector(".apps-drawer", 6000);
-    await sleep(250);
+    await page.waitForSelector(
+      '.motion-collapse[data-state="open"] .apps-drawer',
+      6000,
+    );
+    await sleep(400);
     const drawer = await page.evaluate(`(function(){
-      var drawer = document.querySelector('.apps-drawer');
+      var drawer = document.querySelector('.motion-collapse[data-state="open"] .apps-drawer');
       var paths = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-path'));
       var boxes = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-check input[type="checkbox"]'));
       var footer = document.querySelector('.apps-footer');
@@ -8359,6 +8372,16 @@ export async function appsSuite(page) {
           target: "src/features/apps/AppsPage.tsx",
         },
       ),
+    );
+    const appsBoxes = await page.evaluate(CHECKBOX_SURVEY);
+    checks.push(
+      check("apps.checkboxes", checkboxesUnified(appsBoxes), {
+        phase: 5,
+        expected: "every visible checkbox is the shared 16px Checkbox",
+        actual: appsBoxes,
+        selector: ".apps-drawer .checkbox",
+        target: "src/components/Checkbox.tsx",
+      }),
     );
     await page.click(".apps-row-main");
     await sleep(200);
@@ -8921,6 +8944,94 @@ const RUNTIMES_LAYOUT = `(function(){
   };
 })()`;
 
+function disclosureSnapshot(selectors) {
+  return `(function(){
+    var head = document.querySelector(${JSON.stringify(selectors.head)});
+    if (!head) return null;
+    var item = head.closest(${JSON.stringify(selectors.item)});
+    var region = item && item.querySelector('.motion-collapse');
+    var chevron = item && item.querySelector(${JSON.stringify(selectors.chevron)});
+    var probe = document.createElement('div');
+    probe.style.background = 'var(--row-open)';
+    document.body.appendChild(probe);
+    var openToken = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      expanded: head.getAttribute('aria-expanded'),
+      state: region ? region.getAttribute('data-state') : null,
+      inert: region ? region.hasAttribute('inert') : null,
+      height: region ? Math.round(region.getBoundingClientRect().height) : null,
+      itemBackground: item ? getComputedStyle(item).backgroundColor : null,
+      openToken: openToken,
+      chevron: chevron ? getComputedStyle(chevron).transform : null,
+      chevronTransition: chevron ? getComputedStyle(chevron).transitionDuration : null,
+      regionTransition: region ? getComputedStyle(region).transitionDuration : null
+    };
+  })()`;
+}
+
+async function probeDisclosure(page, selectors) {
+  const script = disclosureSnapshot(selectors);
+  const closedBefore = await page.evaluate(script);
+  await page.click(selectors.head);
+  await sleep(60);
+  const opening = await page.evaluate(script);
+  await sleep(500);
+  const open = await page.evaluate(script);
+  await page.click(selectors.head);
+  await sleep(500);
+  const closed = await page.evaluate(script);
+  return { closedBefore, opening, open, closed };
+}
+
+function disclosureUnified(result) {
+  const { closedBefore, opening, open, closed } = result;
+  return Boolean(
+    closedBefore &&
+    closedBefore.expanded === "false" &&
+    open &&
+    open.expanded === "true" &&
+    open.state === "open" &&
+    !open.inert &&
+    open.height > 0 &&
+    opening &&
+    opening.height < open.height &&
+    open.itemBackground === open.openToken &&
+    open.chevron !== "none" &&
+    parseFloat(open.chevronTransition) > 0 &&
+    parseFloat(open.regionTransition) > 0 &&
+    closed &&
+    closed.expanded === "false" &&
+    closed.state === "closed" &&
+    closed.inert &&
+    closed.height === 0 &&
+    closed.chevron === "none" &&
+    closed.itemBackground !== open.openToken,
+  );
+}
+
+const CHECKBOX_SURVEY = `(function(){
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[type="checkbox"]')).filter(function(el){
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+  var looks = boxes.map(function(el){
+    var cs = getComputedStyle(el);
+    var r = el.getBoundingClientRect();
+    return [el.classList.contains('checkbox'), cs.appearance || cs.webkitAppearance, Math.round(r.width), Math.round(r.height), cs.borderTopLeftRadius, cs.borderTopWidth].join('|');
+  });
+  var unique = looks.filter(function(look, index){ return looks.indexOf(look) === index; });
+  return { count: boxes.length, looks: unique };
+})()`;
+
+function checkboxesUnified(survey) {
+  return (
+    survey.count > 0 &&
+    survey.looks.length === 1 &&
+    survey.looks[0].startsWith("true|none|16|16|")
+  );
+}
+
 async function openRuntimes(page) {
   await goRoute(page, "#/runtimes", ".runtimes-page");
   const deadline = Date.now() + 45000;
@@ -9110,6 +9221,59 @@ export async function runtimesSuite(page) {
             target: "src/features/runtimes/RuntimesPanel.tsx",
           }),
     );
+
+    const groupHead = await page.evaluate(
+      `(function(){ var head = document.querySelector('.runtimes-group-main[aria-controls]'); if (!head) return null; head.closest('.runtimes-group').setAttribute('data-probe-disclosure', ''); return true; })()`,
+    );
+    if (groupHead) {
+      const disclosure = await probeDisclosure(page, {
+        head: "[data-probe-disclosure] .runtimes-group-main",
+        item: ".runtimes-group",
+        chevron: ".runtimes-group-chevron",
+      });
+      checks.push(
+        check("runtimes.disclosure", disclosureUnified(disclosure), {
+          phase: 5,
+          expected:
+            "a store group opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and body, inert when closed",
+          actual: disclosure,
+          selector: ".runtimes-group",
+          target: "src/features/runtimes/RuntimesPanel.tsx",
+        }),
+      );
+      await page.click("[data-probe-disclosure] .runtimes-group-main");
+      await sleep(500);
+      const column = await page.evaluate(
+        `(function(){ var g = document.querySelector('[data-probe-disclosure]'); var tile = g.querySelector('.runtimes-group-main .runtimes-mark').getBoundingClientRect(); var row = g.querySelector('.runtimes-row'); var box = row.querySelector('.checkbox').getBoundingClientRect(); var title = row.querySelector('.runtimes-row-title').getBoundingClientRect(); var meta = row.querySelector('.runtimes-row-meta').getBoundingClientRect(); return { tileCx: Math.round(tile.left + tile.width / 2), boxCx: Math.round(box.left + box.width / 2), boxMid: box.top + box.height / 2, textMid: (title.top + meta.bottom) / 2 }; })()`,
+      );
+      const runtimeBoxes = await page.evaluate(CHECKBOX_SURVEY);
+      await page.click("[data-probe-disclosure] .runtimes-group-main");
+      await sleep(400);
+      checks.push(
+        check(
+          "runtimes.checkboxes",
+          checkboxesUnified(runtimeBoxes) &&
+            Math.abs(column.boxCx - column.tileCx) <= 1 &&
+            Math.abs(column.boxMid - column.textMid) <= 1,
+          {
+            phase: 5,
+            expected:
+              "every visible checkbox is the shared 16px Checkbox; an item checkbox is centered under the group icon and on its title and subtitle",
+            actual: { ...runtimeBoxes, ...column },
+            selector: ".runtimes-group .checkbox",
+            target: "src/styles/app.css",
+          },
+        ),
+      );
+    } else {
+      checks.push(
+        skipped("runtimes.disclosure", {
+          phase: 5,
+          expected: "a detected runtime group with items",
+          target: "src/features/runtimes/RuntimesPanel.tsx",
+        }),
+      );
+    }
 
     await appCommand(page, "settings_set", {
       settings: { ...originalSettings, locale: "ar" },

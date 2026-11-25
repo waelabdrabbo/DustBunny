@@ -42,6 +42,7 @@ import type {
   DuplicateScanResult,
 } from "@/lib/types";
 import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import DialogHeader from "@/components/DialogHeader";
@@ -231,8 +232,7 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
         )}
       >
         <label className="cleanup-check">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={checked}
             onChange={() => onToggle(member.node_id)}
             aria-label={`${t("cleanup.select")} ${member.name} (${role})`}

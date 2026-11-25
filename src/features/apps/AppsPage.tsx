@@ -49,6 +49,8 @@ import type {
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
+import Collapse from "@/components/Collapse";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
@@ -123,6 +125,15 @@ const sortOptions = (t: (key: string) => string) => [
   { value: "recent", label: t("apps.sortRecent") },
   { value: "name", label: t("apps.sortName") },
 ];
+
+function artifactGroups(artifacts: AppArtifact[]) {
+  return artifactKindOrder
+    .map((kind) => ({
+      kind,
+      artifacts: artifacts.filter((artifact) => artifact.kind === kind),
+    }))
+    .filter((group) => group.artifacts.length > 0);
+}
 
 function lastUsedIso(lastUsed: number | null): string | null {
   return lastUsed && lastUsed > 0
@@ -230,8 +241,7 @@ function ArtifactRow({
       )}
     >
       <label className="apps-artifact-check">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={locked || checked}
           disabled={locked}
           onChange={() => onToggle(artifact.path_b64)}
@@ -752,19 +762,6 @@ function AppsContent() {
     0,
   );
 
-  const groups = useMemo(
-    () =>
-      artifactKindOrder
-        .map((kind) => ({
-          kind,
-          artifacts: expandedArtifacts.filter(
-            (artifact) => artifact.kind === kind,
-          ),
-        }))
-        .filter((group) => group.artifacts.length > 0),
-    [expandedArtifacts],
-  );
-
   const toggleExpanded = useCallback((appId: string) => {
     setExpandedId((current) => (current === appId ? null : appId));
   }, []);
@@ -998,9 +995,9 @@ function AppsContent() {
                   blockedReasons.push(t("apps.protectedBlocked"));
                 const blocked = blockedReasons.length > 0;
                 const blockedId = `apps-blocked-${app.id}`;
-                const total = Math.max(app.total_bytes, 1);
                 const sizePendingOnly =
                   Boolean(app.sizes_pending) && app.total_bytes === 0;
+                const groups = artifactGroups(app.artifacts);
                 return (
                   <div
                     key={row.key}
@@ -1013,10 +1010,8 @@ function AppsContent() {
                     data-index={row.index}
                     style={{ transform: `translateY(${row.start}px)` }}
                   >
-                    <div>
-                      <div
-                        className={cn("apps-row", expanded && "is-expanded")}
-                      >
+                    <div className={cn("apps-item", expanded && "is-open")}>
+                      <div className="apps-row">
                         <button
                           type="button"
                           className="apps-row-main"
@@ -1073,24 +1068,6 @@ function AppsContent() {
                                 ? "—"
                                 : formatBytes(app.total_bytes, locale)}
                             </span>
-                            <span className="apps-stack-bar" aria-hidden="true">
-                              <span
-                                className="apps-stack-app"
-                                style={{
-                                  inlineSize: sizePendingOnly
-                                    ? "0%"
-                                    : `${Math.round((app.bundle_bytes / total) * 100)}%`,
-                                }}
-                              />
-                              <span
-                                className="apps-stack-data"
-                                style={{
-                                  inlineSize: sizePendingOnly
-                                    ? "0%"
-                                    : `${Math.round((app.data_bytes / total) * 100)}%`,
-                                }}
-                              />
-                            </span>
                             <span className="apps-row-split">
                               {sizePendingOnly
                                 ? t("apps.measuring")
@@ -1137,7 +1114,7 @@ function AppsContent() {
                           </p>
                         ) : null}
                       </div>
-                      {expanded ? (
+                      <Collapse open={expanded}>
                         <div
                           className="apps-drawer"
                           id={`apps-files-${app.id}`}
@@ -1196,7 +1173,7 @@ function AppsContent() {
                             </p>
                           ) : null}
                         </div>
-                      ) : null}
+                      </Collapse>
                     </div>
                   </div>
                 );

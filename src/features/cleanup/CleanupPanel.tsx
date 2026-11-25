@@ -70,6 +70,7 @@ import type {
 } from "@/lib/types";
 
 import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
@@ -1558,8 +1559,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </TextButton>
                 </div>
                 <label className="cleanup-similar-toggle">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={includeSimilar}
                     disabled={duplicateBusy !== null}
                     onChange={(event) =>

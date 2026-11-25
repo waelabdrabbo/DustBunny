@@ -29,6 +29,8 @@ import type {
 } from "@/lib/types";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
+import Collapse from "@/components/Collapse";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
@@ -128,9 +130,7 @@ function RuntimeRow({
       data-runtime-item={item.id}
     >
       <label className="runtimes-row-check">
-        <input
-          type="checkbox"
-          className="runtimes-check"
+        <Checkbox
           checked={checked}
           onChange={() => onToggle(item.id)}
           aria-label={t("runtimes.selectItem", { name: title })}
@@ -210,15 +210,9 @@ function TriCheckbox({
   const picked = ids.filter((id) => selected.has(id)).length;
   const all = ids.length > 0 && picked === ids.length;
   const some = picked > 0 && !all;
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (input.current) input.current.indeterminate = some;
-  }, [some]);
   return (
-    <input
-      ref={input}
-      type="checkbox"
-      className="runtimes-check"
+    <Checkbox
+      indeterminate={some}
       checked={all}
       disabled={ids.length === 0}
       onChange={() => onToggle(!all)}
@@ -306,7 +300,7 @@ function GroupHead({
         )}
       </span>
       <CaretDownIcon
-        size={14}
+        size={15}
         className={cn(
           "runtimes-group-chevron",
           open && "is-open",
@@ -326,7 +320,7 @@ function GroupHead({
           onToggle={onToggleItems}
         />
       </label>
-      <Tooltip value={group.location ?? undefined}>{toggle}</Tooltip>
+      {toggle}
     </div>
   );
 }
@@ -835,20 +829,22 @@ export default function RuntimesPanel() {
           {group.items.length === 0 && note ? (
             <p className="runtimes-note">{note}</p>
           ) : null}
-          {open && group.items.length > 0 ? (
-            <ul
-              className="runtimes-list runtimes-group-items"
-              id={`runtimes-group-${group.runtime}`}
-            >
-              {group.items.map((item) => (
-                <RuntimeRow
-                  key={item.id}
-                  item={item}
-                  checked={selected.has(item.id)}
-                  onToggle={toggle}
-                />
-              ))}
-            </ul>
+          {group.items.length > 0 ? (
+            <Collapse open={open}>
+              <ul
+                className="runtimes-list runtimes-group-items"
+                id={`runtimes-group-${group.runtime}`}
+              >
+                {group.items.map((item) => (
+                  <RuntimeRow
+                    key={item.id}
+                    item={item}
+                    checked={selected.has(item.id)}
+                    onToggle={toggle}
+                  />
+                ))}
+              </ul>
+            </Collapse>
           ) : null}
         </div>
       );

@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
+import Checkbox from "@/components/Checkbox";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
 import Tooltip from "@/components/Tooltip";
@@ -240,8 +241,7 @@ const CleanupRow = memo(function CleanupRow({
         )}
       >
         <label className="cleanup-check">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={checked}
             onChange={() => onToggle(item.node_id)}
             aria-label={`${t("cleanup.select")} ${item.name}${

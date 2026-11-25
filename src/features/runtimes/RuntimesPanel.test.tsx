@@ -250,8 +250,10 @@ describe("RuntimesPanel", () => {
     await user.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(
-      screen.queryByRole("checkbox", { name: "Select qwen2.5-coder:7b" }),
-    ).toBeNull();
+      screen
+        .getByRole("checkbox", { name: "Select qwen2.5-coder:7b" })
+        .closest("[inert]"),
+    ).not.toBeNull();
   });
 
   it("shows the store total and how many items are selected in the header", async () => {

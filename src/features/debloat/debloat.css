@@ -640,12 +640,6 @@
   white-space: nowrap;
 }
 
-.debloat-state-label {
-  color: var(--muted);
-  font-size: var(--fs-micro);
-  white-space: nowrap;
-}
-
 .debloat-tweak-summary {
   margin-block-start: var(--space-0-5);
   color: var(--muted);
@@ -1165,9 +1159,8 @@
   background: color-mix(in srgb, var(--warning-mark) 11%, var(--surface));
 }
 
-.debloat-consent input {
+.debloat-consent .checkbox {
   margin-block-start: var(--space-0-5);
-  accent-color: var(--warning-mark);
 }
 
 .debloat-consent span {

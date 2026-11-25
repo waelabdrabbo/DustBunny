@@ -537,11 +537,12 @@ describe("AppsPage", () => {
     ).toBeInTheDocument();
 
     await user.keyboard(" ");
+    expect(main).toHaveAttribute("aria-expanded", "false");
     expect(
-      within(row(PHOTO_ID)).queryByRole("checkbox", {
-        name: "Select Photo Pro.app",
-      }),
-    ).not.toBeInTheDocument();
+      within(row(PHOTO_ID))
+        .getByRole("checkbox", { name: "Select Photo Pro.app" })
+        .closest("[inert]"),
+    ).not.toBeNull();
   });
 
   it("asks the backend for a reset plan without the app bundle", async () => {

@@ -7,7 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
-import { localizedState, restartKey, riskKey } from "@/lib/debloat";
+import { restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
 import IconButton from "@/components/IconButton";
@@ -121,9 +121,6 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               {showCategory ? (
                 <span className="debloat-tweak-cat">{categoryLabel}</span>
               ) : null}
-              <span className="debloat-state-label">
-                {localizedState(t, tweak.state_label)}
-              </span>
               <IconButton
                 type="button"
                 className="borderless"

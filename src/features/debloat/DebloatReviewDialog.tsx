@@ -5,6 +5,7 @@ import { useReturnFocus } from "@/lib/useReturnFocus";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatPlan } from "@/lib/types";
 import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
 import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import Tag, { type TagTone } from "@/components/Tag";
@@ -153,8 +154,8 @@ export default function DebloatReviewDialog({
 
               {plan.requires_consent ? (
                 <label className="debloat-consent">
-                  <input
-                    type="checkbox"
+                  <Checkbox
+                    tone="warning"
                     checked={consent}
                     disabled={busy}
                     onChange={(event) => onConsentChange(event.target.checked)}
