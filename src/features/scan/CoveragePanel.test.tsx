@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -301,6 +301,67 @@ describe("CoveragePanel access advice", () => {
     expect(
       screen.queryByRole("button", { name: "Open System Settings" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("CoveragePanel issue list", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  afterEach(() => {
+    useAppStore.setState({ platform: "other" });
+  });
+
+  it("groups issues by kind as lists and keeps only distinct messages", async () => {
+    useAppStore.setState({ platform: "macos" });
+    const denied = (
+      path: string,
+      message = "Permission denied (os error 13)",
+    ) => ({
+      path_b64: btoa(path),
+      display_path: path,
+      kind: "permission_denied" as const,
+      message,
+    });
+    feed.report = report({
+      counts: { ...report().counts, dirs_denied: 3, skipped_mounts: 1 },
+      issues: [
+        denied("/private/a"),
+        {
+          path_b64: btoa("/dev"),
+          display_path: "/dev",
+          kind: "mount_skipped",
+          message: "different filesystem, skipped by scan policy",
+        },
+        denied("/private/b"),
+        denied("/private/c", "Operation not permitted (os error 1)"),
+      ],
+      issue_count: 4,
+    });
+    renderPanel();
+
+    const deniedGroup = await screen.findByRole("list", {
+      name: /Permission denied/,
+    });
+    expect(within(deniedGroup).getAllByRole("listitem")).toHaveLength(3);
+    expect(
+      within(deniedGroup).queryByText("Permission denied (os error 13)"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(deniedGroup).getByText("Operation not permitted (os error 1)"),
+    ).toBeInTheDocument();
+    const mountGroup = screen.getByRole("list", { name: /Skipped mounts/ });
+    expect(within(mountGroup).getByText("/dev")).toBeInTheDocument();
+    expect(screen.queryByText("mount skipped")).not.toBeInTheDocument();
+    expect(screen.getByText("Showing 4 of 4 issues")).toBeInTheDocument();
+
+    const fda = screen
+      .getByText(/On macOS, grant DustBunny Full Disk Access/)
+      .closest("li") as HTMLElement;
+    expect(
+      within(fda).getByRole("button", { name: "Open System Settings" }),
+    ).toBeInTheDocument();
   });
 });
 

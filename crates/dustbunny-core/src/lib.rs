@@ -11,6 +11,8 @@ pub mod cleanup_env;
 pub mod coverage;
 pub mod debloat;
 pub mod diff;
+#[cfg(target_os = "macos")]
+mod dir_bulk;
 pub mod duplicates;
 pub mod error;
 pub mod export;

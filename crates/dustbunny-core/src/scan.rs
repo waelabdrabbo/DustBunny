@@ -7,9 +7,8 @@ use crate::coverage::{
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
-    EntryKind, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK,
-    SizedMeta, crosses_filesystem, device_id, entry_kind, hidden_flag, is_cloud_placeholder,
-    mount_usage, sized_meta,
+    EntryKind, EntryMeta, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL,
+    FLAG_SYMLINK, crosses_device, device_id, mount_usage,
 };
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -290,10 +289,11 @@ impl ScanAccumulator {
 /// worker thread and gives the UI an immediate tree/roots to display.
 pub fn prepare_scan(request: ScanRequest) -> crate::Result<PreparedScan> {
     let volumes = list_volumes();
-    let mount_set = volumes
+    let mut mount_set: HashSet<Vec<u8>> = volumes
         .iter()
         .map(|volume| path_key(Path::new(&volume.mount)))
         .collect();
+    mount_set.extend(crate::volumes::mount_points());
     prepare_scan_with_volumes(request, volumes, mount_set)
 }
 
@@ -961,185 +961,22 @@ fn flush_jobs(tx: &Sender<Job>, backlog: &mut VecDeque<Job>) -> Result<(), crate
 }
 
 fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: WorkerContext) {
-    use os_str_bytes::OsStringBytes;
-
-    let has_globs = !context.globs.is_empty();
+    let mut buffer = Vec::new();
     while let Ok(job) = job_rx.recv() {
         if context.cancel.load(Ordering::Relaxed) {
             break;
         }
-        let parent = job.path;
-        let mut entries = Vec::new();
-        let mut issues = Vec::new();
-        let mut read_error = false;
-        let mut excluded_entries = 0u64;
-        let mut mount_aliases = 0u64;
-        let current_path = parent.display().to_string();
-        match fs::read_dir(&parent) {
-            Ok(reader) => {
-                for entry in reader {
-                    if context.cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let entry = match entry {
-                        Ok(entry) => entry,
-                        Err(err) => {
-                            read_error = true;
-                            issues.push(WorkerIssue {
-                                path: parent.clone(),
-                                kind: classify_io_error(&err),
-                                message: Some(err.to_string()),
-                                is_dir_denied: false,
-                            });
-                            continue;
-                        }
-                    };
-                    let name_bytes = entry.file_name().into_raw_vec();
-                    if !context.include_hidden && name_bytes.starts_with(b".") {
-                        excluded_entries += 1;
-                        continue;
-                    }
-                    let mut path: Option<PathBuf> = None;
-                    let mut key: Option<Vec<u8>> = None;
-                    if job.may_contain_app_data
-                        && let Some(app_key) = &context.app_key
-                    {
-                        let p = path.get_or_insert_with(|| entry.path());
-                        let k = key.get_or_insert_with(|| path_key(p));
-                        if k.starts_with(app_key) {
-                            excluded_entries += 1;
-                            continue;
-                        }
-                    }
-                    if has_globs {
-                        let p = path.get_or_insert_with(|| entry.path());
-                        if context.globs.is_match(p) {
-                            excluded_entries += 1;
-                            continue;
-                        }
-                    }
-                    let metadata = match entry.metadata() {
-                        Ok(metadata) => metadata,
-                        Err(err) => {
-                            issues.push(WorkerIssue {
-                                path: path.unwrap_or_else(|| entry.path()),
-                                kind: classify_io_error(&err),
-                                message: Some(err.to_string()),
-                                is_dir_denied: false,
-                            });
-                            continue;
-                        }
-                    };
-                    let kind = entry_kind(metadata.file_type());
-                    let mut flags = hidden_flag(&name_bytes, &metadata);
-                    let sized: SizedMeta = sized_meta(&metadata, &parent);
-                    let mut allocated = sized.allocated;
-                    let mut size = sized.size;
-                    let mut child_path = None;
-                    let mut child_device = 0;
-                    let mut child_may_contain_app_data = false;
-                    let mut child_may_contain_mount = false;
-                    match kind {
-                        EntryKind::Directory => {
-                            let dir_path = path.unwrap_or_else(|| entry.path());
-                            let device_changed = crosses_filesystem(job.device, &metadata);
-                            let is_mount = if job.may_contain_mount {
-                                let k = key.get_or_insert_with(|| path_key(&dir_path));
-                                context.mounts.contains(k)
-                            } else {
-                                false
-                            };
-                            if skips_mount(is_mount, device_changed, context.cross_filesystems) {
-                                if is_mount && !device_changed {
-                                    mount_aliases += 1;
-                                } else {
-                                    issues.push(WorkerIssue {
-                                        path: dir_path,
-                                        kind: IssueKind::MountSkipped,
-                                        message: Some(
-                                            "different filesystem, skipped by scan policy"
-                                                .to_owned(),
-                                        ),
-                                        is_dir_denied: false,
-                                    });
-                                }
-                                continue;
-                            }
-                            if job.may_contain_app_data || job.may_contain_mount {
-                                let k = key.get_or_insert_with(|| path_key(&dir_path));
-                                if job.may_contain_app_data {
-                                    child_may_contain_app_data =
-                                        dir_may_contain_app_data(k, context.app_key.as_deref());
-                                }
-                                if job.may_contain_mount {
-                                    child_may_contain_mount =
-                                        dir_may_contain_mount(k, &context.mounts);
-                                }
-                            }
-                            child_path = Some(dir_path);
-                            child_device = device_id(&metadata);
-                            allocated = 0;
-                            size = 0;
-                        }
-                        EntryKind::Symlink => {
-                            flags |= FLAG_SYMLINK;
-                            allocated = 0;
-                        }
-                        EntryKind::Other => {
-                            flags |= FLAG_SPECIAL;
-                            allocated = 0;
-                        }
-                        EntryKind::File => {
-                            if is_cloud_placeholder(&metadata) {
-                                flags |= FLAG_PLACEHOLDER;
-                                allocated = 0;
-                            }
-                        }
-                    }
-                    if flags & FLAG_ERROR != 0 {
-                        size = 0;
-                        allocated = 0;
-                    }
-                    let mtime = metadata
-                        .modified()
-                        .ok()
-                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|duration| duration.as_secs() as i64)
-                        .unwrap_or(0);
-                    entries.push(WorkerEntry {
-                        name: name_bytes,
-                        kind,
-                        flags,
-                        size,
-                        allocated,
-                        mtime,
-                        identity: sized.identity.map(|id| (id.device, id.inode)),
-                        nlink: sized.nlink,
-                        child_path,
-                        child_device,
-                        child_may_contain_app_data,
-                        child_may_contain_mount,
-                    });
-                }
-            }
-            Err(err) => {
-                read_error = true;
-                issues.push(WorkerIssue {
-                    path: parent,
-                    kind: classify_io_error(&err),
-                    message: Some(err.to_string()),
-                    is_dir_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
-                });
-            }
-        }
+        let mut listing = DirListing::default();
+        read_directory(&job, &context, &mut listing, &mut buffer);
+        let current_path = job.path.display().to_string();
         if result_tx
             .send(WorkerResult {
                 parent_id: job.node_id,
-                entries,
-                issues,
-                read_error,
-                excluded_entries,
-                mount_aliases,
+                entries: listing.entries,
+                issues: listing.issues,
+                read_error: listing.read_error,
+                excluded_entries: listing.excluded_entries,
+                mount_aliases: listing.mount_aliases,
                 current_path,
             })
             .is_err()
@@ -1147,6 +984,300 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
             break;
         }
     }
+}
+
+#[derive(Default)]
+struct DirListing {
+    entries: Vec<WorkerEntry>,
+    issues: Vec<WorkerIssue>,
+    read_error: bool,
+    excluded_entries: u64,
+    mount_aliases: u64,
+}
+
+impl DirListing {
+    fn directory_failed(&mut self, path: &Path, err: &std::io::Error) {
+        self.read_error = true;
+        self.issues.push(WorkerIssue {
+            path: path.to_path_buf(),
+            kind: classify_io_error(err),
+            message: Some(err.to_string()),
+            is_dir_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
+        });
+    }
+
+    fn listing_failed(&mut self, path: &Path, err: &std::io::Error) {
+        self.read_error = true;
+        self.issues.push(WorkerIssue {
+            path: path.to_path_buf(),
+            kind: classify_io_error(err),
+            message: Some(err.to_string()),
+            is_dir_denied: false,
+        });
+    }
+
+    fn entry_failed(&mut self, path: PathBuf, err: &std::io::Error) {
+        self.issues.push(WorkerIssue {
+            path,
+            kind: classify_io_error(err),
+            message: Some(err.to_string()),
+            is_dir_denied: false,
+        });
+    }
+}
+
+/// One entry on its way into a listing: its path and comparison key are built
+/// only when a filter or a directory needs them.
+struct Candidate<'a> {
+    parent: &'a Path,
+    name: Vec<u8>,
+    path: Option<PathBuf>,
+    key: Option<Vec<u8>>,
+}
+
+impl<'a> Candidate<'a> {
+    fn new(parent: &'a Path, name: Vec<u8>) -> Self {
+        Self {
+            parent,
+            name,
+            path: None,
+            key: None,
+        }
+    }
+
+    fn path(&mut self) -> &PathBuf {
+        use os_str_bytes::OsStrBytes;
+        let (parent, name) = (self.parent, &self.name);
+        self.path.get_or_insert_with(|| {
+            parent.join(std::ffi::OsStr::assert_from_raw_bytes(name.as_slice()))
+        })
+    }
+
+    fn key(&mut self) -> &Vec<u8> {
+        if self.key.is_none() {
+            let key = path_key(self.path());
+            self.key = Some(key);
+        }
+        self.key.as_ref().expect("key was just set")
+    }
+
+    fn take_path(&mut self) -> PathBuf {
+        self.path();
+        self.path.take().expect("path was just set")
+    }
+}
+
+fn read_directory(
+    job: &Job,
+    context: &WorkerContext,
+    listing: &mut DirListing,
+    buffer: &mut Vec<u8>,
+) {
+    #[cfg(target_os = "macos")]
+    if !job.may_contain_mount && read_directory_bulk(job, context, listing, buffer) {
+        return;
+    }
+    let _ = buffer;
+    read_directory_std(job, context, listing);
+}
+
+/// Returns `false` when the filesystem cannot list in bulk and nothing was
+/// recorded, so the caller lists the directory the portable way.
+#[cfg(target_os = "macos")]
+fn read_directory_bulk(
+    job: &Job,
+    context: &WorkerContext,
+    listing: &mut DirListing,
+    buffer: &mut Vec<u8>,
+) -> bool {
+    use crate::dir_bulk::{BulkError, BulkItem, read_dir_bulk};
+
+    let result = read_dir_bulk(&job.path, buffer, |item| {
+        if context.cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        match item {
+            BulkItem::Entry {
+                name,
+                meta,
+                mount_point,
+            } => {
+                let mut candidate = Candidate::new(&job.path, name);
+                if excluded(job, context, listing, &mut candidate) {
+                    return true;
+                }
+                let meta = if mount_point {
+                    match fs::symlink_metadata(candidate.path()) {
+                        Ok(metadata) => EntryMeta::from_metadata(&candidate.name, &metadata),
+                        Err(err) => {
+                            listing.entry_failed(candidate.take_path(), &err);
+                            return true;
+                        }
+                    }
+                } else {
+                    meta
+                };
+                admit(job, context, listing, candidate, meta);
+            }
+            BulkItem::Failed { name, error } => {
+                let mut candidate = Candidate::new(&job.path, name);
+                if !excluded(job, context, listing, &mut candidate) {
+                    listing.entry_failed(candidate.take_path(), &error);
+                }
+            }
+        }
+        true
+    });
+    match result {
+        Ok(()) => true,
+        Err(BulkError::Unsupported) => false,
+        Err(BulkError::Open(err)) => {
+            listing.directory_failed(&job.path, &err);
+            true
+        }
+        Err(BulkError::Read(err)) => {
+            listing.listing_failed(&job.path, &err);
+            true
+        }
+    }
+}
+
+fn read_directory_std(job: &Job, context: &WorkerContext, listing: &mut DirListing) {
+    use os_str_bytes::OsStringBytes;
+
+    let reader = match fs::read_dir(&job.path) {
+        Ok(reader) => reader,
+        Err(err) => {
+            listing.directory_failed(&job.path, &err);
+            return;
+        }
+    };
+    for entry in reader {
+        if context.cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                listing.listing_failed(&job.path, &err);
+                continue;
+            }
+        };
+        let mut candidate = Candidate::new(&job.path, entry.file_name().into_raw_vec());
+        if excluded(job, context, listing, &mut candidate) {
+            continue;
+        }
+        match entry.metadata() {
+            Ok(metadata) => {
+                let meta = EntryMeta::from_metadata(&candidate.name, &metadata);
+                admit(job, context, listing, candidate, meta);
+            }
+            Err(err) => listing.entry_failed(candidate.take_path(), &err),
+        }
+    }
+}
+
+/// Hidden, app-data, and glob exclusions, which only need the entry's name.
+fn excluded(
+    job: &Job,
+    context: &WorkerContext,
+    listing: &mut DirListing,
+    candidate: &mut Candidate<'_>,
+) -> bool {
+    if !context.include_hidden && candidate.name.starts_with(b".") {
+        listing.excluded_entries += 1;
+        return true;
+    }
+    if job.may_contain_app_data
+        && let Some(app_key) = &context.app_key
+        && candidate.key().starts_with(app_key)
+    {
+        listing.excluded_entries += 1;
+        return true;
+    }
+    if !context.globs.is_empty() && context.globs.is_match(candidate.path()) {
+        listing.excluded_entries += 1;
+        return true;
+    }
+    false
+}
+
+fn admit(
+    job: &Job,
+    context: &WorkerContext,
+    listing: &mut DirListing,
+    mut candidate: Candidate<'_>,
+    meta: EntryMeta,
+) {
+    let mut flags = meta.flags;
+    let mut allocated = meta.allocated;
+    let mut size = meta.size;
+    let mut child_path = None;
+    let mut child_device = 0;
+    let mut child_may_contain_app_data = false;
+    let mut child_may_contain_mount = false;
+    match meta.kind {
+        EntryKind::Directory => {
+            let device_changed = crosses_device(job.device, meta.device);
+            let is_mount = job.may_contain_mount && context.mounts.contains(candidate.key());
+            if skips_mount(is_mount, device_changed, context.cross_filesystems) {
+                if is_mount && !device_changed {
+                    listing.mount_aliases += 1;
+                } else {
+                    listing.issues.push(WorkerIssue {
+                        path: candidate.take_path(),
+                        kind: IssueKind::MountSkipped,
+                        message: Some("different filesystem, skipped by scan policy".to_owned()),
+                        is_dir_denied: false,
+                    });
+                }
+                return;
+            }
+            if job.may_contain_app_data {
+                child_may_contain_app_data =
+                    dir_may_contain_app_data(candidate.key(), context.app_key.as_deref());
+            }
+            if job.may_contain_mount {
+                child_may_contain_mount = dir_may_contain_mount(candidate.key(), &context.mounts);
+            }
+            child_path = Some(candidate.take_path());
+            child_device = meta.device;
+            allocated = 0;
+            size = 0;
+        }
+        EntryKind::Symlink => {
+            flags |= FLAG_SYMLINK;
+            allocated = 0;
+        }
+        EntryKind::Other => {
+            flags |= FLAG_SPECIAL;
+            allocated = 0;
+        }
+        EntryKind::File => {
+            if meta.placeholder {
+                flags |= FLAG_PLACEHOLDER;
+                allocated = 0;
+            }
+        }
+    }
+    if flags & FLAG_ERROR != 0 {
+        size = 0;
+        allocated = 0;
+    }
+    listing.entries.push(WorkerEntry {
+        name: candidate.name,
+        kind: meta.kind,
+        flags,
+        size,
+        allocated,
+        mtime: meta.mtime,
+        identity: meta.identity.map(|id| (id.device, id.inode)),
+        nlink: meta.nlink,
+        child_path,
+        child_device,
+        child_may_contain_app_data,
+        child_may_contain_mount,
+    });
 }
 
 fn classify_io_error(err: &std::io::Error) -> IssueKind {
@@ -1200,6 +1331,97 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bulk_listing_matches_the_portable_listing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root("bulk-parity");
+        fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        fs::write(root.join("a.txt"), b"hello").unwrap();
+        fs::write(root.join("big.bin"), vec![1u8; 200_000]).unwrap();
+        fs::write(root.join(".hidden"), b"x").unwrap();
+        fs::write(root.join("skip.log"), b"skip").unwrap();
+        fs::hard_link(root.join("a.txt"), root.join("a-link.txt")).unwrap();
+        std::os::unix::fs::symlink("a.txt", root.join("sym")).unwrap();
+        fs::create_dir(root.join("locked")).unwrap();
+        fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+
+        let mut globs = GlobSetBuilder::new();
+        globs.add(Glob::new("**/*.log").unwrap());
+        let listing = |include_hidden: bool, path: PathBuf, bulk: bool| {
+            let context = WorkerContext {
+                cancel: Arc::new(AtomicBool::new(false)),
+                globs: Arc::new(globs.build().unwrap()),
+                mounts: Arc::new(HashSet::new()),
+                app_key: None,
+                include_hidden,
+                cross_filesystems: false,
+            };
+            let job = Job {
+                node_id: 0,
+                device: device_id(&fs::symlink_metadata(&root).unwrap()),
+                path,
+                may_contain_app_data: false,
+                may_contain_mount: false,
+            };
+            let mut out = DirListing::default();
+            if bulk {
+                assert!(read_directory_bulk(
+                    &job,
+                    &context,
+                    &mut out,
+                    &mut Vec::new()
+                ));
+            } else {
+                read_directory_std(&job, &context, &mut out);
+            }
+            let mut entries: Vec<_> = out
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.name.clone(),
+                        entry.kind,
+                        entry.flags,
+                        entry.size,
+                        entry.allocated,
+                        entry.mtime,
+                        entry.identity,
+                        entry.nlink,
+                        entry.child_path.clone(),
+                        entry.child_device,
+                    )
+                })
+                .collect();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            let issues: Vec<_> = out
+                .issues
+                .iter()
+                .map(|issue| (issue.path.clone(), issue.kind, issue.is_dir_denied))
+                .collect();
+            (entries, issues, out.read_error, out.excluded_entries)
+        };
+
+        for include_hidden in [true, false] {
+            for dir in [root.clone(), root.join("sub"), root.join("locked")] {
+                let bulk = listing(include_hidden, dir.clone(), true);
+                let portable = listing(include_hidden, dir, false);
+                assert_eq!(bulk, portable);
+            }
+        }
+        let (entries, _, _, excluded) = listing(false, root.clone(), true);
+        assert_eq!(excluded, 2);
+        assert_eq!(entries.len(), 6);
+        let (_, issues, read_error, _) = listing(true, root.join("locked"), true);
+        assert!(read_error);
+        assert_eq!(issues[0].1, IssueKind::PermissionDenied);
+        assert!(issues[0].2);
+
+        fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1293,6 +1515,28 @@ mod tests {
         assert_eq!(outcome.coverage.counts.skipped_mounts, 0);
         assert!(outcome.progress.allocated < 16 * 1024);
         assert_eq!(outcome.progress.files, 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn walk_knows_every_mount_including_hidden_system_volumes() {
+        let root = temp_root("mount-set");
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        for mount in crate::volumes::mount_points() {
+            assert!(
+                prepared.mounts.contains(&mount),
+                "{} missing from the walk's mount set",
+                String::from_utf8_lossy(&mount)
+            );
+        }
+        #[cfg(target_os = "macos")]
+        if Path::new("/System/Volumes/Data").is_dir() {
+            assert!(
+                prepared
+                    .mounts
+                    .contains(&path_key(Path::new("/System/Volumes/Data")))
+            );
+        }
         let _ = fs::remove_dir_all(root);
     }
 }

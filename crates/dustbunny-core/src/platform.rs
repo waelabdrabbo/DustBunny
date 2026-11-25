@@ -90,6 +90,52 @@ pub fn sized_meta(metadata: &Metadata, path: &Path) -> SizedMeta {
     }
 }
 
+/// What the scanner needs from one directory entry, whichever call produced it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryMeta {
+    pub kind: EntryKind,
+    pub size: u64,
+    pub allocated: u64,
+    pub nlink: u64,
+    pub identity: Option<FileIdentity>,
+    pub device: u64,
+    pub flags: u16,
+    pub placeholder: bool,
+    pub mtime: i64,
+}
+
+impl EntryMeta {
+    pub fn from_metadata(name: &[u8], metadata: &Metadata) -> Self {
+        let kind = entry_kind(metadata.file_type());
+        let sized = sized_meta(metadata, Path::new(""));
+        let directory = kind == EntryKind::Directory;
+        Self {
+            kind,
+            size: if directory { 0 } else { sized.size },
+            allocated: if directory { 0 } else { sized.allocated },
+            nlink: if directory { 1 } else { sized.nlink },
+            identity: if directory { None } else { sized.identity },
+            device: device_id(metadata),
+            flags: hidden_flag(name, metadata),
+            placeholder: kind == EntryKind::File && is_cloud_placeholder(metadata),
+            mtime: metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(0),
+        }
+    }
+}
+
+pub fn hidden_flag_for_name(name: &[u8]) -> u16 {
+    if name.first() == Some(&b'.') {
+        FLAG_HIDDEN
+    } else {
+        0
+    }
+}
+
 pub fn hidden_flag(name: &[u8], metadata: &Metadata) -> u16 {
     #[cfg(windows)]
     {
@@ -100,18 +146,16 @@ pub fn hidden_flag(name: &[u8], metadata: &Metadata) -> u16 {
     }
     #[cfg(not(windows))]
     let _ = metadata;
-    if name.first() == Some(&b'.') {
-        FLAG_HIDDEN
-    } else {
-        0
-    }
+    hidden_flag_for_name(name)
 }
+
+/// The macOS flag for a file whose contents live only in the cloud.
+#[cfg(target_os = "macos")]
+pub const SF_DATALESS: u32 = 0x4000_0000;
 
 #[cfg(target_os = "macos")]
 pub fn is_cloud_placeholder(metadata: &Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
-    // SF_DATALESS is the macOS flag for a file that only exists in the cloud.
-    const SF_DATALESS: u32 = 0x8000_0000;
     metadata.st_flags() & SF_DATALESS != 0
 }
 
@@ -199,6 +243,11 @@ pub fn device_id(metadata: &Metadata) -> u64 {
 #[cfg(windows)]
 pub fn device_id(_metadata: &Metadata) -> u64 {
     0
+}
+
+/// Whether an entry on `device` sits on a different filesystem than the root.
+pub fn crosses_device(root_device: u64, device: u64) -> bool {
+    cfg!(unix) && root_device != 0 && device != root_device
 }
 
 /// Whether a mount/device should be treated as a separate filesystem.

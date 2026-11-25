@@ -373,7 +373,6 @@
     "volumeUsed": "Volume used",
     "hiddenTitle": "Hidden space",
     "ofScanned": "of scanned",
-    "shareOfUsed": "of {{used}} accounted",
     "hiddenHint": "Disk space used outside the files this scan could read. The system owns it, so DustBunny reports it rather than opening or removing it.",
     "hiddenSystemVolume": "{{name}} (system volume)",
     "hiddenLocalSnapshots": "Local snapshots",
@@ -414,6 +413,15 @@
     "issues": "Coverage issues",
     "noIssues": "No coverage issues were recorded.",
     "showingIssues": "Showing {{shown}} of {{total}} issues",
+    "issueKind": {
+      "permission_denied": "Permission denied",
+      "io_error": "Read errors",
+      "mount_skipped": "Skipped mounts",
+      "placeholder": "Cloud placeholders",
+      "special_file": "Special files",
+      "excluded": "Excluded",
+      "other": "Other issues"
+    },
     "liveTitle": "Live changes",
     "liveAdded": "Added",
     "liveRemoved": "Removed",

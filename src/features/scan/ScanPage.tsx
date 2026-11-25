@@ -870,7 +870,6 @@ export default function ScanPage() {
   };
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
-  const usedBytes = coverage?.volume_used_bytes ?? 0;
   const atVolumeRoot = !hiddenFocus && ancestors.length === 0;
   // The strip describes the chart it sits under, so it follows the size metric.
   const metricBytes =
@@ -879,28 +878,13 @@ export default function ScanPage() {
     chartMetric === "logical"
       ? (focusDisplay?.size ?? 0)
       : (focusDisplay?.allocated ?? 0);
-  const focusShare = percentOf(focusBytes, metricBytes);
-  const volumeShare =
-    atVolumeRoot && usedBytes > 0
-      ? percentOf(data.totals.allocated, usedBytes)
-      : null;
-  // Beside the totals: the volume's accounting at its root, the focus's share
-  // of the scan below it, nothing where neither applies.
-  const footerFigure = hiddenFocus
-    ? null
-    : chartMetric === "allocated" && volumeShare !== null
-      ? {
-          value: formatPercent(volumeShare, locale, 0),
-          label: t("coverage.shareOfUsed", {
-            used: formatBytes(usedBytes, locale),
-          }),
-        }
-      : atVolumeRoot
-        ? null
-        : {
-            value: formatPercent(focusShare, locale),
-            label: t("coverage.ofScanned"),
-          };
+  const footerFigure =
+    hiddenFocus || atVolumeRoot
+      ? null
+      : {
+          value: formatPercent(percentOf(focusBytes, metricBytes), locale),
+          label: t("coverage.ofScanned"),
+        };
   const coverageIssues = coverage?.issue_count ?? 0;
   const showSaving =
     !scanning &&

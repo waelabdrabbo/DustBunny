@@ -385,7 +385,6 @@
     "volumeUsed": "المساحة المستخدمة",
     "hiddenTitle": "المساحة المخفية",
     "ofScanned": "من المساحة المفحوصة",
-    "shareOfUsed": "من {{used}} محتسبة",
     "hiddenHint": "مساحة مستخدمة على القرص لا تنتمي إلى الملفات التي قرأها الفحص. يملكها النظام، لذلك يعرضها DustBunny بدل فتحها أو حذفها.",
     "hiddenSystemVolume": "{{name}} (وحدة تخزين النظام)",
     "hiddenLocalSnapshots": "اللقطات المحلية",
@@ -426,6 +425,15 @@
     "issues": "مشكلات التغطية",
     "noIssues": "لم تُسجّل أي مشكلات في التغطية.",
     "showingIssues": "مشكلات التغطية: عرض {{shown}} من {{total}}",
+    "issueKind": {
+      "permission_denied": "الوصول مرفوض",
+      "io_error": "أخطاء القراءة",
+      "mount_skipped": "نقاط وصل متخطاة",
+      "placeholder": "عناصر سحابية نائبة",
+      "special_file": "ملفات خاصة",
+      "excluded": "مستبعدة",
+      "other": "مشكلات أخرى"
+    },
     "liveTitle": "التغييرات المباشرة",
     "liveAdded": "أُضيف",
     "liveRemoved": "حُذف",

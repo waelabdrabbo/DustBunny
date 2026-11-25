@@ -4,10 +4,16 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
+  CircleSlash,
+  Cloud,
+  FileQuestion,
   HardDrive,
+  Lock,
   ShieldAlert,
+  TriangleAlert,
+  type LucideIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { accounting } from "@/lib/accounting";
@@ -25,7 +31,9 @@ import { useAppStore } from "@/lib/store";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import type {
   Confidence,
+  CoverageIssue,
   HiddenKind,
+  IssueKind,
   LocalSnapshotInfo,
   VolumeSpaceDetails,
 } from "@/lib/types";
@@ -39,11 +47,75 @@ import Notice from "@/components/Notice";
 import RetryAction from "@/components/RetryAction";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
-import TextButton from "@/components/TextButton";
 
 const THIN_SIZES_GB = [1, 2, 5, 10] as const;
 const BYTES_PER_GB = 1000 ** 3;
 const THIN_DEFAULT_BYTES = 2 * BYTES_PER_GB;
+
+const ISSUE_ORDER: IssueKind[] = [
+  "permission_denied",
+  "io_error",
+  "mount_skipped",
+  "placeholder",
+  "special_file",
+  "excluded",
+  "other",
+];
+
+const ISSUE_ICONS: Record<IssueKind, LucideIcon> = {
+  permission_denied: Lock,
+  io_error: TriangleAlert,
+  mount_skipped: HardDrive,
+  placeholder: Cloud,
+  special_file: FileQuestion,
+  excluded: CircleSlash,
+  other: AlertTriangle,
+};
+
+const ISSUE_GROUP_LIMIT = 50;
+
+interface IssueGroup {
+  kind: IssueKind;
+  rows: CoverageIssue[];
+  total: number;
+  /** The message most rows share; rows repeating it leave it out. */
+  common: string | null;
+}
+
+function groupIssues(issues: CoverageIssue[]): IssueGroup[] {
+  return ISSUE_ORDER.flatMap((kind) => {
+    const all = issues.filter((issue) => issue.kind === kind);
+    if (!all.length) return [];
+    const tally = new Map<string, number>();
+    for (const issue of all) {
+      if (issue.message) {
+        tally.set(issue.message, (tally.get(issue.message) ?? 0) + 1);
+      }
+    }
+    let common: string | null = null;
+    let best = 1;
+    for (const [message, count] of tally) {
+      if (count > best) {
+        common = message;
+        best = count;
+      }
+    }
+    return [
+      {
+        kind,
+        rows: all.slice(0, ISSUE_GROUP_LIMIT),
+        total: all.length,
+        common,
+      },
+    ];
+  });
+}
+
+interface AdviceItem {
+  text: string;
+  icon: LucideIcon;
+  action?: ReactNode;
+}
 
 const HIDDEN_HINTS: Record<HiddenKind, string> = {
   system_volume: "coverage.hiddenSystemVolumeHint",
@@ -69,6 +141,7 @@ export default function CoveragePanel({
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const snapshotsPanelId = useId();
+  const issueListId = useId();
   const returnFocus = useReturnFocus();
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [thinOpen, setThinOpen] = useState(false);
@@ -147,19 +220,6 @@ export default function CoveragePanel({
   const snapshotRows = space?.snapshots ?? [];
   const showSnapshots =
     mount !== null && (snapshotRows.length > 0 || (macos && volumeAtRoot));
-  const advice = [
-    denied
-      ? macos
-        ? t("coverage.adviceFda")
-        : t("coverage.advicePermissions")
-      : null,
-    report.counts.errors > 0 && !(denied && macos)
-      ? t("coverage.advicePermissions")
-      : null,
-    report.counts.skipped_mounts > 0 ? t("coverage.adviceMounts") : null,
-    report.canceled ? t("coverage.adviceCanceled") : null,
-  ].filter((item): item is string => Boolean(item));
-  const adviceItems = [...new Set(advice)];
   const openPrivacy = () =>
     void api.openPrivacySettings().catch((error) =>
       toast({
@@ -168,6 +228,48 @@ export default function CoveragePanel({
         tone: "danger",
       }),
     );
+  const advice: AdviceItem[] = [];
+  if (denied) {
+    advice.push(
+      macos
+        ? {
+            text: t("coverage.adviceFda"),
+            icon: ShieldAlert,
+            action: (
+              <Button size="sm" onClick={openPrivacy}>
+                {t("access.openSettings")}
+              </Button>
+            ),
+          }
+        : { text: t("coverage.advicePermissions"), icon: Lock },
+    );
+  } else if (report.counts.errors > 0) {
+    advice.push({ text: t("coverage.advicePermissions"), icon: Lock });
+  }
+  if (report.counts.skipped_mounts > 0) {
+    advice.push({ text: t("coverage.adviceMounts"), icon: HardDrive });
+  }
+  if (report.canceled) {
+    advice.push({ text: t("coverage.adviceCanceled"), icon: AlertTriangle });
+  }
+  const issueGroups = groupIssues(issues);
+  const shownIssues = issueGroups.reduce(
+    (sum, group) => sum + group.rows.length,
+    0,
+  );
+  const adviceList = advice.length ? (
+    <ul className="coverage-advice">
+      {advice.map(({ text, icon: Icon, action }) => (
+        <li key={text} className="coverage-advice-item">
+          <Icon size={15} className="coverage-advice-icon" aria-hidden />
+          <span className="coverage-advice-text">{text}</span>
+          {action ? (
+            <span className="coverage-advice-action">{action}</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   const hiddenLabel = (kind: HiddenKind, name: string) =>
     kind === "system_volume"
       ? t("coverage.hiddenSystemVolume", { name })
@@ -547,65 +649,55 @@ export default function CoveragePanel({
             <h3>{t("coverage.issues")}</h3>
             <span className="section-count">
               {t("coverage.showingIssues", {
-                shown: issues.length,
+                shown: shownIssues,
                 total: report.issue_count,
               })}
             </span>
           </div>
-          {adviceItems.length ? (
-            <ul className="advice-list">
-              {adviceItems.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          ) : null}
-          {denied && macos ? (
-            <div className="coverage-advice-action">
-              <TextButton type="button" onClick={openPrivacy}>
-                {t("access.openSettings")}
-              </TextButton>
-            </div>
-          ) : null}
-          <div className="issue-list">
-            {issues.slice(0, 100).map((issue) => (
-              <div
-                className="issue-row"
-                key={`${issue.path_b64}-${issue.kind}`}
-              >
-                <AlertTriangle
-                  size={14}
-                  className={`issue-icon ${issue.kind}`}
-                />
-                <span className="issue-kind">
-                  {issue.kind.replaceAll("_", " ")}
-                </span>
-                <span className="issue-path" dir="ltr">
-                  {issue.display_path}
-                </span>
-                {issue.message ? (
-                  <span className="issue-message">{issue.message}</span>
-                ) : null}
-              </div>
-            ))}
+          {adviceList}
+          <div className="issue-groups">
+            {issueGroups.map((group) => {
+              const Icon = ISSUE_ICONS[group.kind];
+              const headingId = `${issueListId}-${group.kind}`;
+              return (
+                <section
+                  key={group.kind}
+                  className="issue-group"
+                  data-kind={group.kind}
+                >
+                  <h4 id={headingId} className="issue-group-head">
+                    <Icon size={14} className="issue-group-icon" aria-hidden />
+                    <span>{t(`coverage.issueKind.${group.kind}`)}</span>
+                    <span className="issue-group-count">
+                      {formatCount(group.total, locale)}
+                    </span>
+                  </h4>
+                  <ul className="issue-list" aria-labelledby={headingId}>
+                    {group.rows.map((issue) => (
+                      <li
+                        className="issue-row"
+                        key={`${issue.path_b64}-${issue.kind}`}
+                      >
+                        <span className="issue-path" dir="ltr">
+                          {issue.display_path}
+                        </span>
+                        {issue.message && issue.message !== group.common ? (
+                          <span className="issue-message">{issue.message}</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
           </div>
         </section>
-      ) : adviceItems.length ? (
+      ) : advice.length ? (
         <section className="coverage-card issues-card">
           <div className="section-heading compact">
             <h3>{t("coverage.advice")}</h3>
           </div>
-          <ul className="advice-list">
-            {adviceItems.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          {denied && macos ? (
-            <div className="coverage-advice-action">
-              <TextButton type="button" onClick={openPrivacy}>
-                {t("access.openSettings")}
-              </TextButton>
-            </div>
-          ) : null}
+          {adviceList}
         </section>
       ) : null}
 

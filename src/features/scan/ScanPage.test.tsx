@@ -325,19 +325,14 @@ describe("ScanPage hidden space", () => {
     ).toBeInTheDocument();
   });
 
-  it("names the volume total in the centre and the scan's share of it", async () => {
+  it("names the volume total in the centre without a share in the footer", async () => {
     renderScanPage();
 
     expect(await screen.findByTestId("chart-caption")).toHaveTextContent(
       "in use",
     );
-    const figures = document.querySelector(
-      ".chart-stage-figures",
-    ) as HTMLElement;
-    // Every formatted number carries bidi isolates.
-    const text = (figures.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
-    expect(text).toContain("20%");
-    expect(text).toContain("of 20 KB accounted");
+    expect(document.querySelector(".chart-stage-figures")).toBeNull();
+    expect(document.body.textContent).not.toContain("accounted");
   });
 
   it("counts only the size the chart is drawn by", async () => {
