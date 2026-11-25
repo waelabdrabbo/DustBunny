@@ -1,4 +1,4 @@
-@import "tailwindcss/preflight.css";
+@import "./reset.css";
 
 :root {
   --brand-navy: #0d203a;
@@ -5874,15 +5874,6 @@ input[type="radio"]:active:not(:disabled) {
   padding: 30px var(--space-5);
 }
 
-.search-loading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  padding: 22px var(--space-4-5);
-}
-
 .search-hint {
   color: var(--muted);
   font-size: var(--fs-micro);
@@ -6082,7 +6073,7 @@ input[type="radio"]:active:not(:disabled) {
   min-block-size: 0;
 }
 
-.cleanup-loading {
+.inline-loading {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6093,6 +6084,16 @@ input[type="radio"]:active:not(:disabled) {
   color: var(--muted);
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
+}
+
+.inline-loading.is-row {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 22px var(--space-4-5);
+  text-align: start;
+  font-size: var(--fs-meta);
+  border: 0;
+  border-radius: 0;
 }
 
 .cleanup-error {
@@ -7107,43 +7108,28 @@ input[type="radio"]:active:not(:disabled) {
   font-size: var(--fs-micro);
 }
 
-.apps-footer {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
+.selection-bar.is-compact {
   gap: var(--space-3);
   padding: var(--space-2-5) var(--space-4);
-  border-block-start: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
 }
 
-.apps-footer-figure {
-  display: flex;
+.selection-bar.is-compact .selection-bar-figure {
+  flex-direction: row;
   align-items: baseline;
   gap: var(--space-2);
 }
 
-.apps-footer-figure strong {
-  font-family: var(--font-display);
+.selection-bar.is-compact .selection-bar-figure strong {
   font-size: var(--fs-card);
-  font-variant-numeric: tabular-nums;
-  font-weight: 550;
   letter-spacing: -0.02em;
 }
 
-.apps-footer-figure small,
-.apps-footer-hint {
-  color: var(--muted);
-  font-size: var(--fs-micro);
-  font-variant-numeric: tabular-nums;
+.selection-bar.is-compact .selection-bar-hint {
+  margin-inline-start: 0;
 }
 
-.apps-footer-hint {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.selection-bar.is-compact .selection-bar-figure + .selection-bar-hint {
+  margin-inline-start: auto;
 }
 
 .apps-review-dialog {

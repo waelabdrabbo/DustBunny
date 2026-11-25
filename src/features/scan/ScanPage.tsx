@@ -99,6 +99,7 @@ import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
+import SegmentedControl from "@/components/SegmentedControl";
 const SCAN_TABS = ["results", "coverage", "history", "cleanup"] as const;
 type Tab = (typeof SCAN_TABS)[number];
 
@@ -1241,28 +1242,15 @@ export default function ScanPage() {
                 </IconButton>
               </Tooltip>
             ) : null}
-            <div
-              className="segmented"
-              role="group"
-              aria-label={t("chart.chartType")}
-            >
-              <button
-                type="button"
-                className={chart === "sunburst" ? "is-active" : ""}
-                aria-pressed={chart === "sunburst"}
-                onClick={() => setChart("sunburst")}
-              >
-                {t("chart.sunburst")}
-              </button>
-              <button
-                type="button"
-                className={chart === "treemap" ? "is-active" : ""}
-                aria-pressed={chart === "treemap"}
-                onClick={() => setChart("treemap")}
-              >
-                {t("chart.treemap")}
-              </button>
-            </div>
+            <SegmentedControl
+              label={t("chart.chartType")}
+              value={chart}
+              onChange={setChart}
+              options={[
+                { value: "sunburst", label: t("chart.sunburst") },
+                { value: "treemap", label: t("chart.treemap") },
+              ]}
+            />
             <Select
               className="compact"
               value={activeLens}
@@ -1305,37 +1293,20 @@ export default function ScanPage() {
                 { value: "logical", label: t("chart.logical") },
               ]}
             />
-            <div
-              className="segmented compact"
-              role="group"
-              aria-label={t("extensions.paneToggle")}
-            >
-              <button
-                type="button"
-                className={rightPane === "items" ? "is-active" : ""}
-                aria-pressed={rightPane === "items"}
-                onClick={() => {
-                  setRightPane("items");
-                  setActiveExt(null);
-                  setGroupStack([]);
-                  setHoveredNodeId(null);
-                }}
-              >
-                {t("extensions.itemsTab")}
-              </button>
-              <button
-                type="button"
-                className={rightPane === "types" ? "is-active" : ""}
-                aria-pressed={rightPane === "types"}
-                onClick={() => {
-                  setRightPane("types");
-                  setGroupStack([]);
-                  setHoveredNodeId(null);
-                }}
-              >
-                {t("extensions.typesTab")}
-              </button>
-            </div>
+            <SegmentedControl
+              label={t("extensions.paneToggle")}
+              value={rightPane}
+              onChange={(next) => {
+                setRightPane(next);
+                if (next === "items") setActiveExt(null);
+                setGroupStack([]);
+                setHoveredNodeId(null);
+              }}
+              options={[
+                { value: "items", label: t("extensions.itemsTab") },
+                { value: "types", label: t("extensions.typesTab") },
+              ]}
+            />
           </div>
         </div>
 

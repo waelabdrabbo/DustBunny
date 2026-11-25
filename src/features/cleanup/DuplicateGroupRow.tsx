@@ -35,7 +35,6 @@ import {
 } from "@/lib/format";
 import { canQuickLook, previewPaths } from "@/lib/quickLook";
 import { useAppStore } from "@/lib/store";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import type {
   DuplicateGroupDetail,
   DuplicateMember,
@@ -44,12 +43,12 @@ import type {
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
-import DialogCloseButton from "@/components/DialogCloseButton";
-import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
-import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
+import InlineLoading from "@/components/InlineLoading";
 
 const THUMBNAIL_MAX_PX = 160;
 const THUMBNAIL_CACHE_LIMIT = 256;
@@ -485,7 +484,6 @@ function DuplicateCompareDialog({
 }) {
   const { t } = useTranslation();
   const toast = useAppStore((state) => state.toast);
-  const returnFocus = useReturnFocus();
   const kept = keptMember(group);
   const similarity = groupSimilarity(group);
   if (!kept) return null;
@@ -509,66 +507,59 @@ function DuplicateCompareDialog({
         if (!open) onClose();
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content duplicate-compare-dialog"
-          {...returnFocus}
-        >
-          <DialogHeader
-            title={t("cleanup.compareTitle")}
-            description={
-              similarity === null
-                ? t("cleanup.compareSubtitle")
-                : t("cleanup.similarCaution")
-            }
-            actions={<DialogCloseButton />}
-          />
-          <div className="dialog-body duplicate-compare-body">
-            <div className="duplicate-compare-grid">
-              <CompareSide
-                label={t("cleanup.compareKept")}
-                member={kept}
-                locale={locale}
-                tone="kept"
-                revealLabel={revealLabel}
-                onReveal={onReveal}
-                onPreview={preview}
-              />
-              <CompareSide
-                label={t("cleanup.compareCandidate")}
-                member={candidate}
-                locale={locale}
-                tone="candidate"
-                revealLabel={revealLabel}
-                onReveal={onReveal}
-                onPreview={preview}
-              />
-            </div>
-            <p className="duplicate-compare-delta">
-              <span>
-                <CalendarDotsIcon size={13} aria-hidden="true" />
-                {t("cleanup.compareSizeDelta")}
-              </span>
-              <strong>
-                {delta === 0
-                  ? formatBytes(0, locale)
-                  : signedText(
-                      delta > 0 ? "+" : "−",
-                      formatBytes(Math.abs(delta), locale),
-                    )}
-              </strong>
-            </p>
+      <DialogShell
+        title={t("cleanup.compareTitle")}
+        description={
+          similarity === null
+            ? t("cleanup.compareSubtitle")
+            : t("cleanup.similarCaution")
+        }
+        className="duplicate-compare-dialog"
+      >
+        <div className="dialog-body duplicate-compare-body">
+          <div className="duplicate-compare-grid">
+            <CompareSide
+              label={t("cleanup.compareKept")}
+              member={kept}
+              locale={locale}
+              tone="kept"
+              revealLabel={revealLabel}
+              onReveal={onReveal}
+              onPreview={preview}
+            />
+            <CompareSide
+              label={t("cleanup.compareCandidate")}
+              member={candidate}
+              locale={locale}
+              tone="candidate"
+              revealLabel={revealLabel}
+              onReveal={onReveal}
+              onPreview={preview}
+            />
           </div>
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <Button type="button" variant="primary">
-                {t("cleanup.done")}
-              </Button>
-            </Dialog.Close>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+          <p className="duplicate-compare-delta">
+            <span>
+              <CalendarDotsIcon size={13} aria-hidden="true" />
+              {t("cleanup.compareSizeDelta")}
+            </span>
+            <strong>
+              {delta === 0
+                ? formatBytes(0, locale)
+                : signedText(
+                    delta > 0 ? "+" : "−",
+                    formatBytes(Math.abs(delta), locale),
+                  )}
+            </strong>
+          </p>
+        </div>
+        <DialogActions>
+          <Dialog.Close asChild>
+            <Button type="button" variant="primary">
+              {t("cleanup.done")}
+            </Button>
+          </Dialog.Close>
+        </DialogActions>
+      </DialogShell>
     </Dialog.Root>
   );
 }
@@ -731,10 +722,7 @@ export default function DuplicateGroupList({
         })}
       </div>
       {groups.length === 0 && loading ? (
-        <div className="cleanup-loading duplicate-list-loading" role="status">
-          <Spinner size={16} />
-          {t("cleanup.duplicatesScanning")}
-        </div>
+        <InlineLoading label={t("cleanup.duplicatesScanning")} />
       ) : groups.length === 0 ? (
         <EmptyState
           className="cleanup-empty-state"

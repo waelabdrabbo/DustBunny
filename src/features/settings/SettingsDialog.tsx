@@ -47,7 +47,6 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore, type SettingsSection } from "@/lib/store";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import TextField from "@/components/TextField";
@@ -68,6 +67,8 @@ import DialogCloseButton from "@/components/DialogCloseButton";
 import EmptyState from "@/components/EmptyState";
 import Notice from "@/components/Notice";
 import Switch from "@/components/Switch";
+import DialogShell from "@/components/DialogShell";
+import SegmentedControl from "@/components/SegmentedControl";
 
 const AUTHOR_NAME = "Wael Abdrabbo";
 const AUTHOR_GITHUB_DISPLAY = "github.com/waelabdrabbo";
@@ -134,7 +135,6 @@ export default function SettingsDialog() {
   const section = useAppStore((state) => state.settingsSection);
   const openSettings = useAppStore((state) => state.openSettings);
   const closeSettings = useAppStore((state) => state.closeSettings);
-  const returnFocus = useReturnFocus();
 
   return (
     <Dialog.Root
@@ -143,18 +143,11 @@ export default function SettingsDialog() {
         if (!open) closeSettings();
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content settings-dialog"
-          aria-describedby={undefined}
-          {...returnFocus}
-        >
-          {section ? (
-            <SettingsBody section={section} onSectionChange={openSettings} />
-          ) : null}
-        </Dialog.Content>
-      </Dialog.Portal>
+      <DialogShell className="settings-dialog" aria-describedby={undefined}>
+        {section ? (
+          <SettingsBody section={section} onSectionChange={openSettings} />
+        ) : null}
+      </DialogShell>
     </Dialog.Root>
   );
 }
@@ -936,32 +929,15 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           {t("settings.defaultChartHint")}
                         </p>
                       </div>
-                      <div
-                        className="segmented"
-                        role="group"
-                        aria-label={t("settings.defaultChart")}
-                      >
-                        <button
-                          type="button"
-                          className={
-                            draft.chart === "sunburst" ? "is-active" : ""
-                          }
-                          aria-pressed={draft.chart === "sunburst"}
-                          onClick={() => chooseChart("sunburst")}
-                        >
-                          {t("chart.sunburst")}
-                        </button>
-                        <button
-                          type="button"
-                          className={
-                            draft.chart === "treemap" ? "is-active" : ""
-                          }
-                          aria-pressed={draft.chart === "treemap"}
-                          onClick={() => chooseChart("treemap")}
-                        >
-                          {t("chart.treemap")}
-                        </button>
-                      </div>
+                      <SegmentedControl
+                        label={t("settings.defaultChart")}
+                        value={draft.chart}
+                        onChange={chooseChart}
+                        options={[
+                          { value: "sunburst", label: t("chart.sunburst") },
+                          { value: "treemap", label: t("chart.treemap") },
+                        ]}
+                      />
                     </div>
                   </div>
                 </section>
@@ -1274,32 +1250,18 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           {t("settings.permanentWarning")}
                         </p>
                       </div>
-                      <div
-                        className="segmented"
-                        role="group"
-                        aria-label={t("settings.deleteMode")}
-                      >
-                        <button
-                          type="button"
-                          className={
-                            draft.delete_mode === "trash" ? "is-active" : ""
-                          }
-                          aria-pressed={draft.delete_mode === "trash"}
-                          onClick={() => update("delete_mode", "trash")}
-                        >
-                          {t("settings.trash")}
-                        </button>
-                        <button
-                          type="button"
-                          className={
-                            draft.delete_mode === "permanent" ? "is-active" : ""
-                          }
-                          aria-pressed={draft.delete_mode === "permanent"}
-                          onClick={() => update("delete_mode", "permanent")}
-                        >
-                          {t("settings.permanent")}
-                        </button>
-                      </div>
+                      <SegmentedControl
+                        label={t("settings.deleteMode")}
+                        value={draft.delete_mode}
+                        onChange={(next) => update("delete_mode", next)}
+                        options={[
+                          { value: "trash", label: t("settings.trash") },
+                          {
+                            value: "permanent",
+                            label: t("settings.permanent"),
+                          },
+                        ]}
+                      />
                     </div>
 
                     <div className="settings-row is-stacked">

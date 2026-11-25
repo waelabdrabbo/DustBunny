@@ -27,7 +27,6 @@ import {
 } from "@/lib/format";
 import { hiddenKindLabelKey } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import type {
   Confidence,
   CoverageIssue,
@@ -39,13 +38,13 @@ import type {
 
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
-import DialogCloseButton from "@/components/DialogCloseButton";
-import DialogHeader from "@/components/DialogHeader";
 import FormField from "@/components/FormField";
 import Notice from "@/components/Notice";
 import RetryAction from "@/components/RetryAction";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
 
 const THIN_SIZES_GB = [1, 2, 5, 10] as const;
 const BYTES_PER_GB = 1000 ** 3;
@@ -141,7 +140,6 @@ export default function CoveragePanel({
   const queryClient = useQueryClient();
   const snapshotsPanelId = useId();
   const issueListId = useId();
-  const returnFocus = useReturnFocus();
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [thinOpen, setThinOpen] = useState(false);
   const [thinBytes, setThinBytes] = useState(THIN_DEFAULT_BYTES);
@@ -706,47 +704,40 @@ export default function CoveragePanel({
           if (!thinning) setThinOpen(next);
         }}
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content thin-snapshots-dialog"
-            {...returnFocus}
-          >
-            <DialogHeader
-              title={t("coverage.thinSnapshots")}
-              description={t("coverage.thinSnapshotsBody")}
-              actions={<DialogCloseButton />}
-            />
-            <div className="dialog-body">
-              <FormField label={t("coverage.thinSnapshotsSize")}>
-                <Select
-                  value={String(thinBytes)}
-                  onValueChange={(value) => setThinBytes(Number(value))}
-                  options={thinOptions}
-                  disabled={thinning}
-                />
-              </FormField>
-              <p className="coverage-copy snapshot-thin-hint">
-                {t("coverage.thinSnapshotsHint")}
-              </p>
-            </div>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <Button type="button" variant="ghost" disabled={thinning}>
-                  {t("common.cancel")}
-                </Button>
-              </Dialog.Close>
-              <Button
-                type="button"
-                variant="danger"
-                loading={thinning}
-                onClick={() => void thinSnapshots()}
-              >
-                {t("coverage.thinSnapshotsConfirm")}
+        <DialogShell
+          title={t("coverage.thinSnapshots")}
+          description={t("coverage.thinSnapshotsBody")}
+          className="thin-snapshots-dialog"
+        >
+          <div className="dialog-body">
+            <FormField label={t("coverage.thinSnapshotsSize")}>
+              <Select
+                value={String(thinBytes)}
+                onValueChange={(value) => setThinBytes(Number(value))}
+                options={thinOptions}
+                disabled={thinning}
+              />
+            </FormField>
+            <p className="coverage-copy snapshot-thin-hint">
+              {t("coverage.thinSnapshotsHint")}
+            </p>
+          </div>
+          <DialogActions>
+            <Dialog.Close asChild>
+              <Button type="button" variant="ghost" disabled={thinning}>
+                {t("common.cancel")}
               </Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
+            </Dialog.Close>
+            <Button
+              type="button"
+              variant="danger"
+              loading={thinning}
+              onClick={() => void thinSnapshots()}
+            >
+              {t("coverage.thinSnapshotsConfirm")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
       </Dialog.Root>
     </div>
   );

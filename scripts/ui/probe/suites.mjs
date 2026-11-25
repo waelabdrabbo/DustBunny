@@ -1571,15 +1571,15 @@ export async function interactionsSuite(page) {
     );
 
     const imagesAvailable = await page.evaluate(
-      `!!document.querySelector('[data-cleanup-filter="image"]')`,
+      `!!document.querySelector('.cleanup-type-filter [data-value="image"]')`,
     );
     await page.evaluate(`(function(){
-      var button = document.querySelector('[data-cleanup-filter="image"]');
+      var button = document.querySelector('.cleanup-type-filter [data-value="image"]');
       if (button) button.click();
     })()`);
     await sleep(250);
     const filterImages = await page.evaluate(`(function(){
-      var images = document.querySelector('[data-cleanup-filter="image"]');
+      var images = document.querySelector('.cleanup-type-filter [data-value="image"]');
       return {
         groups: document.querySelectorAll('.cleanup-group-main').length,
         empty: !!document.querySelector('.cleanup-items .empty-inline'),
@@ -1587,7 +1587,7 @@ export async function interactionsSuite(page) {
       };
     })()`);
     await page.evaluate(`(function(){
-      var button = document.querySelector('[data-cleanup-filter="video"]');
+      var button = document.querySelector('.cleanup-type-filter [data-value="video"]');
       if (button) button.click();
     })()`);
     await sleep(250);
@@ -1604,7 +1604,7 @@ export async function interactionsSuite(page) {
     })()`);
     await page.fill(".cleanup-search input", "");
     await page.evaluate(`(function(){
-      var button = document.querySelector('[data-cleanup-filter="all"]');
+      var button = document.querySelector('.cleanup-type-filter [data-value="all"]');
       if (button) button.click();
     })()`);
     await sleep(250);

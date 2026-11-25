@@ -43,7 +43,6 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import SearchField from "@/components/SearchField";
 import RetryAction from "@/components/RetryAction";
 import { LiveMark } from "@/components/LiveMark";
@@ -61,6 +60,8 @@ import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
+import DialogShell from "@/components/DialogShell";
+import InlineLoading from "@/components/InlineLoading";
 function kindKey(hit: SearchHit): string {
   if (hit.is_dir || hit.kind === "dir") return "search.kindFolder";
   if (hit.kind === "symlink") return "search.kindSymlink";
@@ -85,7 +86,6 @@ export default function SearchOverlay() {
 
 function SearchOverlayContent() {
   const { t, i18n } = useTranslation();
-  const returnFocus = useReturnFocus();
   const open = true;
   const setOpen = useAppStore((state) => state.setSearchOpen);
   const entry = useAppStore((state) => state.searchEntry);
@@ -495,358 +495,277 @@ function SearchOverlayContent() {
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content search-dialog"
-          onKeyDown={onKeyDown}
-          {...returnFocus}
+      <DialogShell className="search-dialog" onKeyDown={onKeyDown}>
+        <Dialog.Title className="sr-only">{t("search.launcher")}</Dialog.Title>
+        <div
+          className={cn("search-bar", entry === "keyboard" && "is-keyboard")}
         >
-          <Dialog.Title className="sr-only">
-            {t("search.launcher")}
-          </Dialog.Title>
-          <div
-            className={cn("search-bar", entry === "keyboard" && "is-keyboard")}
+          <SearchField
+            variant="bar"
+            inputRef={inputRef}
+            value={query}
+            onChange={setQuery}
+            placeholder={
+              source === "scan"
+                ? scanId
+                  ? t("search.placeholderScan")
+                  : t("search.placeholderNoScan")
+                : indexReady
+                  ? t("search.placeholderIndex")
+                  : t("search.placeholderNoIndex")
+            }
+            label={t("common.search")}
+            clearLabel={t("common.clear")}
+            role="combobox"
+            aria-expanded={hits.length > 0}
+            aria-controls="search-results"
+            aria-autocomplete="list"
+            aria-activedescendant={activeHitId}
+            trailing={
+              queryActive && search.isFetching ? (
+                <Spinner size={16} className="muted" />
+              ) : null
+            }
+          />
+        </div>
+
+        <div className="search-sources">
+          <button
+            type="button"
+            className={cn("search-source", source === "scan" && "is-active")}
+            aria-pressed={source === "scan"}
+            onClick={() => {
+              pickedSource.current = true;
+              setSource("scan");
+              inputRef.current?.focus();
+            }}
           >
-            <SearchField
-              variant="bar"
-              inputRef={inputRef}
-              value={query}
-              onChange={setQuery}
-              placeholder={
-                source === "scan"
-                  ? scanId
-                    ? t("search.placeholderScan")
-                    : t("search.placeholderNoScan")
-                  : indexReady
-                    ? t("search.placeholderIndex")
-                    : t("search.placeholderNoIndex")
-              }
-              label={t("common.search")}
-              clearLabel={t("common.clear")}
-              role="combobox"
-              aria-expanded={hits.length > 0}
-              aria-controls="search-results"
-              aria-autocomplete="list"
-              aria-activedescendant={activeHitId}
-              trailing={
-                queryActive && search.isFetching ? (
-                  <Spinner size={16} className="muted" />
-                ) : null
-              }
-            />
-          </div>
+            <ScanIcon size={13} /> {scanLabel}
+          </button>
+          <button
+            type="button"
+            className={cn("search-source", source === "index" && "is-active")}
+            aria-pressed={source === "index"}
+            onClick={() => {
+              pickedSource.current = true;
+              setSource("index");
+              setScope(null);
+              inputRef.current?.focus();
+            }}
+          >
+            <DatabaseIcon size={13} /> {t("search.allIndexed")}
+            {indexReady ? <span className="search-source-dot" /> : null}
+          </button>
+        </div>
 
-          <div className="search-sources">
-            <button
-              type="button"
-              className={cn("search-source", source === "scan" && "is-active")}
-              aria-pressed={source === "scan"}
-              onClick={() => {
-                pickedSource.current = true;
-                setSource("scan");
-                inputRef.current?.focus();
-              }}
+        {scope && source === "scan" ? (
+          <div className="search-scope">
+            <FolderIcon size={13} aria-hidden="true" />
+            <span>{t("search.scopeIn")}</span>
+            <strong dir="auto">{shortName(scope)}</strong>
+            <IconButton
+              size="sm"
+              onClick={() => setScope(null)}
+              label={t("search.scopeClear")}
             >
-              <ScanIcon size={13} /> {scanLabel}
-            </button>
-            <button
-              type="button"
-              className={cn("search-source", source === "index" && "is-active")}
-              aria-pressed={source === "index"}
-              onClick={() => {
-                pickedSource.current = true;
-                setSource("index");
-                setScope(null);
-                inputRef.current?.focus();
-              }}
-            >
-              <DatabaseIcon size={13} /> {t("search.allIndexed")}
-              {indexReady ? <span className="search-source-dot" /> : null}
-            </button>
+              <XIcon size={12} />
+            </IconButton>
           </div>
+        ) : null}
 
-          {scope && source === "scan" ? (
-            <div className="search-scope">
-              <FolderIcon size={13} aria-hidden="true" />
-              <span>{t("search.scopeIn")}</span>
-              <strong dir="auto">{shortName(scope)}</strong>
-              <IconButton
-                size="sm"
-                onClick={() => setScope(null)}
-                label={t("search.scopeClear")}
-              >
-                <XIcon size={12} />
-              </IconButton>
+        <Dialog.Description className="sr-only">
+          {t("search.description")}
+        </Dialog.Description>
+
+        {source === "index" && !indexReady ? (
+          <div className="index-cta">
+            <div className="index-cta-icon">
+              <DatabaseIcon size={21} />
             </div>
-          ) : null}
-
-          <Dialog.Description className="sr-only">
-            {t("search.description")}
-          </Dialog.Description>
-
-          {source === "index" && !indexReady ? (
-            <div className="index-cta">
-              <div className="index-cta-icon">
-                <DatabaseIcon size={21} />
-              </div>
-              <div>
-                <h3>
-                  {t(
-                    indexBuilding
-                      ? "search.indexBuildingTitle"
-                      : "search.indexTitle",
-                  )}
-                </h3>
-                <p>{t("search.indexBody")}</p>
-                {indexBuilding && index.data?.progress ? (
-                  <div className="index-build-progress">
-                    <div className="progress-sweep" />
-                    <span>
-                      {t("search.indexProgress", {
-                        files: formatCount(
-                          index.data.progress.total_files,
-                          i18n.language,
-                        ),
-                        size: formatBytes(
-                          index.data.progress.allocated,
-                          i18n.language,
-                        ),
-                      })}
-                    </span>
-                  </div>
-                ) : null}
-                {index.data?.state === "error" ? (
-                  <p className="form-error">{index.data.error}</p>
-                ) : null}
-              </div>
-              <Button
-                type="button"
-                onClick={() => buildIndex.mutate()}
-                disabled={indexBuilding || buildIndex.isPending}
-                variant="primary"
-                size="sm"
-                loading={indexBuilding || buildIndex.isPending}
-                icon={<DatabaseIcon size={14} />}
-              >
-                {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
-              </Button>
-            </div>
-          ) : null}
-
-          {source === "index" && indexReady ? (
-            <>
-              <div className="search-index-note">
-                <DatabaseIcon size={12} />
-                <span>
-                  {t("search.indexedCount", {
-                    files: formatCount(
-                      index.data?.totals?.files ?? 0,
-                      i18n.language,
-                    ),
-                  })}
-                  {index.data?.live_state === "watching" ? (
-                    <>
-                      {" · "}
-                      <span className="search-index-live is-watching">
-                        <LiveMark state="watching" />
-                        {t("search.indexLive")}
-                      </span>
-                    </>
-                  ) : indexSyncing ? (
-                    <>
-                      {" · "}
-                      <span className="search-index-live is-syncing">
-                        {t("search.indexSyncing")}
-                      </span>
-                    </>
-                  ) : indexTimestamp &&
-                    !(
-                      isIndexStatusStale(index.data) &&
-                      index.data?.live_state !== "out_of_sync"
-                    ) ? (
-                    ` · ${t("search.builtAt", {
-                      when: formatRelative(indexTimestamp, i18n.language),
-                    })}`
-                  ) : null}
-                </span>
-                <TextButton
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    useAppStore.getState().openSettings("index");
-                  }}
-                >
-                  {t("search.manage")}
-                </TextButton>
-              </div>
-              {isIndexStatusStale(index.data) ? (
-                <div className="search-index-stale" role="status">
-                  <WarningIcon size={13} aria-hidden="true" />
+            <div>
+              <h3>
+                {t(
+                  indexBuilding
+                    ? "search.indexBuildingTitle"
+                    : "search.indexTitle",
+                )}
+              </h3>
+              <p>{t("search.indexBody")}</p>
+              {indexBuilding && index.data?.progress ? (
+                <div className="index-build-progress">
+                  <div className="progress-sweep" />
                   <span>
-                    {index.data?.live_state === "out_of_sync"
-                      ? t("search.indexOutOfSync")
-                      : t("search.indexStale", {
-                          age: formatRelative(indexTimestamp, i18n.language),
-                        })}
+                    {t("search.indexProgress", {
+                      files: formatCount(
+                        index.data.progress.total_files,
+                        i18n.language,
+                      ),
+                      size: formatBytes(
+                        index.data.progress.allocated,
+                        i18n.language,
+                      ),
+                    })}
                   </span>
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    size="sm"
-                    icon={<ArrowsClockwiseIcon size={13} />}
-                    loading={refreshIndex.isPending}
-                    disabled={
-                      indexBuilding || indexSyncing || refreshIndex.isPending
-                    }
-                    onClick={() => refreshIndex.mutate()}
-                  >
-                    {t("search.refreshIndex")}
-                  </Button>
                 </div>
               ) : null}
-            </>
-          ) : null}
-
-          {source === "scan" && !scanId && !history.isLoading ? (
-            <EmptyState
-              className="search-no-scan"
-              size="large"
-              icon={MagnifyingGlassIcon}
-              title={t("search.noScanTitle")}
-              body={t("search.noScanBody")}
-              action={{
-                label: t("search.searchIndexInstead"),
-                primary: true,
-                onClick: () => setSource("index"),
-              }}
-            />
-          ) : null}
-
-          {isCommandMode ? (
-            <div
-              className="search-commands"
-              role="listbox"
-              aria-label={t("search.quickActions")}
-            >
-              <div className="search-result-meta">
-                <span>{t("search.quickActions")}</span>
-              </div>
-              {matchedCommands.length > 0 ? (
-                matchedCommands.map((action) => {
-                  const ActionIcon = action.icon;
-                  return (
-                    <button
-                      type="button"
-                      key={action.id}
-                      className="search-command-row"
-                      onClick={action.run}
-                    >
-                      <span className="search-result-icon" aria-hidden="true">
-                        <ActionIcon size={15} />
-                      </span>
-                      <span className="search-command-label">
-                        {action.label}
-                      </span>
-                      <span className="search-command-tag">
-                        {t("search.actionBadge")}
-                      </span>
-                    </button>
-                  );
-                })
-              ) : (
-                <div className="search-empty compact">
-                  <p>{t("search.noResults")}</p>
-                </div>
-              )}
+              {index.data?.state === "error" ? (
+                <p className="form-error">{index.data.error}</p>
+              ) : null}
             </div>
-          ) : null}
+            <Button
+              type="button"
+              onClick={() => buildIndex.mutate()}
+              disabled={indexBuilding || buildIndex.isPending}
+              variant="primary"
+              size="sm"
+              loading={indexBuilding || buildIndex.isPending}
+              icon={<DatabaseIcon size={14} />}
+            >
+              {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
+            </Button>
+          </div>
+        ) : null}
 
-          {!isCommandMode && debounced.length === 0 && sourceAvailable ? (
-            <>
-              <section
-                className="search-quick"
-                aria-labelledby="search-quick-title"
-              >
-                <div className="search-recent-head">
-                  <h4 id="search-quick-title">{t("search.quickActions")}</h4>
-                  <span className="search-quick-hint">
-                    {t("search.commandTip")}
-                  </span>
-                </div>
-                <div className="search-quick-chips">
-                  {paletteActions.slice(0, 6).map((action) => {
-                    const ActionIcon = action.icon;
-                    return (
-                      <button
-                        type="button"
-                        key={action.id}
-                        className="search-quick-chip"
-                        onClick={action.run}
-                      >
-                        <ActionIcon size={13} aria-hidden="true" />
-                        <span>{action.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-              {recent.length > 0 ? (
-                <section
-                  className="search-recent"
-                  aria-labelledby="search-recent-title"
-                >
-                  <div className="search-recent-head">
-                    <h4 id="search-recent-title">{t("search.recentTitle")}</h4>
-                    <TextButton type="button" onClick={clearRecent}>
-                      {t("common.clear")}
-                    </TextButton>
-                  </div>
-                  <div className="search-recent-list">
-                    {recent.map((item) => (
-                      <button
-                        type="button"
-                        key={item.query}
-                        className="search-recent-item"
-                        onClick={() => applyRecent(item)}
-                        dir="auto"
-                      >
-                        {item.query}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-              <div className="search-examples">
-                <div>
-                  {examples.map((example) => (
-                    <button
-                      type="button"
-                      key={example}
-                      className="search-example"
-                      onClick={() => setQuery(example)}
-                      dir="ltr"
-                    >
-                      {example}
-                    </button>
-                  ))}
-                </div>
-                <p className="search-syntax">{t("search.syntax")}</p>
-              </div>
-            </>
-          ) : null}
-
-          {!isCommandMode && debounced.length > 0 && debounced.length < 2 ? (
-            <div className="search-hint">{t("search.typeAtLeast")}</div>
-          ) : null}
-
-          {!isCommandMode && matchedCommands.length > 0 ? (
-            <div className="search-command-strip">
-              <span className="search-command-strip-label">
-                {t("search.quickActions")}
+        {source === "index" && indexReady ? (
+          <>
+            <div className="search-index-note">
+              <DatabaseIcon size={12} />
+              <span>
+                {t("search.indexedCount", {
+                  files: formatCount(
+                    index.data?.totals?.files ?? 0,
+                    i18n.language,
+                  ),
+                })}
+                {index.data?.live_state === "watching" ? (
+                  <>
+                    {" · "}
+                    <span className="search-index-live is-watching">
+                      <LiveMark state="watching" />
+                      {t("search.indexLive")}
+                    </span>
+                  </>
+                ) : indexSyncing ? (
+                  <>
+                    {" · "}
+                    <span className="search-index-live is-syncing">
+                      {t("search.indexSyncing")}
+                    </span>
+                  </>
+                ) : indexTimestamp &&
+                  !(
+                    isIndexStatusStale(index.data) &&
+                    index.data?.live_state !== "out_of_sync"
+                  ) ? (
+                  ` · ${t("search.builtAt", {
+                    when: formatRelative(indexTimestamp, i18n.language),
+                  })}`
+                ) : null}
               </span>
+              <TextButton
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  useAppStore.getState().openSettings("index");
+                }}
+              >
+                {t("search.manage")}
+              </TextButton>
+            </div>
+            {isIndexStatusStale(index.data) ? (
+              <div className="search-index-stale" role="status">
+                <WarningIcon size={13} aria-hidden="true" />
+                <span>
+                  {index.data?.live_state === "out_of_sync"
+                    ? t("search.indexOutOfSync")
+                    : t("search.indexStale", {
+                        age: formatRelative(indexTimestamp, i18n.language),
+                      })}
+                </span>
+                <Button
+                  type="button"
+                  variant="subtle"
+                  size="sm"
+                  icon={<ArrowsClockwiseIcon size={13} />}
+                  loading={refreshIndex.isPending}
+                  disabled={
+                    indexBuilding || indexSyncing || refreshIndex.isPending
+                  }
+                  onClick={() => refreshIndex.mutate()}
+                >
+                  {t("search.refreshIndex")}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {source === "scan" && !scanId && !history.isLoading ? (
+          <EmptyState
+            className="search-no-scan"
+            size="large"
+            icon={MagnifyingGlassIcon}
+            title={t("search.noScanTitle")}
+            body={t("search.noScanBody")}
+            action={{
+              label: t("search.searchIndexInstead"),
+              primary: true,
+              onClick: () => setSource("index"),
+            }}
+          />
+        ) : null}
+
+        {isCommandMode ? (
+          <div
+            className="search-commands"
+            role="listbox"
+            aria-label={t("search.quickActions")}
+          >
+            <div className="search-result-meta">
+              <span>{t("search.quickActions")}</span>
+            </div>
+            {matchedCommands.length > 0 ? (
+              matchedCommands.map((action) => {
+                const ActionIcon = action.icon;
+                return (
+                  <button
+                    type="button"
+                    key={action.id}
+                    className="search-command-row"
+                    onClick={action.run}
+                  >
+                    <span className="search-result-icon" aria-hidden="true">
+                      <ActionIcon size={15} />
+                    </span>
+                    <span className="search-command-label">{action.label}</span>
+                    <span className="search-command-tag">
+                      {t("search.actionBadge")}
+                    </span>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="search-empty compact">
+                <p>{t("search.noResults")}</p>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {!isCommandMode && debounced.length === 0 && sourceAvailable ? (
+          <>
+            <section
+              className="search-quick"
+              aria-labelledby="search-quick-title"
+            >
+              <div className="search-recent-head">
+                <h4 id="search-quick-title">{t("search.quickActions")}</h4>
+                <span className="search-quick-hint">
+                  {t("search.commandTip")}
+                </span>
+              </div>
               <div className="search-quick-chips">
-                {matchedCommands.map((action) => {
+                {paletteActions.slice(0, 6).map((action) => {
                   const ActionIcon = action.icon;
                   return (
                     <button
@@ -861,148 +780,211 @@ function SearchOverlayContent() {
                   );
                 })}
               </div>
-            </div>
-          ) : null}
-
-          {queryActive && search.isLoading ? (
-            <div className="search-loading">
-              <Spinner size={16} /> {t("search.searching")}
-            </div>
-          ) : null}
-
-          {queryActive && search.isError ? (
-            <div className="search-empty compact" role="alert">
-              <p className="form-error">{errorMessage(search.error)}</p>
-              <RetryAction
-                label={t("common.retry")}
-                onClick={() => void search.refetch()}
-              />
-            </div>
-          ) : null}
-
-          {queryActive && search.data ? (
-            <div
-              id="search-results"
-              className="search-results"
-              role="listbox"
-              aria-label={t("common.search")}
-            >
-              <div className="search-result-meta">
-                <span>
-                  {search.data.total_matched === 1
-                    ? t("search.matchOne")
-                    : t("search.matches", {
-                        count: formatCount(
-                          search.data.total_matched,
-                          i18n.language,
-                        ),
-                      })}{" "}
-                  · {search.data.took_ms} ms
-                </span>
-                {search.data.truncated ? (
-                  <span>
-                    {t("search.showingFirst", { shown: hits.length })}
-                  </span>
-                ) : null}
-              </div>
-              {hits.map((hit, index) => {
-                const Icon = hit.is_dir
-                  ? FolderIcon
-                  : hit.kind === "symlink"
-                    ? LinkIcon
-                    : FileIcon;
-                const menuItems: ContextMenuEntry[] = [
-                  {
-                    label: t("common.open"),
-                    onSelect: () => void openHit(hit),
-                  },
-                  { label: revealLabel, onSelect: () => void reveal(hit) },
-                  {
-                    label: t("shortcuts.copyPath"),
-                    onSelect: () => void copyPath(hit.path),
-                  },
-                ];
-                return (
-                  <ContextMenu key={hit.node_id} items={menuItems}>
-                    <div
-                      id={`search-hit-${hit.node_id}`}
-                      className={cn(
-                        "search-result",
-                        index === active && "is-active",
-                      )}
-                      role="option"
-                      aria-selected={index === active}
-                      onMouseEnter={() => {
-                        navByKeyboardRef.current = false;
-                        setActive(index);
-                      }}
-                      onClick={() => void openHit(hit)}
+            </section>
+            {recent.length > 0 ? (
+              <section
+                className="search-recent"
+                aria-labelledby="search-recent-title"
+              >
+                <div className="search-recent-head">
+                  <h4 id="search-recent-title">{t("search.recentTitle")}</h4>
+                  <TextButton type="button" onClick={clearRecent}>
+                    {t("common.clear")}
+                  </TextButton>
+                </div>
+                <div className="search-recent-list">
+                  {recent.map((item) => (
+                    <button
+                      type="button"
+                      key={item.query}
+                      className="search-recent-item"
+                      onClick={() => applyRecent(item)}
+                      dir="auto"
                     >
-                      <span
-                        className={cn(
-                          "search-result-icon",
-                          hit.is_dir && "folder",
-                        )}
-                      >
-                        <Icon size={15} />
-                      </span>
-                      <span className="search-result-copy">
-                        <span className="search-result-name" dir="auto">
-                          {hit.name}
-                        </span>
-                        <span className="search-result-path" dir="ltr">
-                          {hit.path}
-                        </span>
-                      </span>
-                      <span className="search-result-figures">
-                        <strong>
-                          {formatBytes(hit.allocated, i18n.language)}
-                        </strong>
-                        <small>{t(kindKey(hit))}</small>
-                      </span>
-                    </div>
-                  </ContextMenu>
+                      {item.query}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            <div className="search-examples">
+              <div>
+                {examples.map((example) => (
+                  <button
+                    type="button"
+                    key={example}
+                    className="search-example"
+                    onClick={() => setQuery(example)}
+                    dir="ltr"
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+              <p className="search-syntax">{t("search.syntax")}</p>
+            </div>
+          </>
+        ) : null}
+
+        {!isCommandMode && debounced.length > 0 && debounced.length < 2 ? (
+          <div className="search-hint">{t("search.typeAtLeast")}</div>
+        ) : null}
+
+        {!isCommandMode && matchedCommands.length > 0 ? (
+          <div className="search-command-strip">
+            <span className="search-command-strip-label">
+              {t("search.quickActions")}
+            </span>
+            <div className="search-quick-chips">
+              {matchedCommands.map((action) => {
+                const ActionIcon = action.icon;
+                return (
+                  <button
+                    type="button"
+                    key={action.id}
+                    className="search-quick-chip"
+                    onClick={action.run}
+                  >
+                    <ActionIcon size={13} aria-hidden="true" />
+                    <span>{action.label}</span>
+                  </button>
                 );
               })}
-              {hits.length === 0 && !search.isLoading ? (
-                <div className="search-empty compact">
-                  <p>{t("search.noResults")}</p>
-                  <span className="muted">{t("search.noResultsBody")}</span>
-                  {source === "scan" && indexReady ? (
-                    <TextButton
-                      type="button"
-                      onClick={() => setSource("index")}
-                    >
-                      {t("search.allIndexedInstead")}
-                    </TextButton>
-                  ) : null}
-                </div>
+            </div>
+          </div>
+        ) : null}
+
+        {queryActive && search.isLoading ? (
+          <InlineLoading label={t("search.searching")} layout="row" />
+        ) : null}
+
+        {queryActive && search.isError ? (
+          <div className="search-empty compact" role="alert">
+            <p className="form-error">{errorMessage(search.error)}</p>
+            <RetryAction
+              label={t("common.retry")}
+              onClick={() => void search.refetch()}
+            />
+          </div>
+        ) : null}
+
+        {queryActive && search.data ? (
+          <div
+            id="search-results"
+            className="search-results"
+            role="listbox"
+            aria-label={t("common.search")}
+          >
+            <div className="search-result-meta">
+              <span>
+                {search.data.total_matched === 1
+                  ? t("search.matchOne")
+                  : t("search.matches", {
+                      count: formatCount(
+                        search.data.total_matched,
+                        i18n.language,
+                      ),
+                    })}{" "}
+                · {search.data.took_ms} ms
+              </span>
+              {search.data.truncated ? (
+                <span>{t("search.showingFirst", { shown: hits.length })}</span>
               ) : null}
             </div>
-          ) : null}
-
-          <div className="search-footer">
-            <span>
-              <kbd className="kbd">↑</kbd>
-              <kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}
-            </span>
-            <span>
-              <kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}
-            </span>
-            <span>
-              <kbd className="kbd">{mod}</kbd>
-              <kbd className="kbd">↵</kbd> {revealLabel}
-            </span>
-            <button
-              type="button"
-              className="search-footer-close"
-              onClick={() => setOpen(false)}
-            >
-              <kbd className="kbd">esc</kbd> {t("common.close")}
-            </button>
+            {hits.map((hit, index) => {
+              const Icon = hit.is_dir
+                ? FolderIcon
+                : hit.kind === "symlink"
+                  ? LinkIcon
+                  : FileIcon;
+              const menuItems: ContextMenuEntry[] = [
+                {
+                  label: t("common.open"),
+                  onSelect: () => void openHit(hit),
+                },
+                { label: revealLabel, onSelect: () => void reveal(hit) },
+                {
+                  label: t("shortcuts.copyPath"),
+                  onSelect: () => void copyPath(hit.path),
+                },
+              ];
+              return (
+                <ContextMenu key={hit.node_id} items={menuItems}>
+                  <div
+                    id={`search-hit-${hit.node_id}`}
+                    className={cn(
+                      "search-result",
+                      index === active && "is-active",
+                    )}
+                    role="option"
+                    aria-selected={index === active}
+                    onMouseEnter={() => {
+                      navByKeyboardRef.current = false;
+                      setActive(index);
+                    }}
+                    onClick={() => void openHit(hit)}
+                  >
+                    <span
+                      className={cn(
+                        "search-result-icon",
+                        hit.is_dir && "folder",
+                      )}
+                    >
+                      <Icon size={15} />
+                    </span>
+                    <span className="search-result-copy">
+                      <span className="search-result-name" dir="auto">
+                        {hit.name}
+                      </span>
+                      <span className="search-result-path" dir="ltr">
+                        {hit.path}
+                      </span>
+                    </span>
+                    <span className="search-result-figures">
+                      <strong>
+                        {formatBytes(hit.allocated, i18n.language)}
+                      </strong>
+                      <small>{t(kindKey(hit))}</small>
+                    </span>
+                  </div>
+                </ContextMenu>
+              );
+            })}
+            {hits.length === 0 && !search.isLoading ? (
+              <div className="search-empty compact">
+                <p>{t("search.noResults")}</p>
+                <span className="muted">{t("search.noResultsBody")}</span>
+                {source === "scan" && indexReady ? (
+                  <TextButton type="button" onClick={() => setSource("index")}>
+                    {t("search.allIndexedInstead")}
+                  </TextButton>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+        ) : null}
+
+        <div className="search-footer">
+          <span>
+            <kbd className="kbd">↑</kbd>
+            <kbd className="kbd">↓</kbd> {t("shortcuts.navigateResults")}
+          </span>
+          <span>
+            <kbd className="kbd">↵</kbd> {t("shortcuts.openResult")}
+          </span>
+          <span>
+            <kbd className="kbd">{mod}</kbd>
+            <kbd className="kbd">↵</kbd> {revealLabel}
+          </span>
+          <button
+            type="button"
+            className="search-footer-close"
+            onClick={() => setOpen(false)}
+          >
+            <kbd className="kbd">esc</kbd> {t("common.close")}
+          </button>
+        </div>
+      </DialogShell>
     </Dialog.Root>
   );
 }

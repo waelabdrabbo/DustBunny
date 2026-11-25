@@ -10,9 +10,9 @@ import type { Settings } from "@/lib/types";
 import ScanSettingsFields from "./ScanSettingsFields";
 
 import Button from "@/components/Button";
-import DialogHeader from "@/components/DialogHeader";
-import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
 interface Props {
   /** The control that opens the dialog; it takes focus back when the dialog closes. */
   trigger: ReactElement;
@@ -70,46 +70,42 @@ export default function ScanSettingsDialog({ trigger }: Props) {
       }}
     >
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content scan-settings-dialog">
-          <DialogHeader
-            title={t("home.scanSettings")}
-            description={t("home.scanSettingsHint")}
-            actions={<DialogCloseButton />}
-          />
+      <DialogShell
+        title={t("home.scanSettings")}
+        description={t("home.scanSettingsHint")}
+        className="scan-settings-dialog"
+        returnFocus={false}
+      >
+        <div className="dialog-body">
+          {ready && draft ? (
+            <div className="scan-settings-body">
+              <ScanSettingsFields settings={draft} update={update} />
+            </div>
+          ) : query.isError ? (
+            <p className="form-error">{errorMessage(query.error)}</p>
+          ) : (
+            <LoadingState shape="form" rows={3} label={t("common.loading")} />
+          )}
+        </div>
 
-          <div className="dialog-body">
-            {ready && draft ? (
-              <div className="scan-settings-body">
-                <ScanSettingsFields settings={draft} update={update} />
-              </div>
-            ) : query.isError ? (
-              <p className="form-error">{errorMessage(query.error)}</p>
-            ) : (
-              <LoadingState shape="form" rows={3} label={t("common.loading")} />
-            )}
-          </div>
-
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <Button type="button" variant="ghost">
-                {t("common.cancel")}
-              </Button>
-            </Dialog.Close>
-            <Button
-              type="button"
-              onClick={() => draft && save.mutate(draft)}
-              disabled={!ready}
-              loading={save.isPending}
-              variant="primary"
-              icon={<FloppyDiskIcon size={15} />}
-            >
-              {t("common.save")}
+        <DialogActions>
+          <Dialog.Close asChild>
+            <Button type="button" variant="ghost">
+              {t("common.cancel")}
             </Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+          </Dialog.Close>
+          <Button
+            type="button"
+            onClick={() => draft && save.mutate(draft)}
+            disabled={!ready}
+            loading={save.isPending}
+            variant="primary"
+            icon={<FloppyDiskIcon size={15} />}
+          >
+            {t("common.save")}
+          </Button>
+        </DialogActions>
+      </DialogShell>
     </Dialog.Root>
   );
 }

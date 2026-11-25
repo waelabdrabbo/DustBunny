@@ -5,7 +5,6 @@ import { cn } from "@/lib/format";
 interface Props {
   title: string;
   description?: string;
-  descriptionId?: string;
   /** The close control and any extra dialog-level action. */
   actions?: ReactNode;
   className?: string;
@@ -18,7 +17,6 @@ interface Props {
 export default function DialogHeader({
   title,
   description,
-  descriptionId,
   actions,
   className,
 }: Props) {
@@ -27,7 +25,7 @@ export default function DialogHeader({
       <div>
         <Dialog.Title className="dialog-title">{title}</Dialog.Title>
         {description ? (
-          <Dialog.Description id={descriptionId} className="dialog-desc">
+          <Dialog.Description className="dialog-desc">
             {description}
           </Dialog.Description>
         ) : null}

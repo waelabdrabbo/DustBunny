@@ -47,12 +47,10 @@ import type {
   InstalledAppRecord,
 } from "@/lib/types";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import Button from "@/components/Button";
+import SelectionBar from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
-import DialogCloseButton from "@/components/DialogCloseButton";
-import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import Notice from "@/components/Notice";
@@ -64,6 +62,10 @@ import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
+import SegmentedControl from "@/components/SegmentedControl";
+import InlineLoading from "@/components/InlineLoading";
 
 type AppSort = "total" | "data" | "recent" | "name";
 type AppFilter = "all" | "large" | "unused";
@@ -311,7 +313,6 @@ function AppReviewDialog({
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
-  const returnFocus = useReturnFocus();
   const [plan, setPlan] = useState<AppActionPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeError, setExecuteError] = useState<string | null>(null);
@@ -423,193 +424,177 @@ function AppReviewDialog({
       }}
     >
       {app ? (
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content cleanup-dialog apps-review-dialog"
-            {...returnFocus}
-          >
-            <DialogHeader
-              title={t(
-                request?.mode === "reset"
-                  ? "apps.resetTitle"
-                  : "apps.uninstallTitle",
-                { name: app.name },
-              )}
-              description={t(
-                request?.mode === "reset"
-                  ? "apps.resetExplanation"
-                  : "apps.uninstallExplanation",
-              )}
-              actions={<DialogCloseButton />}
-            />
-            <div className="dialog-body apps-review-body">
-              <div className="cleanup-review-summary apps-review-summary">
-                <div className="apps-review-identity">
-                  <AppIcon appId={app.id} size="lg" />
-                  <div>
-                    <span className="field-label">{t("apps.appDetails")}</span>
-                    <strong dir="auto">{app.name}</strong>
-                    <small>
-                      {app.version
-                        ? t("apps.versionLabel", { version: app.version })
-                        : t("apps.versionUnknown")}
-                    </small>
-                  </div>
-                </div>
+        <DialogShell
+          title={t(
+            request?.mode === "reset"
+              ? "apps.resetTitle"
+              : "apps.uninstallTitle",
+            { name: app.name },
+          )}
+          description={t(
+            request?.mode === "reset"
+              ? "apps.resetExplanation"
+              : "apps.uninstallExplanation",
+          )}
+          className="cleanup-dialog apps-review-dialog"
+        >
+          <div className="dialog-body apps-review-body">
+            <div className="cleanup-review-summary apps-review-summary">
+              <div className="apps-review-identity">
+                <AppIcon appId={app.id} size="lg" />
                 <div>
-                  <span className="field-label">
-                    {t("apps.installPathLabel")}
-                  </span>
-                  <Tooltip value={app.install_path}>
-                    <span
-                      className="cleanup-review-path apps-review-install-path"
-                      dir="ltr"
-                      tabIndex={0}
-                    >
-                      {compactPath(app.install_path, 42)}
-                    </span>
-                  </Tooltip>
+                  <span className="field-label">{t("apps.appDetails")}</span>
+                  <strong dir="auto">{app.name}</strong>
+                  <small>
+                    {app.version
+                      ? t("apps.versionLabel", { version: app.version })
+                      : t("apps.versionUnknown")}
+                  </small>
                 </div>
               </div>
+              <div>
+                <span className="field-label">
+                  {t("apps.installPathLabel")}
+                </span>
+                <Tooltip value={app.install_path}>
+                  <span
+                    className="cleanup-review-path apps-review-install-path"
+                    dir="ltr"
+                    tabIndex={0}
+                  >
+                    {compactPath(app.install_path, 42)}
+                  </span>
+                </Tooltip>
+              </div>
+            </div>
 
-              {running ? (
-                <Notice variant="inline" tone="warning" icon={WarningIcon}>
-                  {t("apps.runningBlocked", { name: app.name })}
-                </Notice>
-              ) : null}
+            {running ? (
+              <Notice variant="inline" tone="warning" icon={WarningIcon}>
+                {t("apps.runningBlocked", { name: app.name })}
+              </Notice>
+            ) : null}
 
-              {planError ? (
-                <div className="apps-review-error" role="alert">
-                  <p className="form-error">{t("apps.planFailed")}</p>
-                  <small>{planError}</small>
-                  <RetryAction
-                    label={t("common.retry")}
-                    onClick={() => request && requestNext(request)}
+            {planError ? (
+              <div className="apps-review-error" role="alert">
+                <p className="form-error">{t("apps.planFailed")}</p>
+                <small>{planError}</small>
+                <RetryAction
+                  label={t("common.retry")}
+                  onClick={() => request && requestNext(request)}
+                />
+              </div>
+            ) : plan ? (
+              <>
+                <p className="cleanup-review-ledger">
+                  <ShieldCheckIcon size={14} aria-hidden="true" />
+                  <span>
+                    {t(
+                      plan.items.length === 1
+                        ? "cleanup.ledgerOne"
+                        : "cleanup.ledgerMany",
+                      {
+                        count: formatCount(plan.items.length, locale),
+                        size: formatBytes(plan.total_allocated, locale),
+                        mode:
+                          deleteMode === "permanent"
+                            ? t("cleanup.deletePermanently")
+                            : t("cleanup.moveToTrash"),
+                      },
+                    )}
+                  </span>
+                </p>
+                <div className="cleanup-review-list apps-review-list">
+                  {plan.items.map((item) => (
+                    <div
+                      className="cleanup-review-row"
+                      key={item.path_b64 || item.path}
+                    >
+                      <span
+                        className={cn("safety-dot", item.safety)}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="cleanup-review-path"
+                        dir="ltr"
+                        tabIndex={0}
+                      >
+                        {item.path}
+                      </span>
+                      <span className="apps-review-item-kind">
+                        {t(artifactKindKey[item.kind])}
+                      </span>
+                      <span>{formatBytes(item.allocated, locale)}</span>
+                    </div>
+                  ))}
+                </div>
+                {plan.warnings.map((warning) => (
+                  <p className="cleanup-warning" key={warning}>
+                    <WarningIcon size={14} aria-hidden="true" /> {warning}
+                  </p>
+                ))}
+                <div className="cleanup-mode">
+                  <span className="field-label">{t("cleanup.mode")}</span>
+                  <SegmentedControl
+                    label={t("cleanup.mode")}
+                    value={deleteMode}
+                    onChange={setDeleteMode}
+                    wide
+                    options={[
+                      {
+                        value: "trash",
+                        icon: <TrashIcon size={13} aria-hidden="true" />,
+                        label: t("cleanup.moveToTrash"),
+                      },
+                      {
+                        value: "permanent",
+                        tone: "danger",
+                        label: t("cleanup.deletePermanently"),
+                      },
+                    ]}
                   />
                 </div>
-              ) : plan ? (
-                <>
-                  <p className="cleanup-review-ledger">
-                    <ShieldCheckIcon size={14} aria-hidden="true" />
-                    <span>
-                      {t(
-                        plan.items.length === 1
-                          ? "cleanup.ledgerOne"
-                          : "cleanup.ledgerMany",
-                        {
-                          count: formatCount(plan.items.length, locale),
-                          size: formatBytes(plan.total_allocated, locale),
-                          mode:
-                            deleteMode === "permanent"
-                              ? t("cleanup.deletePermanently")
-                              : t("cleanup.moveToTrash"),
-                        },
-                      )}
-                    </span>
-                  </p>
-                  <div className="cleanup-review-list apps-review-list">
-                    {plan.items.map((item) => (
-                      <div
-                        className="cleanup-review-row"
-                        key={item.path_b64 || item.path}
-                      >
-                        <span
-                          className={cn("safety-dot", item.safety)}
-                          aria-hidden="true"
-                        />
-                        <span
-                          className="cleanup-review-path"
-                          dir="ltr"
-                          tabIndex={0}
-                        >
-                          {item.path}
-                        </span>
-                        <span className="apps-review-item-kind">
-                          {t(artifactKindKey[item.kind])}
-                        </span>
-                        <span>{formatBytes(item.allocated, locale)}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {plan.warnings.map((warning) => (
-                    <p className="cleanup-warning" key={warning}>
-                      <WarningIcon size={14} aria-hidden="true" /> {warning}
-                    </p>
-                  ))}
-                  <div className="cleanup-mode">
-                    <span className="field-label">{t("cleanup.mode")}</span>
-                    <div
-                      className="segmented wide"
-                      role="group"
-                      aria-label={t("cleanup.mode")}
-                    >
-                      <button
-                        type="button"
-                        className={deleteMode === "trash" ? "is-active" : ""}
-                        aria-pressed={deleteMode === "trash"}
-                        onClick={() => setDeleteMode("trash")}
-                      >
-                        <TrashIcon size={13} aria-hidden="true" />{" "}
-                        {t("cleanup.moveToTrash")}
-                      </button>
-                      <button
-                        type="button"
-                        className={
-                          deleteMode === "permanent" ? "is-active danger" : ""
-                        }
-                        aria-pressed={deleteMode === "permanent"}
-                        onClick={() => setDeleteMode("permanent")}
-                      >
-                        {t("cleanup.deletePermanently")}
-                      </button>
+                {deleteMode === "permanent" ? (
+                  <div className="permanent-warning">
+                    <WarningIcon size={16} aria-hidden="true" />
+                    <div>
+                      <strong>{t("cleanup.permanentWarning")}</strong>
                     </div>
                   </div>
-                  {deleteMode === "permanent" ? (
-                    <div className="permanent-warning">
-                      <WarningIcon size={16} aria-hidden="true" />
-                      <div>
-                        <strong>{t("cleanup.permanentWarning")}</strong>
-                      </div>
-                    </div>
-                  ) : null}
-                </>
-              ) : (
-                <div className="cleanup-loading">
-                  <Spinner size={18} /> {t("apps.planProgress")}
-                </div>
-              )}
+                ) : null}
+              </>
+            ) : (
+              <InlineLoading label={t("apps.planProgress")} />
+            )}
 
-              {executeError ? (
-                <p className="form-error" role="alert">
-                  {executeError}
-                </p>
-              ) : null}
-            </div>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <Button type="button" variant="ghost">
-                  {t("common.cancel")}
-                </Button>
-              </Dialog.Close>
-              <Button
-                variant={deleteMode === "permanent" ? "danger" : "primary"}
-                disabled={!canConfirm}
-                loading={executeMutation.isPending}
-                icon={
-                  request?.mode === "reset" ? (
-                    <ArrowCounterClockwiseIcon size={15} />
-                  ) : (
-                    <TrashIcon size={15} />
-                  )
-                }
-                onClick={() => void requestExecute()}
-              >
-                {actionLabel}
+            {executeError ? (
+              <p className="form-error" role="alert">
+                {executeError}
+              </p>
+            ) : null}
+          </div>
+          <DialogActions>
+            <Dialog.Close asChild>
+              <Button type="button" variant="ghost">
+                {t("common.cancel")}
               </Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
+            </Dialog.Close>
+            <Button
+              variant={deleteMode === "permanent" ? "danger" : "primary"}
+              disabled={!canConfirm}
+              loading={executeMutation.isPending}
+              icon={
+                request?.mode === "reset" ? (
+                  <ArrowCounterClockwiseIcon size={15} />
+                ) : (
+                  <TrashIcon size={15} />
+                )
+              }
+              onClick={() => void requestExecute()}
+            >
+              {actionLabel}
+            </Button>
+          </DialogActions>
+        </DialogShell>
       ) : null}
     </Dialog.Root>
   );
@@ -878,24 +863,18 @@ function AppsContent() {
             label={t("apps.searchLabel")}
             clearLabel={t("common.clear")}
           />
-          <div
-            className="segmented apps-filters"
-            role="group"
-            aria-label={t("apps.filterLabel")}
-          >
-            {(["all", "large", "unused"] as AppFilter[]).map((value) => (
-              <button
-                key={value}
-                type="button"
-                data-apps-filter={value}
-                className={filter === value ? "is-active" : ""}
-                aria-pressed={filter === value}
-                onClick={() => setFilter(value)}
-              >
-                {t(filterKey[value])}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="apps-filters"
+            label={t("apps.filterLabel")}
+            value={filter}
+            onChange={setFilter}
+            options={(["all", "large", "unused"] as AppFilter[]).map(
+              (value) => ({
+                value,
+                label: t(filterKey[value]),
+              }),
+            )}
+          />
           <div className="apps-sort">
             <span className="field-label">{t("apps.sortLabel")}</span>
             <Select
@@ -1182,29 +1161,27 @@ function AppsContent() {
           </div>
         )}
 
-        <div className="apps-footer">
-          {expandedApp ? (
-            <>
-              <span className="apps-footer-figure">
-                <strong>{formatBytes(selectedBytes, locale)}</strong>
-                <small>
-                  {t("apps.footerSelected", {
-                    count: formatCount(selectedArtifacts.length, locale),
-                  })}
-                </small>
-              </span>
-              <span className="apps-footer-hint">
-                {selectedArtifacts.length === 0 ? (
-                  t("apps.footerHint")
-                ) : (
-                  <span dir="auto">{expandedApp.name}</span>
-                )}
-              </span>
-            </>
-          ) : (
-            <span className="apps-footer-hint">{t("apps.footerIdle")}</span>
-          )}
-        </div>
+        <SelectionBar
+          className="apps-footer"
+          density="compact"
+          label={
+            expandedApp
+              ? t("apps.footerSelected", {
+                  count: formatCount(selectedArtifacts.length, locale),
+                })
+              : undefined
+          }
+          value={expandedApp ? formatBytes(selectedBytes, locale) : undefined}
+          hint={
+            !expandedApp ? (
+              t("apps.footerIdle")
+            ) : selectedArtifacts.length === 0 ? (
+              t("apps.footerHint")
+            ) : (
+              <span dir="auto">{expandedApp.name}</span>
+            )
+          }
+        />
       </section>
 
       <AppReviewDialog

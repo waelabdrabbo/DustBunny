@@ -1,12 +1,9 @@
 import { Fragment, useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useAppStore } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
-
-import DialogHeader from "@/components/DialogHeader";
-import DialogCloseButton from "@/components/DialogCloseButton";
+import DialogShell from "@/components/DialogShell";
 
 export interface ShortcutItem {
   chords: string[][];
@@ -82,39 +79,31 @@ export function ShortcutChords({ chords }: { chords: string[][] }) {
 
 export default function ShortcutSheet() {
   const { t } = useTranslation();
-  const returnFocus = useReturnFocus();
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
   const mod = useModifierLabel();
   const groups = useMemo(() => buildShortcutGroups(mod), [mod]);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content shortcuts-dialog"
-          {...returnFocus}
-        >
-          <DialogHeader
-            title={t("help.shortcutsTitle")}
-            description={t("help.shortcutsSubtitle")}
-            actions={<DialogCloseButton />}
-          />
-          <div className="shortcut-groups">
-            {groups.map((group) => (
-              <section key={group.titleKey} className="shortcut-group">
-                <h3>{t(group.titleKey)}</h3>
-                {group.items.map((item) => (
-                  <div className="shortcut-row" key={item.key}>
-                    <span>{t(item.key)}</span>
-                    <ShortcutChords chords={item.chords} />
-                  </div>
-                ))}
-              </section>
-            ))}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+      <DialogShell
+        title={t("help.shortcutsTitle")}
+        description={t("help.shortcutsSubtitle")}
+        className="shortcuts-dialog"
+      >
+        <div className="shortcut-groups">
+          {groups.map((group) => (
+            <section key={group.titleKey} className="shortcut-group">
+              <h3>{t(group.titleKey)}</h3>
+              {group.items.map((item) => (
+                <div className="shortcut-row" key={item.key}>
+                  <span>{t(item.key)}</span>
+                  <ShortcutChords chords={item.chords} />
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+      </DialogShell>
     </Dialog.Root>
   );
 }

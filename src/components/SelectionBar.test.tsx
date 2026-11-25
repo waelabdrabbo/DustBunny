@@ -40,4 +40,23 @@ describe("SelectionBar", () => {
       "selection-bar-hint",
     );
   });
+
+  it("puts the figure before its count when compact", () => {
+    render(<SelectionBar density="compact" label="2 selected" value="4 GB" />);
+
+    const figure = document.querySelector(".selection-bar-figure");
+    expect(figure?.firstElementChild?.textContent).toBe("4 GB");
+    expect(screen.getByText("2 selected")).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+    expect(document.querySelector(".selection-bar-actions")).toBeNull();
+  });
+
+  it("shows only the hint while nothing can be selected", () => {
+    render(<SelectionBar density="compact" hint="Open an app to choose." />);
+
+    expect(document.querySelector(".selection-bar-figure")).toBeNull();
+    expect(screen.getByText("Open an app to choose.")).toBeVisible();
+  });
 });

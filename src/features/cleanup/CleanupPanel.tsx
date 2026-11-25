@@ -46,7 +46,6 @@ import Notice from "@/components/Notice";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import { useReducedMotion } from "@/lib/useReducedMotion";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import BrandIllustration from "@/components/BrandIllustration";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
@@ -74,9 +73,12 @@ import Checkbox from "@/components/Checkbox";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
-import DialogHeader from "@/components/DialogHeader";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import Tooltip from "@/components/Tooltip";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
+import SegmentedControl from "@/components/SegmentedControl";
+import InlineLoading from "@/components/InlineLoading";
 interface Props {
   scanId: string;
   embedded?: boolean;
@@ -318,9 +320,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const initialDuplicateScan = useRef<string | null>(null);
   const effectiveDuplicateRef = useRef<DuplicateScanResult | null>(null);
   const reducedMotion = useReducedMotion();
-  const reviewFocus = useReturnFocus();
-  const resultFocus = useReturnFocus();
-  const rulesFocus = useReturnFocus();
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -1256,12 +1255,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   };
 
   if (cleanup.isLoading) {
-    return (
-      <div className="cleanup-loading">
-        <Spinner size={18} />
-        {t("common.loading")}
-      </div>
-    );
+    return <InlineLoading label={t("common.loading")} />;
   }
 
   if (cleanup.isError) {
@@ -1699,24 +1693,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               clearLabel={t("common.clear")}
             />
             {typeFilterChoices.length > 0 ? (
-              <div
-                className="segmented cleanup-type-filter"
-                role="group"
-                aria-label={t("cleanup.filterLabel")}
-              >
-                {typeFilterChoices.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    data-cleanup-filter={value}
-                    className={typeFilter === value ? "is-active" : ""}
-                    aria-pressed={typeFilter === value}
-                    onClick={() => setTypeFilter(value)}
-                  >
-                    {t(`cleanup.${typeFilterKey[value]}`)}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                className="cleanup-type-filter"
+                label={t("cleanup.filterLabel")}
+                value={typeFilter}
+                onChange={setTypeFilter}
+                options={typeFilterChoices.map((value) => ({
+                  value,
+                  label: t(`cleanup.${typeFilterKey[value]}`),
+                }))}
+              />
             ) : null}
           </div>
 
@@ -1803,364 +1789,332 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       </div>
 
       <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content cleanup-dialog"
-            {...reviewFocus}
-          >
-            <DialogHeader
-              title={t("cleanup.review")}
-              description={t("cleanup.reviewSubtitle")}
-              actions={<DialogCloseButton />}
-            />
-            {plan ? (
-              <>
-                <div className="dialog-body">
-                  <p className="cleanup-review-ledger">
-                    <ShieldCheckIcon size={14} aria-hidden="true" />
-                    <span>
-                      {t(
-                        pluralize(
-                          plan.items.length,
-                          "cleanup.ledgerOne",
-                          "cleanup.ledgerMany",
-                        ),
-                        {
-                          count: formatCount(plan.items.length, locale),
-                          size: formatBytes(plan.total_allocated, locale),
-                          mode:
-                            mode === "permanent"
-                              ? t("cleanup.deletePermanently")
-                              : t("cleanup.moveToTrash"),
-                        },
-                      )}
-                    </span>
+        <DialogShell
+          title={t("cleanup.review")}
+          description={t("cleanup.reviewSubtitle")}
+          className="cleanup-dialog"
+        >
+          {plan ? (
+            <>
+              <div className="dialog-body">
+                <p className="cleanup-review-ledger">
+                  <ShieldCheckIcon size={14} aria-hidden="true" />
+                  <span>
+                    {t(
+                      pluralize(
+                        plan.items.length,
+                        "cleanup.ledgerOne",
+                        "cleanup.ledgerMany",
+                      ),
+                      {
+                        count: formatCount(plan.items.length, locale),
+                        size: formatBytes(plan.total_allocated, locale),
+                        mode:
+                          mode === "permanent"
+                            ? t("cleanup.deletePermanently")
+                            : t("cleanup.moveToTrash"),
+                      },
+                    )}
+                  </span>
+                </p>
+                <CleanupReviewList
+                  items={plan.items}
+                  selectedById={selectedById}
+                  locale={locale}
+                />
+                {plan.warnings.map((warning) => (
+                  <p className="cleanup-warning" key={warning}>
+                    <WarningIcon size={14} /> {warning}
                   </p>
-                  <CleanupReviewList
-                    items={plan.items}
-                    selectedById={selectedById}
-                    locale={locale}
+                ))}
+                {duplicateConflicts > 0 ? (
+                  <p className="cleanup-warning">
+                    <WarningIcon size={14} />{" "}
+                    {t("cleanup.duplicateAllSelected")}
+                  </p>
+                ) : null}
+                {hasLeftovers ? (
+                  <p className="cleanup-warning">
+                    <WarningIcon size={14} /> {t("cleanup.leftoverWarning")}
+                  </p>
+                ) : null}
+                <div className="cleanup-mode">
+                  <span className="field-label">{t("cleanup.mode")}</span>
+                  <SegmentedControl
+                    label={t("cleanup.mode")}
+                    value={mode}
+                    onChange={setMode}
+                    wide
+                    options={[
+                      {
+                        value: "trash",
+                        icon: <TrashIcon size={13} aria-hidden="true" />,
+                        label: t("cleanup.moveToTrash"),
+                      },
+                      {
+                        value: "permanent",
+                        tone: "danger",
+                        label: t("cleanup.deletePermanently"),
+                      },
+                    ]}
                   />
-                  {plan.warnings.map((warning) => (
-                    <p className="cleanup-warning" key={warning}>
-                      <WarningIcon size={14} /> {warning}
-                    </p>
-                  ))}
-                  {duplicateConflicts > 0 ? (
-                    <p className="cleanup-warning">
-                      <WarningIcon size={14} />{" "}
-                      {t("cleanup.duplicateAllSelected")}
-                    </p>
-                  ) : null}
-                  {hasLeftovers ? (
-                    <p className="cleanup-warning">
-                      <WarningIcon size={14} /> {t("cleanup.leftoverWarning")}
-                    </p>
-                  ) : null}
-                  <div className="cleanup-mode">
-                    <span className="field-label">{t("cleanup.mode")}</span>
-                    <div
-                      className="segmented wide"
-                      role="group"
-                      aria-label={t("cleanup.mode")}
-                    >
-                      <button
-                        type="button"
-                        className={mode === "trash" ? "is-active" : ""}
-                        aria-pressed={mode === "trash"}
-                        onClick={() => setMode("trash")}
-                      >
-                        <TrashIcon size={13} /> {t("cleanup.moveToTrash")}
-                      </button>
-                      <button
-                        type="button"
-                        className={
-                          mode === "permanent" ? "is-active danger" : ""
-                        }
-                        aria-pressed={mode === "permanent"}
-                        onClick={() => setMode("permanent")}
-                      >
-                        {t("cleanup.deletePermanently")}
-                      </button>
+                </div>
+                {mode === "permanent" ? (
+                  <div className="permanent-warning">
+                    <WarningIcon size={16} />
+                    <div>
+                      <strong>{t("cleanup.permanentWarning")}</strong>
                     </div>
                   </div>
-                  {mode === "permanent" ? (
-                    <div className="permanent-warning">
-                      <WarningIcon size={16} />
-                      <div>
-                        <strong>{t("cleanup.permanentWarning")}</strong>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-                <div className="dialog-actions">
-                  <Dialog.Close asChild>
-                    <Button type="button" variant="ghost">
-                      {t("common.cancel")}
-                    </Button>
-                  </Dialog.Close>
-                  <Button
-                    variant={mode === "permanent" ? "danger" : "primary"}
-                    disabled={execute.isPending}
-                    loading={execute.isPending}
-                    icon={<TrashIcon size={15} />}
-                    onClick={() => void requestExecute()}
-                  >
-                    {mode === "permanent"
-                      ? t("cleanup.executeDelete", {
-                          size: formatBytes(plan.total_allocated, locale),
-                        })
-                      : t("cleanup.executeTrash", {
-                          size: formatBytes(plan.total_allocated, locale),
-                        })}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <div className="cleanup-loading">
-                <Spinner size={18} /> {t("cleanup.preflight")}
+                ) : null}
               </div>
-            )}
-          </Dialog.Content>
-        </Dialog.Portal>
+              <DialogActions>
+                <Dialog.Close asChild>
+                  <Button type="button" variant="ghost">
+                    {t("common.cancel")}
+                  </Button>
+                </Dialog.Close>
+                <Button
+                  variant={mode === "permanent" ? "danger" : "primary"}
+                  disabled={execute.isPending}
+                  loading={execute.isPending}
+                  icon={<TrashIcon size={15} />}
+                  onClick={() => void requestExecute()}
+                >
+                  {mode === "permanent"
+                    ? t("cleanup.executeDelete", {
+                        size: formatBytes(plan.total_allocated, locale),
+                      })
+                    : t("cleanup.executeTrash", {
+                        size: formatBytes(plan.total_allocated, locale),
+                      })}
+                </Button>
+              </DialogActions>
+            </>
+          ) : (
+            <InlineLoading label={t("cleanup.preflight")} />
+          )}
+        </DialogShell>
       </Dialog.Root>
 
       <Dialog.Root open={resultOpen} onOpenChange={setResultOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content cleanup-result-dialog"
-            {...resultFocus}
-          >
-            <DialogCloseButton />
-            <div className="result-icon">
-              <CheckIcon size={24} />
+        <DialogShell className="cleanup-result-dialog">
+          <DialogCloseButton />
+          <div className="result-icon">
+            <CheckIcon size={24} />
+          </div>
+          <Dialog.Title className="dialog-title">
+            {t("cleanup.resultTitle")}
+          </Dialog.Title>
+          {result ? (
+            <AnimatedFreedBytes
+              bytes={result.bytes}
+              active={resultOpen}
+              reducedMotion={reducedMotion}
+              locale={locale}
+            />
+          ) : null}
+          {result && result.bytes > 0 ? (
+            <div className="result-meter" aria-hidden="true">
+              <div className="result-meter-track">
+                <span
+                  className="result-meter-remaining"
+                  style={{
+                    inlineSize: `${Math.max(
+                      6,
+                      Math.round(
+                        (Math.max(0, resultBeforeBytes - result.bytes) /
+                          Math.max(resultBeforeBytes, result.bytes, 1)) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+                <span className="result-meter-freed" />
+              </div>
+              <div className="result-meter-labels">
+                <span>
+                  {formatBytes(
+                    Math.max(resultBeforeBytes, result.bytes),
+                    locale,
+                  )}
+                </span>
+                <span>
+                  →{" "}
+                  {formatBytes(
+                    Math.max(0, resultBeforeBytes - result.bytes),
+                    locale,
+                  )}
+                </span>
+              </div>
             </div>
-            <Dialog.Title className="dialog-title">
-              {t("cleanup.resultTitle")}
-            </Dialog.Title>
-            {result ? (
-              <AnimatedFreedBytes
-                bytes={result.bytes}
-                active={resultOpen}
-                reducedMotion={reducedMotion}
-                locale={locale}
-              />
-            ) : null}
-            {result && result.bytes > 0 ? (
-              <div className="result-meter" aria-hidden="true">
-                <div className="result-meter-track">
-                  <span
-                    className="result-meter-remaining"
-                    style={{
-                      inlineSize: `${Math.max(
-                        6,
-                        Math.round(
-                          (Math.max(0, resultBeforeBytes - result.bytes) /
-                            Math.max(resultBeforeBytes, result.bytes, 1)) *
-                            100,
-                        ),
-                      )}%`,
-                    }}
-                  />
-                  <span className="result-meter-freed" />
-                </div>
-                <div className="result-meter-labels">
-                  <span>
-                    {formatBytes(
-                      Math.max(resultBeforeBytes, result.bytes),
-                      locale,
-                    )}
-                  </span>
-                  <span>
-                    →{" "}
-                    {formatBytes(
-                      Math.max(0, resultBeforeBytes - result.bytes),
-                      locale,
-                    )}
-                  </span>
-                </div>
-              </div>
-            ) : null}
-            <Dialog.Description className="dialog-desc">
-              {result
-                ? t(
-                    pluralize(
-                      result.removed,
-                      mode === "permanent"
-                        ? "cleanup.resultDeletedOne"
-                        : "cleanup.resultMovedOne",
-                      mode === "permanent"
-                        ? "cleanup.resultDeletedMany"
-                        : "cleanup.resultMovedMany",
-                    ),
-                    { count: formatCount(result.removed, locale) },
-                  )
-                : ""}
-            </Dialog.Description>
-            {result && mode === "trash" && result.removed > 0 ? (
-              <>
-                <p className="result-note">{t("cleanup.resultTrashNote")}</p>
-                <TextButton
-                  type="button"
-                  className="result-note-action"
-                  onClick={showTrash}
-                >
-                  {t("cleanup.showTrash")}
-                </TextButton>
-              </>
-            ) : null}
-            {result && result.failed > 0 ? (
-              <div className="cleanup-result-errors">
-                <p className="form-error">
-                  {t("cleanup.resultFailed", { count: result.failed })}
-                </p>
-                {result.errors.slice(0, 8).map((failure) => (
-                  <div key={failure.path}>
-                    <span dir="ltr">{failure.path}</span>
-                    <small>{failure.message}</small>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {activity.data && activity.data.session_count > 0 ? (
-              <p className="result-total">
-                {activity.data.unknown_bytes > 0
-                  ? t("cleanup.activityAllTimeUnknown", {
-                      deleted: formatBytes(activity.data.deleted_bytes, locale),
-                      trashed: formatBytes(activity.data.trashed_bytes, locale),
-                      unknown: formatBytes(activity.data.unknown_bytes, locale),
-                    })
-                  : t("cleanup.activityAllTime", {
-                      deleted: formatBytes(activity.data.deleted_bytes, locale),
-                      trashed: formatBytes(activity.data.trashed_bytes, locale),
-                    })}
-              </p>
-            ) : null}
-            <div className="dialog-actions">
-              <Button
+          ) : null}
+          <Dialog.Description className="dialog-desc">
+            {result
+              ? t(
+                  pluralize(
+                    result.removed,
+                    mode === "permanent"
+                      ? "cleanup.resultDeletedOne"
+                      : "cleanup.resultMovedOne",
+                    mode === "permanent"
+                      ? "cleanup.resultDeletedMany"
+                      : "cleanup.resultMovedMany",
+                  ),
+                  { count: formatCount(result.removed, locale) },
+                )
+              : ""}
+          </Dialog.Description>
+          {result && mode === "trash" && result.removed > 0 ? (
+            <>
+              <p className="result-note">{t("cleanup.resultTrashNote")}</p>
+              <TextButton
                 type="button"
-                onClick={() => setResultOpen(false)}
-                variant="primary"
+                className="result-note-action"
+                onClick={showTrash}
               >
-                {t("cleanup.done")}
-              </Button>
+                {t("cleanup.showTrash")}
+              </TextButton>
+            </>
+          ) : null}
+          {result && result.failed > 0 ? (
+            <div className="cleanup-result-errors">
+              <p className="form-error">
+                {t("cleanup.resultFailed", { count: result.failed })}
+              </p>
+              {result.errors.slice(0, 8).map((failure) => (
+                <div key={failure.path}>
+                  <span dir="ltr">{failure.path}</span>
+                  <small>{failure.message}</small>
+                </div>
+              ))}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
+          ) : null}
+          {activity.data && activity.data.session_count > 0 ? (
+            <p className="result-total">
+              {activity.data.unknown_bytes > 0
+                ? t("cleanup.activityAllTimeUnknown", {
+                    deleted: formatBytes(activity.data.deleted_bytes, locale),
+                    trashed: formatBytes(activity.data.trashed_bytes, locale),
+                    unknown: formatBytes(activity.data.unknown_bytes, locale),
+                  })
+                : t("cleanup.activityAllTime", {
+                    deleted: formatBytes(activity.data.deleted_bytes, locale),
+                    trashed: formatBytes(activity.data.trashed_bytes, locale),
+                  })}
+            </p>
+          ) : null}
+          <DialogActions>
+            <Button
+              type="button"
+              onClick={() => setResultOpen(false)}
+              variant="primary"
+            >
+              {t("cleanup.done")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
       </Dialog.Root>
 
       <Dialog.Root open={rulesOpen} onOpenChange={setRulesOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content cleanup-rules-dialog"
-            {...rulesFocus}
-          >
-            <DialogHeader
-              title={t("cleanup.rulesTitle")}
-              description={t("cleanup.rulesSubtitle")}
-              actions={<DialogCloseButton />}
-            />
-            <div className="dialog-body cleanup-rules-body">
-              <div className="cleanup-rule-row">
-                <span>{t("cleanup.ruleLargeFiles")}</span>
-                <Select
-                  aria-label={t("cleanup.ruleLargeFiles")}
-                  value={String(
-                    settingsQuery.data?.cleanup_large_file_mb ?? 500,
-                  )}
-                  onValueChange={(value) =>
-                    saveThresholds.mutate({
-                      cleanup_large_file_mb: Number(value),
-                    })
-                  }
-                  options={[
-                    { value: "100", label: "100 MB" },
-                    { value: "250", label: "250 MB" },
-                    { value: "500", label: "500 MB" },
-                    { value: "1024", label: "1 GB" },
-                    { value: "2048", label: "2 GB" },
-                  ]}
-                />
-              </div>
-              <div className="cleanup-rule-row">
-                <span>{t("cleanup.ruleOldFiles")}</span>
-                <Select
-                  aria-label={t("cleanup.ruleOldFiles")}
-                  value={String(
-                    settingsQuery.data?.cleanup_old_file_days ?? 365,
-                  )}
-                  onValueChange={(value) =>
-                    saveThresholds.mutate({
-                      cleanup_old_file_days: Number(value),
-                    })
-                  }
-                  options={[
-                    {
-                      value: "90",
-                      label: t("cleanup.daysCount", { count: 90 }),
-                    },
-                    {
-                      value: "180",
-                      label: t("cleanup.daysCount", { count: 180 }),
-                    },
-                    {
-                      value: "365",
-                      label: t("cleanup.daysCount", { count: 365 }),
-                    },
-                    {
-                      value: "730",
-                      label: t("cleanup.daysCount", { count: 730 }),
-                    },
-                  ]}
-                />
-              </div>
-              <div className="cleanup-rule-row">
-                <span>{t("cleanup.ruleOldDownloads")}</span>
-                <Select
-                  aria-label={t("cleanup.ruleOldDownloads")}
-                  value={String(
-                    settingsQuery.data?.cleanup_old_download_days ?? 30,
-                  )}
-                  onValueChange={(value) =>
-                    saveThresholds.mutate({
-                      cleanup_old_download_days: Number(value),
-                    })
-                  }
-                  options={[
-                    {
-                      value: "14",
-                      label: t("cleanup.daysCount", { count: 14 }),
-                    },
-                    {
-                      value: "30",
-                      label: t("cleanup.daysCount", { count: 30 }),
-                    },
-                    {
-                      value: "90",
-                      label: t("cleanup.daysCount", { count: 90 }),
-                    },
-                    {
-                      value: "180",
-                      label: t("cleanup.daysCount", { count: 180 }),
-                    },
-                  ]}
-                />
-              </div>
+        <DialogShell
+          title={t("cleanup.rulesTitle")}
+          description={t("cleanup.rulesSubtitle")}
+          className="cleanup-rules-dialog"
+        >
+          <div className="dialog-body cleanup-rules-body">
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.ruleLargeFiles")}</span>
+              <Select
+                aria-label={t("cleanup.ruleLargeFiles")}
+                value={String(settingsQuery.data?.cleanup_large_file_mb ?? 500)}
+                onValueChange={(value) =>
+                  saveThresholds.mutate({
+                    cleanup_large_file_mb: Number(value),
+                  })
+                }
+                options={[
+                  { value: "100", label: "100 MB" },
+                  { value: "250", label: "250 MB" },
+                  { value: "500", label: "500 MB" },
+                  { value: "1024", label: "1 GB" },
+                  { value: "2048", label: "2 GB" },
+                ]}
+              />
             </div>
-            <div className="dialog-actions">
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => setRulesOpen(false)}
-              >
-                {t("cleanup.done")}
-              </Button>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.ruleOldFiles")}</span>
+              <Select
+                aria-label={t("cleanup.ruleOldFiles")}
+                value={String(settingsQuery.data?.cleanup_old_file_days ?? 365)}
+                onValueChange={(value) =>
+                  saveThresholds.mutate({
+                    cleanup_old_file_days: Number(value),
+                  })
+                }
+                options={[
+                  {
+                    value: "90",
+                    label: t("cleanup.daysCount", { count: 90 }),
+                  },
+                  {
+                    value: "180",
+                    label: t("cleanup.daysCount", { count: 180 }),
+                  },
+                  {
+                    value: "365",
+                    label: t("cleanup.daysCount", { count: 365 }),
+                  },
+                  {
+                    value: "730",
+                    label: t("cleanup.daysCount", { count: 730 }),
+                  },
+                ]}
+              />
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.ruleOldDownloads")}</span>
+              <Select
+                aria-label={t("cleanup.ruleOldDownloads")}
+                value={String(
+                  settingsQuery.data?.cleanup_old_download_days ?? 30,
+                )}
+                onValueChange={(value) =>
+                  saveThresholds.mutate({
+                    cleanup_old_download_days: Number(value),
+                  })
+                }
+                options={[
+                  {
+                    value: "14",
+                    label: t("cleanup.daysCount", { count: 14 }),
+                  },
+                  {
+                    value: "30",
+                    label: t("cleanup.daysCount", { count: 30 }),
+                  },
+                  {
+                    value: "90",
+                    label: t("cleanup.daysCount", { count: 90 }),
+                  },
+                  {
+                    value: "180",
+                    label: t("cleanup.daysCount", { count: 180 }),
+                  },
+                ]}
+              />
+            </div>
+          </div>
+          <DialogActions>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => setRulesOpen(false)}
+            >
+              {t("cleanup.done")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
       </Dialog.Root>
 
       <CleanupHistory

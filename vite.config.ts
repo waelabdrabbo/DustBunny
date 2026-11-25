@@ -1,7 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -19,7 +18,7 @@ const woff2Only: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), woff2Only],
+  plugins: [react(), woff2Only],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

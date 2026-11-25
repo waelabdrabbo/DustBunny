@@ -17,7 +17,6 @@ import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/format";
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
@@ -31,6 +30,7 @@ import TextButton from "@/components/TextButton";
 import Tooltip from "@/components/Tooltip";
 import { buildShortcutGroups, ShortcutChords } from "./ShortcutSheet";
 import "./help.css";
+import DialogShell from "@/components/DialogShell";
 
 type TopicGroupKey = "start" | "cleanup" | "system" | "troubleshooting";
 
@@ -71,7 +71,6 @@ const CHART_KEY_HINTS = [
 export default function HelpDialog() {
   const open = useAppStore((state) => state.helpOpen);
   const closeHelp = useAppStore((state) => state.closeHelp);
-  const returnFocus = useReturnFocus();
 
   return (
     <Dialog.Root
@@ -80,16 +79,9 @@ export default function HelpDialog() {
         if (!next) closeHelp();
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content help-dialog"
-          aria-describedby={undefined}
-          {...returnFocus}
-        >
-          {open ? <HelpBody /> : null}
-        </Dialog.Content>
-      </Dialog.Portal>
+      <DialogShell className="help-dialog" aria-describedby={undefined}>
+        {open ? <HelpBody /> : null}
+      </DialogShell>
     </Dialog.Root>
   );
 }

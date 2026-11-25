@@ -8,12 +8,12 @@ import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import type { ExportFormat } from "@/lib/types";
 import Button from "@/components/Button";
-import DialogCloseButton from "@/components/DialogCloseButton";
-import DialogHeader from "@/components/DialogHeader";
 import Select from "@/components/Select";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
+import SegmentedControl from "./SegmentedControl";
 
 interface Props {
   open: boolean;
@@ -41,7 +41,6 @@ export default function ExportDialog({
   locale,
 }: Props) {
   const { t } = useTranslation();
-  const returnFocus = useReturnFocus();
   const toast = useAppStore((state) => state.toast);
   const revealLabel = useRevealLabel();
   const [format, setFormat] = useState<ExportFormat>("csv");
@@ -96,119 +95,94 @@ export default function ExportDialog({
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content export-dialog"
-          {...returnFocus}
-        >
-          <DialogHeader
-            title={t("export.dialogTitle")}
-            description={
-              target === "cleanup"
-                ? t("export.cleanupSubtitle")
-                : t("export.scanSubtitle")
-            }
-            actions={<DialogCloseButton />}
-          />
-          <div className="dialog-body export-dialog-body">
+      <DialogShell
+        title={t("export.dialogTitle")}
+        description={
+          target === "cleanup"
+            ? t("export.cleanupSubtitle")
+            : t("export.scanSubtitle")
+        }
+        className="export-dialog"
+      >
+        <div className="dialog-body export-dialog-body">
+          <div className="export-field">
+            <span className="field-label">{t("export.format")}</span>
+            <SegmentedControl
+              label={t("export.format")}
+              value={format}
+              onChange={setFormat}
+              wide
+              options={(["csv", "json", "markdown"] as ExportFormat[]).map(
+                (value) => ({
+                  value,
+                  label:
+                    value === "markdown" ? "Markdown" : value.toUpperCase(),
+                }),
+              )}
+            />
+          </div>
+
+          {target === "scan" && focusId !== null ? (
             <div className="export-field">
-              <span className="field-label">{t("export.format")}</span>
-              <div
-                className="segmented wide"
-                role="group"
-                aria-label={t("export.format")}
-              >
-                {(["csv", "json", "markdown"] as ExportFormat[]).map(
-                  (value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={format === value ? "is-active" : ""}
-                      aria-pressed={format === value}
-                      onClick={() => setFormat(value)}
-                    >
-                      {value === "markdown" ? "Markdown" : value.toUpperCase()}
-                    </button>
-                  ),
-                )}
-              </div>
+              <span className="field-label">{t("export.scope")}</span>
+              <SegmentedControl
+                label={t("export.scope")}
+                value={scope}
+                onChange={setScope}
+                wide
+                options={[
+                  { value: "focus", label: t("export.scopeFocus") },
+                  { value: "full", label: t("export.scopeFull") },
+                ]}
+              />
             </div>
+          ) : null}
 
-            {target === "scan" && focusId !== null ? (
-              <div className="export-field">
-                <span className="field-label">{t("export.scope")}</span>
-                <div
-                  className="segmented wide"
-                  role="group"
-                  aria-label={t("export.scope")}
-                >
-                  <button
-                    type="button"
-                    className={scope === "focus" ? "is-active" : ""}
-                    aria-pressed={scope === "focus"}
-                    onClick={() => setScope("focus")}
-                  >
-                    {t("export.scopeFocus")}
-                  </button>
-                  <button
-                    type="button"
-                    className={scope === "full" ? "is-active" : ""}
-                    aria-pressed={scope === "full"}
-                    onClick={() => setScope("full")}
-                  >
-                    {t("export.scopeFull")}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {target === "scan" ? (
-              <div className="cleanup-rule-row">
-                <span>{t("export.depth")}</span>
-                <Select
-                  aria-label={t("export.depth")}
-                  value={depth}
-                  onValueChange={setDepth}
-                  options={[
-                    {
-                      value: "2",
-                      label: t("export.depthLevels", { count: 2 }),
-                    },
-                    {
-                      value: "4",
-                      label: t("export.depthLevels", { count: 4 }),
-                    },
-                    {
-                      value: "8",
-                      label: t("export.depthLevels", { count: 8 }),
-                    },
-                    { value: "64", label: t("export.depthAll") },
-                  ]}
-                />
-              </div>
-            ) : null}
-          </div>
-          <div className="dialog-actions">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => onOpenChange(false)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              loading={runExport.isPending}
-              icon={<DownloadSimpleIcon size={14} />}
-              onClick={() => runExport.mutate()}
-            >
-              {t("export.saveAction")}
-            </Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+          {target === "scan" ? (
+            <div className="cleanup-rule-row">
+              <span>{t("export.depth")}</span>
+              <Select
+                aria-label={t("export.depth")}
+                value={depth}
+                onValueChange={setDepth}
+                options={[
+                  {
+                    value: "2",
+                    label: t("export.depthLevels", { count: 2 }),
+                  },
+                  {
+                    value: "4",
+                    label: t("export.depthLevels", { count: 4 }),
+                  },
+                  {
+                    value: "8",
+                    label: t("export.depthLevels", { count: 8 }),
+                  },
+                  { value: "64", label: t("export.depthAll") },
+                ]}
+              />
+            </div>
+          ) : null}
+        </div>
+        <DialogActions>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onOpenChange(false)}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            loading={runExport.isPending}
+            icon={<DownloadSimpleIcon size={14} />}
+            onClick={() => runExport.mutate()}
+          >
+            {t("export.saveAction")}
+          </Button>
+        </DialogActions>
+      </DialogShell>
     </Dialog.Root>
   );
 }

@@ -27,12 +27,10 @@ import type {
   RuntimePlan,
   RuntimePlanStep,
 } from "@/lib/types";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import Button from "@/components/Button";
+import SelectionBar from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
-import DialogCloseButton from "@/components/DialogCloseButton";
-import DialogHeader from "@/components/DialogHeader";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import RetryAction from "@/components/RetryAction";
@@ -41,6 +39,9 @@ import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 import RuntimeMark from "./RuntimeMark";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
+import InlineLoading from "@/components/InlineLoading";
 
 export const runtimesQueryKey = ["runtimes"] as const;
 
@@ -387,7 +388,6 @@ function RuntimeReviewDialog({
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
-  const returnFocus = useReturnFocus();
   const [plan, setPlan] = useState<RuntimePlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeError, setExecuteError] = useState<string | null>(null);
@@ -487,150 +487,141 @@ function RuntimeReviewDialog({
       }}
     >
       {itemIds ? (
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content cleanup-dialog runtimes-review-dialog"
-            {...returnFocus}
-          >
-            <DialogHeader
-              title={t("runtimes.reviewTitle")}
-              description={t("runtimes.reviewExplanation")}
-              actions={<DialogCloseButton />}
-            />
-            <div className="dialog-body runtimes-review-body">
-              {planError ? (
-                <div className="apps-review-error" role="alert">
-                  <p className="form-error">{t("runtimes.planFailed")}</p>
-                  <small>{planError}</small>
-                  <RetryAction
-                    label={t("common.retry")}
-                    onClick={() => itemIds && requestPlan(itemIds)}
-                  />
-                </div>
-              ) : plan ? (
-                <>
-                  <p className="cleanup-review-ledger">
-                    <ShieldCheckIcon size={14} aria-hidden="true" />
-                    <span>
-                      {t("runtimes.ledger", {
-                        count: plan.steps.length,
-                        size: formatBytes(plan.total_bytes, locale),
-                      })}
-                    </span>
-                  </p>
-                  <ol
-                    className="runtimes-review-list"
-                    aria-label={t("runtimes.stepsLabel")}
-                  >
-                    {plan.steps.map((step) => (
-                      <li
-                        key={step.id}
-                        className="runtimes-review-step"
-                        data-step-state={steps[step.id] ?? "planned"}
-                      >
-                        <span className="runtimes-review-state">
-                          {stepIcon(step)}
-                        </span>
-                        <div className="runtimes-review-copy">
-                          <span className="runtimes-review-title">
-                            <RuntimeMark runtime={step.runtime} />
-                            <strong
-                              dir={
-                                step.kind === "model" || step.kind === "dataset"
-                                  ? "ltr"
-                                  : "auto"
-                              }
-                            >
-                              {itemTitle(
-                                {
-                                  ...step,
-                                  detail: null,
-                                  measuring: false,
-                                  shared_bytes: 0,
-                                  count: null,
-                                  mtime: null,
-                                  default_selected: false,
-                                  command: step.command,
-                                  path: null,
-                                  requires_daemon: false,
-                                  in_use: false,
-                                },
-                                t,
-                              )}
-                            </strong>
-                          </span>
-                          {step.command ? (
-                            <span className="runtimes-review-action">
-                              <TerminalIcon size={13} aria-hidden="true" />
-                              <span>{t("runtimes.willRun")}</span>
-                              <CommandPreview command={step.command} />
-                            </span>
-                          ) : (
-                            <span className="runtimes-review-action">
-                              <span>
-                                {t("runtimes.willTrash", {
-                                  count: step.paths.length,
-                                })}
-                              </span>
-                              {step.paths.map((path) => (
-                                <Tooltip value={path} key={path}>
-                                  <span
-                                    className="cleanup-review-path"
-                                    dir="ltr"
-                                    tabIndex={0}
-                                  >
-                                    {path}
-                                  </span>
-                                </Tooltip>
-                              ))}
-                            </span>
-                          )}
-                        </div>
-                        <span className="runtimes-row-size">
-                          {formatBytes(step.bytes, locale)}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                  {plan.warnings.map((warning) => (
-                    <p className="cleanup-warning" key={warning}>
-                      <WarningIcon size={14} aria-hidden="true" /> {warning}
-                    </p>
-                  ))}
-                </>
-              ) : (
-                <div className="cleanup-loading">
-                  <Spinner size={18} /> {t("runtimes.planProgress")}
-                </div>
-              )}
-              {executeError ? (
-                <p className="form-error" role="alert">
-                  {executeError}
+        <DialogShell
+          title={t("runtimes.reviewTitle")}
+          description={t("runtimes.reviewExplanation")}
+          className="cleanup-dialog runtimes-review-dialog"
+        >
+          <div className="dialog-body runtimes-review-body">
+            {planError ? (
+              <div className="apps-review-error" role="alert">
+                <p className="form-error">{t("runtimes.planFailed")}</p>
+                <small>{planError}</small>
+                <RetryAction
+                  label={t("common.retry")}
+                  onClick={() => itemIds && requestPlan(itemIds)}
+                />
+              </div>
+            ) : plan ? (
+              <>
+                <p className="cleanup-review-ledger">
+                  <ShieldCheckIcon size={14} aria-hidden="true" />
+                  <span>
+                    {t("runtimes.ledger", {
+                      count: plan.steps.length,
+                      size: formatBytes(plan.total_bytes, locale),
+                    })}
+                  </span>
                 </p>
-              ) : null}
-            </div>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <Button type="button" variant="ghost" disabled={running}>
-                  {finished ? t("common.close") : t("common.cancel")}
-                </Button>
-              </Dialog.Close>
-              {!finished ? (
-                <Button
-                  variant="primary"
-                  disabled={!plan || plan.steps.length === 0 || running}
-                  loading={running}
-                  onClick={() => plan && executeMutation.mutate(plan)}
+                <ol
+                  className="runtimes-review-list"
+                  aria-label={t("runtimes.stepsLabel")}
                 >
-                  {t("runtimes.execute", {
-                    size: formatBytes(plan?.total_bytes ?? 0, locale),
-                  })}
-                </Button>
-              ) : null}
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
+                  {plan.steps.map((step) => (
+                    <li
+                      key={step.id}
+                      className="runtimes-review-step"
+                      data-step-state={steps[step.id] ?? "planned"}
+                    >
+                      <span className="runtimes-review-state">
+                        {stepIcon(step)}
+                      </span>
+                      <div className="runtimes-review-copy">
+                        <span className="runtimes-review-title">
+                          <RuntimeMark runtime={step.runtime} />
+                          <strong
+                            dir={
+                              step.kind === "model" || step.kind === "dataset"
+                                ? "ltr"
+                                : "auto"
+                            }
+                          >
+                            {itemTitle(
+                              {
+                                ...step,
+                                detail: null,
+                                measuring: false,
+                                shared_bytes: 0,
+                                count: null,
+                                mtime: null,
+                                default_selected: false,
+                                command: step.command,
+                                path: null,
+                                requires_daemon: false,
+                                in_use: false,
+                              },
+                              t,
+                            )}
+                          </strong>
+                        </span>
+                        {step.command ? (
+                          <span className="runtimes-review-action">
+                            <TerminalIcon size={13} aria-hidden="true" />
+                            <span>{t("runtimes.willRun")}</span>
+                            <CommandPreview command={step.command} />
+                          </span>
+                        ) : (
+                          <span className="runtimes-review-action">
+                            <span>
+                              {t("runtimes.willTrash", {
+                                count: step.paths.length,
+                              })}
+                            </span>
+                            {step.paths.map((path) => (
+                              <Tooltip value={path} key={path}>
+                                <span
+                                  className="cleanup-review-path"
+                                  dir="ltr"
+                                  tabIndex={0}
+                                >
+                                  {path}
+                                </span>
+                              </Tooltip>
+                            ))}
+                          </span>
+                        )}
+                      </div>
+                      <span className="runtimes-row-size">
+                        {formatBytes(step.bytes, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                {plan.warnings.map((warning) => (
+                  <p className="cleanup-warning" key={warning}>
+                    <WarningIcon size={14} aria-hidden="true" /> {warning}
+                  </p>
+                ))}
+              </>
+            ) : (
+              <InlineLoading label={t("runtimes.planProgress")} />
+            )}
+            {executeError ? (
+              <p className="form-error" role="alert">
+                {executeError}
+              </p>
+            ) : null}
+          </div>
+          <DialogActions>
+            <Dialog.Close asChild>
+              <Button type="button" variant="ghost" disabled={running}>
+                {finished ? t("common.close") : t("common.cancel")}
+              </Button>
+            </Dialog.Close>
+            {!finished ? (
+              <Button
+                variant="primary"
+                disabled={!plan || plan.steps.length === 0 || running}
+                loading={running}
+                onClick={() => plan && executeMutation.mutate(plan)}
+              >
+                {t("runtimes.execute", {
+                  size: formatBytes(plan?.total_bytes ?? 0, locale),
+                })}
+              </Button>
+            ) : null}
+          </DialogActions>
+        </DialogShell>
       ) : null}
     </Dialog.Root>
   );
@@ -741,9 +732,7 @@ export default function RuntimesPanel() {
   if (query.isPending) {
     return (
       <div className="runtimes-view" aria-busy="true">
-        <div className="cleanup-loading">
-          <Spinner size={18} /> {t("runtimes.probing")}
-        </div>
+        <InlineLoading label={t("runtimes.probing")} />
       </div>
     );
   }
@@ -951,16 +940,15 @@ export default function RuntimesPanel() {
           ))}
         </div>
 
-        <div className="runtimes-footer apps-footer">
-          <span className="apps-footer-figure">
-            <strong>{formatBytes(selectedBytes, locale)}</strong>
-            <small>
-              {t("runtimes.footerSelected", {
-                count: selectedItems.length,
-                formatted: formatCount(selectedItems.length, locale),
-              })}
-            </small>
-          </span>
+        <SelectionBar
+          className="runtimes-footer"
+          density="compact"
+          label={t("runtimes.footerSelected", {
+            count: selectedItems.length,
+            formatted: formatCount(selectedItems.length, locale),
+          })}
+          value={formatBytes(selectedBytes, locale)}
+        >
           <Button
             variant="primary"
             disabled={selectedItems.length === 0 || selectedMeasuring}
@@ -971,7 +959,7 @@ export default function RuntimesPanel() {
           >
             {t("runtimes.review")}
           </Button>
-        </div>
+        </SelectionBar>
       </section>
 
       <RuntimeReviewDialog itemIds={review} onClose={() => setReview(null)} />

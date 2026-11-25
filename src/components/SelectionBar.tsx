@@ -2,16 +2,18 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/format";
 
 interface Props {
-  /** The quiet line over the figure, e.g. "3 selected". */
-  label: string;
-  /** The figure under the label, e.g. "1.2 GB". Omitted for a count-only bar. */
+  /** The quiet count beside the figure, e.g. "3 selected". Omit for a hint-only bar. */
+  label?: string;
+  /** The figure, e.g. "1.2 GB". Omitted for a count-only bar. */
   value?: string;
   /** A short instruction beside the figure. */
-  hint?: string;
+  hint?: ReactNode;
   /** The trailing actions, right-aligned. */
-  children: ReactNode;
+  children?: ReactNode;
   /** Floats over a scrolling page instead of closing a pane. */
   sticky?: boolean;
+  /** `compact` closes a dense list: one line, the figure before its count. */
+  density?: "comfortable" | "compact";
   className?: string;
 }
 
@@ -25,16 +27,32 @@ export default function SelectionBar({
   hint,
   children,
   sticky = false,
+  density = "comfortable",
   className,
 }: Props) {
+  const compact = density === "compact";
+  const count = label ? <span aria-live="polite">{label}</span> : null;
+  const figure = value ? <strong>{value}</strong> : null;
+
   return (
-    <div className={cn("selection-bar", sticky && "is-sticky", className)}>
-      <div className="selection-bar-figure">
-        <span aria-live="polite">{label}</span>
-        {value ? <strong>{value}</strong> : null}
-      </div>
+    <div
+      className={cn(
+        "selection-bar",
+        sticky && "is-sticky",
+        compact && "is-compact",
+        className,
+      )}
+    >
+      {count || figure ? (
+        <div className="selection-bar-figure">
+          {compact ? figure : count}
+          {compact ? count : figure}
+        </div>
+      ) : null}
       {hint ? <p className="selection-bar-hint">{hint}</p> : null}
-      <div className="selection-bar-actions">{children}</div>
+      {children ? (
+        <div className="selection-bar-actions">{children}</div>
+      ) : null}
     </div>
   );
 }

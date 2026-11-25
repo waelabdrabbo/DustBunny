@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { CaretUpIcon, FolderIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { useReturnFocus } from "@/lib/useReturnFocus";
 import type { CloudDir, SshDir } from "@/lib/types";
 
 import Button from "@/components/Button";
-import DialogHeader from "@/components/DialogHeader";
-import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
+import DialogShell from "@/components/DialogShell";
+import DialogActions from "@/components/DialogActions";
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -41,100 +40,88 @@ export default function RemoteDirDialog({
   onPick,
 }: Props) {
   const { t } = useTranslation();
-  const returnFocus = useReturnFocus();
   const [manual, setManual] = useState(path);
   useEffect(() => setManual(path), [path, open]);
   const parent = parentOf(path);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="dialog-content remote-dir-dialog"
-          {...returnFocus}
-        >
-          <DialogHeader
-            title={title}
-            description={t("connections.browseHint")}
-            actions={<DialogCloseButton />}
-          />
-          <div className="dialog-body">
-            <form
-              className="remote-dir-manual"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (manual.trim()) onNavigate(manual.trim());
-              }}
-            >
-              {parent != null ? (
-                <Button
-                  type="button"
-                  onClick={() => onNavigate(parent)}
-                  variant="ghost"
-                  size="sm"
-                >
-                  <CaretUpIcon size={14} />
-                  {t("connections.up")}
-                </Button>
-              ) : null}
-              <input
-                className="field"
-                dir="ltr"
-                value={manual}
-                placeholder="/"
-                aria-label={t("connections.folderPath")}
-                onChange={(event) => setManual(event.target.value)}
-              />
-              <Button type="submit" variant="ghost" size="sm">
-                {t("connections.go")}
+      <DialogShell
+        title={title}
+        description={t("connections.browseHint")}
+        className="remote-dir-dialog"
+      >
+        <div className="dialog-body">
+          <form
+            className="remote-dir-manual"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (manual.trim()) onNavigate(manual.trim());
+            }}
+          >
+            {parent != null ? (
+              <Button
+                type="button"
+                onClick={() => onNavigate(parent)}
+                variant="ghost"
+                size="sm"
+              >
+                <CaretUpIcon size={14} />
+                {t("connections.up")}
               </Button>
-            </form>
-            <div className="remote-dir-list" role="list">
-              {loading ? (
-                <LoadingState
-                  rows={5}
-                  density="compact"
-                  label={t("common.loading")}
-                />
-              ) : error ? (
-                <p className="form-error" role="alert">
-                  {error}
-                </p>
-              ) : entries.length === 0 ? (
-                <p className="muted-copy">{t("connections.noFolders")}</p>
-              ) : (
-                entries.map((entry) => (
-                  <button
-                    key={entry.path}
-                    type="button"
-                    className="remote-dir-row"
-                    role="listitem"
-                    onClick={() => onNavigate(entry.path)}
-                  >
-                    <FolderIcon size={16} aria-hidden="true" />
-                    <span dir="ltr">{entry.name}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <Button type="button" variant="ghost">
-                {t("common.cancel")}
-              </Button>
-            </Dialog.Close>
-            <Button
-              type="button"
-              onClick={() => onPick(path)}
-              variant="primary"
-            >
-              {t("connections.useFolder")}
+            ) : null}
+            <input
+              className="field"
+              dir="ltr"
+              value={manual}
+              placeholder="/"
+              aria-label={t("connections.folderPath")}
+              onChange={(event) => setManual(event.target.value)}
+            />
+            <Button type="submit" variant="ghost" size="sm">
+              {t("connections.go")}
             </Button>
+          </form>
+          <div className="remote-dir-list" role="list">
+            {loading ? (
+              <LoadingState
+                rows={5}
+                density="compact"
+                label={t("common.loading")}
+              />
+            ) : error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : entries.length === 0 ? (
+              <p className="muted-copy">{t("connections.noFolders")}</p>
+            ) : (
+              entries.map((entry) => (
+                <button
+                  key={entry.path}
+                  type="button"
+                  className="remote-dir-row"
+                  role="listitem"
+                  onClick={() => onNavigate(entry.path)}
+                >
+                  <FolderIcon size={16} aria-hidden="true" />
+                  <span dir="ltr">{entry.name}</span>
+                </button>
+              ))
+            )}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+        </div>
+        <DialogActions>
+          <Dialog.Close asChild>
+            <Button type="button" variant="ghost">
+              {t("common.cancel")}
+            </Button>
+          </Dialog.Close>
+          <Button type="button" onClick={() => onPick(path)} variant="primary">
+            {t("connections.useFolder")}
+          </Button>
+        </DialogActions>
+      </DialogShell>
     </Dialog.Root>
   );
 }

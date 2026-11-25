@@ -2,6 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useConfirmStore } from "@/lib/confirm";
 
 import Button from "@/components/Button";
+import DialogActions from "@/components/DialogActions";
 /** The one destructive confirmation surface: no native sheet, no `window.confirm`. */
 export default function ConfirmDialog() {
   const request = useConfirmStore((state) => state.request);
@@ -32,7 +33,7 @@ export default function ConfirmDialog() {
             <AlertDialog.Description className="dialog-desc">
               {request.message}
             </AlertDialog.Description>
-            <div className="dialog-actions">
+            <DialogActions>
               <AlertDialog.Cancel asChild>
                 <Button
                   type="button"
@@ -51,7 +52,7 @@ export default function ConfirmDialog() {
                   {request.okLabel}
                 </Button>
               </AlertDialog.Action>
-            </div>
+            </DialogActions>
           </AlertDialog.Content>
         </AlertDialog.Portal>
       ) : null}
