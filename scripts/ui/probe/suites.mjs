@@ -4199,7 +4199,12 @@ export async function densitySuite(page) {
       );
       var tabs = Array.prototype.map.call(
         pane.querySelectorAll('.compare-tabs button'),
-        function(button){ return button.textContent.replace(/[\u2066-\u2069]/g, '').trim(); }
+        function(button){
+          return {
+            name: button.textContent.replace(/[\u2066-\u2069]/g, '').trim(),
+            pressed: button.getAttribute('aria-pressed') === 'true'
+          };
+        }
       );
       var summary = pane.querySelectorAll('.compare-summary dt').length;
       var rows = pane.querySelectorAll('.change-row');
@@ -4236,14 +4241,15 @@ export async function densitySuite(page) {
           comparePane.summary === 6 &&
           comparePane.labels.length === 1 &&
           (comparePane.tabs.length === 0 ||
-            comparePane.tabs.some((tab) => /^Files /.test(tab))) &&
+            (comparePane.tabs[0].pressed &&
+              comparePane.tabs.filter((tab) => tab.pressed).length === 1)) &&
           comparePane.overflowX <= 1 &&
           comparePane.clipped.length === 0 &&
           comparePane.overlaps === false,
         {
           phase: 5,
           expected:
-            "one summary band and one change list with at least one row that fits the pane",
+            "one summary band and one change list, opened on its first tab, with at least one row that fits the pane",
           actual: comparePane,
           selector: ".history-compare-pane",
           target: "src/features/history/CompareDetail.tsx",
@@ -7866,7 +7872,7 @@ export async function controlsSuite(page) {
       phase: 5,
       expected: "no card or raised shadow inside another card or dialog",
       actual: nestedFound,
-      selector: ".compare-hero, .card",
+      selector: ".card, .history-compare-pane",
       target: "src/styles/app.css",
     }),
   );

@@ -366,4 +366,24 @@ describe("CompareDetail", () => {
     expect(value).toHaveClass("shrink");
     expect(value).not.toHaveClass("growth");
   });
+
+  it("keeps a mismatch warning when only totals were recorded", () => {
+    render(
+      <CompareDetail
+        data={{
+          ...historyComparison(
+            downloads("run-1", "2026-10-28T12:00:00+00:00", GB, null),
+            downloads("run-2", "2026-10-29T12:00:00+00:00", 2 * GB, null),
+          ),
+          scope_mismatch: true,
+        }}
+        locale="en"
+      />,
+    );
+
+    expect(
+      screen.getByText("These scans measured different roots."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Only totals were recorded/)).toBeInTheDocument();
+  });
 });

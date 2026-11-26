@@ -1230,7 +1230,6 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 .muted,
 .cleanup-item-icon.folder,
 .cleanup-result-errors small,
-.compare-metric.muted strong,
 .compare-bar-row > span {
   color: var(--muted);
 }
@@ -1840,8 +1839,7 @@ input[type="radio"]:active:not(:disabled) {
 .cleanup-group-note,
 .size-figure small,
 .selection-bar-figure span,
-.cleanup-review-summary span,
-.compare-metric span {
+.cleanup-review-summary span {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
@@ -2053,15 +2051,13 @@ input[type="radio"]:active:not(:disabled) {
 
 .disk-usage-fill[data-level="low"],
 .scan-status[data-tone="canceled"] .status-dot,
-.safety-dot.review,
-.compare-bar-track.changed > i {
+.safety-dot.review {
   background: var(--warning-mark);
 }
 
 .disk-usage-fill[data-level="critical"],
 .scan-status[data-tone="failed"] .status-dot,
-.safety-dot.risky,
-.compare-bar-track.added > i {
+.safety-dot.risky {
   background: var(--negative);
 }
 
@@ -2511,8 +2507,7 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .scan-status[data-tone="complete"] .status-dot,
-.safety-dot.safe,
-.compare-bar-track.removed > i {
+.safety-dot.safe {
   background: var(--positive);
 }
 
@@ -6821,25 +6816,6 @@ button.chip:hover svg {
 
 /* ---------- Compare ---------- */
 
-.compare-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-3);
-}
-
-.compare-metric {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.compare-metric strong {
-  font-family: var(--font-display);
-  font-size: var(--fs-dialog);
-  letter-spacing: -0.035em;
-  font-weight: 550;
-}
-
 .compare-bar-row {
   display: grid;
   grid-template-columns: 78px minmax(60px, 1fr) 72px;
@@ -6853,20 +6829,6 @@ button.chip:hover svg {
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
   font-weight: 450;
-}
-
-.compare-bar-track {
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
-  overflow: hidden;
-}
-
-.compare-bar-track > i {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
-  transition: inline-size var(--motion-layout) var(--ease-out);
 }
 
 .compare-warning {
