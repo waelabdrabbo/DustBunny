@@ -5429,11 +5429,9 @@ button.chip:hover svg {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-pill);
   color: var(--muted);
-  border: 1px solid transparent;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard);
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .search-source:hover:not(.is-active) {
@@ -7193,11 +7191,11 @@ button.chip:hover svg {
   align-items: center;
   gap: var(--space-1-5);
   padding: 28px 36px;
-  border: 2px dashed var(--accent);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   color: var(--text);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-dialog);
   text-align: center;
 }
 

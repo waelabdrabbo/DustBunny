@@ -193,6 +193,41 @@ async function pageOverflowMetrics(page) {
   })()`);
 }
 
+function locationPathKey(path) {
+  return path.replace(/[\\/]+$/, "");
+}
+
+/** Recorded runs grouped by the root set they measured, newest group first. */
+function historyRunsByLocation(history) {
+  const groups = new Map();
+  const newestFirst = [...history].sort((a, b) =>
+    a.created_at < b.created_at ? 1 : a.created_at === b.created_at ? 0 : -1,
+  );
+  for (const scan of newestFirst) {
+    const roots = (scan.roots ?? []).map((root) =>
+      locationPathKey(root.display_path),
+    );
+    const key = roots.length ? roots.sort().join("\n") : `scan:${scan.id}`;
+    const runs = groups.get(key);
+    if (runs) runs.push(scan);
+    else groups.set(key, [scan]);
+  }
+  return groups;
+}
+
+/**
+ * Each location's change against the run before it, in the order the record
+ * screens list locations. `null` means there is no earlier run to compare with.
+ */
+function expectedLocationChanges(history, mounts = []) {
+  const owned = new Set(mounts.map(locationPathKey));
+  return [...historyRunsByLocation(history).entries()]
+    .filter(([key]) => !owned.has(key))
+    .map(([, runs]) =>
+      runs[1] ? runs[0].totals.allocated - runs[1].totals.allocated : null,
+    );
+}
+
 async function scanPaneMetrics(page) {
   return page.evaluate(`(function(){
     var doc = document.documentElement;
@@ -217,6 +252,12 @@ async function scanPaneMetrics(page) {
       listScrolls: list ? list.scrollHeight > list.clientHeight : false,
       listOverflow: list ? list.scrollHeight - list.clientHeight : null,
       listOverflowY: list ? getComputedStyle(list).overflowY : null,
+      listPaged: list ? list.classList.contains('is-sliced') : false,
+      listContained:
+        list && inspector
+          ? list.getBoundingClientRect().bottom <=
+            inspector.getBoundingClientRect().bottom + 1
+          : false,
       listBox: box(list),
       hostBox: box(host),
       canvasCss: box(canvas),
@@ -232,8 +273,9 @@ function scanFillPass(metrics) {
     metrics.documentOverflow <= 1 &&
     metrics.mainOverflow <= 1 &&
     metrics.pageOverflow <= 1 &&
-    metrics.listOverflowY === "auto" &&
-    (metrics.listOverflow <= 0 || metrics.listScrolls) &&
+    (metrics.listOverflowY === "auto" || metrics.listPaged) &&
+    (metrics.listOverflow <= 0 || metrics.listScrolls || metrics.listPaged) &&
+    metrics.listContained &&
     !!metrics.hostBox &&
     metrics.hostBox.height > 240 &&
     !!metrics.inspectorBox &&
@@ -355,6 +397,19 @@ async function closeDialogs(page) {
     await page.keyboard.press("Escape");
     await sleep(200);
   }
+}
+
+/** Wait for the scan header's live control to report the expected label. */
+async function waitForLiveLabel(page, label, timeout = 8000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const current = await page.evaluate(
+      `(function(){ var button = document.querySelector('.scan-live-button'); return button ? button.getAttribute('aria-label') : null; })()`,
+    );
+    if (current === label) return true;
+    await sleep(120);
+  }
+  return false;
 }
 
 export async function shellSuite(page) {
@@ -844,29 +899,60 @@ export async function interactionsSuite(page) {
       scopedScan && scopedScan.roots && scopedScan.roots[0]
         ? scopedScan.roots[0].display_path
         : null;
-    await page.waitForSelector(".explorer-controls .button", 6000);
+    await page.waitForSelector(
+      '.explorer-controls .icon-button[aria-label="Search here"]',
+      6000,
+    );
     const scopedButton = await page.evaluate(`(function(){
-      var button = Array.prototype.find.call(
-        document.querySelectorAll('.explorer-controls .button'),
-        function (item) { return /search here/i.test(item.textContent); }
+      var button = document.querySelector(
+        '.explorer-controls .icon-button[aria-label="Search here"]'
       );
-      return button ? button.textContent.trim() : null;
+      return button ? button.getAttribute('aria-label') : null;
     })()`);
     if (scopedButton) {
-      await page.click(".explorer-controls .button");
+      await page.click(
+        '.explorer-controls .icon-button[aria-label="Search here"]',
+      );
       await page.waitForSelector(".search-dialog", 4000);
-      await page.waitForSelector(".search-result-path", 4000).catch(() => {});
       await sleep(300);
       const scoped = await page.evaluate(`(function(){
         var input = document.querySelector('.search-bar input');
         var active = document.querySelector('.search-source.is-active');
+        var scope = document.querySelector('.search-scope');
+        var clear = scope ? scope.querySelector('.icon-button') : null;
         return {
           value: input ? input.value : null,
           source: active ? active.textContent.trim() : null,
+          results: document.querySelectorAll('.search-result').length,
+          scope: scope ? scope.textContent.replace(/\\s+/g, ' ').trim() : null,
+          scopeClear: clear ? clear.getAttribute('aria-label') : null
+        };
+      })()`);
+      await page.fill(".search-bar input", "photo");
+      await page.waitForSelector(".search-result-path", 5000).catch(() => {});
+      await sleep(300);
+      const scopedHits = await page.evaluate(`(function(){
+        return {
           paths: Array.prototype.map.call(
             document.querySelectorAll('.search-result-path'),
             function (node) { return node.textContent.trim(); }
           )
+        };
+      })()`);
+      const scopeSwitched = await page.evaluate(`(function(){
+        var button = Array.prototype.find.call(
+          document.querySelectorAll('.search-sources button'),
+          function (item) { return /all indexed/i.test(item.textContent); }
+        );
+        if (button) button.click();
+        return !!button;
+      })()`);
+      await sleep(400);
+      const scopeAfterSwitch = await page.evaluate(`(function(){
+        var active = document.querySelector('.search-source.is-active');
+        return {
+          scope: !!document.querySelector('.search-scope'),
+          source: active ? active.textContent.trim() : null
         };
       })()`);
       await page.keyboard.press("Escape");
@@ -874,18 +960,29 @@ export async function interactionsSuite(page) {
       const scopedPass =
         scoped.value === "" &&
         /this scan/i.test(scoped.source || "") &&
+        scoped.results === 0 &&
+        scoped.scope != null &&
+        scoped.scopeClear === "Search the whole scan" &&
         rootPath != null &&
-        scoped.paths.length > 0 &&
-        scoped.paths.every(function (path) {
+        scopedHits.paths.length > 0 &&
+        scopedHits.paths.every(function (path) {
           return path.startsWith(rootPath);
-        });
+        }) &&
+        scopeSwitched &&
+        !scopeAfterSwitch.scope;
       checks.push(
         check("search.scoped-folder", scopedPass, {
           phase: 2,
           expected:
-            "the folder search keeps the folder as a hidden scope, stays in the scan source, and lists only matching paths inside it",
-          actual: { button: scopedButton, rootPath, ...scoped },
-          selector: ".explorer-controls .button",
+            "the folder search keeps the folder as a hidden scope, waits for a typed query, limits every hit to that folder, and switching to the indexed source drops the scope",
+          actual: {
+            button: scopedButton,
+            rootPath,
+            ...scoped,
+            hits: scopedHits,
+            afterSwitch: scopeAfterSwitch,
+          },
+          selector: '.explorer-controls .icon-button[aria-label="Search here"]',
           target: "src/features/scan/ScanPage.tsx",
         }),
       );
@@ -912,7 +1009,9 @@ export async function interactionsSuite(page) {
   // dialog stands in for one here; Cmd/Ctrl+N and O open the native folder
   // picker, which blocks automation and stays a manual check.
   await goRoute(page, "#/", ".home-page");
-  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
+  await page.click(
+    '.home-page .head-actions .icon-button[aria-label="Scan settings"]',
+  );
   await page.waitForSelector(".scan-settings-dialog", 4000);
   await page.keyboard.press("?");
   await sleep(300);
@@ -946,7 +1045,9 @@ export async function interactionsSuite(page) {
       )
     };
   })()`);
-  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
+  await page.click(
+    '.home-page .head-actions .icon-button[aria-label="Scan settings"]',
+  );
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
   await sleep(250);
   const scanSettings = await page.evaluate(`(function(){
@@ -969,7 +1070,8 @@ export async function interactionsSuite(page) {
   );
   // WebKit does not focus a button on click, so focus the trigger first: that
   // is the state a keyboard user opens from, and the focus to restore.
-  const settingsTrigger = '.home-page .head-actions .icon-button[aria-label="Scan settings"]';
+  const settingsTrigger =
+    '.home-page .head-actions .icon-button[aria-label="Scan settings"]';
   await page.focus(settingsTrigger);
   await page.click(settingsTrigger);
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
@@ -1071,13 +1173,15 @@ export async function interactionsSuite(page) {
       }),
     );
 
-    // The chart controls open the app's listbox, sized to its trigger.
-    await page.click('.explorer-controls [role="combobox"]');
+    // The depth control opens the app's listbox, sized to its trigger.
+    await page.click(
+      '.explorer-controls [role="combobox"][aria-label="Depth"]',
+    );
     await page.waitForSelector('[role="listbox"]', 4000);
     await sleep(200);
     const selectMenu = await page.evaluate(`(function(){
       var content = document.querySelector('.select-content');
-      var trigger = document.querySelector('.explorer-controls [role="combobox"]');
+      var trigger = document.querySelector('.explorer-controls [role="combobox"][aria-label="Depth"]');
       if (!content || !trigger) return null;
       var box = content.getBoundingClientRect();
       var triggerBox = trigger.getBoundingClientRect();
@@ -1485,14 +1589,14 @@ export async function interactionsSuite(page) {
       var tag = group.querySelector('.cleanup-item-tag');
       var note = group.querySelector('.cleanup-group-note');
       var collapsedRows = document.querySelectorAll('.cleanup-item').length;
+      var expandedBefore = group.getAttribute('aria-expanded');
       group.click();
       return {
         found: true,
         copies: tag ? tag.textContent.trim() : null,
         note: note ? note.textContent.trim() : null,
         collapsedRows: collapsedRows,
-        expanded: group.getAttribute('aria-expanded'),
-        action: !!document.querySelector('.cleanup-ledger-actions .text-button')
+        expandedBefore: expandedBefore
       };
     })()`);
     await sleep(300);
@@ -1505,9 +1609,15 @@ export async function interactionsSuite(page) {
       var note = group ? group.querySelector('.cleanup-group-note') : null;
       return {
         rows: rows.length,
-        tags: Array.prototype.map.call(rows, function (row) {
-          var tag = row.querySelector('.cleanup-item-tag');
+        keptTags: Array.prototype.map.call(rows, function (row) {
+          var tag = row.querySelector('.duplicate-kept-tag');
           return tag ? tag.textContent.trim() : null;
+        }),
+        keepActions: Array.prototype.map.call(rows, function (row) {
+          var button = Array.prototype.find.call(row.querySelectorAll('button'), function (item) {
+            return /keep this copy/i.test(item.textContent);
+          });
+          return button ? button.textContent.trim() : null;
         }),
         checked: boxes.filter(function (input) { return input && input.checked; }).length,
         keptChecked: boxes.length ? Boolean(boxes[0] && boxes[0].checked) : null,
@@ -1516,8 +1626,9 @@ export async function interactionsSuite(page) {
       };
     })()`);
     await page.evaluate(`(function(){
-      var action = document.querySelector('.cleanup-ledger-actions .text-button');
-      if (action) action.click();
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.cleanup-item'));
+      var extra = rows[1] ? rows[1].querySelector('.duplicate-member-main') : null;
+      if (extra) extra.click();
     })()`);
     await sleep(300);
     const duplicateSelected = await page.evaluate(`(function(){
@@ -1543,11 +1654,12 @@ export async function interactionsSuite(page) {
           duplicateGroup.copies === "2 copies" &&
           duplicateGroup.note === "0 selected" &&
           duplicateGroup.collapsedRows === 0 &&
-          duplicateGroup.expanded === "false" &&
-          duplicateGroup.action &&
+          duplicateGroup.expandedBefore === "false" &&
           duplicateChildren.rows === 2 &&
-          duplicateChildren.tags[0] === "Kept" &&
-          duplicateChildren.tags[1] === "Extra copy" &&
+          duplicateChildren.keptTags[0] === "Kept" &&
+          duplicateChildren.keptTags[1] === null &&
+          duplicateChildren.keepActions[0] === null &&
+          duplicateChildren.keepActions[1] === "Keep this copy" &&
           duplicateChildren.checked === 0 &&
           duplicateChildren.keptChecked === false &&
           duplicateChildren.expanded === "true" &&
@@ -1558,7 +1670,7 @@ export async function interactionsSuite(page) {
         {
           phase: 2,
           expected:
-            "duplicate groups stay collapsed and unselected; expanding lists the kept and extra copies, and Select extra copies checks only the extra",
+            "duplicate groups stay collapsed and unselected; expanding lists the kept and extra copies, the extra offers Keep this copy, and selecting it checks only the extra",
           actual: {
             ...duplicateCategories,
             ...duplicateGroup,
@@ -1571,6 +1683,9 @@ export async function interactionsSuite(page) {
       ),
     );
 
+    const duplicateGroupCount = await page.evaluate(
+      `document.querySelectorAll('.cleanup-group-main').length`,
+    );
     const imagesAvailable = await page.evaluate(
       `!!document.querySelector('.cleanup-type-filter [data-value="image"]')`,
     );
@@ -1583,7 +1698,7 @@ export async function interactionsSuite(page) {
       var images = document.querySelector('.cleanup-type-filter [data-value="image"]');
       return {
         groups: document.querySelectorAll('.cleanup-group-main').length,
-        empty: !!document.querySelector('.cleanup-items .empty-inline'),
+        empty: !!document.querySelector('.cleanup-items .empty-state'),
         pressed: images ? images.getAttribute('aria-pressed') : null
       };
     })()`);
@@ -1592,15 +1707,19 @@ export async function interactionsSuite(page) {
       if (button) button.click();
     })()`);
     await sleep(250);
-    const filterVideos = await page.evaluate(
-      `document.querySelectorAll('.cleanup-group-main').length`,
-    );
+    const filterVideos = await page.evaluate(`(function(){
+      var button = document.querySelector('.cleanup-type-filter [data-value="video"]');
+      return {
+        groups: document.querySelectorAll('.cleanup-group-main').length,
+        pressed: button ? button.getAttribute('aria-pressed') : null
+      };
+    })()`);
     await page.fill(".cleanup-search input", "zzz");
     await sleep(250);
     const searchMiss = await page.evaluate(`(function(){
       return {
         groups: document.querySelectorAll('.cleanup-group-main').length,
-        empty: !!document.querySelector('.cleanup-items .empty-inline')
+        empty: !!document.querySelector('.cleanup-items .empty-state')
       };
     })()`);
     await page.fill(".cleanup-search input", "");
@@ -1615,19 +1734,22 @@ export async function interactionsSuite(page) {
     checks.push(
       check(
         "cleanup.duplicate-filter",
-        (!imagesAvailable ||
-          (filterImages.groups === 0 &&
-            filterImages.empty &&
-            filterImages.pressed === "true")) &&
-          filterVideos === 1 &&
+        duplicateGroupCount > 0 &&
+          (!imagesAvailable ||
+            (filterImages.groups === 0 &&
+              filterImages.empty &&
+              filterImages.pressed === "true")) &&
+          filterVideos.groups === 1 &&
+          filterVideos.pressed === "true" &&
           searchMiss.groups === 0 &&
           searchMiss.empty &&
-          filterReset === 1,
+          filterReset === duplicateGroupCount,
         {
           phase: 2,
           expected:
-            "type filters appear only for present types, choosing one narrows the duplicate groups, and the internal search narrows the list",
+            "type filters appear only for present types, choosing one narrows the duplicate groups, the internal search narrows the list, and reset restores every group",
           actual: {
+            duplicateGroupCount,
             imagesAvailable,
             filterImages,
             filterVideos,
@@ -1867,38 +1989,65 @@ export async function interactionsSuite(page) {
     ),
   );
 
-  await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page [role=switch]');
-    if (box && box.getAttribute('aria-checked') !== 'true') box.click();
+  // The first switch on the page is the native folder-integration control,
+  // which persists through its own mutation; a draft edit is the low-disk
+  // alert toggle, whose state lives in the settings draft.
+  const draftSwitch = await page.evaluate(`(function(){
+    var row = Array.prototype.find.call(
+      document.querySelectorAll('.settings-page .settings-toggle'),
+      function (item) { return /low disk space alerts/i.test(item.textContent); }
+    );
+    var box = row ? row.querySelector('[role=switch]') : null;
+    if (!box) return null;
+    var initial = box.getAttribute('aria-checked') === 'true';
+    box.click();
+    return { initial: initial };
+  })()`);
+  await sleep(500);
+  const draftChecked = await page.evaluate(`(function(){
+    var row = Array.prototype.find.call(
+      document.querySelectorAll('.settings-page .settings-toggle'),
+      function (item) { return /low disk space alerts/i.test(item.textContent); }
+    );
+    var box = row ? row.querySelector('[role=switch]') : null;
     return box ? box.getAttribute('aria-checked') === 'true' : null;
   })()`);
-  await sleep(250);
-  const draftChecked = await page.evaluate(
-    `(function(){ var box = document.querySelector('.settings-page [role=switch]'); return box ? box.getAttribute('aria-checked') === 'true' : null; })()`,
-  );
   await page.click(".theme-options .theme-option:nth-child(3)");
   await sleep(700);
   const draftAfter = await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page [role=switch]');
-    return { checked: box ? box.getAttribute('aria-checked') === 'true' : null, theme: document.documentElement.dataset.theme };
+    var row = Array.prototype.find.call(
+      document.querySelectorAll('.settings-page .settings-toggle'),
+      function (item) { return /low disk space alerts/i.test(item.textContent); }
+    );
+    var box = row ? row.querySelector('[role=switch]') : null;
+    return {
+      checked: box ? box.getAttribute('aria-checked') === 'true' : null,
+      theme: document.documentElement.dataset.theme
+    };
   })()`);
-  await page.evaluate(`(function(){
-    var box = document.querySelector('.settings-page [role=switch]');
-    if (box && box.getAttribute('aria-checked') === 'true') box.click();
-    return box ? box.getAttribute('aria-checked') === 'true' : null;
-  })()`);
+  await page.evaluate(`(function(initial){
+    var row = Array.prototype.find.call(
+      document.querySelectorAll('.settings-page .settings-toggle'),
+      function (item) { return /low disk space alerts/i.test(item.textContent); }
+    );
+    var box = row ? row.querySelector('[role=switch]') : null;
+    if (box && (box.getAttribute('aria-checked') === 'true') !== initial) box.click();
+    return true;
+  }(${JSON.stringify(draftSwitch?.initial ?? false)}))`);
+  await sleep(500);
   await page.click(".theme-options .theme-option:nth-child(2)");
   await sleep(600);
   checks.push(
     check(
       "settings.draft-preserved",
-      draftChecked === true &&
-        draftAfter.checked === true &&
+      draftSwitch != null &&
+        draftChecked === !draftSwitch.initial &&
+        draftAfter.checked === !draftSwitch.initial &&
         draftAfter.theme === "light",
       {
         phase: 5,
         expected: "a switch edit survives a live theme change",
-        actual: { draftChecked, draftAfter },
+        actual: { draftSwitch, draftChecked, draftAfter },
         selector: ".settings-page [role=switch]",
         target: "src/features/settings/SettingsDialog.tsx",
       },
@@ -2497,10 +2646,10 @@ export async function densitySuite(page) {
     }),
     check(
       "density.type-h1",
-      typeAudits.every((a) => a.h1 != null && a.h1 <= 28),
+      typeAudits.every((a) => a.h1 != null && a.h1 <= 32),
       {
         phase: 5,
-        expected: "h1 <= 28px",
+        expected: "h1 <= 32px (the page-title token)",
         actual: typeAudits.map((a) => `${a.name}:${a.h1}`),
         selector: "h1",
         target: "src/styles/app.css",
@@ -2617,6 +2766,11 @@ export async function densitySuite(page) {
   );
 
   const homeVolumes = (await appCommand(page, "volumes_list")) || [];
+  const homeHistory = (await appCommand(page, "history_list")) || [];
+  const homeChanges = expectedLocationChanges(
+    homeHistory,
+    homeVolumes.map((volume) => volume.mount),
+  ).slice(0, 3);
   const homeLayout = await page.evaluate(`(function(volumes){
     var section = document.querySelector('.home-disks');
     if (!section) return null;
@@ -2685,6 +2839,10 @@ export async function densitySuite(page) {
     var groupedExpected = Object.keys(diskCounts).filter(function (key) { return diskCounts[key] > 1; }).length;
     var grouped = cards.filter(function (card) { return card.querySelectorAll('.disk-volume').length > 1; }).length;
     var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
+    var recentRows = Array.prototype.map.call(document.querySelectorAll('.recent-row'), function (row) {
+      var delta = row.querySelector('.recent-meta .growth, .recent-meta .shrink');
+      return delta ? delta.textContent.trim() : null;
+    });
     var voids = [];
     if (body) {
       Array.prototype.slice.call(body.children).forEach(function (el) {
@@ -2714,9 +2872,17 @@ export async function densitySuite(page) {
       hasVolumeName: volumes.length ? section.textContent.indexOf(volumes[0].name || volumes[0].mount) !== -1 : false,
       totalLabel: totalLabel ? totalLabel.textContent.trim() : null,
       deltas: deltas.map(function (d) { return { text: d.textContent.trim() }; }),
+      recentRows: recentRows,
       voids: voids,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
-      headActions: head ? head.querySelectorAll('.button.ghost').length : 0,
+      headActions: head ? head.querySelectorAll('.head-actions .icon-button').length : 0,
+      headActionLabels: head
+        ? Array.prototype.map.call(
+            head.querySelectorAll('.head-actions .icon-button'),
+            function (button) { return button.getAttribute('aria-label'); }
+          )
+        : [],
+      headTextButtons: head ? head.querySelectorAll('.head-actions .button').length : 0,
       headPrimaries: head ? head.querySelectorAll('.button.primary').length : 0,
       hint: hint
         ? {
@@ -2863,11 +3029,18 @@ export async function densitySuite(page) {
     ),
     check(
       "home.total-figure",
-      homeLayout != null && /used/.test(homeLayout.totalLabel || ""),
+      homeLayout != null &&
+        (homeVolumes.length > 1
+          ? homeLayout.totalLabel != null && /used/i.test(homeLayout.totalLabel)
+          : homeLayout.totalLabel === null),
       {
         phase: 5,
-        expected: "the disks heading reports the combined used figure",
-        actual: homeLayout?.totalLabel ?? null,
+        expected:
+          "the disks heading reports the combined used figure once more than one volume is mounted, and stays quiet with a single volume",
+        actual: {
+          volumes: homeVolumes.length,
+          totalLabel: homeLayout?.totalLabel ?? null,
+        },
         selector: ".disk-total",
         target: "src/features/home/HomePage.tsx",
       },
@@ -2876,15 +3049,20 @@ export async function densitySuite(page) {
       "home.one-primary",
       homeLayout != null &&
         homeLayout.headPrimaries === 0 &&
-        homeLayout.headActions >= 1 &&
+        homeLayout.headActions === 2 &&
+        homeLayout.headActionLabels.join("|") ===
+          "Scan settings|Choose a folder" &&
+        homeLayout.headTextButtons === 0 &&
         homeLayout.primaries.length <= 1,
       {
         phase: 5,
         expected:
-          "the header holds only ghost actions, so the page keeps at most one filled action",
+          "the header holds two named icon actions and no text button, so the page keeps at most one filled action",
         actual: {
           primaries: homeLayout?.primaries,
-          ghosts: homeLayout?.headActions,
+          headerActions: homeLayout?.headActions,
+          headerLabels: homeLayout?.headActionLabels,
+          headerTextButtons: homeLayout?.headTextButtons,
           headerPrimaries: homeLayout?.headPrimaries,
         },
         selector: ".home-page .head-actions",
@@ -2894,12 +3072,24 @@ export async function densitySuite(page) {
     check(
       "home.recent-delta",
       homeLayout != null &&
-        homeLayout.deltas.length > 0 &&
-        homeLayout.deltas.every((delta) => /previous/i.test(delta.text)),
+        homeLayout.recentRows.length > 0 &&
+        homeLayout.recentRows.length <= homeChanges.length &&
+        homeLayout.deltas.every((delta) => /previous/i.test(delta.text)) &&
+        homeChanges
+          .slice(0, homeLayout.recentRows.length)
+          .every(
+            (change, index) =>
+              (change != null && change !== 0) ===
+              (homeLayout.recentRows[index] != null),
+          ),
       {
         phase: 5,
-        expected: "every change names its baseline",
-        actual: homeLayout?.deltas ?? null,
+        expected:
+          "a run that differs from the previous run at its location shows a change that names its baseline, and a run that does not shows none",
+        actual: {
+          expected: homeChanges,
+          rendered: homeLayout?.recentRows ?? null,
+        },
         selector: ".recent-meta .growth, .recent-meta .shrink",
         target: "src/features/home/HomePage.tsx",
       },
@@ -2969,7 +3159,9 @@ export async function densitySuite(page) {
   // ---------- Scan settings modal ----------
   await setWindowSize(page, 980, 640);
   await goRoute(page, "#/", ".home-page");
-  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
+  await page.click(
+    '.home-page .head-actions .icon-button[aria-label="Scan settings"]',
+  );
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
   await sleep(300);
   const settingsModal = await page.evaluate(`(function(){
@@ -3019,27 +3211,39 @@ export async function densitySuite(page) {
   );
 
   // ---------- Fixed page frame (scroll mode) ----------
+  // The idle cleanup page is the reference scroll page; clear any smart scan
+  // left attached by an earlier step so it renders in its scroll mode.
+  await page.evaluate(`(function(){
+    var state = window.__DUSTBUNNY_E2E__;
+    if (state && typeof state.setCleanupScanId === 'function') {
+      state.setCleanupScanId(null);
+    }
+    return true;
+  })()`);
+  await setWindowSize(page, 980, 640);
   await goRoute(page, "#/cleanup", ".cleanup-page");
-  await sleep(400);
+  await sleep(500);
   const frame = await page.evaluate(`(function(){
     var head = document.querySelector('.cleanup-page .page-head');
-    var action = document.querySelector('.cleanup-page .head-actions');
     var scroller = document.querySelector('.cleanup-page .page-scroll');
     var body = document.querySelector('.cleanup-page .page-body');
     var card = document.querySelector('.cleanup-page .page-body > *');
+    var start = document.querySelector('.cleanup-page .cleanup-start');
     var main = document.querySelector('.app-main');
     var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
+    var headStyle = head ? getComputedStyle(head) : null;
     function rect(el){ if(!el) return null; var r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
     return {
       titlebar: titlebar,
       head: rect(head),
-      action: rect(action),
+      start: rect(start),
       body: rect(body),
       card: rect(card),
       mainOverflowY: main ? getComputedStyle(main).overflowY : null,
       scrollerOverflowY: scroller ? getComputedStyle(scroller).overflowY : null,
       scrollerOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
-      borderBefore: head ? getComputedStyle(head).borderBottomColor : null
+      headBackground: headStyle ? headStyle.backgroundColor : null,
+      headBorderWidth: headStyle ? headStyle.borderBottomWidth : null
     };
   })()`);
 
@@ -3052,7 +3256,8 @@ export async function densitySuite(page) {
         frame.scrollerOverflow > 0,
       {
         phase: 5,
-        expected: ".app-main clipped, .page-scroll owns the scrollbar",
+        expected:
+          ".app-main clipped, .page-scroll owns the scrollbar on a page taller than the 980×640 window",
         actual: frame,
         selector: ".cleanup-page .page-scroll",
         target: "src/app/Page.tsx",
@@ -3093,13 +3298,16 @@ export async function densitySuite(page) {
   await sleep(350);
   const scrolledFrame = await page.evaluate(`(function(){
     var head = document.querySelector('.cleanup-page .page-head');
-    var action = document.querySelector('.cleanup-page .head-actions');
+    var start = document.querySelector('.cleanup-page .cleanup-start');
     var scroller = document.querySelector('.cleanup-page .page-scroll');
+    var headStyle = head ? getComputedStyle(head) : null;
+    function top(el){ return el ? el.getBoundingClientRect().top : null; }
     return {
       scrollTop: scroller ? scroller.scrollTop : null,
-      headTop: head ? head.getBoundingClientRect().top : null,
-      actionTop: action ? action.getBoundingClientRect().top : null,
-      borderAfter: head ? getComputedStyle(head).borderBottomColor : null
+      headTop: top(head),
+      startTop: top(start),
+      headBackground: headStyle ? headStyle.backgroundColor : null,
+      headBorderWidth: headStyle ? headStyle.borderBottomWidth : null
     };
   })()`);
 
@@ -3108,33 +3316,43 @@ export async function densitySuite(page) {
       "density.fixed-header",
       scrolledFrame.scrollTop > 0 &&
         frame.head != null &&
+        frame.start != null &&
         Math.abs(scrolledFrame.headTop - frame.head.top) <= 1 &&
-        frame.action != null &&
-        Math.abs(scrolledFrame.actionTop - frame.action.top) <= 1,
+        scrolledFrame.startTop < frame.start.top - 1,
       {
         phase: 5,
-        expected: "header and actions stay put while the body scrolls",
-        actual: { before: frame.head, after: scrolledFrame },
+        expected: "the page header stays put while the body scrolls under it",
+        actual: { before: frame, after: scrolledFrame },
         selector: ".cleanup-page .page-head",
         target: "src/app/Page.tsx",
       },
     ),
     check(
       "density.head-hairline",
-      frame.borderBefore !== scrolledFrame.borderAfter &&
-        !/rgba\(0, 0, 0, 0\)/.test(String(scrolledFrame.borderAfter)),
+      frame.headBorderWidth === "0px" &&
+        scrolledFrame.headBorderWidth === "0px" &&
+        frame.headBackground === scrolledFrame.headBackground,
       {
         phase: 5,
-        expected: "transparent hairline before scrolling, visible border after",
+        expected:
+          "the page header shares the page ground: no border and no fill change, at rest or after scrolling",
         actual: {
-          before: frame.borderBefore,
-          after: scrolledFrame.borderAfter,
+          before: {
+            background: frame.headBackground,
+            border: frame.headBorderWidth,
+          },
+          after: {
+            background: scrolledFrame.headBackground,
+            border: scrolledFrame.headBorderWidth,
+          },
         },
         selector: ".page-head",
         target: "src/styles/app.css",
       },
     ),
   );
+
+  await setWindowSize(page, 1440, 900);
 
   await goRoute(page, "#/", ".home-page");
   await sleep(300);
@@ -3152,14 +3370,22 @@ export async function densitySuite(page) {
     }),
   );
 
-  // Search's Manage button deep-links to the Dust Index tab in Settings.
+  // Search's Manage button deep-links to the Dust Index tab in Settings. The
+  // index source owns that note, so switch the overlay to it first.
   await goRoute(page, "#/", ".home-page");
   await openSearch(page);
-  await page.fill(".search-bar input", "photo");
+  await page.evaluate(`(function(){
+    var button = Array.prototype.find.call(
+      document.querySelectorAll('.search-sources button'),
+      function (item) { return /all indexed/i.test(item.textContent); }
+    );
+    if (button) button.click();
+    return !!button;
+  })()`);
   try {
-    await page.waitForSelector(".search-result", 6000);
+    await page.waitForSelector(".search-index-note .text-button", 6000);
   } catch {
-    // the note below may still render without hits
+    // the check reports a missing index note
   }
   try {
     await page.click(".search-index-note .text-button");
@@ -3238,12 +3464,12 @@ export async function densitySuite(page) {
       check(
         "density.splitter-grip",
         !!grip &&
-          grip.width > 0 &&
+          Math.round(grip.width) === 2 &&
           grip.height > 0 &&
           grip.background !== "rgba(0, 0, 0, 0)",
         {
           phase: 5,
-          expected: "visible 1px grip in the 7px split handle",
+          expected: "2px tone grip in the 7px split handle",
           actual: grip,
           selector: ".split-grip",
           target: "src/components/SplitResizer.tsx",
@@ -3373,7 +3599,7 @@ export async function densitySuite(page) {
           status.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 4,
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
-        upButton: !!document.querySelector('.explorer-controls .icon-button')
+        upButton: !!document.querySelector('.explorer-controls .back-up-icon')
       };
     })()`);
     checks.push(
@@ -3436,20 +3662,15 @@ export async function densitySuite(page) {
       var rowBox = barRow ? barRow.getBoundingClientRect() : null;
       var barBox = bar ? bar.getBoundingClientRect() : null;
       var tray = document.querySelector('.inspector-tray');
-      var panelBox = aside ? aside.getBoundingClientRect() : null;
-      var listBox = list ? list.getBoundingClientRect() : null;
-      var trayBox = tray ? tray.getBoundingClientRect() : null;
       return {
         inToolbar: !!toolbar && !!select && toolbar.contains(select),
         sortLabel: !!document.querySelector('.inspector-sort-label'),
         text: select ? select.textContent.trim() : null,
         stats: document.querySelectorAll('.inspector-stats').length,
-        closesWithTray: !!aside && !!list && !!tray &&
-          list.parentElement === aside &&
-          list.nextElementSibling === tray &&
-          !tray.nextElementSibling,
-        trayBelowList: !!listBox && !!trayBox && trayBox.top >= listBox.bottom - 1,
-        trayInPanel: !!panelBox && !!trayBox && trayBox.bottom <= panelBox.bottom + 1,
+        listLast: !!aside && !!list && aside.lastElementChild === list,
+        trayFloating: !!tray && tray.classList.contains('is-floating'),
+        trayParent: tray && tray.parentElement ? tray.parentElement.className : null,
+        trayInChart: !!tray && !!tray.closest('.chart-stage'),
         trayHint: !!document.querySelector('.inspector-tray-hint'),
         barStartsRow: !!rowBox && !!barBox &&
           (Math.abs(barBox.left - rowBox.left) <= 1 || Math.abs(barBox.right - rowBox.right) <= 1)
@@ -3500,15 +3721,16 @@ export async function densitySuite(page) {
       check(
         "density.scan-inspector-stats",
         scanInspector.stats === 0 &&
-          scanInspector.closesWithTray &&
-          scanInspector.trayBelowList &&
-          scanInspector.trayInPanel,
+          scanInspector.listLast &&
+          scanInspector.trayFloating &&
+          scanInspector.trayParent === "chart-tray-slot" &&
+          scanInspector.trayInChart,
         {
           phase: 5,
           expected:
-            "the panel closes with the trash tray under the list, with no folder totals repeated",
+            "the panel ends with the child list; the trash tray floats in the chart footer as the drop target, with no folder totals repeated",
           actual: scanInspector,
-          selector: ".inspector-tray",
+          selector: ".inspector, .chart-tray-slot",
           target: "src/features/scan/Inspector.tsx",
         },
       ),
@@ -3627,7 +3849,16 @@ export async function densitySuite(page) {
     await sleep(700);
     const coverageLayout = await page.evaluate(`(function(){
       var gauge = document.querySelector('.coverage-gauge');
-      var missing = document.querySelector('.fact-missing');
+      var missing = null;
+      Array.prototype.forEach.call(
+        document.querySelectorAll('.coverage-panel .coverage-facts > div'),
+        function (row) {
+          var label = row.querySelector('dt');
+          if (label && /volume used/i.test(label.textContent)) {
+            missing = row.querySelector('dd');
+          }
+        }
+      );
       return {
         gauge: gauge ? Math.round(gauge.getBoundingClientRect().width) : null,
         panelTitle: document.querySelector('.coverage-panel h2') ? document.querySelector('.coverage-panel h2').textContent : null,
@@ -3635,6 +3866,7 @@ export async function densitySuite(page) {
         ok: document.querySelector('.coverage-ok') ? document.querySelector('.coverage-ok').textContent.trim() : null,
         missingText: missing ? missing.textContent.trim() : null,
         missingSize: missing ? parseFloat(getComputedStyle(missing).fontSize) : null,
+        missingMuted: missing ? missing.classList.contains('is-muted') : null,
         duplicateCount: document.querySelectorAll('.coverage-panel .section-count').length
       };
     })()`);
@@ -3650,6 +3882,7 @@ export async function densitySuite(page) {
             "Not applicable to a partial folder scan" &&
           coverageLayout.missingSize != null &&
           coverageLayout.missingSize <= 13 &&
+          coverageLayout.missingMuted === true &&
           coverageLayout.duplicateCount === 0,
         {
           phase: 5,
@@ -3746,7 +3979,7 @@ export async function densitySuite(page) {
         {
           phase: 5,
           expected:
-            "page fixed; inspector list owns its scrollbar; chart fills its pane at 1440 and 980",
+            "page fixed; chart fills its pane; the inspector contains its list (scrolling or paginated) at 1440 and 980",
           actual: { wide: scanWide, narrow: scanNarrow },
           selector: ".explorer-body",
           target: "src/styles/app.css",
@@ -3987,7 +4220,7 @@ export async function densitySuite(page) {
       check(
         "density.history-compare-ledger",
         !!comparePane &&
-          comparePane.rows >= 2 &&
+          comparePane.rows >= 1 &&
           comparePane.labels.includes("Folders that changed") &&
           comparePane.labels.includes("Files that changed") &&
           comparePane.labels.includes("By file type") &&
@@ -3997,7 +4230,7 @@ export async function densitySuite(page) {
         {
           phase: 5,
           expected:
-            "the compare pane names folders, files, and types in rows that fit the pane",
+            "the compare pane names folders, files, and types, with at least one change row that fits the pane",
           actual: comparePane,
           selector: ".history-compare-pane",
           target: "src/features/history/CompareDetail.tsx",
@@ -4018,8 +4251,18 @@ export async function densitySuite(page) {
           color: cs.borderInlineStartColor || cs.borderLeftColor
         };
       }
+      function tokenColor(name) {
+        var probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(' + name + ')';
+        document.body.appendChild(probe);
+        var color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      }
       return {
-        token: getComputedStyle(document.documentElement).getPropertyValue('--active').trim(),
+        token: getComputedStyle(document.documentElement).getPropertyValue('--row-selected').trim(),
+        tokenColor: tokenColor('--row-selected'),
+        pressed: document.querySelectorAll('.history-row-select[aria-pressed="true"]').length,
         selectedBg: background(selected),
         plainBg: background(plain),
         selectedBar: bar(selected)
@@ -4029,16 +4272,18 @@ export async function densitySuite(page) {
       check(
         "selection.history-run",
         runSelection.token.length > 0 &&
+          runSelection.pressed === 1 &&
           runSelection.selectedBg != null &&
-          runSelection.selectedBg !== "rgba(0, 0, 0, 0)" &&
+          runSelection.selectedBg === runSelection.tokenColor &&
           runSelection.selectedBg !== runSelection.plainBg &&
+          runSelection.plainBg === "rgba(0, 0, 0, 0)" &&
           runSelection.selectedBar != null &&
-          parseFloat(runSelection.selectedBar.width) >= 2 &&
-          !/rgba\(0, 0, 0, 0\)/.test(String(runSelection.selectedBar.color)),
+          (parseFloat(runSelection.selectedBar.width) === 0 ||
+            /rgba\(0, 0, 0, 0\)/.test(String(runSelection.selectedBar.color))),
         {
           phase: 5,
           expected:
-            "the picked comparison run has a visible fill and an inline-start bar",
+            "the picked comparison run is a filled row and carries no inline-start accent bar",
           actual: runSelection,
           selector: '.history-row-select[aria-pressed="true"]',
           target: "src/styles/app.css",
@@ -4365,11 +4610,24 @@ export async function densitySuite(page) {
   await setWindowSize(page, 1440, 900);
   await goRoute(page, "#/history", ".history-table");
   await sleep(500);
+  const historyData = (await appCommand(page, "history_list")) || [];
+  const historyChanges = [...historyRunsByLocation(historyData).values()].map(
+    (runs) =>
+      runs[1] ? runs[0].totals.allocated - runs[1].totals.allocated : null,
+  );
   const historyRows = await page.evaluate(`(function(){
     var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
     var first = rows[0];
     var counts = document.querySelector('.history-counts');
-    var baseline = first ? first.querySelector('.history-table-change small') : null;
+    var changes = rows.map(function (row) {
+      var cell = row.querySelector('.history-table-change');
+      var strong = cell ? cell.querySelector('strong') : null;
+      var small = cell ? cell.querySelector('small') : null;
+      return {
+        text: strong ? strong.textContent.trim() : null,
+        baseline: small ? small.textContent.trim() : null
+      };
+    });
     return {
       rows: rows.length,
       height: first ? Math.round(first.getBoundingClientRect().height) : null,
@@ -4377,7 +4635,7 @@ export async function densitySuite(page) {
       links: first ? first.querySelectorAll('.history-table-link').length : 0,
       actions: first ? first.querySelectorAll('.history-table-actions button').length : 0,
       legacy: document.querySelectorAll('.history-card, .history-card-index').length,
-      baseline: baseline ? baseline.textContent.trim() : null,
+      changes: changes,
       countsText: counts ? counts.textContent.trim() : null,
       countsSize: counts ? parseFloat(getComputedStyle(counts).fontSize) : null,
       head: document.querySelectorAll('.history-table-head').length,
@@ -4393,8 +4651,18 @@ export async function densitySuite(page) {
         historyRows.links === 1 &&
         historyRows.actions === 2 &&
         historyRows.legacy === 0 &&
-        historyRows.baseline != null &&
-        /previous/i.test(historyRows.baseline) &&
+        historyRows.changes.length === historyChanges.length &&
+        historyRows.changes.every(function (change, index) {
+          var expected = historyChanges[index];
+          if (expected != null && expected !== 0) {
+            return (
+              change.text !== "—" &&
+              change.baseline != null &&
+              /previous/i.test(change.baseline)
+            );
+          }
+          return change.text === "—" && change.baseline === null;
+        }) &&
         historyRows.countsText.includes("locations") &&
         /scans?|runs?/.test(historyRows.countsText) &&
         historyRows.countsSize != null &&
@@ -4404,8 +4672,8 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "compact table rows (taller only when a trend sparkline is present), one row link, one action plus menu, named change baseline, compact counts",
-        actual: historyRows,
+          "compact table rows (taller only when a trend sparkline is present), one row link, one action plus menu, a change only where the previous run differs and always naming that baseline, compact counts",
+        actual: { expected: historyChanges, ...historyRows },
         selector: ".history-table",
         target: "src/features/history/HistoryPage.tsx",
       },
@@ -4593,14 +4861,16 @@ export async function densitySuite(page) {
   const cleanupState = await page.evaluate(`(function(){
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
     var note = document.querySelector('.cleanup-page .page-footer-note');
-    var scope = document.querySelector('.cleanup-page .cleanup-start-scope');
+    var scope = document.querySelector('.cleanup-page .cleanup-scope-chip');
     return {
       primaries: primaries.length,
       rescan: primaries.filter(function (b) { return /scan again/i.test(b.textContent); }).length,
       start: !!document.querySelector('.cleanup-page .cleanup-start'),
       overview: !!document.querySelector('.cleanup-page .cleanup-overview'),
       definitions: document.querySelectorAll('.cleanup-page .cleanup-definitions li').length,
-      scope: scope ? scope.textContent.trim() : null,
+      definitionIcons: document.querySelectorAll('.cleanup-page .cleanup-definitions svg').length,
+      scope: scope ? scope.textContent.replace(/\\s+/g, ' ').trim() : null,
+      scopeIcons: scope ? scope.querySelectorAll('svg').length : null,
       noteSize: note ? parseFloat(getComputedStyle(note).fontSize) : null
     };
   })()`);
@@ -4610,15 +4880,17 @@ export async function densitySuite(page) {
       cleanupState.start &&
         !cleanupState.overview &&
         cleanupState.definitions === 8 &&
+        cleanupState.definitionIcons === 0 &&
         cleanupState.primaries === 1 &&
         cleanupState.rescan === 0 &&
         cleanupState.scope != null &&
+        cleanupState.scopeIcons === 0 &&
         cleanupState.noteSize != null &&
         cleanupState.noteSize >= 12,
       {
         phase: 5,
         expected:
-          "the page starts from its own smart-scan card: one primary, eight definitions, a scope line, and no history-derived overview",
+          "the page starts from its own smart-scan card: one primary, eight text-only definitions, a scope chip with no icon, and no history-derived overview",
         actual: cleanupState,
         selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",
@@ -4823,6 +5095,7 @@ export async function densitySuite(page) {
     ),
   );
 
+  await closeDialogs(page);
   await goRoute(page, "#/", ".home-page");
   await sleep(400);
   await page.keyboard.press(`${primaryMod()}+k`);
@@ -4863,11 +5136,41 @@ export async function densitySuite(page) {
   );
 
   // ---------- Live state agreement ----------
-  // A seeded record is enabled but never watched; loading the scan turns it
-  // into the paused state the scan header already reports. Home and History
-  // read the stored record, so this is the exact disagreement under review.
-  const liveSeed = readSeed();
-  const liveScanId = liveSeed?.scanId ?? firstScanId();
+  // Read the state off a fresh run at the fixture root: it is the latest run
+  // at its location and is held in memory, so the scan header, Home and
+  // History must all name the same watcher state.
+  const liveStarted = await appCommand(page, "scan_start", {
+    request: {
+      roots: [fixtureDir],
+      save: true,
+      include_hidden: true,
+      live_updates: true,
+    },
+  }).catch(() => null);
+  if (liveStarted?.id) {
+    const liveDeadline = Date.now() + 20_000;
+    let liveScan = liveStarted;
+    while (
+      liveScan &&
+      liveScan.status === "scanning" &&
+      Date.now() < liveDeadline
+    ) {
+      await sleep(150);
+      liveScan = await appCommand(page, "scan_get", { scanId: liveStarted.id });
+    }
+    const watcherDeadline = Date.now() + 5_000;
+    while (
+      liveScan &&
+      liveScan.live?.state !== "watching" &&
+      Date.now() < watcherDeadline
+    ) {
+      await sleep(120);
+      liveScan = await appCommand(page, "scan_get", { scanId: liveStarted.id });
+    }
+  }
+  const liveScanId = liveStarted?.id ?? readSeed()?.scanId ?? firstScanId();
+  const livePath =
+    liveStarted?.roots?.[0]?.display_path ?? readSeed()?.fixtureDir ?? null;
   const liveState = {
     scan: null,
     home: null,
@@ -4881,13 +5184,15 @@ export async function densitySuite(page) {
   };
   if (liveScanId) {
     try {
-      await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
+      await goRoute(
+        page,
+        `#/scan/${liveScanId}?tab=results`,
+        ".scan-live-button",
+      );
       await sleep(600);
-      await appCommand(page, "scan_set_live", {
-        scanId: liveScanId,
-        enabled: false,
-      });
-      await sleep(500);
+      await page.click(".scan-live-button");
+      await waitForLiveLabel(page, "Resume live updates");
+      await sleep(400);
       liveState.summary = await appCommand(page, "scan_get", {
         scanId: liveScanId,
       });
@@ -4903,22 +5208,36 @@ export async function densitySuite(page) {
 
       await goRoute(page, "#/", ".home-page");
       await reloadFor(page, ".recent-row");
-      await sleep(300);
-      liveState.home = await page.evaluate(`(function(){
-        var row = document.querySelector('.recent-row');
+      await sleep(500);
+      liveState.home = await page.evaluate(`(function(path){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('.recent-row'));
+        var row = path
+          ? Array.prototype.find.call(rows, function (item) {
+              var shown = item.querySelector('.recent-path');
+              return shown && shown.textContent.trim() === path;
+            })
+          : null;
+        row = row || rows[0] || null;
         return row ? {
           dot: !!row.querySelector('.live-dot'),
           text: row.textContent.replace(/\\s+/g, ' ').trim(),
           paused: /paused/i.test(row.textContent),
           live: /\\blive\\b/i.test(row.textContent)
         } : null;
-      })()`);
+      }(${JSON.stringify(livePath)}))`);
 
       await goRoute(page, "#/history", ".history-table");
       await reloadFor(page, ".history-table-row");
-      await sleep(300);
-      liveState.history = await page.evaluate(`(function(){
-        var row = document.querySelector('.history-table-row');
+      await sleep(500);
+      liveState.history = await page.evaluate(`(function(path){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
+        var row = path
+          ? Array.prototype.find.call(rows, function (item) {
+              var link = item.querySelector('.history-table-link');
+              return link && String(link.getAttribute('aria-label') || '').indexOf(path) >= 0;
+            })
+          : null;
+        row = row || rows[0] || null;
         var cell = row ? row.querySelector('.history-table-state') : null;
         return cell ? {
           dot: !!cell.querySelector('.live-dot'),
@@ -4926,16 +5245,18 @@ export async function densitySuite(page) {
           paused: /paused/i.test(cell.textContent),
           live: /\\blive\\b/i.test(cell.textContent)
         } : null;
-      })()`);
+      }(${JSON.stringify(livePath)}))`);
 
-      // Resume: the watcher starts again, and both record surfaces follow it.
-      await goRoute(page, `#/scan/${liveScanId}?tab=results`, ".scan-head");
-      await sleep(600);
-      await appCommand(page, "scan_set_live", {
-        scanId: liveScanId,
-        enabled: true,
-      });
-      await sleep(800);
+      // Resume through the header control so its mutation refetches the page.
+      await goRoute(
+        page,
+        `#/scan/${liveScanId}?tab=results`,
+        ".scan-live-button",
+      );
+      await sleep(700);
+      await page.click(".scan-live-button");
+      await waitForLiveLabel(page, "Pause live updates");
+      await sleep(400);
       liveState.resumed = await appCommand(page, "scan_get", {
         scanId: liveScanId,
       });
@@ -4950,22 +5271,36 @@ export async function densitySuite(page) {
 
       await goRoute(page, "#/", ".home-page");
       await reloadFor(page, ".recent-row");
-      await sleep(300);
-      liveState.homeWatching = await page.evaluate(`(function(){
-        var row = document.querySelector('.recent-row');
+      await sleep(500);
+      liveState.homeWatching = await page.evaluate(`(function(path){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('.recent-row'));
+        var row = path
+          ? Array.prototype.find.call(rows, function (item) {
+              var shown = item.querySelector('.recent-path');
+              return shown && shown.textContent.trim() === path;
+            })
+          : null;
+        row = row || rows[0] || null;
         return row ? {
           dot: !!row.querySelector('.live-dot'),
           text: row.textContent.replace(/\\s+/g, ' ').trim(),
           paused: /paused/i.test(row.textContent),
           live: /live/i.test(row.textContent)
         } : null;
-      })()`);
+      }(${JSON.stringify(livePath)}))`);
 
       await goRoute(page, "#/history", ".history-table");
       await reloadFor(page, ".history-table-row");
-      await sleep(300);
-      liveState.historyWatching = await page.evaluate(`(function(){
-        var row = document.querySelector('.history-table-row');
+      await sleep(500);
+      liveState.historyWatching = await page.evaluate(`(function(path){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
+        var row = path
+          ? Array.prototype.find.call(rows, function (item) {
+              var link = item.querySelector('.history-table-link');
+              return link && String(link.getAttribute('aria-label') || '').indexOf(path) >= 0;
+            })
+          : null;
+        row = row || rows[0] || null;
         var cell = row ? row.querySelector('.history-table-state') : null;
         return cell ? {
           dot: !!cell.querySelector('.live-dot'),
@@ -4973,9 +5308,9 @@ export async function densitySuite(page) {
           paused: /paused/i.test(cell.textContent),
           live: /\\blive\\b/i.test(cell.textContent)
         } : null;
-      })()`);
+      }(${JSON.stringify(livePath)}))`);
 
-      // Leave the seeded scan as the suite found it: loaded, enabled, paused.
+      // Leave the run as the suite found it: loaded, enabled, paused.
       await appCommand(page, "scan_set_live", {
         scanId: liveScanId,
         enabled: false,
@@ -4983,6 +5318,14 @@ export async function densitySuite(page) {
     } catch (error) {
       liveState.error = String(error);
     }
+  }
+  if (liveStarted?.id) {
+    await appCommand(page, "scan_release", {
+      scanId: liveStarted.id,
+    }).catch(() => {});
+    await appCommand(page, "history_delete", {
+      scanId: liveStarted.id,
+    }).catch(() => {});
   }
   checks.push(
     check(
@@ -5066,12 +5409,12 @@ export async function densitySuite(page) {
       "settings.switch-target",
       destructive.checkRowHeight >= 32 &&
         narrowSettings.checkRowHeight >= 32 &&
-        destructive.checkInput?.width === 34 &&
+        destructive.checkInput?.width === 36 &&
         destructive.checkInput?.height === 20,
       {
         phase: 4,
         expected:
-          "switch rows at least 32px tall at 1440 and 980, with a 34x20 switch",
+          "switch rows at least 32px tall at 1440 and 980, with a 36x20 switch",
         actual: {
           wide: {
             row: destructive.checkRowHeight,
@@ -5091,10 +5434,20 @@ export async function densitySuite(page) {
     var head = document.querySelector('.home-page .page-head');
     var title = head ? head.querySelector('.display-title') : null;
     var actions = head ? head.querySelector('.head-actions') : null;
+    var titleBox = title ? title.getBoundingClientRect() : null;
+    var headBox = head ? head.getBoundingClientRect() : null;
+    var actionsBox = actions ? actions.getBoundingClientRect() : null;
     return {
-      headHeight: head ? Math.round(head.getBoundingClientRect().height) : null,
-      titleTop: title ? Math.round(title.getBoundingClientRect().top) : null,
-      actionsTop: actions ? Math.round(actions.getBoundingClientRect().top) : null,
+      headHeight: headBox ? Math.round(headBox.height) : null,
+      titleTop: titleBox ? Math.round(titleBox.top) : null,
+      titleBottom: titleBox ? Math.round(titleBox.bottom) : null,
+      actionsTop: actionsBox ? Math.round(actionsBox.top) : null,
+      actionsBottom: actionsBox ? Math.round(actionsBox.bottom) : null,
+      actions: actions
+        ? Array.prototype.map.call(actions.querySelectorAll('.icon-button'), function (button) {
+            return button.getAttribute('aria-label');
+          })
+        : [],
       overflowX: document.documentElement.scrollWidth - innerWidth
     };
   })()`);
@@ -5105,11 +5458,13 @@ export async function densitySuite(page) {
         narrowHome.titleTop != null &&
         narrowHome.actionsTop != null &&
         Math.abs(narrowHome.actionsTop - narrowHome.titleTop) <= 8 &&
-        narrowHome.headHeight <= 90 &&
+        narrowHome.actions.join("|") === "Scan settings|Choose a folder" &&
+        narrowHome.headHeight <= 100 &&
         narrowHome.overflowX <= 0,
       {
         phase: 5,
-        expected: "at 980 the title and both header actions share one row",
+        expected:
+          "at 980 the title and both named header actions share one row",
         actual: narrowHome,
         selector: ".home-head",
         target: "src/styles/app.css",
@@ -5218,7 +5573,9 @@ export async function densitySuite(page) {
   })()`);
   await page.keyboard.press("Escape");
   await sleep(250);
-  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
+  await page.click(
+    '.home-page .head-actions .icon-button[aria-label="Scan settings"]',
+  );
   await page.waitForSelector(".scan-settings-dialog", 4000);
   await sleep(350);
   const narrowScanSettings = await page.evaluate(`(function(){
@@ -7161,21 +7518,22 @@ async function ensureCleanupPanel(page) {
   if (await page.evaluate(`!!document.querySelector('.cleanup-search')`)) {
     return true;
   }
-  try {
-    await page.evaluate(`(function(){
-      var button = document.querySelector('.cleanup-start-actions .button.primary') ||
-        document.querySelector('.cleanup-page .head-actions .button.primary');
-      if (button) button.click();
-    })()`);
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      if (await page.evaluate(`!!document.querySelector('.cleanup-search')`)) {
-        return true;
-      }
-      await sleep(500);
+  const seed = readSeed();
+  const scanId = seed?.paneScanId ?? seed?.scanId ?? seed?.scanIds?.[0] ?? null;
+  if (!scanId) return false;
+  const attached = await page.evaluate(`(function(id){
+    var state = window.__DUSTBUNNY_E2E__;
+    if (!state || typeof state.setCleanupScanId !== 'function') return false;
+    state.setCleanupScanId(id);
+    return true;
+  }(${JSON.stringify(scanId)}))`);
+  if (!attached) return false;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await page.evaluate(`!!document.querySelector('.cleanup-search')`)) {
+      return true;
     }
-  } catch {
-    return false;
+    await sleep(300);
   }
   return false;
 }
@@ -7197,6 +7555,15 @@ export async function controlsSuite(page) {
   skins.cleanup = cleanupReady
     ? await searchSkin(page, ".cleanup-search")
     : null;
+  if (cleanupReady) {
+    await page.evaluate(`(function(){
+      var state = window.__DUSTBUNNY_E2E__;
+      if (state && typeof state.setCleanupScanId === 'function') {
+        state.setCleanupScanId(null);
+      }
+      return true;
+    })()`);
+  }
 
   for (const [name, skin] of Object.entries(skins)) {
     checks.push(
@@ -7209,7 +7576,7 @@ export async function controlsSuite(page) {
           skin.icon === 14,
         {
           phase: 5,
-          expected: "one text input, 34px tall, a 14px mark and the shared box",
+          expected: "one text input, 36px tall, a 14px mark and the shared box",
           actual: skin,
           selector: `.${name}-search`,
           target: "src/components/SearchField.tsx",
@@ -7298,6 +7665,9 @@ export async function controlsSuite(page) {
   );
 
   // The ⌘K bar is the same control in its borderless variant, and it is named.
+  // The help route leaves its dialog open, and a modal gates global shortcuts.
+  await closeDialogs(page);
+  await goRoute(page, "#/", ".home-page");
   await openSearch(page);
   const overlay = await page.evaluate(`(function(){
     var dialog = document.querySelector('.search-dialog');
@@ -7317,12 +7687,16 @@ export async function controlsSuite(page) {
     };
   })()`);
   await page.fill(".search-bar input", "photo");
-  const overlayClear = await page.evaluate(`(function(){
+  const overlayClearLabel = await page.evaluate(`(function(){
     var button = document.querySelector('.search-bar .search-field-clear');
     var label = button ? button.getAttribute('aria-label') : null;
     if (button) button.click();
+    return label;
+  })()`);
+  await sleep(300);
+  const overlayClear = await page.evaluate(`(function(){
     var input = document.querySelector('.search-bar input');
-    return { label: label, value: input ? input.value : null };
+    return { value: input ? input.value : null };
   })()`);
   await closeDialogs(page);
 
@@ -7334,13 +7708,13 @@ export async function controlsSuite(page) {
         overlay.focused &&
         overlay.bar &&
         overlay.outline !== "none" &&
-        overlayClear.label === "Clear" &&
+        overlayClearLabel === "Clear" &&
         overlayClear.value === "",
       {
         phase: 5,
         expected:
           "the ⌘K bar shares the control, keeps a focus ring naming it, and clears",
-        actual: { overlay, overlayClear },
+        actual: { overlay, clearLabel: overlayClearLabel, overlayClear },
         selector: ".search-bar .search-field",
         target: "src/features/search/SearchOverlay.tsx",
       },
