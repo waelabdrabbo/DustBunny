@@ -1,10 +1,7 @@
 import {
-  ArrowsClockwiseIcon,
   FolderOpenIcon,
   HardDriveIcon,
   LaptopIcon,
-  ScanIcon,
-  ShieldCheckIcon,
   StopIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
@@ -22,12 +19,12 @@ import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import type { CleanupCategory } from "@/lib/types";
 import Page from "@/app/Page";
 import CleanupPanel from "./CleanupPanel";
-import { categoryIcon } from "./categoryIcons";
 import { useSmartCleanup } from "./useSmartCleanup";
 import AccessNotice from "@/features/access/AccessNotice";
 
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
@@ -101,20 +98,18 @@ export default function CleanupPage() {
                   variant={hasItems ? "ghost" : "primary"}
                   disabled={busy}
                   loading={busy}
-                  icon={<ArrowsClockwiseIcon size={14} />}
                   onClick={rescan}
                 >
                   {t("scan.rescan")}
                 </Button>
-                <Button
+                <IconButton
                   type="button"
                   disabled={busy}
                   onClick={pickAndStart}
-                  variant="ghost"
-                  icon={<FolderOpenIcon size={16} />}
+                  label={t("common.chooseFolder")}
                 >
-                  {t("common.chooseFolder")}
-                </Button>
+                  <FolderOpenIcon />
+                </IconButton>
               </>
             ) : null
           }
@@ -138,7 +133,6 @@ export default function CleanupPage() {
           <div className="cleanup-start-main">
             {homeDir ? (
               <Chip className="cleanup-scope-chip">
-                <FolderOpenIcon size={13} aria-hidden="true" />
                 <span className="cleanup-scope-tag">
                   {t("cleanup.scopeLabel")}
                 </span>
@@ -156,7 +150,6 @@ export default function CleanupPage() {
                 type="button"
                 disabled={busy || infoLoading}
                 loading={busy}
-                icon={<ScanIcon size={15} />}
                 onClick={startHome}
                 variant="primary"
               >
@@ -189,10 +182,8 @@ export default function CleanupPage() {
           <h2 id="cleanup-catalogue-title">{t("cleanup.catalogueTitle")}</h2>
           <ul className="cleanup-definitions">
             {introCategories.map((category) => {
-              const Icon = categoryIcon[category];
               return (
                 <li key={category}>
-                  <Icon size={15} aria-hidden="true" />
                   <div className="cleanup-def-copy">
                     <strong>
                       {t(`cleanup.${cleanupCategoryKey[category]}`)}
@@ -218,7 +209,6 @@ export default function CleanupPage() {
               onClick={stop}
               loading={stopping}
               variant="danger-ghost"
-              icon={<StopIcon size={13} />}
             >
               {t("scan.stop")}
             </Button>
@@ -278,7 +268,6 @@ export default function CleanupPage() {
           detail={summary?.error ?? undefined}
           action={{
             label: t("common.retry"),
-            icon: ArrowsClockwiseIcon,
             primary: true,
             disabled: busy,
             onClick: rescan,
@@ -300,7 +289,6 @@ export default function CleanupPage() {
           body={t("cleanup.canceledBody")}
           action={{
             label: t("cleanup.startAgain"),
-            icon: ArrowsClockwiseIcon,
             primary: true,
             disabled: busy,
             onClick: rescan,
@@ -322,7 +310,6 @@ export default function CleanupPage() {
           body={t("cleanup.missingBody")}
           action={{
             label: t("cleanup.startAgain"),
-            icon: ArrowsClockwiseIcon,
             primary: true,
             disabled: busy,
             onClick: rescan,
@@ -344,7 +331,6 @@ export default function CleanupPage() {
           body={t("cleanup.readOnlyBody")}
           action={{
             label: t("common.chooseFolder"),
-            icon: FolderOpenIcon,
             primary: true,
             disabled: busy,
             onClick: pickAndStart,
@@ -362,7 +348,6 @@ export default function CleanupPage() {
           detail={cleanup.error ? errorMessage(cleanup.error) : undefined}
           action={{
             label: t("common.retry"),
-            icon: ArrowsClockwiseIcon,
             primary: true,
             loading: cleanup.isFetching,
             onClick: retryCleanup,
@@ -411,7 +396,7 @@ export default function CleanupPage() {
       ) : null}
 
       {phase !== "unavailable" ? (
-        <PageFooter icon={ShieldCheckIcon} note={t("cleanup.safetyShort")} />
+        <PageFooter note={t("cleanup.safetyShort")} />
       ) : null}
     </Page>
   );

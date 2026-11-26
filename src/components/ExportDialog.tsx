@@ -1,7 +1,6 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation } from "@tanstack/react-query";
-import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -176,7 +175,6 @@ export default function ExportDialog({
             type="button"
             variant="primary"
             loading={runExport.isPending}
-            icon={<DownloadSimpleIcon size={14} />}
             onClick={() => runExport.mutate()}
           >
             {t("export.saveAction")}

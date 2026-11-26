@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { FloppyDiskIcon, XIcon } from "@phosphor-icons/react";
+import { XIcon } from "@phosphor-icons/react";
 import { describe, expect, it, vi } from "vitest";
 import Button from "./Button";
 import IconButton from "./IconButton";
@@ -31,7 +31,7 @@ describe("Button", () => {
   it("marks a pending action busy and blocks a second click", async () => {
     const onClick = vi.fn();
     render(
-      <Button loading icon={<FloppyDiskIcon size={14} />} onClick={onClick}>
+      <Button loading onClick={onClick}>
         Save
       </Button>,
     );
@@ -43,8 +43,8 @@ describe("Button", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it("renders the leading icon when idle", () => {
-    render(<Button icon={<FloppyDiskIcon size={14} />}>Save</Button>);
+  it("keeps the words the action is known by", () => {
+    render(<Button>Save</Button>);
 
     expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute(
       "aria-busy",

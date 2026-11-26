@@ -59,14 +59,14 @@
   display: flex;
   gap: var(--space-3);
   align-items: flex-start;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
+  padding: var(--space-3-5);
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 
 .connection-challenge.danger {
-  border-color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 10%, var(--surface-sunken));
 }
 
 .connection-challenge code {
@@ -84,8 +84,8 @@
   display: flex;
   gap: var(--space-3-5);
   align-items: flex-start;
-  padding: var(--space-3-5);
-  border: 1px solid var(--border);
+  padding: var(--space-4);
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
@@ -131,7 +131,7 @@
   align-items: center;
   gap: var(--space-2-5);
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--surface-raised);
   min-inline-size: 0;
@@ -157,9 +157,7 @@
 }
 
 .cloud-local {
-  margin-block-start: var(--space-4);
-  padding-block-start: var(--space-3-5);
-  border-block-start: 1px solid var(--border);
+  margin-block-start: var(--space-5);
 }
 
 .cloud-local h3 {

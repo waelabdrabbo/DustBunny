@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { CloudDir, SshDir } from "@/lib/types";
 
 import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
@@ -60,15 +61,14 @@ export default function RemoteDirDialog({
             }}
           >
             {parent != null ? (
-              <Button
+              <IconButton
                 type="button"
-                onClick={() => onNavigate(parent)}
-                variant="ghost"
                 size="sm"
+                label={t("connections.up")}
+                onClick={() => onNavigate(parent)}
               >
-                <CaretUpIcon size={14} />
-                {t("connections.up")}
-              </Button>
+                <CaretUpIcon />
+              </IconButton>
             ) : null}
             <input
               className="field"

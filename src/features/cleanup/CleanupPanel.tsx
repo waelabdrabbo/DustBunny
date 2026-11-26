@@ -17,7 +17,6 @@ import {
   DownloadSimpleIcon,
   FolderOpenIcon,
   SlidersHorizontalIcon,
-  TrashIcon,
   WarningIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -1394,36 +1393,30 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
             <div className="cleanup-ledger-end">
               <div className="cleanup-ledger-tools">
-                <Button
+                <IconButton
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  icon={<SlidersHorizontalIcon size={13} />}
                   onClick={() => setRulesOpen(true)}
-                  aria-label={t("cleanup.rulesTitle")}
+                  label={t("cleanup.rulesAction")}
                 >
-                  {t("cleanup.rulesAction")}
-                </Button>
-                <Button
+                  <SlidersHorizontalIcon />
+                </IconButton>
+                <IconButton
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  icon={<ClockCounterClockwiseIcon size={13} />}
                   onClick={() => setHistoryOpen(true)}
-                  aria-label={t("cleanup.historyTitle")}
+                  label={t("cleanup.historyAction")}
                 >
-                  {t("cleanup.historyAction")}
-                </Button>
-                <Button
+                  <ClockCounterClockwiseIcon />
+                </IconButton>
+                <IconButton
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  icon={<DownloadSimpleIcon size={13} />}
                   onClick={() => setExportOpen(true)}
-                  aria-label={t("export.menuAction")}
+                  label={t("export.shortAction")}
                 >
-                  {t("export.shortAction")}
-                </Button>
+                  <DownloadSimpleIcon />
+                </IconButton>
               </div>
               {category === "duplicates" ? null : (
                 <div className="cleanup-ledger-actions">
@@ -1500,27 +1493,28 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 </div>
                 <div className="cleanup-duplicates-folders">
                   <Tooltip
-                    label={preferFolder ? t("cleanup.preferFolder") : undefined}
+                    label={t("cleanup.preferFolder")}
                     value={preferFolder ?? undefined}
                     hint={
                       preferFolder ? t("cleanup.preferFolderHint") : undefined
                     }
                   >
-                    <Button
+                    <IconButton
                       type="button"
                       size="sm"
-                      variant="ghost"
-                      icon={<FolderOpenIcon size={13} />}
-                      aria-label={t("cleanup.preferFolder")}
+                      tooltip={false}
+                      label={
+                        preferFolder
+                          ? t("cleanup.preferFolderSet", {
+                              folder: ltr(compactPath(preferFolder, 28)),
+                            })
+                          : t("cleanup.preferFolder")
+                      }
                       disabled={duplicateBusy !== null}
                       onClick={() => void choosePreferFolder()}
                     >
-                      {preferFolder
-                        ? t("cleanup.preferFolderSet", {
-                            folder: ltr(compactPath(preferFolder, 28)),
-                          })
-                        : t("cleanup.preferFolder")}
-                    </Button>
+                      <FolderOpenIcon />
+                    </IconButton>
                   </Tooltip>
                   {preferFolder ? (
                     <IconButton
@@ -1656,15 +1650,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 </strong>
               </div>
               <div className="cleanup-trash-actions">
-                <Button
+                <IconButton
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  icon={<ArrowSquareOutIcon size={13} />}
                   onClick={() => void api.openTrash().catch(fail)}
+                  label={t("cleanup.openTrash")}
                 >
-                  {t("cleanup.openTrash")}
-                </Button>
+                  <ArrowSquareOutIcon />
+                </IconButton>
                 <Button
                   type="button"
                   size="sm"
@@ -1674,7 +1667,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     (!trashInfo.data.restricted && trashInfo.data.items === 0)
                   }
                   loading={emptyTrash.isPending}
-                  icon={<TrashIcon size={13} />}
                   onClick={() => void requestEmptyTrash()}
                 >
                   {t("cleanup.emptyTrash")}
@@ -1779,7 +1771,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             <Button
               variant={embedded ? "ghost" : "primary"}
               disabled={selectedItems.length === 0 || preview.isPending}
-              icon={<TrashIcon size={15} />}
               onClick={() => preview.mutate()}
             >
               {t("cleanup.review")}
@@ -1842,7 +1833,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   variant={mode === "permanent" ? "danger" : "primary"}
                   disabled={execute.isPending}
                   loading={execute.isPending}
-                  icon={<TrashIcon size={15} />}
                   onClick={() => void requestExecute()}
                 >
                   {mode === "permanent"

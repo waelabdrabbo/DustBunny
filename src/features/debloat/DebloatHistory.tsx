@@ -19,6 +19,7 @@ import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import EmptyState from "@/components/EmptyState";
+import IconButton from "@/components/IconButton";
 import Tag, { type TagTone } from "@/components/Tag";
 import DialogShell from "@/components/DialogShell";
 import { useToggleSet } from "@/lib/useToggleSet";
@@ -88,7 +89,6 @@ export default function DebloatHistory({
                 variant="subtle"
                 size="sm"
                 disabled={busy}
-                icon={<ArrowCounterClockwiseIcon size={12} />}
                 onClick={onRestoreAll}
               >
                 {t("debloat.restoreAllCount", { count: baseline.length })}
@@ -164,18 +164,17 @@ export default function DebloatHistory({
                           <Tag tone="quiet">{t("debloat.dryRun")}</Tag>
                         ) : null}
                         {restorableIds.length > 0 ? (
-                          <Button
+                          <IconButton
                             type="button"
-                            variant="subtle"
                             size="sm"
+                            label={t("debloat.restoreThisRun")}
                             disabled={busy}
-                            icon={<ArrowCounterClockwiseIcon size={12} />}
                             onClick={() =>
                               onRestoreRecord(record, restorableIds)
                             }
                           >
-                            {t("debloat.restoreThisRun")}
-                          </Button>
+                            <ArrowCounterClockwiseIcon />
+                          </IconButton>
                         ) : null}
                       </div>
                       <ul className="debloat-history-items">

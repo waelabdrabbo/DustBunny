@@ -5,26 +5,37 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "@/lib/format";
+import Tooltip from "./Tooltip";
 
 interface Props extends Omit<ComponentPropsWithRef<"button">, "aria-label"> {
-  /** The accessible name; icon-only controls must always carry one. */
+  /** The accessible name; icon-only controls always carry one. */
   label: string;
   size?: "md" | "sm";
   tone?: "default" | "danger";
+  /** Where the name appears. Defaults to below the control. */
+  side?: "top" | "bottom" | "left" | "right";
+  /** Set when a surrounding element already explains the control. */
+  tooltip?: boolean;
   children: ReactNode;
 }
 
-/** A square control for a single icon, with its name kept on the element. */
+/**
+ * A round control for a single icon. Its name is kept on the element for
+ * assistive tech and shown on hover and focus, so the icon carries the action
+ * alone.
+ */
 export default function IconButton({
   label,
   size = "md",
   tone = "default",
+  side = "bottom",
+  tooltip = true,
   className,
   children,
   type = "button",
   ...rest
 }: Props) {
-  return (
+  const button = (
     <button
       {...rest}
       type={type}
@@ -40,5 +51,13 @@ export default function IconButton({
         ? cloneElement(children, { size: size === "sm" ? 14 : 16 })
         : children}
     </button>
+  );
+
+  return tooltip ? (
+    <Tooltip label={label} side={side}>
+      {button}
+    </Tooltip>
+  ) : (
+    button
   );
 }

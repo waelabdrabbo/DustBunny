@@ -19,7 +19,6 @@ import SearchOverlay from "@/features/search/SearchOverlay";
 import SearchLauncher from "@/features/search/SearchLauncher";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import ToastViewport from "@/components/ToastViewport";
-import Tooltip from "@/components/Tooltip";
 import IconButton from "@/components/IconButton";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
@@ -104,19 +103,18 @@ export default function AppShell({ version }: Props) {
   return (
     <div className={cn("app-shell", collapsed && "rail-collapsed")}>
       <WindowDragStrip />
-      <Tooltip hint={railLabel} side="right">
-        <IconButton
-          type="button"
-          className="rail-toggle borderless"
-          size="sm"
-          aria-expanded={!collapsed}
-          aria-controls="app-rail"
-          label={railLabel}
-          onClick={() => setRailCollapsed(!collapsed)}
-        >
-          <SidebarSimpleIcon size={16} />
-        </IconButton>
-      </Tooltip>
+      <IconButton
+        type="button"
+        className="rail-toggle borderless"
+        size="sm"
+        side="right"
+        aria-expanded={!collapsed}
+        aria-controls="app-rail"
+        label={railLabel}
+        onClick={() => setRailCollapsed(!collapsed)}
+      >
+        <SidebarSimpleIcon size={16} />
+      </IconButton>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
           <img
@@ -143,8 +141,16 @@ export default function AppShell({ version }: Props) {
                 cn("rail-link", isActive && "is-active")
               }
             >
-              <Icon size={18} weight="duotone" aria-hidden="true" />
-              <span>{t(key)}</span>
+              {({ isActive }) => (
+                <>
+                  <Icon
+                    size={18}
+                    weight={isActive ? "fill" : "duotone"}
+                    aria-hidden="true"
+                  />
+                  <span>{t(key)}</span>
+                </>
+              )}
             </NavLink>
           ))}
         </nav>

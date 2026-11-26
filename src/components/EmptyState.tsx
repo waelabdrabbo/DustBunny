@@ -8,7 +8,6 @@ import TextButton from "./TextButton";
 interface Action {
   label: string;
   onClick: () => void;
-  icon?: PhosphorIcon;
   /** A page-level empty state carries the page's main action. */
   primary?: boolean;
   disabled?: boolean;
@@ -53,7 +52,6 @@ export default function EmptyState({
   surface = "placeholder",
   className,
 }: Props) {
-  const ActionIcon = action?.icon;
   const resolvedLevel = level ?? (size === "large" ? 2 : 3);
   const Heading = resolvedLevel === 2 ? "h2" : "h3";
   return (
@@ -90,11 +88,6 @@ export default function EmptyState({
               size={action.primary ? "md" : "sm"}
               disabled={action.disabled}
               loading={action.loading}
-              icon={
-                ActionIcon ? (
-                  <ActionIcon size={14} aria-hidden="true" />
-                ) : undefined
-              }
               onClick={action.onClick}
             >
               {action.label}

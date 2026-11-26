@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ArrowsClockwiseIcon, HardDriveIcon } from "@phosphor-icons/react";
+import { HardDriveIcon } from "@phosphor-icons/react";
 import { describe, expect, it, vi } from "vitest";
 import EmptyState from "./EmptyState";
 
@@ -12,11 +12,7 @@ describe("EmptyState", () => {
         icon={HardDriveIcon}
         title="No disks found"
         body="DustBunny could not read any mounted volumes."
-        action={{
-          label: "Refresh",
-          icon: ArrowsClockwiseIcon,
-          onClick: onRefresh,
-        }}
+        action={{ label: "Refresh", onClick: onRefresh }}
       />,
     );
 

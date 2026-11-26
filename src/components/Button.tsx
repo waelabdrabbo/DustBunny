@@ -1,9 +1,4 @@
-import {
-  cloneElement,
-  isValidElement,
-  type ComponentPropsWithRef,
-  type ReactNode,
-} from "react";
+import { type ComponentPropsWithRef } from "react";
 import { cn } from "@/lib/format";
 import Spinner from "./Spinner";
 
@@ -14,19 +9,16 @@ export type ButtonSize = "md" | "sm";
 interface Props extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  /** Leading icon, replaced by the spinner while `loading`. */
-  icon?: ReactNode;
   loading?: boolean;
 }
 
 /**
- * The app's action control. Variants pick an existing button skin; nothing
- * here introduces a new shape, so every surface keeps the shared metrics.
+ * The app's action control for anything that keeps its words on screen. An
+ * action whose label is implied by its icon is an `IconButton` instead.
  */
 export default function Button({
   variant = "default",
   size = "md",
-  icon,
   loading = false,
   disabled,
   className,
@@ -47,13 +39,7 @@ export default function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
     >
-      {loading ? (
-        <Spinner size={size === "sm" ? 13 : 14} />
-      ) : isValidElement<{ size?: number }>(icon) ? (
-        cloneElement(icon, { size: size === "sm" ? 13 : 14 })
-      ) : (
-        icon
-      )}
+      {loading ? <Spinner size={size === "sm" ? 13 : 14} /> : null}
       {children}
     </button>
   );

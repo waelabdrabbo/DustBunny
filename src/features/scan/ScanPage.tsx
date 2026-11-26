@@ -42,7 +42,6 @@ import {
   MagnifyingGlassIcon,
   PauseIcon,
   PlayIcon,
-  StopIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -1049,7 +1048,6 @@ export default function ScanPage() {
                   disabled={cancel.isPending}
                   variant="danger-ghost"
                 >
-                  <StopIcon size={13} />
                   {t("scan.stop")}
                 </Button>
               ) : cleanState ? (
@@ -1062,7 +1060,6 @@ export default function ScanPage() {
                   onClick={rescanAction}
                   loading={rescan.isPending}
                   variant="primary"
-                  icon={<ArrowsClockwiseIcon size={14} />}
                 >
                   {remote ? t("connections.reconnectTitle") : t("scan.rescan")}
                 </Button>
@@ -1072,7 +1069,6 @@ export default function ScanPage() {
                   onClick={() => setTab("cleanup")}
                   variant="primary"
                 >
-                  <BroomIcon size={14} aria-hidden="true" />
                   {reviewLabel}
                 </Button>
               )}
@@ -1222,26 +1218,23 @@ export default function ScanPage() {
           </nav>
           <div className="explorer-controls">
             {focus && !hiddenFocus ? (
-              <Button
+              <IconButton
                 type="button"
                 onClick={() => void searchHere()}
-                variant="ghost"
                 size="sm"
+                label={t("search.here")}
               >
-                <MagnifyingGlassIcon size={14} aria-hidden="true" />
-                {t("search.here")}
-              </Button>
+                <MagnifyingGlassIcon aria-hidden="true" />
+              </IconButton>
             ) : null}
             {canStepUp ? (
-              <Tooltip hint={t("chart.backToParent")}>
-                <IconButton
-                  type="button"
-                  onClick={stepUp}
-                  label={t("chart.backToParent")}
-                >
-                  <ArrowUpRightIcon size={16} className="back-up-icon" />
-                </IconButton>
-              </Tooltip>
+              <IconButton
+                type="button"
+                onClick={stepUp}
+                label={t("chart.backToParent")}
+              >
+                <ArrowUpRightIcon className="back-up-icon" />
+              </IconButton>
             ) : null}
             <SegmentedControl
               label={t("chart.chartType")}

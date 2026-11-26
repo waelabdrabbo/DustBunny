@@ -1,4 +1,3 @@
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import Button from "./Button";
 
 interface Props {
@@ -11,7 +10,7 @@ interface Props {
   loading?: boolean;
 }
 
-/** The one "try again" control: one verb, one icon, two ranks. */
+/** The one "try again" control: one verb, two ranks. */
 export default function RetryAction({
   label,
   onClick,
@@ -24,7 +23,6 @@ export default function RetryAction({
       type="button"
       variant={primary ? "primary" : "subtle"}
       size={primary ? "md" : "sm"}
-      icon={<ArrowsClockwiseIcon size={primary ? 14 : 13} aria-hidden="true" />}
       onClick={onClick}
       disabled={disabled}
       loading={loading}

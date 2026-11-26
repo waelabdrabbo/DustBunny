@@ -1,51 +1,30 @@
-import {
-  CloudIcon,
-  DownloadSimpleIcon,
-  HardDriveIcon,
-  HouseIcon,
-  MonitorIcon,
-} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { formatBytes } from "@/lib/format";
 import type { CommonDir, VolumeInfo } from "@/lib/types";
-import RowMark from "@/components/RowMark";
 
 /** The folders the first screen offers beside the home folder. */
 type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
 
-const commonDirCopy: Record<
-  OfferedDir,
-  { title: string; meta: string; icon: typeof HouseIcon }
-> = {
+const commonDirCopy: Record<OfferedDir, { title: string; meta: string }> = {
   downloads: {
     title: "home.startDownloads",
     meta: "home.startDownloadsMeta",
-    icon: DownloadSimpleIcon,
   },
   desktop: {
     title: "home.startDesktop",
     meta: "home.startDesktopMeta",
-    icon: MonitorIcon,
   },
 };
 
 interface StartCardProps {
   start: string;
-  icon: typeof HouseIcon;
   title: string;
   meta: string;
   disabled: boolean;
   onClick: () => void;
 }
 
-function StartCard({
-  start,
-  icon: Icon,
-  title,
-  meta,
-  disabled,
-  onClick,
-}: StartCardProps) {
+function StartCard({ start, title, meta, disabled, onClick }: StartCardProps) {
   return (
     <li>
       <button
@@ -55,9 +34,6 @@ function StartCard({
         disabled={disabled}
         onClick={onClick}
       >
-        <RowMark className="start-card-mark">
-          <Icon size={18} />
-        </RowMark>
         <span className="start-card-copy">
           <span className="start-card-title">{title}</span>
           <span className="start-card-meta">{meta}</span>
@@ -93,7 +69,6 @@ export function StartPanel({
       <StartCard
         key="home"
         start="home"
-        icon={HouseIcon}
         title={t("home.startHome")}
         meta={t("home.startHomeMeta")}
         disabled={choosing}
@@ -111,7 +86,6 @@ export function StartPanel({
           <StartCard
             key={dir.kind}
             start={dir.kind}
-            icon={copy.icon}
             title={t(copy.title)}
             meta={t(copy.meta)}
             disabled={choosing}
@@ -123,7 +97,6 @@ export function StartPanel({
       <StartCard
         key="remote"
         start="remote"
-        icon={CloudIcon}
         title={t("home.startRemote")}
         meta={t("home.startRemoteMeta")}
         disabled={choosing}
@@ -136,7 +109,6 @@ export function StartPanel({
     <StartCard
       key="volume"
       start="volume"
-      icon={HardDriveIcon}
       title={volume.name || volume.mount}
       meta={t("home.startVolumeMeta", {
         used: formatBytes(volume.used_bytes, locale),

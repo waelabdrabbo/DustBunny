@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { CheckIcon, WarningIcon } from "@phosphor-icons/react";
+import { WarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatPlan } from "@/lib/types";
@@ -180,7 +180,6 @@ export default function DebloatReviewDialog({
             variant="primary"
             disabled={!canApply || busy}
             loading={busy}
-            icon={<CheckIcon size={14} />}
             onClick={onApply}
           >
             {busy ? t("debloat.applying") : t("debloat.applyChanges")}

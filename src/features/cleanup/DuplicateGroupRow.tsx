@@ -9,7 +9,6 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  CalendarDotsIcon,
   ColumnsIcon,
   CopyIcon,
   EyeIcon,
@@ -44,6 +43,7 @@ import Checkbox from "@/components/Checkbox";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
+import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 import DialogShell from "@/components/DialogShell";
@@ -286,15 +286,14 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
               >
                 {t("cleanup.keepThisCopy")}
               </Button>
-              <Button
+              <IconButton
                 type="button"
                 size="sm"
-                variant="subtle"
-                icon={<ColumnsIcon size={13} />}
                 onClick={() => onCompare(group.group_id, member.node_id)}
+                label={t("cleanup.compareCopies")}
               >
-                {t("cleanup.compareCopies")}
-              </Button>
+                <ColumnsIcon />
+              </IconButton>
             </>
           )}
         </span>
@@ -453,25 +452,23 @@ function CompareSide({
       </dl>
       <div className="duplicate-compare-actions">
         {canQuickLook() ? (
-          <Button
+          <IconButton
             type="button"
             size="sm"
-            variant="subtle"
-            icon={<EyeIcon size={13} />}
             onClick={() => onPreview(member)}
+            label={t("common.quickLook")}
           >
-            {t("common.quickLook")}
-          </Button>
+            <EyeIcon />
+          </IconButton>
         ) : null}
-        <Button
+        <IconButton
           type="button"
           size="sm"
-          variant="subtle"
-          icon={<FolderOpenIcon size={13} />}
           onClick={() => onReveal(member.path)}
+          label={revealLabel}
         >
-          {revealLabel}
-        </Button>
+          <FolderOpenIcon />
+        </IconButton>
       </div>
     </section>
   );
@@ -548,10 +545,7 @@ function DuplicateCompareDialog({
             />
           </div>
           <p className="duplicate-compare-delta">
-            <span>
-              <CalendarDotsIcon size={13} aria-hidden="true" />
-              {t("cleanup.compareSizeDelta")}
-            </span>
+            <span>{t("cleanup.compareSizeDelta")}</span>
             <strong>
               {delta === 0
                 ? formatBytes(0, locale)

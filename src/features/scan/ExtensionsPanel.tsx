@@ -462,7 +462,6 @@ export default function ExtensionsPanel({
           >
             {queued.length === 0 ? (
               <p className="inspector-tray-hint">
-                <TrashIcon size={15} aria-hidden="true" />
                 <span>{t("inspector.dropHint")}</span>
               </p>
             ) : (
@@ -488,7 +487,6 @@ export default function ExtensionsPanel({
                   <Button
                     size="sm"
                     variant="danger"
-                    icon={<TrashIcon size={14} />}
                     loading={trash.isPending}
                     onClick={() => void requestTrash(queued)}
                   >

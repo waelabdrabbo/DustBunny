@@ -40,7 +40,6 @@ import Select from "@/components/Select";
 import Tabs from "@/components/Tabs";
 import Spinner from "@/components/Spinner";
 import IconButton from "@/components/IconButton";
-import Tooltip from "@/components/Tooltip";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
 import DialogShell from "@/components/DialogShell";
@@ -301,14 +300,13 @@ export default function RemoteScanDialog({
         headerActions={
           <div className="remote-scan-head-actions">
             {mode === "cloud" && cloud.data?.installed !== false ? (
-              <Button
-                onClick={() => void cloud.refetch()}
-                variant="ghost"
+              <IconButton
                 size="sm"
+                label={t("connections.checkAgain")}
+                onClick={() => void cloud.refetch()}
               >
-                <ArrowsClockwiseIcon size={14} />
-                {t("connections.checkAgain")}
-              </Button>
+                <ArrowsClockwiseIcon />
+              </IconButton>
             ) : null}
             <DialogCloseButton />
           </div>
@@ -398,20 +396,19 @@ export default function RemoteScanDialog({
                           update("keyPath", event.target.value)
                         }
                       />
-                      <Button
+                      <IconButton
                         type="button"
+                        size="sm"
+                        label={t("connections.chooseKey")}
                         onClick={async () => {
                           const path = await api.pickFile(
                             t("connections.chooseKey"),
                           );
                           if (path) update("keyPath", path);
                         }}
-                        variant="ghost"
-                        size="sm"
                       >
-                        <FolderOpenIcon size={15} />
-                        {t("connections.chooseKey")}
-                      </Button>
+                        <FolderOpenIcon />
+                      </IconButton>
                     </div>
                   </FormField>
                 ) : null}
@@ -435,15 +432,14 @@ export default function RemoteScanDialog({
                       value={form.root}
                       onChange={(event) => update("root", event.target.value)}
                     />
-                    <Button
+                    <IconButton
                       type="button"
-                      onClick={() => void browseSsh()}
-                      variant="ghost"
                       size="sm"
+                      label={t("connections.browse")}
+                      onClick={() => void browseSsh()}
                     >
-                      <FolderOpenIcon size={15} />
-                      {t("connections.browse")}
-                    </Button>
+                      <FolderOpenIcon />
+                    </IconButton>
                   </div>
                 </FormField>
                 {challenge ? (
@@ -486,26 +482,20 @@ export default function RemoteScanDialog({
                 ) : null}
                 {message ? <p className="field-hint">{message}</p> : null}
                 <div className="connection-actions">
-                  <Button
+                  <IconButton
                     type="button"
-                    onClick={() => void test()}
+                    label={t("connections.test")}
                     disabled={testing}
-                    variant="ghost"
+                    onClick={() => void test()}
                   >
-                    {testing ? (
-                      <Spinner size={15} />
-                    ) : (
-                      <HardDrivesIcon size={15} />
-                    )}
-                    {t("connections.test")}
-                  </Button>
+                    {testing ? <Spinner /> : <HardDrivesIcon />}
+                  </IconButton>
                   <Button
                     type="button"
                     onClick={() => void scanSsh()}
                     disabled={testing || !form.host.trim() || !form.user.trim()}
                     variant="primary"
                   >
-                    <HardDriveIcon size={15} />
                     {t("connections.scan")}
                   </Button>
                 </div>
@@ -537,39 +527,35 @@ export default function RemoteScanDialog({
                       </p>
                       <div className="cloud-missing-command">
                         <code dir="ltr">{installCommand}</code>
-                        <Tooltip hint={t("connections.copyInstallCommand")}>
-                          <IconButton
-                            label={t("connections.copyInstallCommand")}
-                            size="sm"
-                            onClick={() => void copyInstallCommand()}
-                          >
-                            {commandCopied ? <CheckIcon /> : <CopyIcon />}
-                          </IconButton>
-                        </Tooltip>
+                        <IconButton
+                          label={t("connections.copyInstallCommand")}
+                          size="sm"
+                          onClick={() => void copyInstallCommand()}
+                        >
+                          {commandCopied ? <CheckIcon /> : <CopyIcon />}
+                        </IconButton>
                       </div>
                       <div className="connection-actions">
-                        <Button
+                        <IconButton
                           type="button"
-                          onClick={() => void cloud.refetch()}
-                          variant="ghost"
                           size="sm"
+                          label={t("connections.checkAgain")}
+                          onClick={() => void cloud.refetch()}
                         >
-                          <ArrowsClockwiseIcon size={14} />
-                          {t("connections.checkAgain")}
-                        </Button>
-                        <Button
+                          <ArrowsClockwiseIcon />
+                        </IconButton>
+                        <IconButton
                           type="button"
+                          size="sm"
+                          label={t("connections.rcloneSite")}
                           onClick={() =>
                             void api
                               .openUrl("https://rclone.org/install/")
                               .catch((err) => setError(errorMessage(err)))
                           }
-                          variant="ghost"
-                          size="sm"
                         >
-                          <GlobeIcon size={14} />
-                          {t("connections.rcloneSite")}
-                        </Button>
+                          <GlobeIcon />
+                        </IconButton>
                       </div>
                     </div>
                   </div>
@@ -591,7 +577,6 @@ export default function RemoteScanDialog({
                         variant="ghost"
                         size="sm"
                       >
-                        <CloudIcon size={15} />
                         {t("connections.connectProvider", {
                           provider: provider.label,
                         })}

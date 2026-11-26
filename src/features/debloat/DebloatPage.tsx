@@ -543,43 +543,41 @@ export default function DebloatPage() {
   const headerActions = data ? (
     <>
       {data.os.supported ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          icon={<ClockCounterClockwiseIcon size={13} />}
-          onClick={() => setHistoryOpen(true)}
-        >
-          {data.history.length > 0
-            ? t("debloat.historyActionCount", { count: data.history.length })
-            : t("debloat.historyAction")}
-        </Button>
-      ) : null}
-      {data.baseline.length > 0 ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          icon={<ArrowCounterClockwiseIcon size={13} />}
-          onClick={restoreAll}
-        >
-          {t("debloat.restoreAllCount", { count: data.baseline.length })}
-        </Button>
-      ) : null}
-      <Tooltip hint={t("debloat.refresh")}>
         <IconButton
           type="button"
-          label={t("debloat.refresh")}
-          disabled={busy || overviewQuery.isFetching}
-          onClick={() => void overviewQuery.refetch()}
+          label={
+            data.history.length > 0
+              ? t("debloat.historyActionCount", { count: data.history.length })
+              : t("debloat.historyAction")
+          }
+          onClick={() => setHistoryOpen(true)}
         >
-          <ArrowsClockwiseIcon
-            size={15}
-            className={cn(overviewQuery.isFetching && "is-spinning")}
-          />
+          <ClockCounterClockwiseIcon />
         </IconButton>
-      </Tooltip>
+      ) : null}
+      {data.baseline.length > 0 ? (
+        <IconButton
+          type="button"
+          label={t("debloat.restoreAllCount", {
+            count: data.baseline.length,
+          })}
+          disabled={busy}
+          onClick={restoreAll}
+        >
+          <ArrowCounterClockwiseIcon />
+        </IconButton>
+      ) : null}
+      <IconButton
+        type="button"
+        label={t("debloat.refresh")}
+        disabled={busy || overviewQuery.isFetching}
+        onClick={() => void overviewQuery.refetch()}
+      >
+        <ArrowsClockwiseIcon
+          size={15}
+          className={cn(overviewQuery.isFetching && "is-spinning")}
+        />
+      </IconButton>
     </>
   ) : null;
 
@@ -642,9 +640,8 @@ export default function DebloatPage() {
       footer={
         desktop && data ? (
           <PageFooter
-            icon={ShieldCheckIcon}
             note={t("debloat.footer")}
-            trust={{ icon: ShieldCheckIcon, label: t("debloat.footerTrust") }}
+            trust={t("debloat.footerTrust")}
           />
         ) : undefined
       }
@@ -1188,7 +1185,6 @@ export default function DebloatPage() {
                         variant="primary"
                         loading={planBusy}
                         disabled={busy}
-                        icon={<ShieldCheckIcon size={14} />}
                         onClick={() => void openReview()}
                       >
                         {t("debloat.review")}

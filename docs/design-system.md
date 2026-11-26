@@ -1,0 +1,108 @@
+# DustBunny design system
+
+The interface is one ground, one ink, one data accent and no boxes. A surface is separated
+from the one behind it by a step in tone, never by a border at rest; an action is separated
+from the page by a fill, never by an outline. Everything in `src/styles/app.css` derives from
+the tokens in this file — components consume semantic names, never raw hex.
+
+## Principles
+
+1. **Tone, not lines.** No `border` at rest on cards, panels, inputs, buttons, chips, table
+   rows or dialogs. Elevation is a lightness step: `--bg` → `--surface` → `--surface-raised`.
+   `--border` and `--border-strong` remain declared for the few places that draw a mark
+   rather than a container (a checkbox edge is a fill, a chart axis is chart paint).
+2. **Colour is data.** The cyan accent marks data and focus: chart marks, usage bars,
+   progress, selection. It never fills a button, tab, nav item or chip. Status colours
+   (`--positive`, `--negative`, `--warning`, `--info`) are text and marks only, on a pale
+   tint of themselves.
+3. **The primary action is inversion.** `variant="primary"` is white-on-black in the dark
+   theme and black-on-white in the light theme. There is one primary action per screen.
+4. **A control's label lives in a tooltip or in its text, never both.** An action whose icon
+   implies it is an `IconButton` (round, label in the tooltip); an action that needs its words
+   is a `Button` with no icon. Navigation keeps its labels.
+5. **One radius family.** Cards 14px, controls 10px or pill, dialogs 16px, inner marks 6px,
+   tags/chips/buttons round. Nothing in between.
+6. **Type does the hierarchy.** Two or three sizes carry a screen: a 32px page title, 13–14px
+   body, 12px meta. Weights stop at 600. No uppercase tracked labels, no eyebrow above a
+   heading.
+
+## Tokens
+
+Read the `:root` and `:root[data-theme="light"]` blocks in [app.css](../src/styles/app.css)
+for the values. The roles:
+
+| Group | Tokens | Use |
+| --- | --- | --- |
+| Ground | `--bg`, `--bg-elevated` | The window; the rail shares it, so the rail has no rule between it and the page |
+| Surfaces | `--surface`, `--surface-raised`, `--surface-hover`, `--surface-sunken` | Cards, floating layers, hover fills, wells. One step between each |
+| Selection | `--active`, `--row-hover`, `--row-open`, `--row-selected` | A hovered or chosen row; the selected row must not look like a hover |
+| Controls | `--control-bg`, `--control-bg-hover` | Secondary buttons, icon buttons on hover, switches, chips, kbd |
+| Fields | `--field-bg` | Inputs, selects, the search field, the search launcher, the shortcut recorder |
+| Tracks | `--track`, `--track-active` | Segmented controls and progress tracks |
+| Primary | `--primary-fill`, `--primary-ink`, `--primary-fill-hover` | The one primary action, by inversion |
+| Ink | `--text`, `--text-soft`, `--muted` | Primary text, secondary text, meta. Two greys only, far enough apart to read as two |
+| Accent | `--accent`, `--accent-ink`, `--accent-text`, `--accent-wash` | Data marks and focus. `--accent-text` is the readable accent on a ground |
+| Status | `--positive`, `--negative`, `--warning`, `--info`, `--negative-soft` | State words, dots and pale pills |
+| Radius | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-pill` | 6 / 10 / 14 / 16 / round |
+| Control size | `--control-sm`, `--control-md`, `--control-lg`, `--control-icon`, `--control-icon-sm` | 28 / 32 / 36 / 32 / 28 |
+| Type | `--fs-micro` … `--fs-title` | 11 / 12 / 13 / 14 / 16 / 19 / 24 / 32 |
+
+Dark and light declare the same token set; `src/styles/theme.test.ts` fails a theme that
+drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and status text,
+3:1 for marks and focus).
+
+## Components
+
+- **Button** (`src/components/Button.tsx`) — text only. `variant`: default (control fill),
+  primary (inverted), ghost (transparent), subtle (quiet text), danger, danger-ghost.
+- **IconButton** (`src/components/IconButton.tsx`) — a round 32px (or 28px `sm`) control for
+  one icon. `label` is required: it is the accessible name and the tooltip. Pass
+  `tooltip={false}` only when an outer `Tooltip` already explains it. Every icon-only control
+  in the app is an `IconButton`; a raw `<button><svg/></button>` is not allowed.
+- **Tooltip** (`src/components/Tooltip.tsx`) — the shared hover/focus hint; one provider in
+  `App.tsx`. `label` for a name, `value` for a path, `hint` for a sentence. Never a native
+  `title`.
+- **Fields** — `TextField`, `SearchField`, `Select`: filled `--field-bg`, 10px radius, no
+  border. Focus is an inset 1.5px ring in `--focus`, drawn on `:focus` (not `:focus-visible`),
+  so it survives a scroll container's edge.
+- **Cards and panels** — `--surface`, 14px radius, no border and no shadow at rest. A
+  floating layer (dialog, menu, tooltip, toast, popover) may carry `--shadow-soft` or
+  `--shadow-dialog`; nothing else casts.
+- **Rows** — a list row owns its own radius and hover fill; rows are separated by 2px of
+  space, not by a rule. A table header is 12px `--muted` sentence case on the surface, with
+  no band and no rule.
+- **Tags, chips, kbd** — round, filled `--control-bg` (or a 13% status tint), 22px tall,
+  sentence case. `Kbd` is 20px round.
+- **Segmented control, tabs** — a `--track` pill containing `--track-active` pills. An active
+  tab is a filled pill, not an underline.
+- **Switch** — a filled track: `--control-bg` off, `--text` on, with a `--bg` thumb.
+- **Checkbox** — a filled square: `--control-bg` unchecked, `--text` checked with a `--bg`
+  check. No outline.
+
+## What the system bans
+
+- Borders, hairlines, rules, dashed boxes, and box shadows on resting surfaces.
+- The accent on buttons, tabs, navigation or chips; a second accent family.
+- Icons beside words on an action (`Scan settings`, `Refresh`, `Open in Finder`): the action
+  is either an `IconButton` with its label in the tooltip, or a `Button` with words only.
+- Uppercase letter-spaced labels, eyebrow labels above headings, index numbers, monospace
+  outside code.
+- Gradients on surfaces, glows, glass, tinted icon squares on cards, sparklines on KPIs.
+
+## Adding a surface
+
+1. Pick a tone step, not a border: page → `--surface` → `--surface-raised`.
+2. Use `--radius-md` for a container and `--radius-sm` for its controls.
+3. If two things looked separated only by a line, separate them with space or a tone step.
+4. If a control lost its outline and now floats, give it `--control-bg` or `--field-bg`.
+5. Add no new hex. If a role is missing, add the token to both theme blocks and cover it in
+   `theme.test.ts`.
+
+## Checking a change
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm i18n:check`, `pnpm rtl:check`.
+- Rendered layout, scroll and computed styles go through the native probe:
+  `pnpm ui:probe probe --suite shell,density,controls,a11y`, then
+  `pnpm ui:probe shot --route "#/" --theme dark --name home` for the eyes.
+- A change is finished when the dark and light screenshots show no border, no icon beside a
+  label on an action, and no surface that has nothing to separate it from the one behind it.

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  ArrowRightIcon,
-  ArrowSquareOutIcon,
   BookOpenTextIcon,
   CheckIcon,
   CopyIcon,
@@ -500,10 +498,6 @@ function HelpBody() {
                                       }
                                       onClick={openPrivacySettings}
                                     >
-                                      <ArrowSquareOutIcon
-                                        size={13}
-                                        aria-hidden="true"
-                                      />
                                       {t("access.openSettings")}
                                     </Button>
                                     <TextButton
@@ -511,11 +505,6 @@ function HelpBody() {
                                       onClick={() => openSettings("scanning")}
                                     >
                                       {t("help.openScanningSettings")}
-                                      <ArrowRightIcon
-                                        size={13}
-                                        className="rtl-flip"
-                                        aria-hidden="true"
-                                      />
                                     </TextButton>
                                   </div>
                                 ) : topic.action ? (
@@ -525,11 +514,6 @@ function HelpBody() {
                                       onClick={() => runAction(topic.action!)}
                                     >
                                       {topic.action.label}
-                                      <ArrowRightIcon
-                                        size={13}
-                                        className="rtl-flip"
-                                        aria-hidden="true"
-                                      />
                                     </TextButton>
                                   </div>
                                 ) : null}
@@ -599,6 +583,7 @@ function HelpBody() {
                                   size="sm"
                                   className="help-code-copy"
                                   label={t("help.copyCommands")}
+                                  tooltip={false}
                                   onClick={() => void handleCopyCli()}
                                 >
                                   {copiedCli ? (
@@ -618,11 +603,6 @@ function HelpBody() {
                                 onClick={() => runAction(topic.action!)}
                               >
                                 {topic.action.label}
-                                <ArrowRightIcon
-                                  size={13}
-                                  className="rtl-flip"
-                                  aria-hidden="true"
-                                />
                               </TextButton>
                             </div>
                           ) : null}

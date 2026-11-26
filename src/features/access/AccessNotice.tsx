@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Notice from "@/components/Notice";
 
@@ -148,15 +149,14 @@ export default function AccessNotice({
         actions={
           <>
             {homeDir ? (
-              <Button
+              <IconButton
                 type="button"
-                variant="ghost"
                 size="sm"
-                icon={<ArrowsClockwiseIcon size={14} />}
+                label={t("access.rescan")}
                 onClick={rescan}
               >
-                {t("access.rescan")}
-              </Button>
+                <ArrowsClockwiseIcon />
+              </IconButton>
             ) : null}
             <TextButton type="button" onClick={hideGranted}>
               {t("access.dismiss")}

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { ShieldCheckIcon, TrashIcon, WarningIcon } from "@phosphor-icons/react";
+import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import type { DeleteMode } from "@/lib/types";
 import RetryAction from "./RetryAction";
@@ -11,7 +11,6 @@ import Tooltip from "./Tooltip";
 export function ReviewLedger({ children }: { children: ReactNode }) {
   return (
     <p className="review-ledger">
-      <ShieldCheckIcon size={14} aria-hidden="true" />
       <span>{children}</span>
     </p>
   );

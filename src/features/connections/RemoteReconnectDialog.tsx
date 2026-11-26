@@ -3,7 +3,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   FolderOpenIcon,
   KeyIcon,
-  LockKeyIcon,
   ShieldWarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +20,7 @@ import { useRemoteScan } from "./useRemoteScan";
 import "./connections.css";
 
 import Button from "@/components/Button";
+import IconButton from "@/components/IconButton";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
@@ -214,20 +214,19 @@ export default function RemoteReconnectDialog() {
                         update("keyPath", event.target.value)
                       }
                     />
-                    <Button
+                    <IconButton
                       type="button"
+                      size="sm"
+                      label={t("connections.chooseKey")}
                       onClick={async () => {
                         const path = await api.pickFile(
                           t("connections.chooseKey"),
                         );
                         if (path) update("keyPath", path);
                       }}
-                      variant="ghost"
-                      size="sm"
                     >
-                      <FolderOpenIcon size={15} />
-                      {t("connections.chooseKey")}
-                    </Button>
+                      <FolderOpenIcon />
+                    </IconButton>
                   </div>
                 </FormField>
                 <TextField
@@ -290,22 +289,20 @@ export default function RemoteReconnectDialog() {
               {t("common.cancel")}
             </Button>
           </Dialog.Close>
-          <Button
+          <IconButton
             type="button"
             onClick={() => void test()}
             disabled={testing}
-            variant="ghost"
+            label={t("connections.test")}
           >
-            {testing ? <Spinner size={15} /> : <KeyIcon size={15} />}
-            {t("connections.test")}
-          </Button>
+            {testing ? <Spinner /> : <KeyIcon />}
+          </IconButton>
           <Button
             type="button"
             onClick={() => void scan()}
             disabled={!form || testing}
             variant="primary"
           >
-            <LockKeyIcon size={15} />
             {t("connections.scan")}
           </Button>
         </DialogActions>

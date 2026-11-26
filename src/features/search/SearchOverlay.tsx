@@ -623,7 +623,6 @@ function SearchOverlayContent() {
               variant="primary"
               size="sm"
               loading={indexBuilding || buildIndex.isPending}
-              icon={<DatabaseIcon size={14} />}
             >
               {t(indexBuilding ? "search.indexing" : "search.buildIndex")}
             </Button>
@@ -686,19 +685,22 @@ function SearchOverlayContent() {
                         age: formatRelative(indexTimestamp, i18n.language),
                       })}
                 </span>
-                <Button
+                <IconButton
                   type="button"
-                  variant="subtle"
                   size="sm"
-                  icon={<ArrowsClockwiseIcon size={13} />}
-                  loading={refreshIndex.isPending}
+                  label={t("search.refreshIndex")}
+                  aria-busy={refreshIndex.isPending || undefined}
                   disabled={
                     indexBuilding || indexSyncing || refreshIndex.isPending
                   }
                   onClick={() => refreshIndex.mutate()}
                 >
-                  {t("search.refreshIndex")}
-                </Button>
+                  {refreshIndex.isPending ? (
+                    <Spinner size={13} />
+                  ) : (
+                    <ArrowsClockwiseIcon />
+                  )}
+                </IconButton>
               </div>
             ) : null}
           </>
@@ -769,19 +771,15 @@ function SearchOverlayContent() {
                 </span>
               </div>
               <div className="search-quick-chips">
-                {paletteActions.slice(0, 6).map((action) => {
-                  const ActionIcon = action.icon;
-                  return (
-                    <ChipButton
-                      key={action.id}
-                      className="search-quick-chip"
-                      onClick={action.run}
-                    >
-                      <ActionIcon size={13} aria-hidden="true" />
-                      <span>{action.label}</span>
-                    </ChipButton>
-                  );
-                })}
+                {paletteActions.slice(0, 6).map((action) => (
+                  <ChipButton
+                    key={action.id}
+                    className="search-quick-chip"
+                    onClick={action.run}
+                  >
+                    <span>{action.label}</span>
+                  </ChipButton>
+                ))}
               </div>
             </section>
             {recent.length > 0 ? (

@@ -18,7 +18,6 @@ import {
   LaptopIcon,
   MagnifyingGlassIcon,
   PackageIcon,
-  ShieldCheckIcon,
   TrashIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
@@ -538,13 +537,6 @@ function AppReviewDialog({
               variant={deleteMode === "permanent" ? "danger" : "primary"}
               disabled={!canConfirm}
               loading={executeMutation.isPending}
-              icon={
-                request?.mode === "reset" ? (
-                  <ArrowCounterClockwiseIcon size={15} />
-                ) : (
-                  <TrashIcon size={15} />
-                )
-              }
               onClick={() => void requestExecute()}
             >
               {actionLabel}
@@ -840,17 +832,19 @@ function AppsContent() {
               options={sortOptions(t)}
             />
           </div>
-          <Button
+          <IconButton
             type="button"
             size="sm"
-            variant="ghost"
             disabled={refresh.isPending}
-            loading={refresh.isPending}
-            icon={<ArrowsClockwiseIcon size={13} />}
             onClick={() => refresh.mutate()}
+            label={t("apps.refresh")}
           >
-            {t("apps.refresh")}
-          </Button>
+            {refresh.isPending ? (
+              <Spinner size={12} />
+            ) : (
+              <ArrowsClockwiseIcon />
+            )}
+          </IconButton>
         </Toolbar>
         <p className="apps-summary">
           <span>
@@ -1018,26 +1012,25 @@ function AppsContent() {
                           />
                         </button>
                         <div className="apps-row-actions">
-                          <Button
+                          <IconButton
                             size="sm"
-                            variant="ghost"
-                            icon={<ArrowCounterClockwiseIcon size={13} />}
                             disabled={blocked}
                             aria-describedby={blocked ? blockedId : undefined}
                             onClick={() => openReview(app, "reset")}
+                            label={t("apps.reset")}
                           >
-                            {t("apps.reset")}
-                          </Button>
-                          <Button
+                            <ArrowCounterClockwiseIcon />
+                          </IconButton>
+                          <IconButton
                             size="sm"
-                            variant="danger-ghost"
-                            icon={<TrashIcon size={13} />}
+                            tone="danger"
                             disabled={blocked}
                             aria-describedby={blocked ? blockedId : undefined}
                             onClick={() => openReview(app, "uninstall")}
+                            label={t("apps.uninstall")}
                           >
-                            {t("apps.uninstall")}
-                          </Button>
+                            <TrashIcon />
+                          </IconButton>
                         </div>
                         {blocked ? (
                           <p className="apps-row-blocked" id={blockedId}>
@@ -1168,9 +1161,7 @@ export default function AppsPage() {
           />
         </div>
       )}
-      {desktop ? (
-        <PageFooter icon={ShieldCheckIcon} note={t("apps.safetyShort")} />
-      ) : null}
+      {desktop ? <PageFooter note={t("apps.safetyShort")} /> : null}
     </Page>
   );
 }

@@ -1,4 +1,4 @@
-import { LaptopIcon, ShieldCheckIcon } from "@phosphor-icons/react";
+import { LaptopIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import { isTauri } from "@/lib/api";
@@ -31,9 +31,7 @@ export default function RuntimesPage() {
           body={t("errors.notTauriBody")}
         />
       )}
-      {desktop ? (
-        <PageFooter icon={ShieldCheckIcon} note={t("runtimes.safetyShort")} />
-      ) : null}
+      {desktop ? <PageFooter note={t("runtimes.safetyShort")} /> : null}
     </Page>
   );
 }

@@ -18,6 +18,7 @@ export default function DialogCloseButton({ size = "md", className }: Props) {
         size={size}
         className={className}
         label={t("common.close")}
+        tooltip={false}
       >
         <XIcon size={size === "sm" ? 14 : 16} />
       </IconButton>

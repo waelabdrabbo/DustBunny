@@ -3,10 +3,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowsClockwiseIcon,
-  BrainIcon,
   CheckCircleIcon,
   CircleIcon,
-  CodeIcon,
   CubeIcon,
   TerminalIcon,
   WarningIcon,
@@ -352,23 +350,18 @@ function SelectAll({
 
 function SectionHead({
   id,
-  icon: Icon,
   title,
   actions,
   className,
 }: {
   id: string;
-  icon: typeof BrainIcon;
   title: string;
   actions?: React.ReactNode;
   className?: string;
 }) {
   return (
     <header className={cn("runtimes-section-head", className)}>
-      <h2 id={id}>
-        <Icon size={18} aria-hidden="true" />
-        {title}
-      </h2>
+      <h2 id={id}>{title}</h2>
       {actions ? (
         <div className="runtimes-section-actions">{actions}</div>
       ) : null}
@@ -824,7 +817,6 @@ export default function RuntimesPanel() {
 
   const sections: {
     id: string;
-    icon: typeof BrainIcon;
     title: string;
     actions?: React.ReactNode;
     content: React.ReactNode;
@@ -833,7 +825,6 @@ export default function RuntimesPanel() {
   if (aiGroups.length > 0) {
     sections.push({
       id: "runtimes-ai",
-      icon: BrainIcon,
       title: t("runtimes.sectionAi"),
       actions: (
         <>
@@ -859,7 +850,6 @@ export default function RuntimesPanel() {
   if (containerGroups.length > 0) {
     sections.push({
       id: "runtimes-containers",
-      icon: CubeIcon,
       title: t("runtimes.sectionContainers"),
       actions: bulkControl(
         t("runtimes.sectionContainers"),
@@ -874,7 +864,6 @@ export default function RuntimesPanel() {
   if (sdkGroups.length > 0) {
     sections.push({
       id: "runtimes-sdks",
-      icon: CodeIcon,
       title: t("runtimes.sectionSdks"),
       actions: bulkControl(
         t("runtimes.sectionSdks"),
@@ -893,7 +882,6 @@ export default function RuntimesPanel() {
         <SectionHead
           className="runtimes-panel-head"
           id={lead.id}
-          icon={lead.icon}
           title={lead.title}
           actions={
             <>
@@ -914,7 +902,6 @@ export default function RuntimesPanel() {
             >
               <SectionHead
                 id={section.id}
-                icon={section.icon}
                 title={section.title}
                 actions={section.actions}
               />
