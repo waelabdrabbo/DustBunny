@@ -87,7 +87,7 @@
 /* ---------- Dialogs ---------- */
 
 .dialog-overlay[data-state="open"] {
-  animation: motion-fade-in var(--motion-base) var(--ease-out) both;
+  animation: motion-fade-in var(--motion-dialog) var(--ease-standard) both;
 }
 
 .dialog-overlay[data-state="closed"] {
@@ -95,11 +95,11 @@
 }
 
 .dialog-content[data-state="open"] {
-  animation: motion-dialog-in var(--motion-dialog) var(--ease-out) both;
+  animation: motion-dialog-in var(--motion-dialog) var(--ease-standard) both;
 }
 
 .dialog-content[data-state="closed"] {
-  animation: motion-dialog-out var(--motion-instant) var(--ease-in) both;
+  animation: motion-dialog-out var(--motion-fast) var(--ease-in) both;
 }
 
 /* ---------- Menus, selects, tooltips ---------- */

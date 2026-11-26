@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -18,6 +18,8 @@ import { useAppStore } from "@/lib/store";
 import SearchOverlay from "@/features/search/SearchOverlay";
 import SearchLauncher from "@/features/search/SearchLauncher";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
+import HelpDialog from "@/features/help/HelpDialog";
+import SettingsDialog from "@/features/settings/SettingsDialog";
 import ToastViewport from "@/components/ToastViewport";
 import IconButton from "@/components/IconButton";
 import WindowDragStrip from "@/components/WindowDragStrip";
@@ -55,18 +57,6 @@ const items = [
   { to: "/history", key: "nav.history", icon: ClockIcon },
 ];
 
-const SettingsDialog = lazy(() => import("@/features/settings/SettingsDialog"));
-
-const HelpDialog = lazy(() => import("@/features/help/HelpDialog"));
-
-function prefetchSettings() {
-  void import("@/features/settings/SettingsDialog");
-}
-
-function prefetchHelp() {
-  void import("@/features/help/HelpDialog");
-}
-
 interface Props {
   version: string;
 }
@@ -84,10 +74,6 @@ export default function AppShell({ version }: Props) {
   const helpOpen = useAppStore((state) => state.helpOpen);
   const openHelp = useAppStore((state) => state.openHelp);
   const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
-  if (settingsOpen && !settingsLoaded) setSettingsLoaded(true);
-  const [helpLoaded, setHelpLoaded] = useState(false);
-  if (helpOpen && !helpLoaded) setHelpLoaded(true);
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
 
@@ -160,8 +146,6 @@ export default function AppShell({ version }: Props) {
             className={cn("rail-link", helpOpen && "is-active")}
             aria-haspopup="dialog"
             aria-expanded={helpOpen}
-            onPointerEnter={prefetchHelp}
-            onFocus={prefetchHelp}
             onClick={openHelp}
           >
             <QuestionIcon size={18} weight="duotone" aria-hidden="true" />
@@ -172,8 +156,6 @@ export default function AppShell({ version }: Props) {
             className={cn("rail-link", settingsOpen && "is-active")}
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
-            onPointerEnter={prefetchSettings}
-            onFocus={prefetchSettings}
             onClick={() => openSettings()}
           >
             <GearSixIcon size={18} weight="duotone" aria-hidden="true" />
@@ -201,16 +183,8 @@ export default function AppShell({ version }: Props) {
       <ShortcutSheet />
       <ConfirmDialog />
       <RemoteReconnectDialog />
-      {helpLoaded ? (
-        <Suspense fallback={null}>
-          <HelpDialog />
-        </Suspense>
-      ) : null}
-      {settingsLoaded ? (
-        <Suspense fallback={null}>
-          <SettingsDialog />
-        </Suspense>
-      ) : null}
+      <HelpDialog />
+      <SettingsDialog />
       <DropOverlay active={dragging} />
       <ToastViewport />
     </div>

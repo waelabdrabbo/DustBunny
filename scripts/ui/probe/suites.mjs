@@ -7299,6 +7299,58 @@ export async function motionSuite(page) {
     ),
   );
 
+  // A cold session opens the settings dialog as fast as a later open: the
+  // shell mounts both dialogs, so the first click never waits on a chunk.
+  await page.reload();
+  await page.waitForSelector(".home-page", 10000);
+  await sleep(900);
+  const openLatency = () =>
+    page.evaluate(`(function(){
+      return new Promise(function(resolve){
+        var started = performance.now();
+        var settled = false;
+        var observer = new MutationObserver(function(){
+          if (document.querySelector('.settings-dialog')) {
+            settle(Math.round(performance.now() - started));
+          }
+        });
+        function settle(value) {
+          if (settled) return;
+          settled = true;
+          observer.disconnect();
+          resolve(value);
+        }
+        observer.observe(document.body, { childList: true, subtree: true });
+        var button = document.querySelectorAll('.rail-utility > button')[1];
+        if (!button || document.querySelector('.settings-dialog')) {
+          settle(-1);
+          return;
+        }
+        button.click();
+        window.setTimeout(function(){ settle(-2); }, 5000);
+      });
+    })()`);
+  const firstOpen = await openLatency();
+  await page.keyboard.press("Escape");
+  await sleep(600);
+  const secondOpen = await openLatency();
+  await page.keyboard.press("Escape");
+  await sleep(600);
+  checks.push(
+    check(
+      "motion.dialog-first-open",
+      firstOpen > 0 && secondOpen > 0 && firstOpen <= secondOpen * 4 + 60,
+      {
+        phase: 3,
+        expected:
+          "the first settings open after launch paints within a few frames of a later open",
+        actual: { firstOpen, secondOpen },
+        selector: ".settings-dialog",
+        target: "src/app/AppShell.tsx",
+      },
+    ),
+  );
+
   // The command palette is a dialog: it must enter with the shared overlay
   // animation and stay mounted while its closing animation runs.
   await page.keyboard.press(`${mod}+k`);
@@ -7307,10 +7359,15 @@ export async function motionSuite(page) {
   const opened = await page.evaluate(`(function(){
     var content = document.querySelector('.search-dialog');
     var overlay = document.querySelector('.dialog-overlay');
+    var styles = content ? getComputedStyle(content) : null;
+    var overlayStyles = overlay ? getComputedStyle(overlay) : null;
     return {
       state: content ? content.getAttribute('data-state') : null,
-      animation: content ? getComputedStyle(content).animationName : null,
-      overlayAnimation: overlay ? getComputedStyle(overlay).animationName : null
+      animation: styles ? styles.animationName : null,
+      duration: styles ? styles.animationDuration : null,
+      timing: styles ? styles.animationTimingFunction : null,
+      overlayAnimation: overlayStyles ? overlayStyles.animationName : null,
+      overlayDuration: overlayStyles ? overlayStyles.animationDuration : null
     };
   })()`);
   checks.push(
@@ -7318,10 +7375,14 @@ export async function motionSuite(page) {
       "motion.dialog-enter",
       opened.state === "open" &&
         opened.animation === "motion-dialog-in" &&
-        opened.overlayAnimation === "motion-fade-in",
+        opened.overlayAnimation === "motion-fade-in" &&
+        opened.duration === "0.2s" &&
+        opened.overlayDuration === "0.2s" &&
+        opened.timing === "cubic-bezier(0.2, 0, 0, 1)",
       {
         phase: 3,
-        expected: "dialog content and scrim animate in together",
+        expected:
+          "dialog content and scrim animate in together over 200 ms on the standard ease",
         actual: opened,
         selector: ".search-dialog",
         target: "src/styles/motion.css",
