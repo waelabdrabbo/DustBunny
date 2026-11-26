@@ -14,6 +14,8 @@ interface Props {
   value?: string;
   /** A sentence hint, shown in the body face. */
   hint?: string;
+  /** Structured content, such as a legend, shown in place of a sentence. */
+  content?: ReactNode;
   side?: "top" | "bottom" | "left" | "right";
   children: ReactNode;
 }
@@ -50,15 +52,16 @@ export default function Tooltip({
   label,
   value,
   hint,
+  content,
   side = "bottom",
   children,
 }: Props) {
   const inProvider = useContext(inProviderContext);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  if (!label && !value && !hint) return <>{children}</>;
+  if (!label && !value && !hint && !content) return <>{children}</>;
 
-  const valueOnly = Boolean(value) && !label && !hint;
+  const valueOnly = Boolean(value) && !label && !hint && !content;
   const tooltip = (
     <TooltipPrimitive.Root
       open={open}
@@ -94,6 +97,7 @@ export default function Tooltip({
               {hint}
             </span>
           ) : null}
+          {content ?? null}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>

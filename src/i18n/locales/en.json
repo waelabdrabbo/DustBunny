@@ -245,6 +245,7 @@
     "pauseLive": "Pause live updates",
     "resumeLive": "Resume live updates",
     "lastUpdated": "Updated {{time}}",
+    "progress": "Scan progress",
     "filesScanned": "{{count}} files",
     "dirsScanned": "{{count}} folders",
     "errors": "{{count}} issues",

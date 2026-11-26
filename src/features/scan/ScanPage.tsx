@@ -690,6 +690,16 @@ export default function ScanPage() {
   const volumeLabel = singleRoot?.is_volume_root
     ? volumeName(volumes.data, singleRoot.display_path)
     : undefined;
+  const scannedShare = useMemo(() => {
+    if (!progress || !singleRoot?.is_volume_root) return null;
+    const volume = volumes.data?.find(
+      (entry) =>
+        entry.id === singleRoot.volume_id ||
+        entry.mount === singleRoot.display_path,
+    );
+    if (!volume || volume.used_bytes <= 0) return null;
+    return Math.min(1, progress.allocated / volume.used_bytes);
+  }, [progress, singleRoot, volumes.data]);
   const focusDisplay = useMemo(() => {
     if (!focus) return focus;
     let next =
@@ -1329,7 +1339,30 @@ export default function ScanPage() {
                     </strong>
                   </span>
                 </div>
-                <div className="progress-sweep" />
+                <div
+                  className={cn(
+                    "scan-progress-bar",
+                    scannedShare === null && "is-indeterminate",
+                  )}
+                  role="progressbar"
+                  aria-label={t("scan.progress")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={
+                    scannedShare === null
+                      ? undefined
+                      : Math.round(scannedShare * 100)
+                  }
+                >
+                  <span
+                    className="scan-progress-fill"
+                    style={
+                      scannedShare === null
+                        ? undefined
+                        : { inlineSize: `${scannedShare * 100}%` }
+                    }
+                  />
+                </div>
                 <div className="scan-progress-figures">
                   <span>
                     {t("scan.filesScanned", {

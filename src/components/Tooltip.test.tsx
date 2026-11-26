@@ -48,6 +48,28 @@ describe("Tooltip", () => {
     expect(tip.querySelector(".tooltip-value")).toBeNull();
   });
 
+  it("hosts structured content in place of a sentence", async () => {
+    render(
+      <Tooltip
+        content={
+          <ul className="tooltip-legend">
+            <li className="tooltip-legend-row">Code 28.8 GB</li>
+          </ul>
+        }
+      >
+        <button type="button">Usage</button>
+      </Tooltip>,
+    );
+
+    fireEvent.focus(screen.getByRole("button", { name: "Usage" }));
+
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.querySelector(".tooltip-legend-row")).toHaveTextContent(
+      "Code 28.8 GB",
+    );
+    expect(tip.querySelector(".tooltip-hint")).toBeNull();
+  });
+
   it("stays closed when the trigger already shows the whole value", () => {
     render(
       <Tooltip value="/Users/me/notes.txt">

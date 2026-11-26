@@ -1880,6 +1880,12 @@ input[type="radio"]:active:not(:disabled) {
   background: var(--surface);
   box-shadow: var(--shadow-card);
   overflow: hidden;
+  transition: box-shadow var(--motion-base) var(--ease-out);
+}
+
+.disk-card:hover,
+.disk-card:focus-within {
+  box-shadow: var(--shadow-raised);
 }
 
 .disk-head {
@@ -1924,6 +1930,11 @@ input[type="radio"]:active:not(:disabled) {
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3-5) var(--space-4);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.disk-volume:hover {
+  background: var(--surface-hover);
 }
 
 .disk-scan {
@@ -2621,6 +2632,28 @@ input[type="radio"]:active:not(:disabled) {
   }
 }
 
+.scan-progress-bar {
+  position: relative;
+  overflow: hidden;
+  block-size: 4px;
+  margin-block: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.scan-progress-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: inline-size var(--motion-base) var(--ease-out);
+}
+
+.scan-progress-bar.is-indeterminate .scan-progress-fill {
+  inline-size: 40%;
+  animation: sweep-slide 1.5s var(--ease-standard) infinite;
+}
+
 .scan-progress-figures {
   display: flex;
   flex-wrap: wrap;
@@ -2834,6 +2867,7 @@ input[type="radio"]:active:not(:disabled) {
   cursor: col-resize;
   touch-action: none;
   outline: none;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .split-resizer:hover,
@@ -2908,7 +2942,7 @@ input[type="radio"]:active:not(:disabled) {
   border-radius: var(--radius-md);
   background: var(--surface-raised);
   box-shadow: var(--shadow-soft);
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .chart-scan-overlay.is-error {
@@ -2964,6 +2998,7 @@ input[type="radio"]:active:not(:disabled) {
   border-radius: 50%;
   background: transparent;
   z-index: 1;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .chart-center-button:hover {
@@ -3035,6 +3070,43 @@ input[type="radio"]:active:not(:disabled) {
   font-size: var(--fs-body);
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.tooltip-legend {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-meta);
+}
+
+.tooltip-legend-row {
+  display: contents;
+}
+
+.tooltip-legend-dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.tooltip-legend-label {
+  overflow: hidden;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tooltip-legend-size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
 }
 
 .chart-tooltip em {
@@ -3921,6 +3993,7 @@ input[type="radio"]:active:not(:disabled) {
   gap: var(--space-0-5);
   padding: var(--space-2) var(--space-3);
   font-size: var(--fs-meta);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .issue-row:hover {
@@ -5409,6 +5482,7 @@ button.chip:hover svg {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4-5);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .search-result-name {

@@ -40,7 +40,6 @@
 .start-card:hover:not(:disabled) {
   background: var(--surface-hover);
   box-shadow: var(--shadow-raised);
-  transform: translateY(-1px);
 }
 
 .start-card:active:not(:disabled) {
@@ -102,29 +101,6 @@
 .disk-usage-segment:last-child {
   border-start-end-radius: inherit;
   border-end-end-radius: inherit;
-}
-
-.disk-usage-types {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2-5);
-  margin-block-start: var(--space-1);
-  color: var(--muted);
-  font-size: var(--fs-micro);
-}
-
-.disk-usage-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
-}
-
-.disk-usage-type-dot {
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  flex: 0 0 auto;
 }
 
 @container (inline-size >= 860px) {

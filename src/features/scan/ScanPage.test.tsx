@@ -527,6 +527,57 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-head .chart-scan-overlay")).toBeNull();
   });
 
+  it("fills the bar with the share of the volume it has walked", async () => {
+    const summary = makeSummary("scanning");
+    summary.roots = [
+      {
+        display_path: "/",
+        path_b64: "",
+        volume_id: "vol-1",
+        is_volume_root: true,
+      },
+    ];
+    feed.summary = summary;
+    feed.layout = makeLayout("scanning");
+    feed.volumes = [
+      {
+        id: "vol-1",
+        name: "Macintosh HD",
+        mount: "/",
+        file_system: "apfs",
+        total_bytes: 16384,
+        available_bytes: 8192,
+        used_bytes: 8192,
+        removable: false,
+        network: false,
+        kind: "ssd",
+        is_home: false,
+      },
+    ];
+    renderScanPage();
+
+    const bar = await screen.findByRole("progressbar", {
+      name: "Scan progress",
+    });
+    expect(bar).not.toHaveClass("is-indeterminate");
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+    expect(
+      bar.querySelector<HTMLElement>(".scan-progress-fill")?.style.inlineSize,
+    ).toBe("50%");
+  });
+
+  it("keeps the bar sweeping when the scan has no volume to measure", async () => {
+    feed.summary = makeSummary("scanning");
+    feed.layout = makeLayout("scanning");
+    renderScanPage();
+
+    const bar = await screen.findByRole("progressbar", {
+      name: "Scan progress",
+    });
+    expect(bar).toHaveClass("is-indeterminate");
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+  });
+
   it("names a volume root in the breadcrumb instead of a bare slash", async () => {
     feed.summary = makeSummary("complete");
     feed.volumes = [

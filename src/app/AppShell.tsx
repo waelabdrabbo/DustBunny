@@ -2,9 +2,9 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  BracketsAngleIcon,
   BroomIcon,
-  ClockCounterClockwiseIcon,
-  CodeIcon,
+  ClockIcon,
   GearSixIcon,
   KeyboardIcon,
   PackageIcon,
@@ -50,9 +50,9 @@ const items = [
   { to: "/", key: "nav.scan", icon: ScanIcon, end: true },
   { to: "/cleanup", key: "nav.cleanup", icon: BroomIcon },
   { to: "/apps", key: "nav.apps", icon: PackageIcon },
-  { to: "/runtimes", key: "nav.runtimes", icon: CodeIcon },
+  { to: "/runtimes", key: "nav.runtimes", icon: BracketsAngleIcon },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontalIcon },
-  { to: "/history", key: "nav.history", icon: ClockCounterClockwiseIcon },
+  { to: "/history", key: "nav.history", icon: ClockIcon },
 ];
 
 const SettingsDialog = lazy(() => import("@/features/settings/SettingsDialog"));

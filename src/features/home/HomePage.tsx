@@ -72,6 +72,14 @@ import SizeFigure from "@/components/SizeFigure";
  */
 const RECENT_LOCATIONS = 3;
 
+type UsageSegment = {
+  id: string;
+  label: string;
+  bytes: number;
+  color: string;
+  pct: number;
+};
+
 export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -497,7 +505,7 @@ function VolumeRow({
     const catalogTotal = sorted.reduce((sum, entry) => sum + entry.bytes, 0);
     if (catalogTotal <= 0) return [];
     const scale = Math.min(1, catalogTotal / usage.totalBytes);
-    const top = sorted.slice(0, 4).map((entry) => ({
+    const top: UsageSegment[] = sorted.slice(0, 4).map((entry) => ({
       id: entry.file_type,
       label: t(`types.${entry.file_type}`),
       bytes: entry.bytes,
@@ -508,7 +516,7 @@ function VolumeRow({
     const remainingUsedPct = Math.max(0, usage.usedFraction * 100 - accounted);
     if (remainingUsedPct >= 1.5) {
       top.push({
-        id: "other",
+        id: "remainder",
         label: t("types.other"),
         bytes: Math.max(
           0,
@@ -527,11 +535,6 @@ function VolumeRow({
     usage.usedBytes,
     usage.usedFraction,
   ]);
-  const segmentTooltip = segments.length
-    ? segments
-        .map((seg) => `${seg.label} ${formatBytes(seg.bytes, locale)}`)
-        .join(" · ")
-    : undefined;
   const name = volume.name || volume.mount;
   const tone = volume.network
     ? "network"
@@ -562,9 +565,19 @@ function VolumeRow({
       : action === "rescan"
         ? t("home.rescanVolumeName", { name })
         : t("home.scanVolumeName", { name });
+  const runPrimary = () => {
+    if (action === "open" && run) onOpen(run);
+    else onScan();
+  };
 
   return (
-    <li className="disk-volume">
+    <li
+      className="disk-volume"
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest("button, a")) return;
+        runPrimary();
+      }}
+    >
       <span className={`disk-glyph is-${tone}`} aria-hidden="true">
         <HardDriveIcon size={18} />
       </span>
@@ -601,7 +614,26 @@ function VolumeRow({
       </div>
       <div className="disk-usage">
         {segments.length > 0 ? (
-          <Tooltip hint={segmentTooltip}>
+          <Tooltip
+            content={
+              <ul className="tooltip-legend">
+                {segments.map((segment) => (
+                  <li className="tooltip-legend-row" key={segment.id}>
+                    <span
+                      className="tooltip-legend-dot"
+                      style={{ backgroundColor: segment.color }}
+                    />
+                    <span className="tooltip-legend-label">
+                      {segment.label}
+                    </span>
+                    <span className="tooltip-legend-size">
+                      {formatBytes(segment.bytes, locale)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            }
+          >
             <div className="disk-usage-track" tabIndex={0}>
               <div className="disk-usage-segments">
                 {segments.map((segment) => (
@@ -644,24 +676,11 @@ function VolumeRow({
             <span className={freeClass}>{freeText}</span>
           )}
         </div>
-        {segments.length > 1 ? (
-          <div className="disk-usage-types" aria-hidden="true">
-            {segments.slice(0, 3).map((segment) => (
-              <span key={segment.id} className="disk-usage-type">
-                <span
-                  className="disk-usage-type-dot"
-                  style={{ backgroundColor: segment.color }}
-                />
-                {segment.label}
-              </span>
-            ))}
-          </div>
-        ) : null}
       </div>
       <IconButton
         type="button"
         label={actionName}
-        onClick={action === "open" && run ? () => onOpen(run) : onScan}
+        onClick={runPrimary}
         size="sm"
         className="disk-scan"
       >

@@ -48,4 +48,10 @@ describe("button skin", () => {
       /\.chart-hint\s+button\s*\{[^}]*pointer-events:\s*auto/,
     );
   });
+
+  it("keeps the scan overlay between the pointer and the chart", () => {
+    expect(appCss).toMatch(
+      /\.chart-scan-overlay\s*\{[^}]*pointer-events:\s*auto/,
+    );
+  });
 });

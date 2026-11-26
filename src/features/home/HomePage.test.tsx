@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -361,6 +367,126 @@ describe("HomePage disks", () => {
     ]);
     expect(plain(disks)).toContain("405 GB used");
     expect(plain(disks)).toContain("89 GB free");
+  });
+
+  it("keeps the type legend in the bar tooltip, not under it", async () => {
+    feed.volumes = [
+      volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+    ];
+    feed.history = [
+      historyEntry({
+        id: "typed-run",
+        created_at: "2026-11-05T10:34:00+00:00",
+        roots: ["/"],
+        allocated: 200 * GB,
+        available: false,
+        catalog: {
+          dirs: [],
+          files: [],
+          types: [
+            { file_type: "binary", bytes: 78.5 * GB, files: 4 },
+            { file_type: "archive", bytes: 42.9 * GB, files: 2 },
+            { file_type: "code", bytes: 28.8 * GB, files: 9 },
+          ],
+        },
+      }),
+    ];
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await within(disks).findByText("Macintosh HD");
+    expect(disks.querySelector(".disk-usage-types")).toBeNull();
+
+    const track = disks.querySelector<HTMLElement>(".disk-usage-track");
+    expect(track).not.toBeNull();
+    fireEvent.focus(track as HTMLElement);
+
+    const tip = await screen.findByRole("tooltip");
+    const rows = Array.from(tip.querySelectorAll(".tooltip-legend-row"));
+    const labels = rows.map(
+      (row) => row.querySelector(".tooltip-legend-label")?.textContent,
+    );
+    const sizes = rows.map((row) =>
+      plain(row.querySelector(".tooltip-legend-size") as HTMLElement),
+    );
+    expect(labels).toEqual(["Programs", "Archives", "Code", "Other"]);
+    expect(sizes).toEqual(["78.5 GB", "42.9 GB", "28.8 GB", "150 GB"]);
+  });
+
+  it("starts the volume scan from anywhere on the card body", async () => {
+    feed.volumes = [
+      volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+    ];
+    feed.startScan.mockResolvedValue({ id: "body-scan" });
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await userEvent.click(await within(disks).findByText("Macintosh HD"));
+
+    await waitFor(() =>
+      expect(feed.startScan).toHaveBeenCalledWith(
+        expect.objectContaining({ roots: ["/"], save: true }),
+      ),
+    );
+    expect(feed.startScan).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the recorded run from the card body", async () => {
+    feed.volumes = [
+      volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+    ];
+    feed.history = [
+      historyEntry({
+        id: "volume-run",
+        created_at: "2026-11-05T10:34:00+00:00",
+        roots: ["/"],
+        allocated: 427 * GB,
+      }),
+    ];
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await userEvent.click(await within(disks).findByText("Macintosh HD"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/scan/volume-run",
+      ),
+    );
+    expect(feed.startScan).not.toHaveBeenCalled();
+  });
+
+  it("scans once when the row's own button is used", async () => {
+    feed.volumes = [
+      volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+    ];
+    feed.startScan.mockResolvedValue({ id: "button-scan" });
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await userEvent.click(
+      await within(disks).findByRole("button", {
+        name: "Scan Macintosh HD",
+      }),
+    );
+
+    await waitFor(() => expect(feed.startScan).toHaveBeenCalledTimes(1));
   });
 
   it("groups partitions under their disk and scans the chosen one", async () => {

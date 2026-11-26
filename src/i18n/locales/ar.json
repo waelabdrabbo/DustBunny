@@ -253,6 +253,7 @@
     "pauseLive": "إيقاف التحديثات المباشرة مؤقتًا",
     "resumeLive": "استئناف التحديثات المباشرة",
     "lastUpdated": "حُدّث {{time}}",
+    "progress": "تقدم الفحص",
     "filesScanned": "الملفات: {{count}}",
     "dirsScanned": "المجلدات: {{count}}",
     "errors": "المشكلات: {{count}}",

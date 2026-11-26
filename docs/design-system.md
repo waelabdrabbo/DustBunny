@@ -68,8 +68,8 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
   an `IconButton`, never a raw `<button><svg/></button>`; a control that already owns CSS for a
   compound affordance (the live-updates chip) keeps it and carries a `Tooltip`.
 - **Tooltip** (`src/components/Tooltip.tsx`) — the shared hover/focus hint; one provider in
-  `App.tsx`. `label` for a name, `value` for a path, `hint` for a sentence. Never a native
-  `title`.
+  `App.tsx`. `label` for a name, `value` for a path, `hint` for a sentence, `content` for a
+  legend or other structured rows. Never a native `title`.
 - **Fields** — `TextField`, `SearchField`, `Select`: filled `--field-bg`, 10px radius, no
   border. Focus is an inset 1.5px ring in `--focus`, drawn on `:focus` (not `:focus-visible`),
   so it survives a scroll container's edge. A `compact` `Select` sits in a toolbar beside
@@ -77,14 +77,15 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
   `SearchField` is a 32px pill for the same reason. A toolbar `Select` that needs a name
   takes an `icon` and an `aria-label` instead of a visible label.
 - **Cards and panels** — `--surface`, 14px radius, no border, `--shadow-card` at rest. A
-  clickable card may rise on hover to `--shadow-raised` and 1px of lift. A floating layer
+  clickable card may raise its shadow on hover to `--shadow-raised`. A floating layer
   (dialog, menu, tooltip, toast, popover) uses `--shadow-soft` or `--shadow-dialog`. A page
   head takes `--shadow-head` only once the body scrolls under it. A full-height pane that meets
   a footer keeps a `--space-5` block-end inset in the page body, so its bottom shadow can paint
   instead of being clipped at the footer. Nothing else casts.
 - **Rows** — a list row owns its own radius and hover fill; rows are separated by 2px of
-  space, not by a rule. A table header is 12px `--muted` sentence case on the surface, with
-  no band and no rule.
+  space, not by a rule. A row inside a hoverable card takes that card's `--surface-hover`
+  rather than `--row-hover`, so the two fills never stack into a third tone. A table header
+  is 12px `--muted` sentence case on the surface, with no band and no rule.
 - **Tags, chips, kbd** — round, filled `--control-bg` (or a 13% status tint), 22px tall,
   sentence case. `Kbd` is 20px round.
 - **Segmented control, tabs** — a `--track` pill containing `--track-active` pills. An active
