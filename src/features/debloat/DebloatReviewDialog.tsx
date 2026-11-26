@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { WarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { localizedState, restartKey, riskKey } from "@/lib/debloat";
+import { useHeldValue } from "@/lib/useHeldValue";
 import type { DebloatPlan } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
@@ -36,6 +37,7 @@ export default function DebloatReviewDialog({
   onApply,
 }: Props) {
   const { t } = useTranslation();
+  const shownPlan = useHeldValue(open, plan);
   const canApply = Boolean(
     plan && plan.changes.length > 0 && (!plan.requires_consent || consent),
   );
@@ -49,44 +51,46 @@ export default function DebloatReviewDialog({
       <DialogShell
         title={t("debloat.review")}
         description={t("debloat.reviewSubtitle", {
-          os: plan?.os_name ?? "",
+          os: shownPlan?.os_name ?? "",
         })}
         className="debloat-review-dialog"
       >
-        {plan ? (
+        {shownPlan ? (
           <div className="debloat-review-body dialog-body">
             <dl className="debloat-review-facts">
               <div>
                 <dt>
                   {t("debloat.changeCount", {
-                    count: plan.changes.length,
+                    count: shownPlan.changes.length,
                   })}
                 </dt>
                 <dd>{t("debloat.reviewChangesHint")}</dd>
               </div>
               <div>
                 <dt>
-                  {t("debloat.reviewSkipped", { count: plan.skipped.length })}
+                  {t("debloat.reviewSkipped", {
+                    count: shownPlan.skipped.length,
+                  })}
                 </dt>
                 <dd>{t("debloat.reviewSkippedHint")}</dd>
               </div>
               <div>
                 <dt>{t("debloat.reviewAccess")}</dt>
                 <dd>
-                  {plan.requires_admin
+                  {shownPlan.requires_admin
                     ? t("debloat.reviewAdminNeeded")
                     : t("debloat.reviewAdminNotNeeded")}
                 </dd>
               </div>
               <div>
                 <dt>{t("debloat.reviewRestart")}</dt>
-                <dd>{t(restartKey[plan.restart])}</dd>
+                <dd>{t(restartKey[shownPlan.restart])}</dd>
               </div>
             </dl>
 
-            {plan.warnings.length > 0 ? (
+            {shownPlan.warnings.length > 0 ? (
               <ul className="debloat-review-warnings" role="list">
-                {plan.warnings.map((warning) => (
+                {shownPlan.warnings.map((warning) => (
                   <li key={warning}>
                     <WarningIcon size={14} aria-hidden="true" />
                     <span>{warning}</span>
@@ -95,7 +99,7 @@ export default function DebloatReviewDialog({
               </ul>
             ) : null}
 
-            {plan.changes.length === 0 ? (
+            {shownPlan.changes.length === 0 ? (
               <p className="debloat-review-empty">
                 {t("debloat.noChangesBody")}
               </p>
@@ -104,7 +108,7 @@ export default function DebloatReviewDialog({
                 className="debloat-review-list"
                 aria-label={t("debloat.reviewListLabel")}
               >
-                {plan.changes.map((change) => (
+                {shownPlan.changes.map((change) => (
                   <li key={change.tweak.id} className="debloat-review-item">
                     <div className="debloat-review-item-head">
                       <strong>{change.tweak.name}</strong>
@@ -127,15 +131,15 @@ export default function DebloatReviewDialog({
               </ul>
             )}
 
-            {plan.skipped.length > 0 ? (
+            {shownPlan.skipped.length > 0 ? (
               <details className="debloat-review-skipped">
                 <summary>
                   {t("debloat.reviewSkippedTitle", {
-                    count: plan.skipped.length,
+                    count: shownPlan.skipped.length,
                   })}
                 </summary>
                 <ul>
-                  {plan.skipped.map((item) => (
+                  {shownPlan.skipped.map((item) => (
                     <li key={item.tweak.id}>
                       <strong>{item.tweak.name}</strong>
                       <span>{item.blocked_reason}</span>
@@ -145,7 +149,7 @@ export default function DebloatReviewDialog({
               </details>
             ) : null}
 
-            {plan.requires_consent ? (
+            {shownPlan.requires_consent ? (
               <label className="debloat-consent">
                 <Checkbox
                   tone="warning"

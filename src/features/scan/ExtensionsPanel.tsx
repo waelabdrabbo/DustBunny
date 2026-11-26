@@ -813,7 +813,8 @@ function ExtensionsList({
                     <span className="ext-meta">
                       {t(`types.${row.file_type}`)} ·{" "}
                       {t("extensions.fileCount", {
-                        count: formatCount(row.files, locale),
+                        count: row.files,
+                        formatted: formatCount(row.files, locale),
                       })}
                     </span>
                   </span>

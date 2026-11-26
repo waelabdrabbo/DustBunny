@@ -1019,7 +1019,8 @@ export default function ScanPage() {
                   {scanning && progress && tab !== "results" ? (
                     <span className="scan-updated">
                       {t("scan.filesScanned", {
-                        count: formatCount(progress.total_files, locale),
+                        count: progress.total_files,
+                        formatted: formatCount(progress.total_files, locale),
                       })}
                     </span>
                   ) : null}
@@ -1366,13 +1367,15 @@ export default function ScanPage() {
                 <div className="scan-progress-figures">
                   <span>
                     {t("scan.filesScanned", {
-                      count: formatCount(progress.total_files, locale),
+                      count: progress.total_files,
+                      formatted: formatCount(progress.total_files, locale),
                     })}
                   </span>
                   <span>{formatBytes(progress.allocated, locale)}</span>
                   <span>
                     {t("scan.dirsScanned", {
-                      count: formatCount(progress.dirs_visited, locale),
+                      count: progress.dirs_visited,
+                      formatted: formatCount(progress.dirs_visited, locale),
                     })}
                   </span>
                   {progress.errors > 0 ? (

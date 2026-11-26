@@ -37,6 +37,7 @@ import {
 } from "@/lib/format";
 import { canQuickLook } from "@/lib/quickLook";
 import { useAppStore } from "@/lib/store";
+import { useHeldValue } from "@/lib/useHeldValue";
 import type {
   AppActionMode,
   AppActionPlan,
@@ -323,6 +324,8 @@ function AppReviewDialog({
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<AppActionPlan | null>(null);
+  const shownRequest = useHeldValue(Boolean(request), request);
+  const shownPlan = useHeldValue(Boolean(request), plan);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeError, setExecuteError] = useState<string | null>(null);
   const [deleteMode, setDeleteMode] = useState<DeleteMode>("trash");
@@ -383,12 +386,12 @@ function AppReviewDialog({
     onError: (error) => setExecuteError(errorMessage(error)),
   });
 
-  const app = request?.app ?? null;
+  const app = shownRequest?.app ?? null;
   const running = Boolean(app?.running);
-  const size = formatBytes(plan?.total_allocated ?? 0, locale);
-  const actionLabel = plan
+  const size = formatBytes(shownPlan?.total_allocated ?? 0, locale);
+  const actionLabel = shownPlan
     ? t(
-        request?.mode === "reset"
+        shownRequest?.mode === "reset"
           ? deleteMode === "permanent"
             ? "apps.executeResetPermanent"
             : "apps.executeReset"
@@ -397,7 +400,7 @@ function AppReviewDialog({
             : "apps.executeUninstall",
         { size },
       )
-    : t(request?.mode === "reset" ? "apps.reset" : "apps.uninstall");
+    : t(shownRequest?.mode === "reset" ? "apps.reset" : "apps.uninstall");
   const canConfirm = Boolean(
     plan && plan.items.length > 0 && !running && !executeMutation.isPending,
   );
@@ -435,13 +438,13 @@ function AppReviewDialog({
       {app ? (
         <DialogShell
           title={t(
-            request?.mode === "reset"
+            shownRequest?.mode === "reset"
               ? "apps.resetTitle"
               : "apps.uninstallTitle",
             { name: app.name },
           )}
           description={t(
-            request?.mode === "reset"
+            shownRequest?.mode === "reset"
               ? "apps.resetExplanation"
               : "apps.uninstallExplanation",
           )}
@@ -485,16 +488,16 @@ function AppReviewDialog({
                 detail={planError}
                 onRetry={() => request && requestNext(request)}
               />
-            ) : plan ? (
+            ) : shownPlan ? (
               <>
                 <ReviewLedger>
                   {t(
-                    plan.items.length === 1
+                    shownPlan.items.length === 1
                       ? "cleanup.ledgerOne"
                       : "cleanup.ledgerMany",
                     {
-                      count: formatCount(plan.items.length, locale),
-                      size: formatBytes(plan.total_allocated, locale),
+                      count: formatCount(shownPlan.items.length, locale),
+                      size: formatBytes(shownPlan.total_allocated, locale),
                       mode:
                         deleteMode === "permanent"
                           ? t("cleanup.deletePermanently")
@@ -503,7 +506,7 @@ function AppReviewDialog({
                   )}
                 </ReviewLedger>
                 <ReviewList className="apps-review-list">
-                  {plan.items.map((item) => (
+                  {shownPlan.items.map((item) => (
                     <ReviewRow
                       key={item.path_b64 || item.path}
                       safety={item.safety}
@@ -517,7 +520,7 @@ function AppReviewDialog({
                     />
                   ))}
                 </ReviewList>
-                {plan.warnings.map((warning) => (
+                {shownPlan.warnings.map((warning) => (
                   <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
                 <DeleteModeField value={deleteMode} onChange={setDeleteMode} />

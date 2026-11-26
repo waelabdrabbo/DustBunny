@@ -44,6 +44,7 @@ import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
+import { useHeldValue } from "@/lib/useHeldValue";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import BrandIllustration from "@/components/BrandIllustration";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
@@ -294,6 +295,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const deferredSearch = useDeferredValue(search);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
+  const shownPlan = useHeldValue(reviewOpen, plan);
   const [mode, setMode] = useState<"trash" | "permanent">("trash");
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
@@ -1786,19 +1788,19 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           description={t("cleanup.reviewSubtitle")}
           className="cleanup-dialog"
         >
-          {plan ? (
+          {shownPlan ? (
             <>
               <div className="dialog-body">
                 <ReviewLedger>
                   {t(
                     pluralize(
-                      plan.items.length,
+                      shownPlan.items.length,
                       "cleanup.ledgerOne",
                       "cleanup.ledgerMany",
                     ),
                     {
-                      count: formatCount(plan.items.length, locale),
-                      size: formatBytes(plan.total_allocated, locale),
+                      count: formatCount(shownPlan.items.length, locale),
+                      size: formatBytes(shownPlan.total_allocated, locale),
                       mode:
                         mode === "permanent"
                           ? t("cleanup.deletePermanently")
@@ -1807,11 +1809,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   )}
                 </ReviewLedger>
                 <CleanupReviewList
-                  items={plan.items}
+                  items={shownPlan.items}
                   selectedById={selectedById}
                   locale={locale}
                 />
-                {plan.warnings.map((warning) => (
+                {shownPlan.warnings.map((warning) => (
                   <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
                 {duplicateConflicts > 0 ? (
@@ -1838,10 +1840,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 >
                   {mode === "permanent"
                     ? t("cleanup.executeDelete", {
-                        size: formatBytes(plan.total_allocated, locale),
+                        size: formatBytes(shownPlan.total_allocated, locale),
                       })
                     : t("cleanup.executeTrash", {
-                        size: formatBytes(plan.total_allocated, locale),
+                        size: formatBytes(shownPlan.total_allocated, locale),
                       })}
                 </Button>
               </DialogActions>

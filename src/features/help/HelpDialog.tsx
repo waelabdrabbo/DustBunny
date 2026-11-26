@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  BookOpenTextIcon,
-  CheckIcon,
-  CopyIcon,
-} from "@phosphor-icons/react";
+import { BookOpenTextIcon, CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -13,6 +9,7 @@ import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/format";
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
+import { useHeldValue } from "@/lib/useHeldValue";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
@@ -70,6 +67,7 @@ const CHART_KEY_HINTS = [
 export default function HelpDialog() {
   const open = useAppStore((state) => state.helpOpen);
   const closeHelp = useAppStore((state) => state.closeHelp);
+  const showBody = useHeldValue(open, open);
 
   return (
     <Dialog.Root
@@ -79,7 +77,7 @@ export default function HelpDialog() {
       }}
     >
       <DialogShell className="help-dialog" aria-describedby={undefined}>
-        {open ? <HelpBody /> : null}
+        {showBody ? <HelpBody /> : null}
       </DialogShell>
     </Dialog.Root>
   );

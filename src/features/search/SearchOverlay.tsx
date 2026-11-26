@@ -43,6 +43,7 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
+import { usePresence } from "@/lib/usePresence";
 import SearchField from "@/components/SearchField";
 import RetryAction from "@/components/RetryAction";
 import { LiveMark } from "@/components/LiveMark";
@@ -84,13 +85,13 @@ function useDebounced<T>(value: T, delay: number): T {
 
 export default function SearchOverlay() {
   const open = useAppStore((state) => state.searchOpen);
-  if (!open) return null;
-  return <SearchOverlayContent />;
+  const { present } = usePresence(open);
+  if (!present) return null;
+  return <SearchOverlayContent open={open} />;
 }
 
-function SearchOverlayContent() {
+function SearchOverlayContent({ open }: { open: boolean }) {
   const { t, i18n } = useTranslation();
-  const open = true;
   const setOpen = useAppStore((state) => state.setSearchOpen);
   const entry = useAppStore((state) => state.searchEntry);
   const activeScanId = useAppStore((state) => state.activeScanId);

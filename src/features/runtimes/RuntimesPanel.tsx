@@ -17,6 +17,7 @@ import { api, onRuntimesProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { useHeldValue } from "@/lib/useHeldValue";
 import type {
   RuntimeGroup,
   RuntimeItem,
@@ -384,6 +385,8 @@ function RuntimeReviewDialog({
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<RuntimePlan | null>(null);
+  const shownIds = useHeldValue(Boolean(itemIds), itemIds);
+  const shownPlan = useHeldValue(Boolean(itemIds), plan);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeError, setExecuteError] = useState<string | null>(null);
   const [steps, setSteps] = useState<Record<string, StepState>>({});
@@ -481,7 +484,7 @@ function RuntimeReviewDialog({
         if (!next && !running) onClose();
       }}
     >
-      {itemIds ? (
+      {shownIds ? (
         <DialogShell
           title={t("runtimes.reviewTitle")}
           description={t("runtimes.reviewExplanation")}
@@ -494,19 +497,19 @@ function RuntimeReviewDialog({
                 detail={planError}
                 onRetry={() => itemIds && requestPlan(itemIds)}
               />
-            ) : plan ? (
+            ) : shownPlan ? (
               <>
                 <ReviewLedger>
                   {t("runtimes.ledger", {
-                    count: plan.steps.length,
-                    size: formatBytes(plan.total_bytes, locale),
+                    count: shownPlan.steps.length,
+                    size: formatBytes(shownPlan.total_bytes, locale),
                   })}
                 </ReviewLedger>
                 <ol
                   className="runtimes-review-list"
                   aria-label={t("runtimes.stepsLabel")}
                 >
-                  {plan.steps.map((step) => (
+                  {shownPlan.steps.map((step) => (
                     <li
                       key={step.id}
                       className="runtimes-review-step"
@@ -568,7 +571,7 @@ function RuntimeReviewDialog({
                     </li>
                   ))}
                 </ol>
-                {plan.warnings.map((warning) => (
+                {shownPlan.warnings.map((warning) => (
                   <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
               </>
@@ -595,7 +598,7 @@ function RuntimeReviewDialog({
                 onClick={() => plan && executeMutation.mutate(plan)}
               >
                 {t("runtimes.execute", {
-                  size: formatBytes(plan?.total_bytes ?? 0, locale),
+                  size: formatBytes(shownPlan?.total_bytes ?? 0, locale),
                 })}
               </Button>
             ) : null}

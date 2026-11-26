@@ -475,6 +475,7 @@ function CompareSide({
 }
 
 function DuplicateCompareDialog({
+  open,
   group,
   candidate,
   locale,
@@ -482,6 +483,7 @@ function DuplicateCompareDialog({
   onReveal,
   onClose,
 }: {
+  open: boolean;
   group: DuplicateGroupDetail;
   candidate: DuplicateMember;
   locale: string;
@@ -509,9 +511,9 @@ function DuplicateCompareDialog({
 
   return (
     <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
       <DialogShell
@@ -609,6 +611,7 @@ export default function DuplicateGroupList({
     groupId: number;
     nodeId: number;
   } | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const layout = useMemo(() => {
     const headerIndex: number[] = [];
@@ -724,9 +727,10 @@ export default function DuplicateGroupList({
                       locale={locale}
                       onToggle={onToggleMember}
                       onKeep={onKeep}
-                      onCompare={(groupId, nodeId) =>
-                        setCompare({ groupId, nodeId })
-                      }
+                      onCompare={(groupId, nodeId) => {
+                        setCompare({ groupId, nodeId });
+                        setCompareOpen(true);
+                      }}
                       menuItems={menuItems}
                     />
                   </div>
@@ -751,12 +755,13 @@ export default function DuplicateGroupList({
       ) : null}
       {compareGroup && compareCandidate ? (
         <DuplicateCompareDialog
+          open={compareOpen}
           group={compareGroup}
           candidate={compareCandidate}
           locale={locale}
           revealLabel={revealLabel}
           onReveal={onReveal}
-          onClose={() => setCompare(null)}
+          onClose={() => setCompareOpen(false)}
         />
       ) : null}
     </div>

@@ -2391,7 +2391,7 @@ input[type="radio"]:active:not(:disabled) {
   position: fixed;
   pointer-events: none;
   z-index: var(--z-toast);
-  inset-block-end: 20px;
+  inset-block-start: calc(var(--titlebar-height) + var(--space-3));
   inset-inline-end: 22px;
   display: flex;
   flex-direction: column;
@@ -2750,6 +2750,10 @@ input[type="radio"]:active:not(:disabled) {
   flex-direction: column;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.scan-tabpanel,
+.coverage-panel {
   padding: 0 var(--space-4) var(--page-end-pad);
   margin: 0 calc(var(--space-4) * -1) calc(var(--page-end-pad) * -1);
 }
@@ -3944,20 +3948,14 @@ input[type="radio"]:active:not(:disabled) {
   flex-direction: column;
   gap: var(--space-4);
   margin-block-start: var(--space-4);
-  max-block-size: 420px;
-  overflow: auto;
 }
 
 .issue-group-head {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin: 0;
   padding-block-end: var(--space-2);
-  background: var(--surface);
   font-size: var(--fs-body);
   font-weight: 600;
 }
@@ -3984,7 +3982,8 @@ input[type="radio"]:active:not(:disabled) {
   margin: 0;
   padding: 0;
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  max-block-size: 240px;
+  overflow: auto;
 }
 
 .issue-row {

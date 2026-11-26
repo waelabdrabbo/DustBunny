@@ -234,13 +234,15 @@ export default function CleanupPage() {
             <div className="scan-progress-figures">
               <span>
                 {t("scan.filesScanned", {
-                  count: formatCount(progress.total_files, locale),
+                  count: progress.total_files,
+                  formatted: formatCount(progress.total_files, locale),
                 })}
               </span>
               <span>{formatBytes(progress.allocated, locale)}</span>
               <span>
                 {t("scan.dirsScanned", {
-                  count: formatCount(progress.dirs_visited, locale),
+                  count: progress.dirs_visited,
+                  formatted: formatCount(progress.dirs_visited, locale),
                 })}
               </span>
               {progress.errors > 0 ? (
@@ -391,7 +393,8 @@ export default function CleanupPage() {
             <span aria-hidden="true">·</span>
             <span>
               {t("cleanup.scannedFiles", {
-                count: formatCount(summary.totals.files, locale),
+                count: summary.totals.files,
+                formatted: formatCount(summary.totals.files, locale),
               })}
             </span>
           </p>

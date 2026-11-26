@@ -14,6 +14,42 @@ describe("i18n CLDR pluralization", () => {
     expect(i18n.t("home.volume", { count: 2 })).toBe("2 volumes");
   });
 
+  it("keeps one file or folder singular", async () => {
+    await setLanguage("en");
+    expect(i18n.t("extensions.fileCount", { count: 1, formatted: "1" })).toBe(
+      "1 file",
+    );
+    expect(i18n.t("extensions.fileCount", { count: 2, formatted: "2" })).toBe(
+      "2 files",
+    );
+    expect(i18n.t("scan.filesScanned", { count: 1, formatted: "1" })).toBe(
+      "1 file",
+    );
+    expect(i18n.t("scan.dirsScanned", { count: 1, formatted: "1" })).toBe(
+      "1 folder",
+    );
+    expect(i18n.t("cleanup.scannedFiles", { count: 1, formatted: "1" })).toBe(
+      "1 file",
+    );
+
+    await setLanguage("ar");
+    expect(i18n.t("extensions.fileCount", { count: 1, formatted: "1" })).toBe(
+      "ملف واحد",
+    );
+    expect(i18n.t("extensions.fileCount", { count: 2, formatted: "2" })).toBe(
+      "ملفان",
+    );
+    expect(i18n.t("extensions.fileCount", { count: 5, formatted: "5" })).toBe(
+      "5 ملفات",
+    );
+    expect(i18n.t("extensions.fileCount", { count: 11, formatted: "11" })).toBe(
+      "11 ملفًا",
+    );
+    expect(i18n.t("cleanup.scannedFiles", { count: 1, formatted: "1" })).toBe(
+      "الملفات: ملف واحد",
+    );
+  });
+
   it("resolves all six Arabic CLDR plural forms", async () => {
     await setLanguage("ar");
     expect(i18n.t("debloat.changeCount", { count: 0 })).toBe("لا توجد تغييرات");

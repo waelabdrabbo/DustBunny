@@ -6,6 +6,7 @@ import { api, onCloudConnect } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { providerLabel } from "@/lib/remote";
 import type { CloudConnectEvent } from "@/lib/types";
+import { useHeldValue } from "@/lib/useHeldValue";
 
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
@@ -26,6 +27,7 @@ export default function CloudConnectDialog({
 }: Props) {
   const { t } = useTranslation();
   const [event, setEvent] = useState<CloudConnectEvent | null>(null);
+  const shownProvider = useHeldValue(open, provider);
   const [error, setError] = useState<string | null>(null);
   const finishedRef = useRef(onFinished);
   const closeRef = useRef(onOpenChange);
@@ -86,7 +88,7 @@ export default function CloudConnectDialog({
     <Dialog.Root open={open} onOpenChange={(next) => !next && cancel()}>
       <DialogShell
         title={t("connections.connectProvider", {
-          provider: providerLabel(provider) || provider,
+          provider: providerLabel(shownProvider) || shownProvider,
         })}
         description={t("connections.browserHint")}
         headerActions={

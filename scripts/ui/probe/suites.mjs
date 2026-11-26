@@ -6564,6 +6564,60 @@ export async function rtlSuite(page) {
         },
       ),
     );
+    // A toast docks at the inline-end corner, so it mirrors left in Arabic.
+    await page.click(".apps-toolbar .icon-button");
+    const toastSeen = await page
+      .waitForSelector(".toast", 10000)
+      .then(() => true)
+      .catch(() => false);
+    if (toastSeen) {
+      const toastRtl = await page.evaluate(`(function(){
+        var toast = document.querySelector('.toast');
+        var rect = toast.getBoundingClientRect();
+        return {
+          dir: document.documentElement.dir,
+          top: Math.round(rect.top),
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          innerWidth: innerWidth,
+          innerHeight: innerHeight,
+          text: toast.textContent.trim()
+        };
+      })()`);
+      checks.push(
+        check(
+          "rtl.toasts",
+          toastRtl.dir === "rtl" &&
+            toastRtl.top >= 0 &&
+            toastRtl.top < toastRtl.innerHeight / 2 &&
+            toastRtl.left >= 0 &&
+            toastRtl.left <= 40 &&
+            toastRtl.innerWidth - toastRtl.right > toastRtl.innerWidth / 2 &&
+            /[\u0600-\u06FF]/.test(toastRtl.text),
+          {
+            phase: 5,
+            expected:
+              "a toast mirrors to the top leading corner in RTL and keeps its Arabic copy",
+            actual: toastRtl,
+            selector: ".toast-viewport",
+            target: "src/components/ToastViewport.tsx",
+          },
+        ),
+      );
+      await page.evaluate(
+        `document.querySelectorAll('.toast button').forEach(function(button){ button.click(); })`,
+      );
+      await sleep(350);
+    } else {
+      checks.push(
+        skipped("rtl.toasts", {
+          phase: 5,
+          detail: "the applications refresh did not raise a toast",
+          target: "src/components/ToastViewport.tsx",
+        }),
+      );
+    }
+
     const duplicatesSeed = readSeed();
     const duplicatesScanId =
       duplicatesSeed?.scanId ?? duplicatesSeed?.scanIds?.[0] ?? null;
@@ -7221,12 +7275,12 @@ export async function motionSuite(page) {
   checks.push(
     check(
       "motion.tokens",
-      tokens.fast === "150ms" &&
-        tokens.overlay === "300ms" &&
+      tokens.fast === "140ms" &&
+        tokens.overlay === "260ms" &&
         tokens.ease.startsWith("cubic-bezier"),
       {
         phase: 5,
-        expected: "150ms micro, 300ms overlay, natural easing token",
+        expected: "140ms micro, 260ms overlay, natural easing token",
         actual: tokens,
         selector: ":root",
         target: "src/styles/app.css",
@@ -7339,6 +7393,72 @@ export async function motionSuite(page) {
         target: "src/styles/motion.css",
       }),
     );
+  }
+
+  // A settings dialog keeps its rows mounted through the exit, so the closing
+  // frame fades copy rather than an empty card.
+  if (reduced) {
+    checks.push(
+      skipped("motion.settings-exit", {
+        phase: 3,
+        detail:
+          "Reduce Motion is on; the settings dialog closes without an exit",
+        target: "src/features/settings/SettingsDialog.tsx",
+      }),
+    );
+  } else {
+    await page.keyboard.press(`${mod}+,`);
+    const settingsOpened = await page
+      .waitForSelector(".settings-dialog", 4000)
+      .then(() => true)
+      .catch(() => false);
+    if (settingsOpened) {
+      await sleep(250);
+      await page.keyboard.press("Escape");
+      await sleep(40);
+      const closingSettings = await page.evaluate(`(function(){
+        var content = document.querySelector('.settings-dialog');
+        return {
+          present: !!content,
+          state: content ? content.getAttribute('data-state') : null,
+          animation: content ? getComputedStyle(content).animationName : null,
+          rows: content ? content.querySelectorAll('.settings-row').length : 0
+        };
+      })()`);
+      checks.push(
+        check(
+          "motion.settings-exit",
+          closingSettings.present &&
+            closingSettings.state === "closed" &&
+            closingSettings.animation === "motion-dialog-out" &&
+            closingSettings.rows > 0,
+          {
+            phase: 3,
+            expected:
+              "a closing settings dialog keeps its rows while the exit animation runs",
+            actual: closingSettings,
+            selector: ".settings-dialog",
+            target: "src/features/settings/SettingsDialog.tsx",
+          },
+        ),
+      );
+      for (let waited = 0; waited < 2000; waited += 50) {
+        if (
+          await page.evaluate(`!document.querySelector('.settings-dialog')`)
+        ) {
+          break;
+        }
+        await sleep(50);
+      }
+    } else {
+      checks.push(
+        skipped("motion.settings-exit", {
+          phase: 3,
+          detail: "the Settings shortcut did not open the dialog",
+          target: "src/features/settings/SettingsDialog.tsx",
+        }),
+      );
+    }
   }
 
   // Dropdowns expand from their trigger's transform origin.
@@ -8476,6 +8596,49 @@ export async function debloatSuite(page) {
       },
     ),
   );
+
+  // A clipped category name opens the full name as a hint.
+  const clippedLabels = await page.evaluate(`(function(){
+    return Array.prototype.slice.call(document.querySelectorAll('.debloat-posture-label'))
+      .filter(function(el){ return el.scrollWidth > el.clientWidth + 1; })
+      .map(function(el){ return el.textContent.trim(); });
+  })()`);
+  if (clippedLabels.length > 0) {
+    const hintedLabel = await page.evaluate(`(function(){
+      var el = Array.prototype.slice.call(document.querySelectorAll('.debloat-posture-label'))
+        .find(function(node){ return node.scrollWidth > node.clientWidth + 1; });
+      if (!el) return null;
+      el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      return el.textContent.trim();
+    })()`);
+    await sleep(450);
+    const labelHint = await page.evaluate(`(function(){
+      var tip = document.querySelector('.tooltip');
+      return tip ? tip.textContent.trim() : null;
+    })()`);
+    await page.evaluate(`(function(){
+      var el = Array.prototype.slice.call(document.querySelectorAll('.debloat-posture-label'))
+        .find(function(node){ return node.scrollWidth > node.clientWidth + 1; });
+      if (el) el.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, pointerType: 'mouse' }));
+    })()`);
+    checks.push(
+      check("debloat.rail-label-hint", labelHint === hintedLabel, {
+        phase: 5,
+        expected: "hovering a clipped rail category shows its full name",
+        actual: { label: hintedLabel, hint: labelHint },
+        selector: ".debloat-posture-label",
+        target: "src/features/debloat/DebloatPage.tsx",
+      }),
+    );
+  } else {
+    checks.push(
+      skipped("debloat.rail-label-hint", {
+        phase: 5,
+        detail: "no rail category name is clipped at this width",
+        target: "src/features/debloat/DebloatPage.tsx",
+      }),
+    );
+  }
 
   // Switch to another category in the rail and confirm the ledger updates.
   const switched = await page.evaluate(`(function(){
@@ -9869,6 +10032,97 @@ export async function runtimesSuite(page) {
             target: "src/features/runtimes/RuntimesPanel.tsx",
           }),
     );
+
+    // Toasts dock at the window's top trailing corner, clear of the page
+    // footer, so a selection bar's primary action stays reachable.
+    const toastScanId = firstScanId();
+    if (toastScanId) {
+      await goRoute(page, `#/scan/${toastScanId}?tab=results`, ".scan-tabs");
+      await page.click("#scan-tab-results").catch(() => {});
+      await sleep(250);
+      await page.evaluate(`(function(){
+        var row = document.querySelector('.child-main');
+        if (row) { row.focus(); row.click(); }
+      })()`);
+      await sleep(200);
+      await page.keyboard.press(`${primaryMod()}+Shift+c`);
+      await sleep(250);
+      await goRoute(page, "#/runtimes", ".runtimes-page");
+      await sleep(400);
+      const toastFit = await page.evaluate(`(function(){
+        var toast = document.querySelector('.toast');
+        var bar = document.querySelector('.selection-bar');
+        var primary = bar ? bar.querySelector('.button.primary') : null;
+        var viewport = document.querySelector('.toast-viewport');
+        var box = function(el){
+          if (!el) return null;
+          var r = el.getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) };
+        };
+        var overlap = function(a, b){
+          return !!a && !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        };
+        var toastBox = box(toast);
+        var barBox = box(bar);
+        var primaryBox = box(primary);
+        return {
+          toast: toastBox,
+          bar: barBox,
+          primary: primaryBox,
+          viewport: { width: innerWidth, height: innerHeight },
+          topInset: toastBox ? toastBox.top : null,
+          trailingInset: toastBox ? innerWidth - toastBox.right : null,
+          coversPrimary: overlap(toastBox, primaryBox),
+          coversBar: overlap(toastBox, barBox),
+          anchored: viewport
+            ? getComputedStyle(viewport).insetBlockStart
+            : null
+        };
+      })()`);
+      if (toastFit.toast && toastFit.bar) {
+        checks.push(
+          check(
+            "runtimes.toast-top-trailing",
+            toastFit.topInset != null &&
+              toastFit.topInset < toastFit.viewport.height / 2 &&
+              toastFit.trailingInset != null &&
+              toastFit.trailingInset >= 0 &&
+              toastFit.trailingInset <= 40 &&
+              !toastFit.coversPrimary &&
+              !toastFit.coversBar,
+            {
+              phase: 5,
+              expected:
+                "a toast docks at the top trailing corner of the window, at most 40px in, clear of the selection footer",
+              actual: toastFit,
+              selector: ".toast-viewport",
+              target: "src/components/ToastViewport.tsx",
+            },
+          ),
+        );
+        await page.evaluate(
+          `document.querySelectorAll('.toast button').forEach(function(button){ button.click(); })`,
+        );
+        await sleep(400);
+      } else {
+        checks.push(
+          skipped("runtimes.toast-top-trailing", {
+            phase: 5,
+            detail:
+              "the scan copy toast or the selection footer did not render",
+            target: "src/components/ToastViewport.tsx",
+          }),
+        );
+      }
+    } else {
+      checks.push(
+        skipped("runtimes.toast-top-trailing", {
+          phase: 5,
+          detail: "no seeded scan to copy a path from",
+          target: "src/components/ToastViewport.tsx",
+        }),
+      );
+    }
 
     const reviewReady =
       layout.checked > 0 &&

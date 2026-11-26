@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
+import { useHeldValue } from "@/lib/useHeldValue";
 import type {
   ScanOrigin,
   SshAuthMethod,
@@ -74,6 +75,7 @@ export default function RemoteReconnectDialog() {
   const [form, setForm] = useState<FormState | null>(
     sshOrigin ? fromOrigin(sshOrigin) : null,
   );
+  const shownForm = useHeldValue(Boolean(sshOrigin), form);
   const [probe, setProbe] = useState<SshProbeResponse | null>(null);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -148,32 +150,32 @@ export default function RemoteReconnectDialog() {
         description={t("connections.reconnectHint")}
         className="reconnect-dialog"
       >
-        {form ? (
+        {shownForm ? (
           <div className="connection-form dialog-body">
             <div className="field-row">
               <TextField
                 label={t("connections.host")}
                 dir="ltr"
-                value={form.host}
+                value={shownForm.host}
                 onChange={(event) => update("host", event.target.value)}
               />
               <TextField
                 fieldClassName="narrow-field"
                 label={t("connections.port")}
                 numeric
-                value={form.port}
+                value={shownForm.port}
                 onChange={(event) => update("port", event.target.value)}
               />
             </div>
             <TextField
               label={t("connections.user")}
               dir="ltr"
-              value={form.user}
+              value={shownForm.user}
               onChange={(event) => update("user", event.target.value)}
             />
             <FormField label={t("connections.auth")}>
               <Select
-                value={form.method}
+                value={shownForm.method}
                 onValueChange={(value) =>
                   update("method", value as SshAuthMethod)
                 }
@@ -188,20 +190,20 @@ export default function RemoteReconnectDialog() {
             <TextField
               label={t("connections.folder")}
               dir="ltr"
-              value={form.root}
+              value={shownForm.root}
               onChange={(event) => update("root", event.target.value)}
             />
-            {form.method === "password" ? (
+            {shownForm.method === "password" ? (
               <TextField
                 label={t("connections.password")}
                 dir="ltr"
                 type="password"
                 autoComplete="current-password"
-                value={form.password}
+                value={shownForm.password}
                 onChange={(event) => update("password", event.target.value)}
               />
             ) : null}
-            {form.method === "key" ? (
+            {shownForm.method === "key" ? (
               <>
                 <FormField label={t("connections.keyPath")}>
                   <div className="field-with-action">
@@ -209,7 +211,7 @@ export default function RemoteReconnectDialog() {
                       className="field"
                       dir="ltr"
                       placeholder="~/.ssh/id_ed25519"
-                      value={form.keyPath}
+                      value={shownForm.keyPath}
                       onChange={(event) =>
                         update("keyPath", event.target.value)
                       }
@@ -233,7 +235,7 @@ export default function RemoteReconnectDialog() {
                   label={t("connections.passphrase")}
                   dir="ltr"
                   type="password"
-                  value={form.passphrase}
+                  value={shownForm.passphrase}
                   onChange={(event) => update("passphrase", event.target.value)}
                 />
                 {probe?.status === "passphrase_required" ? (

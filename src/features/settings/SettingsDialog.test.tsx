@@ -570,9 +570,17 @@ describe("SettingsDialog", () => {
       name: "Start DustBunny at login",
     });
     expect(autostart).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Requires Show DustBunny in the menu bar / system tray.",
+      ),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("switch", { name: /menu bar/i }));
     await waitFor(() => expect(autostart).not.toBeDisabled());
+    expect(
+      screen.getByText("Opens DustBunny in the background when you sign in."),
+    ).toBeInTheDocument();
     const statusCallsBefore = feed.autostartStatusCalls;
 
     await user.click(autostart);

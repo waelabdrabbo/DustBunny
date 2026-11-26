@@ -859,9 +859,11 @@ export default function DebloatPage() {
                           onClick={() => selectCategory(item.id)}
                         >
                           <span className="debloat-posture-item-head">
-                            <span className="debloat-posture-label">
-                              {label}
-                            </span>
+                            <Tooltip value={label}>
+                              <span className="debloat-posture-label">
+                                {label}
+                              </span>
+                            </Tooltip>
                             <span className="debloat-posture-nums">
                               {catPending > 0 ? (
                                 <span

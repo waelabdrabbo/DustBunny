@@ -43,6 +43,7 @@ import {
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import { useHeldValue } from "@/lib/useHeldValue";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
@@ -129,6 +130,7 @@ export default function SettingsDialog() {
   const section = useAppStore((state) => state.settingsSection);
   const openSettings = useAppStore((state) => state.openSettings);
   const closeSettings = useAppStore((state) => state.closeSettings);
+  const shownSection = useHeldValue(section !== null, section);
 
   return (
     <Dialog.Root
@@ -138,8 +140,8 @@ export default function SettingsDialog() {
       }}
     >
       <DialogShell className="settings-dialog" aria-describedby={undefined}>
-        {section ? (
-          <SettingsBody section={section} onSectionChange={openSettings} />
+        {shownSection ? (
+          <SettingsBody section={shownSection} onSectionChange={openSettings} />
         ) : null}
       </DialogShell>
     </Dialog.Root>
@@ -1022,7 +1024,11 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
                   <ToggleRow
                     title={t("settings.launchAtLogin")}
-                    hint={t("settings.launchAtLoginHint")}
+                    hint={
+                      trayEnabled
+                        ? t("settings.launchAtLoginHint")
+                        : t("settings.launchAtLoginNeedsTray")
+                    }
                     error={
                       autostartUnavailable
                         ? t("settings.autostartUnavailable")
