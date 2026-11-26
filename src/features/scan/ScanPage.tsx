@@ -1016,19 +1016,16 @@ export default function ScanPage() {
                   {liveEnabled ? (
                     <Tooltip hint={liveHint}>
                       <span className="scan-live">
-                        <button
-                          type="button"
+                        <IconButton
+                          size="sm"
+                          tooltip={false}
                           className="scan-live-button"
                           onClick={() => toggleLive.mutate(livePaused)}
                           disabled={scanning || toggleLive.isPending}
-                          aria-label={liveHint}
+                          label={liveHint}
                         >
-                          {livePaused ? (
-                            <PlayIcon size={11} />
-                          ) : (
-                            <PauseIcon size={11} />
-                          )}
-                        </button>
+                          {livePaused ? <PlayIcon /> : <PauseIcon />}
+                        </IconButton>
                         {livePaused ? (
                           <span className="live-control-state">
                             {t("common.paused")}

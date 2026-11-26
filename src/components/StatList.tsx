@@ -6,6 +6,8 @@ export interface Stat {
   value: ReactNode;
   /** Draws a missing or unknown value quietly. */
   muted?: boolean;
+  /** A quiet line under the value, e.g. what it changed from. */
+  caption?: ReactNode;
 }
 
 interface Props {
@@ -30,6 +32,9 @@ export default function StatList({
         <div key={item.label}>
           <dt>{item.label}</dt>
           <dd className={item.muted ? "is-muted" : undefined}>{item.value}</dd>
+          {item.caption ? (
+            <dd className="stat-list-caption">{item.caption}</dd>
+          ) : null}
         </div>
       ))}
     </dl>

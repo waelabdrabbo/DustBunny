@@ -208,7 +208,7 @@ describe("CoveragePanel accounting", () => {
     expect(screen.getByText(/56 GB/)).toBeInTheDocument();
   });
 
-  it("says volume usage does not apply to a folder scan", async () => {
+  it("leaves volume usage out of a folder scan", async () => {
     feed.report = report({
       volume_coverage: null,
       volume_used_bytes: 0,
@@ -217,9 +217,8 @@ describe("CoveragePanel accounting", () => {
     feed.report.scope.roots = [root(false)];
     renderPanel();
 
-    expect(
-      await screen.findByText("Not applicable to a partial folder scan"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/100%/)).toBeInTheDocument();
+    expect(screen.queryByText("Volume used")).not.toBeInTheDocument();
     expect(screen.queryByText("Not recorded")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: "Hidden space" }),
@@ -233,9 +232,6 @@ describe("CoveragePanel accounting", () => {
     renderPanel();
 
     expect(await screen.findByText(/420 GB/)).toBeInTheDocument();
-    expect(
-      screen.queryByText("Not applicable to a partial folder scan"),
-    ).not.toBeInTheDocument();
     expect(screen.queryByText("Not recorded")).not.toBeInTheDocument();
   });
 
@@ -252,9 +248,6 @@ describe("CoveragePanel accounting", () => {
     expect(
       screen.getByText(/total volume usage is unavailable/),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText("Not applicable to a partial folder scan"),
-    ).not.toBeInTheDocument();
   });
 });
 

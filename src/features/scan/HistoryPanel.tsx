@@ -67,13 +67,6 @@ export default function HistoryPanel({
 
   return (
     <div className="history-panel">
-      <div className="history-head">
-        <div>
-          <h2>{t("history.title")}</h2>
-          <p>{t("history.panelSubtitle")}</p>
-        </div>
-      </div>
-
       <div className="history-panel-body">
         <section className="history-panel-list" aria-label={t("history.title")}>
           <div className="history-list">
@@ -140,6 +133,9 @@ export default function HistoryPanel({
                   {formatDate(ordered.baseline.created_at, locale)} →{" "}
                   {formatDate(ordered.target.created_at, locale)}
                 </strong>
+                {comparison.data?.exact_tree_diff ? (
+                  <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
+                ) : null}
               </header>
               {comparison.isLoading ? (
                 <LoadingState rows={3} label={t("common.loading")} />

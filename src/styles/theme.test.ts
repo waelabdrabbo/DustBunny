@@ -44,9 +44,7 @@ const themes = { dark, light } as const;
 function value(tokens: Tokens, name: string): string {
   const raw = tokens[name] ?? dark[name] ?? "";
   const reference = raw.match(/^var\((--[\w-]+)\)$/);
-  return reference?.[1]
-    ? (tokens[reference[1]] ?? dark[reference[1]] ?? "")
-    : raw;
+  return reference?.[1] ? value(tokens, reference[1]) : raw;
 }
 
 function ratio(tokens: Tokens, foreground: string, background: string): number {
@@ -68,9 +66,6 @@ const required = [
   "--muted",
   "--accent",
   "--accent-ink",
-  "--accent-solid",
-  "--accent-solid-strong",
-  "--accent-solid-ink",
   "--accent-text",
   "--accent-wash",
   "--positive",
@@ -124,6 +119,15 @@ describe("theme palette", () => {
       expect(ratio(tokens, "--text", "--bg")).toBeGreaterThanOrEqual(7);
       expect(ratio(tokens, "--text", "--surface")).toBeGreaterThanOrEqual(7);
       expect(ratio(tokens, "--text-soft", "--bg")).toBeGreaterThanOrEqual(7);
+      for (const ground of [
+        "--active",
+        "--surface-sunken",
+        "--surface-hover",
+      ] as const) {
+        expect(ratio(tokens, "--muted", ground), ground).toBeGreaterThanOrEqual(
+          3,
+        );
+      }
       for (const ground of ["--bg", "--surface"] as const) {
         expect(ratio(tokens, "--muted", ground)).toBeGreaterThanOrEqual(4.5);
         expect(ratio(tokens, "--accent-text", ground)).toBeGreaterThanOrEqual(
@@ -140,12 +144,6 @@ describe("theme palette", () => {
       expect(ratio(tokens, "--accent-ink", "--accent")).toBeGreaterThanOrEqual(
         4.5,
       );
-      expect(
-        ratio(tokens, "--accent-solid-ink", "--accent-solid"),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        ratio(tokens, "--accent-solid-ink", "--accent-solid-strong"),
-      ).toBeGreaterThanOrEqual(4.5);
       expect(
         ratio(tokens, "--negative-ink", "--negative"),
       ).toBeGreaterThanOrEqual(4.5);
@@ -189,6 +187,50 @@ describe("theme palette", () => {
             `${tone} on ${ground}`,
           ).toBeGreaterThanOrEqual(4.5);
         }
+      }
+    },
+  );
+});
+
+describe("runtime marks", () => {
+  function hues(prefix: string): Record<string, string> {
+    const found: Record<string, string> = {};
+    const pattern = new RegExp(
+      `(?:^|\\n)${prefix}\\.runtimes-mark\\[data-runtime="(\\w+)"\\]\\s*\\{\\s*--runtime-hue:\\s*(#[0-9a-f]{6});`,
+      "g",
+    );
+    for (const match of css.matchAll(pattern)) {
+      if (match[1] && match[2]) found[match[1]] = match[2];
+    }
+    return found;
+  }
+
+  function mixed(hue: string, muted: string): string {
+    const channel = (hex: string, index: number) =>
+      Number.parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16);
+    return `#${[0, 1, 2]
+      .map((index) =>
+        Math.round(channel(hue, index) * 0.58 + channel(muted, index) * 0.42)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+  }
+
+  it.each([
+    ["dark", "", dark],
+    ["light", ':root\\[data-theme="light"\\] ', light],
+  ] as const)(
+    "keeps every %s runtime mark visible on its tile",
+    (_, prefix, tokens) => {
+      const marks = hues(prefix);
+      expect(Object.keys(marks).length).toBe(8);
+      for (const [runtime, hue] of Object.entries(marks)) {
+        const ink = mixed(hue, value(tokens, "--muted"));
+        expect(
+          contrastRatio(ink, value(tokens, "--surface-sunken")),
+          runtime,
+        ).toBeGreaterThanOrEqual(3);
       }
     },
   );

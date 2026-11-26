@@ -24,6 +24,7 @@ import {
   TreemapAnimator,
   treemapHeader,
   treemapTargets,
+  treemapTileRadius,
   type TreemapAnimatedTile,
   type TreemapNode,
 } from "./treemapMotion";
@@ -80,6 +81,22 @@ function createHatchPattern(
   tctx.lineTo(10, 2);
   tctx.stroke();
   return ctx.createPattern(tile, "repeat");
+}
+
+function tilePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  ctx.beginPath();
+  const radius = treemapTileRadius(width, height);
+  if (radius > 0 && typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, width, height, radius);
+  } else {
+    ctx.rect(x, y, width, height);
+  }
 }
 
 interface HitResult {
@@ -414,24 +431,21 @@ const TreemapCanvas = memo(function TreemapCanvas({
         gradient.addColorStop(1, rgb(fillEnd, alpha));
         ctx.fillStyle = gradient;
       }
-      ctx.fillRect(
+      tilePath(
+        ctx,
         tile.x0 + inset,
         tile.y0 + inset,
         Math.max(0, width - inset * 2),
         Math.max(0, height - inset * 2),
       );
+      ctx.fill();
       if (
         lens === "reclaimable" &&
         reclaimable.direct.has(tile.node.data.id) &&
         hatchRef.current
       ) {
         ctx.fillStyle = hatchRef.current;
-        ctx.fillRect(
-          tile.x0 + inset,
-          tile.y0 + inset,
-          Math.max(0, width - inset * 2),
-          Math.max(0, height - inset * 2),
-        );
+        ctx.fill();
       }
       ctx.globalAlpha = 1;
 
@@ -462,8 +476,8 @@ const TreemapCanvas = memo(function TreemapCanvas({
         locale,
       );
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(
+      tilePath(
+        ctx,
         tile.x0 + 1,
         tile.y0 + 1,
         Math.max(0, width - 2),

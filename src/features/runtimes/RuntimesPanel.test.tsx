@@ -202,6 +202,19 @@ describe("RuntimesPanel", () => {
     vi.clearAllMocks();
   });
 
+  it("holds the panel's shape with placeholder rows while probing", async () => {
+    apiMock.runtimesProbe.mockImplementation(() => new Promise(() => {}));
+    const { container } = renderPanel();
+    const panel = screen.getByRole("region", {
+      name: i18n.t("runtimes.title"),
+    });
+    expect(panel).toHaveAttribute("aria-busy", "true");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      i18n.t("runtimes.probing"),
+    );
+    expect(container.querySelectorAll(".skeleton-row")).toHaveLength(4);
+  });
+
   it("groups models under their app, largest first, with shared-layer notes", async () => {
     const user = userEvent.setup();
     renderPanel();

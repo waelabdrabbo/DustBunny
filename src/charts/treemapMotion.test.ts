@@ -6,6 +6,7 @@ import {
   TreemapAnimator,
   treemapHeader,
   treemapTargets,
+  treemapTileRadius,
   type TreemapNode,
   type TreemapTarget,
 } from "./treemapMotion";
@@ -305,6 +306,22 @@ describe("treemapTargets", () => {
       if (item.node.depth === 1 && item.node.children) {
         expect(item.header).toBe(18);
       }
+    }
+  });
+});
+
+describe("treemapTileRadius", () => {
+  it("rounds a roomy tile and never exceeds a quarter of its shorter side", () => {
+    expect(treemapTileRadius(200, 120)).toBe(6);
+    for (const [width, height] of [
+      [8, 200],
+      [200, 3],
+      [1, 1],
+      [0, 50],
+    ] as const) {
+      const radius = treemapTileRadius(width, height);
+      expect(radius).toBeGreaterThanOrEqual(0);
+      expect(radius).toBeLessThanOrEqual(Math.min(width, height) / 4);
     }
   });
 });

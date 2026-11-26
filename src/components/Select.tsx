@@ -1,5 +1,9 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
-import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
+import {
+  CaretDownIcon,
+  CheckIcon,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 
 export interface SelectOption {
@@ -15,6 +19,8 @@ interface Props {
   className?: string;
   disabled?: boolean;
   placeholder?: string;
+  /** A glyph before the value that stands in for a visible field label. */
+  icon?: PhosphorIcon;
   "aria-label"?: string;
   "aria-labelledby"?: string;
 }
@@ -28,6 +34,7 @@ export default function Select({
   className,
   disabled,
   placeholder,
+  icon: Icon,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
 }: Props) {
@@ -43,6 +50,9 @@ export default function Select({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
       >
+        {Icon ? (
+          <Icon size={14} className="select-trigger-lead" aria-hidden="true" />
+        ) : null}
         <SelectPrimitive.Value
           className="select-trigger-value"
           placeholder={placeholder}

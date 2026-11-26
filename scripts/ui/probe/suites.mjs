@@ -3887,16 +3887,12 @@ export async function densitySuite(page) {
           coverageLayout.panelTitle === null &&
           coverageLayout.cardCount === 1 &&
           Boolean(coverageLayout.ok) &&
-          coverageLayout.missingText ===
-            "Not applicable to a partial folder scan" &&
-          coverageLayout.missingSize != null &&
-          coverageLayout.missingSize <= 13 &&
-          coverageLayout.missingMuted === true &&
+          coverageLayout.missingText === null &&
           coverageLayout.duplicateCount === 0,
         {
           phase: 5,
           expected:
-            "compact lead, one read card, one empty statement, small missing value",
+            "compact lead, one read card, one empty statement, no volume row on a folder scan",
           actual: coverageLayout,
           selector: ".coverage-panel",
           target: "src/features/scan/CoveragePanel.tsx",
@@ -4201,6 +4197,11 @@ export async function densitySuite(page) {
         pane.querySelectorAll('.compare-changes[aria-label]'),
         function(section){ return section.getAttribute('aria-label'); }
       );
+      var tabs = Array.prototype.map.call(
+        pane.querySelectorAll('.compare-tabs button'),
+        function(button){ return button.textContent.replace(/[\u2066-\u2069]/g, '').trim(); }
+      );
+      var summary = pane.querySelectorAll('.compare-summary dt').length;
       var rows = pane.querySelectorAll('.change-row');
       var clipped = [];
       Array.prototype.forEach.call(pane.querySelectorAll('.change-row, .compare-bar-row'), function(row){
@@ -4218,6 +4219,8 @@ export async function densitySuite(page) {
       }
       return {
         labels: labels,
+        tabs: tabs,
+        summary: summary,
         rows: rows.length,
         overflowX: pane.scrollWidth - pane.clientWidth,
         scrolls: getComputedStyle(pane).overflowY,
@@ -4230,16 +4233,17 @@ export async function densitySuite(page) {
         "density.history-compare-ledger",
         !!comparePane &&
           comparePane.rows >= 1 &&
-          comparePane.labels.includes("Folders that changed") &&
-          comparePane.labels.includes("Files that changed") &&
-          comparePane.labels.includes("By file type") &&
+          comparePane.summary === 6 &&
+          comparePane.labels.length === 1 &&
+          (comparePane.tabs.length === 0 ||
+            comparePane.tabs.some((tab) => /^Files /.test(tab))) &&
           comparePane.overflowX <= 1 &&
           comparePane.clipped.length === 0 &&
           comparePane.overlaps === false,
         {
           phase: 5,
           expected:
-            "the compare pane names folders, files, and types, with at least one change row that fits the pane",
+            "one summary band and one change list with at least one row that fits the pane",
           actual: comparePane,
           selector: ".history-compare-pane",
           target: "src/features/history/CompareDetail.tsx",
@@ -7547,6 +7551,73 @@ async function ensureCleanupPanel(page) {
   return false;
 }
 
+/**
+ * Every control that sits on a page rather than in a form is round: buttons,
+ * icon and text buttons, segmented controls, chips, compact selects and search
+ * fields. Dialogs, settings rows and form fields keep the 10px field shape, so
+ * they are left out. Returns the controls whose corners do not reach half
+ * their height.
+ */
+const PILL_SURVEY = `(function(){
+  var selector = [
+    '.button', '.icon-button', '.text-button', '.segmented', '.chip',
+    '.select-trigger', '.search-field:not(.is-bar)', '.search-launcher',
+    '.crumb', '.tag'
+  ].join(',');
+  var exempt = '[role="dialog"], [role="alertdialog"], .settings-row-control, .form-field, .dialog-content';
+  var offenders = [];
+  var seen = 0;
+  document.querySelectorAll(selector).forEach(function (el) {
+    var box = el.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0 || el.closest(exempt)) return;
+    seen += 1;
+    var radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    if (radius * 2 + 1 < Math.min(box.width, box.height)) {
+      offenders.push({
+        control: el.className.toString().split(' ').slice(0, 3).join('.'),
+        text: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
+        radius: radius,
+        height: Math.round(box.height)
+      });
+    }
+  });
+  return { seen: seen, offenders: offenders };
+})()`;
+
+/**
+ * A card sits on the ground, never inside another card: an element carrying the
+ * card or raised shadow must not have an ancestor that carries a card, raised
+ * or dialog shadow. Returns the nested ones.
+ */
+const NESTED_CARD_SURVEY = `(function(){
+  function token(name){
+    var probe = document.createElement('span');
+    probe.style.boxShadow = 'var(' + name + ')';
+    document.body.appendChild(probe);
+    var value = getComputedStyle(probe).boxShadow;
+    probe.remove();
+    return value;
+  }
+  var card = [token('--shadow-card'), token('--shadow-raised')];
+  var outer = card.concat([token('--shadow-dialog')]);
+  var nested = [];
+  document.querySelectorAll('body *').forEach(function (el) {
+    if (card.indexOf(getComputedStyle(el).boxShadow) === -1) return;
+    var box = el.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return;
+    for (var up = el.parentElement; up; up = up.parentElement) {
+      if (outer.indexOf(getComputedStyle(up).boxShadow) !== -1) {
+        nested.push({
+          inner: el.className.toString().split(' ').slice(0, 2).join('.'),
+          outer: up.className.toString().split(' ').slice(0, 2).join('.')
+        });
+        break;
+      }
+    }
+  });
+  return nested;
+})()`;
+
 export async function controlsSuite(page) {
   const checks = [];
 
@@ -7761,6 +7832,81 @@ export async function controlsSuite(page) {
     else delete document.documentElement.dataset.theme;
     return out;
   })()`);
+
+  const pillPages = {};
+  const nestedCards = {};
+  for (const [name, route, ready] of [
+    ["home", "#/", ".home-page"],
+    ["apps", "#/apps", ".apps-page"],
+    ["runtimes", "#/runtimes", ".runtimes-page"],
+    ["debloat", "#/debloat", ".debloat-search"],
+    ["history", "#/history", ".history-page"],
+  ]) {
+    await goRoute(page, route, ready);
+    await sleep(300);
+    pillPages[name] = await page.evaluate(PILL_SURVEY);
+    nestedCards[name] = await page.evaluate(NESTED_CARD_SURVEY);
+  }
+  if (
+    await page.evaluate(`(function(){
+      var row = document.querySelector('.history-table-link');
+      if (!row) return false;
+      row.click();
+      return true;
+    })()`)
+  ) {
+    await sleep(500);
+    nestedCards.compare = await page.evaluate(NESTED_CARD_SURVEY);
+  }
+  const nestedFound = Object.entries(nestedCards).flatMap(([name, found]) =>
+    (found ?? []).map((item) => ({ page: name, ...item })),
+  );
+  checks.push(
+    check("controls.no-nested-cards", nestedFound.length === 0, {
+      phase: 5,
+      expected: "no card or raised shadow inside another card or dialog",
+      actual: nestedFound,
+      selector: ".compare-hero, .card",
+      target: "src/styles/app.css",
+    }),
+  );
+  if (await ensureCleanupPanel(page)) {
+    pillPages.cleanup = await page.evaluate(PILL_SURVEY);
+    const duplicates = await page.evaluate(`(function(){
+      var target = document.querySelector('.cleanup-cat[data-cleanup-category="duplicates"]');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    if (duplicates) {
+      await sleep(400);
+      pillPages.duplicates = await page.evaluate(PILL_SURVEY);
+    }
+    await page.evaluate(`(function(){
+      var state = window.__DUSTBUNNY_E2E__;
+      if (state && typeof state.setCleanupScanId === 'function') {
+        state.setCleanupScanId(null);
+      }
+      return true;
+    })()`);
+  }
+  const pillOffenders = Object.entries(pillPages).flatMap(([name, survey]) =>
+    (survey?.offenders ?? []).map((offender) => ({ page: name, ...offender })),
+  );
+  const pillSeen = Object.values(pillPages).reduce(
+    (total, survey) => total + (survey?.seen ?? 0),
+    0,
+  );
+  checks.push(
+    check("controls.pill-shape", pillSeen > 0 && pillOffenders.length === 0, {
+      phase: 5,
+      expected:
+        "every page-level button, select, search field, segmented control, chip and tag is fully round",
+      actual: { seen: pillSeen, offenders: pillOffenders },
+      selector: ".select-trigger, .button, .text-button",
+      target: "src/styles/app.css",
+    }),
+  );
 
   checks.push(
     check(

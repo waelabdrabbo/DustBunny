@@ -389,3 +389,10 @@ function branchIndex(
   }
   return childIndex.get(current) ?? 0;
 }
+
+const TILE_RADIUS = 6;
+
+/** Corner radius for a tile, shrunk so a narrow box keeps a straight edge. */
+export function treemapTileRadius(width: number, height: number): number {
+  return Math.max(0, Math.min(TILE_RADIUS, width / 4, height / 4));
+}

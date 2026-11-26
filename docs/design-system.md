@@ -12,17 +12,22 @@ the tokens in this file — components consume semantic names, never raw hex.
    plus one soft shadow from the scale. A shadow never pairs with a border, and a surface uses
    the scale rather than a hand-written value. `--border` and `--border-strong` remain declared
    for the few places that draw a mark rather than a container (a legend dot, a chart axis).
-2. **Colour is data.** The cyan accent marks data and focus: chart marks, usage bars,
-   progress, selection. It never fills a button, tab, nav item or chip. Status colours
-   (`--positive`, `--negative`, `--warning`, `--info`) are text and marks only, on a pale
-   tint of themselves.
+2. **Colour is data.** The cyan accent marks data only: chart marks, usage bars, progress,
+   pending changes. Everything you act on speaks in ink (`--text`): the focus ring, field
+   focus, checked controls, the chosen option, hover on a link or chip. The accent never
+   fills or tints a button, tab, nav item, chip or banner. Status colours (`--positive`,
+   `--negative`, `--warning`, `--info`) are text and marks only, on a pale tint of themselves.
 3. **The primary action is inversion.** `variant="primary"` is white-on-black in the dark
    theme and black-on-white in the light theme. There is one primary action per screen.
 4. **A control's label lives in a tooltip or in its text, never both.** An action whose icon
    implies it is an `IconButton` (round, label in the tooltip); an action that needs its words
    is a `Button` with no icon. Navigation keeps its labels.
-5. **One radius family.** Cards 14px, controls 10px or pill, dialogs 16px, inner marks 6px,
-   tags/chips/buttons round. Nothing in between.
+5. **One radius family.** Cards, panels and notices 14px; dialogs and the floating selection
+   bar 16px; text fields, tooltips, popover items and icon tiles of 32px or more 10px; small
+   marks and the checkbox 6px; buttons, text buttons, breadcrumbs, icon buttons, tags, chips,
+   suggestion chips, segmented controls, compact selects, search fields, the rail search
+   launcher and rail links round; a collapsed rail draws its launcher and links as circles.
+   Nothing in between.
 6. **Type does the hierarchy.** Two or three sizes carry a screen: a 32px page title, 13–14px
    body, 12px meta. Weights stop at 600. No uppercase tracked labels, no eyebrow above a
    heading.
@@ -41,8 +46,8 @@ for the values. The roles:
 | Fields       | `--field-bg`                                                                                                                  | Inputs, selects, the search field, the search launcher, the shortcut recorder                                                                               |
 | Tracks       | `--track`, `--track-active`                                                                                                   | Segmented controls and progress tracks                                                                                                                      |
 | Primary      | `--primary-fill`, `--primary-ink`, `--primary-fill-hover`                                                                     | The one primary action, by inversion                                                                                                                        |
-| Ink          | `--text`, `--text-soft`, `--muted`                                                                                            | Primary text, secondary text, meta. Two greys only, far enough apart to read as two                                                                         |
-| Accent       | `--accent`, `--accent-ink`, `--accent-text`, `--accent-wash`                                                                  | Data marks and focus. `--accent-text` is the readable accent on a ground                                                                                    |
+| Ink          | `--text`, `--text-soft`, `--muted`, `--focus`                                                                                 | Primary text, secondary text, meta. `--focus` is `--text`, so a ring matches the control it surrounds                                                       |
+| Accent       | `--accent`, `--accent-ink`, `--accent-text`, `--accent-wash`                                                                  | Data marks only. `--accent-text` is the readable accent on a ground                                                                                         |
 | Status       | `--positive`, `--negative`, `--warning`, `--info`, `--negative-soft`                                                          | State words, dots and pale pills                                                                                                                            |
 | Radius       | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-pill`                                                   | 6 / 10 / 14 / 16 / round                                                                                                                                    |
 | Control size | `--control-sm`, `--control-md`, `--control-lg`, `--control-icon`, `--control-icon-sm`                                         | 28 / 32 / 36 / 32 / 28                                                                                                                                      |
@@ -51,7 +56,7 @@ for the values. The roles:
 
 Dark and light declare the same token set; `src/styles/theme.test.ts` fails a theme that
 drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and status text,
-3:1 for marks and focus).
+3:1 for marks and focus). It also holds every runtime mark at 3:1 on its tile in both themes.
 
 ## Components
 
@@ -67,7 +72,10 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
   `title`.
 - **Fields** — `TextField`, `SearchField`, `Select`: filled `--field-bg`, 10px radius, no
   border. Focus is an inset 1.5px ring in `--focus`, drawn on `:focus` (not `:focus-visible`),
-  so it survives a scroll container's edge.
+  so it survives a scroll container's edge. A `compact` `Select` sits in a toolbar beside
+  segmented controls and icon buttons, so it takes the pill radius to match the row; every
+  `SearchField` is a 32px pill for the same reason. A toolbar `Select` that needs a name
+  takes an `icon` and an `aria-label` instead of a visible label.
 - **Cards and panels** — `--surface`, 14px radius, no border, `--shadow-card` at rest. A
   clickable card may rise on hover to `--shadow-raised` and 1px of lift. A floating layer
   (dialog, menu, tooltip, toast, popover) uses `--shadow-soft` or `--shadow-dialog`. A page
@@ -82,8 +90,9 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 - **Segmented control, tabs** — a `--track` pill containing `--track-active` pills. An active
   tab is a filled pill, not an underline.
 - **Switch** — a filled track: `--control-bg` off, `--text` on, with a `--bg` thumb.
-- **Checkbox** — a filled square: `--control-bg` unchecked, `--text` checked with a `--bg`
-  check. No outline.
+- **Checkbox** — unchecked is an empty square drawn by an inset 1.5px `--muted` ring (`--text`
+  on hover), so it reads at 3:1 on a card, a hovered row and a selected row; checked is a
+  `--text` fill with a `--bg` check and no ring.
 
 ## What the system bans
 

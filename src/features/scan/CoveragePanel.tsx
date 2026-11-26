@@ -27,7 +27,6 @@ import {
 import { hiddenKindLabelKey } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
 import type {
-  Confidence,
   CoverageIssue,
   HiddenKind,
   IssueKind,
@@ -196,19 +195,12 @@ export default function CoveragePanel({
   }
 
   const report = coverage.data;
-  const confidenceLabel = t(`coverage.${report.confidence}`);
-  const confidenceCopy = t(
-    `coverage.confidence${capitalize(report.confidence)}`,
-  );
   const issues = report.issues;
   const hasIssues = issues.length > 0;
   const volume = accounting(report.bytes.allocated, report.volume_used_bytes);
   const showVolume = volume.share !== null;
   const volumeAtRoot = report.scope.roots.some((root) => root.is_volume_root);
-  const volumeMissingLabel =
-    remote || volumeAtRoot
-      ? t("coverage.notRecorded")
-      : t("coverage.volumeCoverageUnavailable");
+  const volumeApplies = showVolume || remote || volumeAtRoot;
   const macos = platform === "macos";
   const denied = report.counts.dirs_denied > 0;
   const hiddenTotal = report.hidden.reduce(
@@ -383,11 +375,6 @@ export default function CoveragePanel({
           );
         })()}
         <div>
-          <span className={`confidence-pill ${report.confidence}`}>
-            <ConfidenceIcon confidence={report.confidence} />
-            {confidenceLabel}
-          </span>
-          <p className="coverage-copy">{confidenceCopy}</p>
           <StatList
             className="coverage-facts"
             variant="figures"
@@ -396,13 +383,17 @@ export default function CoveragePanel({
                 label: t("coverage.bytes"),
                 value: formatBytes(report.bytes.allocated, locale),
               },
-              {
-                label: t("coverage.volumeUsed"),
-                value: showVolume
-                  ? formatBytes(volume.used, locale)
-                  : volumeMissingLabel,
-                muted: !showVolume,
-              },
+              ...(volumeApplies
+                ? [
+                    {
+                      label: t("coverage.volumeUsed"),
+                      value: showVolume
+                        ? formatBytes(volume.used, locale)
+                        : t("coverage.notRecorded"),
+                      muted: !showVolume,
+                    },
+                  ]
+                : []),
               {
                 label: t("coverage.duration"),
                 value: formatDuration(report.duration_ms),
@@ -728,14 +719,4 @@ export default function CoveragePanel({
       </Dialog.Root>
     </div>
   );
-}
-
-function capitalize(value: Confidence): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function ConfidenceIcon({ confidence }: { confidence: Confidence }) {
-  if (confidence === "high") return <CheckCircleIcon size={13} />;
-  if (confidence === "low") return <ShieldWarningIcon size={13} />;
-  return <WarningIcon size={13} />;
 }

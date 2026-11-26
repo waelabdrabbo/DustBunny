@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { SortAscendingIcon } from "@phosphor-icons/react";
 import Select from "./Select";
 
 const options = [
@@ -9,6 +10,25 @@ const options = [
 ];
 
 describe("Select", () => {
+  it("keeps its accessible name when a leading icon replaces the label", () => {
+    const { container } = render(
+      <Select
+        aria-label="Sort by"
+        icon={SortAscendingIcon}
+        value="allocated"
+        onValueChange={() => {}}
+        options={options}
+      />,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "Sort by" });
+    expect(trigger).toHaveTextContent("Allocated");
+    expect(container.querySelector(".select-trigger-lead")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
   it("shows the current option under its field label", () => {
     render(
       <Select

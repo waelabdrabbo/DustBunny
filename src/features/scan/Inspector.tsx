@@ -15,13 +15,13 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
-  ArrowsDownUpIcon,
   CaretRightIcon,
   EyeIcon,
   FileIcon,
   FolderIcon,
   LinkIcon,
   MagnifyingGlassIcon,
+  SortAscendingIcon,
   StackIcon,
   TrashIcon,
   WarningCircleIcon,
@@ -746,12 +746,8 @@ export default function Inspector({
       <div className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-sort">
-          <ArrowsDownUpIcon
-            size={13}
-            className="inspector-sort-icon"
-            aria-hidden="true"
-          />
           <Select
+            icon={SortAscendingIcon}
             id="child-sort"
             className="compact"
             value={effectiveSort}

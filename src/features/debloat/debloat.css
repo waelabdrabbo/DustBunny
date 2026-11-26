@@ -71,7 +71,7 @@
 }
 
 .debloat-capability.is-protected svg {
-  color: var(--accent-text);
+  color: var(--text);
 }
 
 .debloat-capability.is-off {
@@ -323,7 +323,7 @@
   background-image: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--accent-solid-ink) 42%, transparent) 50%,
+    rgba(255, 255, 255, 0.42) 50%,
     transparent 100%
   );
   animation: posture-preview-sheen 1.6s var(--ease-standard) infinite;
@@ -471,7 +471,7 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--surface-sunken);
 }
 
@@ -479,7 +479,7 @@
   block-size: calc(var(--control-sm) - 2px);
   padding-inline: var(--space-2);
   border: 0;
-  border-radius: calc(var(--radius-sm) - 2px);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: var(--fs-micro);
@@ -497,15 +497,6 @@
 .debloat-filter-pill.is-active {
   background: var(--active);
   color: var(--text);
-}
-
-.debloat-filter-pill.is-pending-pill {
-  color: var(--accent-text);
-}
-
-.debloat-filter-pill.is-pending-pill.is-active {
-  background: var(--accent-wash);
-  color: var(--accent-text);
 }
 
 .debloat-clear-btn {
@@ -668,7 +659,7 @@
 .debloat-note svg {
   flex: 0 0 auto;
   margin-block-start: 1px;
-  color: var(--accent-text);
+  color: var(--muted);
 }
 
 .debloat-note.warn {
@@ -859,7 +850,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-10) var(--space-4);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
   text-align: center;

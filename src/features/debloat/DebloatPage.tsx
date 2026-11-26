@@ -1034,7 +1034,7 @@ export default function DebloatPage() {
                           <button
                             type="button"
                             className={cn(
-                              "debloat-filter-pill is-pending-pill",
+                              "debloat-filter-pill",
                               effectiveStatus === "pending" && "is-active",
                             )}
                             aria-pressed={effectiveStatus === "pending"}

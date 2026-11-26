@@ -18,6 +18,7 @@ import {
   LaptopIcon,
   MagnifyingGlassIcon,
   PackageIcon,
+  SortAscendingIcon,
   TrashIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
@@ -273,8 +274,6 @@ function ArtifactRow({
         <span className="apps-artifact-marks">
           {artifact.safety === "risky" ? (
             <Tag tone="danger">{t("apps.safetyRisky")}</Tag>
-          ) : artifact.safety === "review" ? (
-            <Tag tone="warning">{t("apps.safetyReview")}</Tag>
           ) : null}
           {artifact.shared_with.length > 0 ? (
             <Tag tone="warning" className="apps-shared-tag">
@@ -829,15 +828,14 @@ function AppsContent() {
               }),
             )}
           />
-          <div className="apps-sort">
-            <span className="field-label">{t("apps.sortLabel")}</span>
-            <Select
-              aria-label={t("apps.sortLabel")}
-              value={sort}
-              onValueChange={(value) => setSort(value as AppSort)}
-              options={sortOptions(t)}
-            />
-          </div>
+          <Select
+            className="compact"
+            icon={SortAscendingIcon}
+            aria-label={t("apps.sortLabel")}
+            value={sort}
+            onValueChange={(value) => setSort(value as AppSort)}
+            options={sortOptions(t)}
+          />
           <IconButton
             type="button"
             size="sm"

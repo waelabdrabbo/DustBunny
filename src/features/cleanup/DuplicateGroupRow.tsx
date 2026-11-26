@@ -9,7 +9,7 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  ColumnsIcon,
+  ArrowsLeftRightIcon,
   CopyIcon,
   EyeIcon,
   FileXIcon,
@@ -292,7 +292,7 @@ const DuplicateMemberRow = memo(function DuplicateMemberRow({
                 onClick={() => onCompare(group.group_id, member.node_id)}
                 label={t("cleanup.compareCopies")}
               >
-                <ColumnsIcon />
+                <ArrowsLeftRightIcon />
               </IconButton>
             </>
           )}

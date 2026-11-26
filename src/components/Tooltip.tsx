@@ -1,5 +1,11 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 interface Props {
   /** What the value is, shown above it. */
@@ -13,6 +19,20 @@ interface Props {
 }
 
 const inProviderContext = createContext(false);
+
+/**
+ * A value-only hint repeats what its trigger already shows unless the trigger
+ * shortens it (a compacted path) or clips it (an ellipsis).
+ */
+function showsWholeValue(trigger: HTMLElement | null, value: string): boolean {
+  if (!trigger) return false;
+  const text = (trigger.textContent ?? "")
+    .replace(/[\u2066-\u2069]/g, "")
+    .trim();
+  return (
+    text === value.trim() && trigger.scrollWidth <= trigger.clientWidth + 1
+  );
+}
 
 /** Shares one open timer across every hint in the app. */
 export function TooltipProvider({ children }: { children: ReactNode }) {
@@ -34,11 +54,28 @@ export default function Tooltip({
   children,
 }: Props) {
   const inProvider = useContext(inProviderContext);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   if (!label && !value && !hint) return <>{children}</>;
 
+  const valueOnly = Boolean(value) && !label && !hint;
   const tooltip = (
-    <TooltipPrimitive.Root>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+    <TooltipPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (
+          next &&
+          valueOnly &&
+          showsWholeValue(triggerRef.current, value ?? "")
+        ) {
+          return;
+        }
+        setOpen(next);
+      }}
+    >
+      <TooltipPrimitive.Trigger asChild ref={triggerRef}>
+        {children}
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           className="tooltip"

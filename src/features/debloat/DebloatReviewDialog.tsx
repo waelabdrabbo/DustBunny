@@ -10,7 +10,6 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 
 const riskTone: Record<string, TagTone> = {
-  low: "quiet",
   medium: "warning",
   high: "danger",
 };
@@ -109,9 +108,11 @@ export default function DebloatReviewDialog({
                   <li key={change.tweak.id} className="debloat-review-item">
                     <div className="debloat-review-item-head">
                       <strong>{change.tweak.name}</strong>
-                      <Tag tone={riskTone[change.tweak.risk] ?? "neutral"}>
-                        {t(riskKey[change.tweak.risk])}
-                      </Tag>
+                      {change.tweak.risk !== "low" ? (
+                        <Tag tone={riskTone[change.tweak.risk] ?? "neutral"}>
+                          {t(riskKey[change.tweak.risk])}
+                        </Tag>
+                      ) : null}
                     </div>
                     <p className="debloat-review-change">
                       <span>{localizedState(t, change.before_label)}</span>

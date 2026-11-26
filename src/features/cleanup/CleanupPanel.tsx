@@ -1469,6 +1469,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 <div className="cleanup-duplicates-field">
                   <span>{t("cleanup.keepRule")}</span>
                   <Select
+                    className="compact"
                     aria-label={t("cleanup.keepRule")}
                     value={keepRule}
                     disabled={duplicateBusy !== null}

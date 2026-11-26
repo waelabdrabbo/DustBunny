@@ -5,17 +5,25 @@ import {
   cn,
   formatBytes,
   formatCount,
-  formatDuration,
   formatPercent,
   signedText,
 } from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
-import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
 import SectionHeading from "@/components/SectionHeading";
+import SegmentedControl from "@/components/SegmentedControl";
+import StatList, { type Stat } from "@/components/StatList";
 /** Rows shown per list; a run records far more than a pane can show. */
 const VISIBLE_ROWS = 6;
+
+type ChangeTab = "files" | "folders" | "types";
+
+const tabLabelKey: Record<ChangeTab, string> = {
+  files: "history.tabFiles",
+  folders: "history.tabFolders",
+  types: "history.tabTypes",
+};
 
 /** The comparison itself, without page chrome: hero, warnings and totals. */
 export default function CompareDetail({
@@ -26,12 +34,27 @@ export default function CompareDetail({
   locale: string;
 }) {
   const { t } = useTranslation();
+  const pair = `${data.base_id}:${data.target_id}`;
+  const [choice, setChoice] = useState<{
+    pair: string;
+    tab: ChangeTab;
+  } | null>(null);
+  const picked = choice?.pair === pair ? choice.tab : null;
+  const tabs = (
+    [
+      { id: "files", count: data.file_changes.length },
+      { id: "folders", count: data.folder_changes.length },
+      { id: "types", count: data.type_changes.length },
+    ] as const
+  ).filter((tab) => tab.count > 0);
+  const active: ChangeTab =
+    tabs.find((tab) => tab.id === picked)?.id ?? tabs[0]?.id ?? "files";
   const net = data.net_allocated;
-  const positive = net >= 0;
   const coverageDelta =
     data.target_coverage.scope_completeness -
     data.base_coverage.scope_completeness;
-  const durationDelta = data.target_duration_ms - data.base_duration_ms;
+  const issueDelta =
+    data.target_coverage.issue_count - data.base_coverage.issue_count;
 
   // Numbers that differ while the files do not are scan noise, not content.
   // A recorded catalog can still have moved bytes between folders or types.
@@ -57,21 +80,49 @@ export default function CompareDetail({
 
   return (
     <>
-      <section className="compare-hero">
-        <div className="compare-delta">
-          <span>{t("chart.allocated")}</span>
-          <strong className={net === 0 ? "" : positive ? "growth" : "shrink"}>
-            {signedText(
-              net === 0 ? "" : positive ? "+" : "−",
-              formatBytes(Math.abs(net), locale),
-            )}
-          </strong>
-          <small>
-            {formatBytes(data.base_totals.allocated, locale)} →{" "}
-            {formatBytes(data.target_totals.allocated, locale)}
-          </small>
-        </div>
-      </section>
+      <StatList
+        className="compare-summary"
+        variant="figures"
+        items={[
+          figure(
+            t("chart.allocated"),
+            net,
+            signedBytes(net, locale),
+            `${formatBytes(data.base_totals.allocated, locale)} → ${formatBytes(data.target_totals.allocated, locale)}`,
+          ),
+          figure(
+            t("inspector.logical"),
+            data.net_logical,
+            signedBytes(data.net_logical, locale),
+            `${formatBytes(data.base_totals.logical, locale)} → ${formatBytes(data.target_totals.logical, locale)}`,
+          ),
+          figure(
+            t("history.files"),
+            data.file_delta,
+            signedCount(data.file_delta, locale),
+            `${formatCount(data.base_totals.files, locale)} → ${formatCount(data.target_totals.files, locale)}`,
+          ),
+          figure(
+            t("history.folders"),
+            data.dir_delta,
+            signedCount(data.dir_delta, locale),
+            `${formatCount(data.base_totals.dirs, locale)} → ${formatCount(data.target_totals.dirs, locale)}`,
+          ),
+          figure(
+            t("coverage.scopeCompleteness"),
+            Math.abs(coverageDelta) < 0.0005 ? 0 : coverageDelta,
+            signedPercent(coverageDelta, locale),
+            `${formatPercent(data.base_coverage.scope_completeness, locale)} → ${formatPercent(data.target_coverage.scope_completeness, locale)}`,
+            true,
+          ),
+          figure(
+            t("coverage.issues"),
+            issueDelta,
+            signedCount(issueDelta, locale),
+            `${formatCount(data.base_coverage.issue_count, locale)} → ${formatCount(data.target_coverage.issue_count, locale)}`,
+          ),
+        ]}
+      />
 
       {data.scope_mismatch ||
       data.options_mismatch ||
@@ -89,80 +140,49 @@ export default function CompareDetail({
         </>
       ) : null}
 
-      <section className="compare-changes">
-        <SectionHeading title={t("history.compareTotals")}>
-          {data.exact_tree_diff ? (
-            <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
-          ) : null}
-        </SectionHeading>
-        <div className="compare-counts">
-          <DeltaRow
-            label={t("inspector.logical")}
-            base={formatBytes(data.base_totals.logical, locale)}
-            target={formatBytes(data.target_totals.logical, locale)}
-            delta={signedBytes(data.net_logical, locale)}
-            tone={tone(data.net_logical)}
-          />
-          <DeltaRow
-            label={t("history.files")}
-            base={formatCount(data.base_totals.files, locale)}
-            target={formatCount(data.target_totals.files, locale)}
-            delta={signedCount(data.file_delta, locale)}
-            tone={tone(data.file_delta)}
-          />
-          <DeltaRow
-            label={t("history.folders")}
-            base={formatCount(data.base_totals.dirs, locale)}
-            target={formatCount(data.target_totals.dirs, locale)}
-            delta={signedCount(data.dir_delta, locale)}
-            tone={tone(data.dir_delta)}
-          />
-          <DeltaRow
-            label={t("coverage.scopeCompleteness")}
-            base={formatPercent(data.base_coverage.scope_completeness, locale)}
-            target={formatPercent(
-              data.target_coverage.scope_completeness,
-              locale,
-            )}
-            delta={signedPercent(coverageDelta, locale)}
-            tone={tone(coverageDelta)}
-          />
-          <DeltaRow
-            label={t("history.duration")}
-            base={formatDuration(data.base_duration_ms)}
-            target={formatDuration(data.target_duration_ms)}
-            delta={signedDuration(durationDelta)}
-          />
-          <DeltaRow
-            label={t("coverage.issues")}
-            base={formatCount(data.base_coverage.issue_count, locale)}
-            target={formatCount(data.target_coverage.issue_count, locale)}
-            delta={signedCount(
-              data.target_coverage.issue_count - data.base_coverage.issue_count,
-              locale,
-            )}
-            tone={tone(
-              data.target_coverage.issue_count - data.base_coverage.issue_count,
-            )}
-          />
-        </div>
-      </section>
-
       {data.detail_recorded ? (
         <>
-          <LedgerSection
-            title={t("history.foldersChanged")}
-            rows={data.folder_changes}
-            empty={t("history.noFolderChanges")}
-            locale={locale}
-          />
-          <LedgerSection
-            title={t("history.filesChanged")}
-            rows={data.file_changes}
-            empty={t("history.noFileChanges")}
-            locale={locale}
-          />
-          <TypeSection rows={data.type_changes} locale={locale} />
+          {tabs.length === 0 ? (
+            <p className="compare-note">{t("history.noCatalogChanges")}</p>
+          ) : (
+            <>
+              {tabs.length > 1 ? (
+                <SegmentedControl
+                  className="compare-tabs"
+                  label={t("history.changes")}
+                  value={active}
+                  onChange={(tab) => setChoice({ pair, tab })}
+                  options={tabs.map((tab) => ({
+                    value: tab.id,
+                    label: t(tabLabelKey[tab.id], {
+                      formatted: formatCount(tab.count, locale),
+                    }),
+                  }))}
+                />
+              ) : null}
+              {active === "types" ? (
+                <TypeSection
+                  rows={data.type_changes}
+                  locale={locale}
+                  heading={tabs.length === 1}
+                />
+              ) : (
+                <LedgerSection
+                  key={`${pair}:${active}`}
+                  title={t(
+                    active === "files"
+                      ? "history.filesChanged"
+                      : "history.foldersChanged",
+                  )}
+                  rows={
+                    active === "files" ? data.file_changes : data.folder_changes
+                  }
+                  heading={tabs.length === 1}
+                  locale={locale}
+                />
+              )}
+            </>
+          )}
           <p className="compare-note">{t("history.catalogNote")}</p>
         </>
       ) : (
@@ -172,28 +192,19 @@ export default function CompareDetail({
   );
 }
 
-function DeltaRow({
-  label,
-  base,
-  target,
-  delta,
-  tone,
-}: {
-  label: string;
-  base: string;
-  target: string;
-  delta: string;
-  tone?: "growth" | "shrink" | "";
-}) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong>
-        {base} → {target}
-        <em className={cn("compare-delta-value", tone)}>{delta}</em>
-      </strong>
-    </div>
-  );
+function figure(
+  label: string,
+  delta: number,
+  value: string,
+  caption: string,
+  risingIsGood = false,
+): Stat {
+  return {
+    label,
+    value: <span className={tone(risingIsGood ? -delta : delta)}>{value}</span>,
+    muted: delta === 0,
+    caption,
+  };
 }
 
 function Warning({ text }: { text: string }) {
@@ -209,12 +220,12 @@ function Warning({ text }: { text: string }) {
 function LedgerSection({
   title,
   rows,
-  empty,
+  heading,
   locale,
 }: {
   title: string;
   rows: CatalogChange[];
-  empty: string;
+  heading: boolean;
   locale: string;
 }) {
   const { t } = useTranslation();
@@ -231,55 +242,50 @@ function LedgerSection({
   }, [visible]);
   return (
     <section className="compare-changes" aria-label={title}>
-      <SectionHeading
-        title={title}
-        count={rows.length > 0 ? rows.length : undefined}
-      />
-      {visible.length === 0 ? (
-        <div className="empty-inline">{empty}</div>
-      ) : (
-        <ul className="change-list">
-          {visible.map((row) => {
-            const pct = Math.max(
-              4,
-              Math.round((Math.abs(row.delta) / largestDelta) * 100),
-            );
-            const direction = row.delta > 0 ? "growth" : "shrink";
-            return (
-              <li className="change-row" key={row.path}>
-                <div className="change-copy">
-                  <span className="change-name" dir="auto">
-                    {nameOf(row.path)}
-                  </span>
-                  <span className="change-path">{row.path}</span>
-                </div>
-                <div className="butterfly-track" aria-hidden="true">
-                  <span className="butterfly-half is-shrink">
-                    {direction === "shrink" ? (
-                      <i style={{ inlineSize: `${pct}%` }} />
-                    ) : null}
-                  </span>
-                  <span className="butterfly-axis" />
-                  <span className="butterfly-half is-growth">
-                    {direction === "growth" ? (
-                      <i style={{ inlineSize: `${pct}%` }} />
-                    ) : null}
-                  </span>
-                </div>
-                <span className="change-figures">
-                  <strong className={cn("change-delta", tone(row.delta))}>
-                    {signedBytes(row.delta, locale)}
-                  </strong>
-                  <small>
-                    {formatBytes(row.base_allocated, locale)} →{" "}
-                    {formatBytes(row.target_allocated, locale)}
-                  </small>
+      {heading ? (
+        <SectionHeading title={title} count={rows.length} compact />
+      ) : null}
+      <ul className="change-list">
+        {visible.map((row) => {
+          const pct = Math.max(
+            4,
+            Math.round((Math.abs(row.delta) / largestDelta) * 100),
+          );
+          const direction = row.delta > 0 ? "growth" : "shrink";
+          return (
+            <li className="change-row" key={row.path}>
+              <div className="change-copy">
+                <span className="change-name" dir="auto">
+                  {nameOf(row.path)}
                 </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                <span className="change-path">{row.path}</span>
+              </div>
+              <div className="butterfly-track" aria-hidden="true">
+                <span className="butterfly-half is-shrink">
+                  {direction === "shrink" ? (
+                    <i style={{ inlineSize: `${pct}%` }} />
+                  ) : null}
+                </span>
+                <span className="butterfly-axis" />
+                <span className="butterfly-half is-growth">
+                  {direction === "growth" ? (
+                    <i style={{ inlineSize: `${pct}%` }} />
+                  ) : null}
+                </span>
+              </div>
+              <span className="change-figures">
+                <strong className={cn("change-delta", tone(row.delta))}>
+                  {signedBytes(row.delta, locale)}
+                </strong>
+                <small>
+                  {formatBytes(row.base_allocated, locale)} →{" "}
+                  {formatBytes(row.target_allocated, locale)}
+                </small>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
       {hidden > 0 ? (
         <TextButton
           type="button"
@@ -293,7 +299,15 @@ function LedgerSection({
   );
 }
 
-function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
+function TypeSection({
+  rows,
+  heading,
+  locale,
+}: {
+  rows: TypeChange[];
+  heading: boolean;
+  locale: string;
+}) {
   const { t } = useTranslation();
   const largest = useMemo(() => {
     let max = 1;
@@ -305,40 +319,36 @@ function TypeSection({ rows, locale }: { rows: TypeChange[]; locale: string }) {
   }, [rows]);
   return (
     <section className="compare-changes" aria-label={t("history.byType")}>
-      <SectionHeading title={t("history.byType")} />
-      {rows.length === 0 ? (
-        <div className="empty-inline">{t("history.noTypeChanges")}</div>
-      ) : (
-        <div className="compare-bars">
-          {rows.map((row) => {
-            const pct = Math.max(
-              4,
-              Math.round((Math.abs(row.delta) / largest) * 100),
-            );
-            return (
-              <div className="compare-bar-row" key={row.file_type}>
-                <span>{t(`types.${row.file_type}`)}</span>
-                <div className="butterfly-track" aria-hidden="true">
-                  <span className="butterfly-half is-shrink">
-                    {row.delta < 0 ? (
-                      <i style={{ inlineSize: `${pct}%` }} />
-                    ) : null}
-                  </span>
-                  <span className="butterfly-axis" />
-                  <span className="butterfly-half is-growth">
-                    {row.delta > 0 ? (
-                      <i style={{ inlineSize: `${pct}%` }} />
-                    ) : null}
-                  </span>
-                </div>
-                <strong className={tone(row.delta)}>
-                  {signedBytes(row.delta, locale)}
-                </strong>
+      {heading ? <SectionHeading title={t("history.byType")} compact /> : null}
+      <div className="compare-bars">
+        {rows.map((row) => {
+          const pct = Math.max(
+            4,
+            Math.round((Math.abs(row.delta) / largest) * 100),
+          );
+          return (
+            <div className="compare-bar-row" key={row.file_type}>
+              <span>{t(`types.${row.file_type}`)}</span>
+              <div className="butterfly-track" aria-hidden="true">
+                <span className="butterfly-half is-shrink">
+                  {row.delta < 0 ? (
+                    <i style={{ inlineSize: `${pct}%` }} />
+                  ) : null}
+                </span>
+                <span className="butterfly-axis" />
+                <span className="butterfly-half is-growth">
+                  {row.delta > 0 ? (
+                    <i style={{ inlineSize: `${pct}%` }} />
+                  ) : null}
+                </span>
               </div>
-            );
-          })}
-        </div>
-      )}
+              <strong className={tone(row.delta)}>
+                {signedBytes(row.delta, locale)}
+              </strong>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -371,11 +381,6 @@ function signedPercent(delta: number, locale: string): string {
     delta > 0 ? "+" : "−",
     formatPercent(Math.abs(delta), locale),
   );
-}
-
-function signedDuration(deltaMs: number): string {
-  if (Math.abs(deltaMs) < 500) return "—";
-  return signedText(deltaMs > 0 ? "+" : "−", formatDuration(Math.abs(deltaMs)));
 }
 
 /** The last component of a recorded path, on either separator. */

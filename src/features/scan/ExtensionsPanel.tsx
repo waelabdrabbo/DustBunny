@@ -15,12 +15,12 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
-  ArrowsDownUpIcon,
   CaretRightIcon,
   EyeIcon,
   FileIcon,
   FolderIcon,
   MagnifyingGlassIcon,
+  SortAscendingIcon,
   StackIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
@@ -718,12 +718,8 @@ function ExtensionsList({
           containerClassName="ext-filter-search"
         />
         <div className="inspector-sort">
-          <ArrowsDownUpIcon
-            size={13}
-            className="inspector-sort-icon"
-            aria-hidden="true"
-          />
           <Select
+            icon={SortAscendingIcon}
             className="compact"
             value={effectiveSort}
             onValueChange={(value) => {
@@ -1310,12 +1306,8 @@ function ExtensionFilesInspector({
           containerClassName="ext-filter-search"
         />
         <div className="inspector-sort">
-          <ArrowsDownUpIcon
-            size={13}
-            className="inspector-sort-icon"
-            aria-hidden="true"
-          />
           <Select
+            icon={SortAscendingIcon}
             className="compact"
             value={sort}
             onValueChange={(value) => setSort(value as FileSort)}

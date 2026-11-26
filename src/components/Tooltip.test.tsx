@@ -47,4 +47,33 @@ describe("Tooltip", () => {
     expect(tip.querySelector(".tooltip-hint")).not.toBeNull();
     expect(tip.querySelector(".tooltip-value")).toBeNull();
   });
+
+  it("stays closed when the trigger already shows the whole value", () => {
+    render(
+      <Tooltip value="/Users/me/notes.txt">
+        <button type="button">/Users/me/notes.txt</button>
+      </Tooltip>,
+    );
+
+    fireEvent.focus(screen.getByRole("button"));
+
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("opens when the trigger clips the value it shows", async () => {
+    render(
+      <Tooltip value="/Users/me/notes.txt">
+        <button type="button">/Users/me/notes.txt</button>
+      </Tooltip>,
+    );
+    const trigger = screen.getByRole("button");
+    Object.defineProperty(trigger, "scrollWidth", { value: 240 });
+    Object.defineProperty(trigger, "clientWidth", { value: 120 });
+
+    fireEvent.focus(trigger);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "/Users/me/notes.txt",
+    );
+  });
 });

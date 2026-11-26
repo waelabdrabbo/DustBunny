@@ -24,4 +24,19 @@ describe("StatList", () => {
     expect(screen.getByText("Unknown")).toHaveClass("is-muted");
     expect(screen.getByText("12 GB")).not.toHaveClass("is-muted");
   });
+
+  it("adds a quiet caption under a figure", () => {
+    render(
+      <StatList
+        variant="figures"
+        items={[
+          { label: "On disk", value: "+402 MB", caption: "3.2 GB → 3.61 GB" },
+        ]}
+      />,
+    );
+
+    const caption = screen.getByText("3.2 GB → 3.61 GB");
+    expect(caption).toHaveClass("stat-list-caption");
+    expect(caption.tagName).toBe("DD");
+  });
 });

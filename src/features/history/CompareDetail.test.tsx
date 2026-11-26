@@ -62,9 +62,45 @@ describe("CompareDetail", () => {
     await i18n.changeLanguage("en");
   });
 
+  it("sums the change up in one band of figures", () => {
+    const { container } = renderComparison(earlier, later);
+
+    const band = container.querySelector<HTMLElement>(".compare-summary");
+    expect(band).not.toBeNull();
+    const figure = (label: string) => {
+      const term = within(band!)
+        .getAllByRole("term")
+        .find((item) => item.textContent === label);
+      return term?.parentElement ?? null;
+    };
+    expect(
+      within(band!)
+        .getAllByRole("term")
+        .map((term) => term.textContent),
+    ).toEqual([
+      "On disk",
+      "Logical size",
+      "Files",
+      "Folders",
+      "Scope completeness",
+      "Coverage issues",
+    ]);
+    expect(plain(figure("On disk")!)).toContain("+1 GB");
+    expect(plain(figure("On disk")!)).toContain("3 GB → 4 GB");
+    expect(plain(figure("Logical size")!)).toContain("+1 GB");
+    const folders = figure("Folders")!.querySelector("dd");
+    expect(folders).toHaveTextContent("—");
+    expect(folders).toHaveClass("is-muted");
+    expect(figure("Coverage issues")!.querySelector("dd")).toHaveClass(
+      "is-muted",
+    );
+    expect(screen.queryByText("Duration")).not.toBeInTheDocument();
+  });
+
   it("names the folders and files whose bytes moved, biggest change first", () => {
     renderComparison(earlier, later);
 
+    fireEvent.click(screen.getByRole("button", { name: /^Folders/ }));
     const folders = screen.getByRole("region", {
       name: "Folders that changed",
     });
@@ -78,6 +114,7 @@ describe("CompareDetail", () => {
     expect(plain(folderRows[1]!)).toContain("−1.5 GB");
     expect(plain(folderRows[1]!)).toContain("2 GB → 500 MB");
 
+    fireEvent.click(screen.getByRole("button", { name: /^Files/ }));
     const files = screen.getByRole("region", { name: "Files that changed" });
     const fileRows = within(files).getAllByRole("listitem");
     expect(fileRows).toHaveLength(2);
@@ -88,6 +125,7 @@ describe("CompareDetail", () => {
   it("groups the delta by file type", () => {
     renderComparison(earlier, later);
 
+    fireEvent.click(screen.getByRole("button", { name: /^Types/ }));
     const types = screen.getByRole("region", { name: "By file type" });
     expect(plain(types)).toContain("Archives");
     expect(plain(types)).toContain("+2.5 GB");
@@ -161,5 +199,171 @@ describe("CompareDetail", () => {
     expect(
       screen.getByRole("region", { name: "By file type" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens on the first list with rows and offers only lists that have rows", () => {
+    renderComparison(earlier, later);
+
+    const group = screen.getByRole("group", { name: "Changes" });
+    const tabs = within(group).getAllByRole("button");
+    expect(tabs.map((tab) => plain(tab))).toEqual([
+      "Files 2",
+      "Folders 2",
+      "Types 2",
+    ]);
+    expect(tabs[0]).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("region", { name: "Files that changed" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Folders that changed" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("skips the switch when one list has rows", () => {
+    const before = downloads("run-1", "2026-10-28T12:00:00+00:00", GB, {
+      dirs: [],
+      files: [],
+      types: [{ file_type: "video", bytes: GB, files: 1 }],
+    });
+    const after = downloads("run-2", "2026-10-29T12:00:00+00:00", GB, {
+      dirs: [],
+      files: [],
+      types: [{ file_type: "image", bytes: GB, files: 1 }],
+    });
+    renderComparison(before, after);
+
+    expect(
+      screen.queryByRole("group", { name: "Changes" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "By file type" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says so once when no list has rows", () => {
+    const catalog = {
+      dirs: [{ path: "/Users/me/Downloads/Renders", allocated: GB }],
+      files: [],
+      types: [{ file_type: "video" as const, bytes: GB, files: 1 }],
+    };
+    const { container } = renderComparison(
+      downloads("run-1", "2026-10-28T12:00:00+00:00", GB, catalog),
+      downloads("run-2", "2026-10-29T12:00:00+00:00", 2 * GB, catalog),
+    );
+
+    expect(
+      screen.getByText("No folder, file, or type sizes changed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Changes" }),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector(".compare-changes")).toBeNull();
+  });
+
+  it("starts each list collapsed when switching", () => {
+    const entries = Array.from({ length: 8 }, (_, index) => ({
+      path: `/Users/me/Downloads/Item${index}`,
+      allocated: (index + 1) * GB,
+    }));
+    renderComparison(
+      downloads("run-1", "2026-10-28T12:00:00+00:00", 0, {
+        dirs: [],
+        files: [],
+        types: [],
+      }),
+      downloads("run-2", "2026-10-29T12:00:00+00:00", 36 * GB, {
+        dirs: entries,
+        files: entries,
+        types: [],
+      }),
+    );
+
+    const files = screen.getByRole("region", { name: "Files that changed" });
+    fireEvent.click(within(files).getByRole("button", { name: "Show 2 more" }));
+    expect(within(files).getAllByRole("listitem")).toHaveLength(8);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Folders/ }));
+    const folders = screen.getByRole("region", {
+      name: "Folders that changed",
+    });
+    expect(within(folders).getAllByRole("listitem")).toHaveLength(6);
+  });
+
+  it("keeps a mismatch warning when nothing is listed", () => {
+    const catalog = { dirs: [], files: [], types: [] };
+    render(
+      <CompareDetail
+        data={{
+          ...historyComparison(
+            downloads("run-1", "2026-10-28T12:00:00+00:00", GB, catalog),
+            downloads("run-2", "2026-10-29T12:00:00+00:00", 2 * GB, catalog),
+          ),
+          scope_mismatch: true,
+        }}
+        locale="en"
+      />,
+    );
+
+    expect(
+      screen.getByText("These scans measured different roots."),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a newly picked comparison on its own first list", () => {
+    const typesOnly = historyComparison(
+      downloads("run-3", "2026-10-30T12:00:00+00:00", GB, {
+        dirs: [],
+        files: [],
+        types: [{ file_type: "video", bytes: GB, files: 1 }],
+      }),
+      downloads("run-4", "2026-10-31T12:00:00+00:00", GB, {
+        dirs: [],
+        files: [],
+        types: [{ file_type: "image", bytes: GB, files: 1 }],
+      }),
+    );
+    const { rerender } = render(<CompareDetail data={typesOnly} locale="en" />);
+    rerender(
+      <CompareDetail data={historyComparison(earlier, later)} locale="en" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Types/ }));
+
+    rerender(
+      <CompareDetail
+        data={{ ...historyComparison(earlier, later), target_id: "run-9" }}
+        locale="en"
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /^Files/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("shows a rise in scope completeness as an improvement", () => {
+    const comparison = historyComparison(earlier, later);
+    const { container } = render(
+      <CompareDetail
+        data={{
+          ...comparison,
+          base_coverage: {
+            ...comparison.base_coverage,
+            scope_completeness: 0.8,
+          },
+        }}
+        locale="en"
+      />,
+    );
+
+    const term = within(
+      container.querySelector<HTMLElement>(".compare-summary")!,
+    )
+      .getAllByRole("term")
+      .find((item) => item.textContent === "Scope completeness");
+    const value = term!.parentElement!.querySelector("dd span");
+    expect(value).toHaveClass("shrink");
+    expect(value).not.toHaveClass("growth");
   });
 });

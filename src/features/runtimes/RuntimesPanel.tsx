@@ -6,6 +6,7 @@ import {
   CheckCircleIcon,
   CircleIcon,
   CubeIcon,
+  SortAscendingIcon,
   TerminalIcon,
   WarningIcon,
   XCircleIcon,
@@ -36,6 +37,8 @@ import RuntimeMark from "./RuntimeMark";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
+import LoadingState from "@/components/LoadingState";
+import Skeleton from "@/components/Skeleton";
 import {
   ReviewError,
   ReviewLedger,
@@ -707,8 +710,21 @@ export default function RuntimesPanel() {
 
   if (query.isPending) {
     return (
-      <div className="runtimes-view" aria-busy="true">
-        <InlineLoading label={t("runtimes.probing")} />
+      <div className="runtimes-view">
+        <section
+          className="runtimes-panel"
+          aria-label={t("runtimes.title")}
+          aria-busy="true"
+        >
+          <header className="runtimes-panel-head runtimes-skeleton-head">
+            <Skeleton width="24%" height={12} />
+          </header>
+          <LoadingState
+            className="runtimes-skeleton"
+            rows={4}
+            label={t("runtimes.probing")}
+          />
+        </section>
       </div>
     );
   }
@@ -828,18 +844,17 @@ export default function RuntimesPanel() {
       title: t("runtimes.sectionAi"),
       actions: (
         <>
-          <div className="runtimes-sort">
-            <span className="field-label">{t("apps.sortLabel")}</span>
-            <Select
-              aria-label={t("apps.sortLabel")}
-              value={sort}
-              onValueChange={(value) => setSort(value as ModelSort)}
-              options={[
-                { value: "size", label: t("runtimes.sortSize") },
-                { value: "recent", label: t("runtimes.sortRecent") },
-              ]}
-            />
-          </div>
+          <Select
+            className="compact"
+            icon={SortAscendingIcon}
+            aria-label={t("apps.sortLabel")}
+            value={sort}
+            onValueChange={(value) => setSort(value as ModelSort)}
+            options={[
+              { value: "size", label: t("runtimes.sortSize") },
+              { value: "recent", label: t("runtimes.sortRecent") },
+            ]}
+          />
           {bulkControl(t("runtimes.sectionAi"), aiItems)}
         </>
       ),
