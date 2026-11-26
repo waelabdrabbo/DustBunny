@@ -24,8 +24,8 @@ interface Props {
 }
 
 /**
- * Desktop page frame: a header and optional footer that stay on screen with a
- * body that scrolls between them.
+ * Desktop page frame: a fixed header over a body that ends in the optional
+ * footer, which sits at the bottom of the window when the content is short.
  */
 export default function Page({
   className,
@@ -105,9 +105,9 @@ export default function Page({
       >
         <div className="page-body" ref={bodyRef}>
           {children}
+          {footer}
         </div>
       </div>
-      {footer}
     </div>
   );
 }

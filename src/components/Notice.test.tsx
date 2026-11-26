@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ShieldWarningIcon } from "@phosphor-icons/react";
 import { describe, expect, it } from "vitest";
 import Button from "./Button";
@@ -27,6 +28,33 @@ describe("Notice", () => {
     expect(
       screen.getByRole("button", { name: "Open System Settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("moves a banner's detail into a tooltip on its title", async () => {
+    const user = userEvent.setup();
+    render(
+      <Notice
+        variant="banner"
+        tone="warning"
+        icon={ShieldWarningIcon}
+        title="Full Disk Access needed"
+        hint="Some folders cannot be read yet."
+      />,
+    );
+
+    expect(document.querySelector(".notice-body")).toBeNull();
+    expect(
+      screen.queryByText("Some folders cannot be read yet."),
+    ).not.toBeInTheDocument();
+
+    await user.tab();
+    const title = screen.getByRole("heading", {
+      name: "Full Disk Access needed",
+    });
+    expect(title).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Some folders cannot be read yet.",
+    );
   });
 
   it("keeps a quiet note as one line without a box", () => {

@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
+import Tooltip from "./Tooltip";
 
 export type NoticeTone = "warning" | "positive" | "neutral";
 
@@ -10,21 +11,25 @@ interface Props {
   tone?: NoticeTone;
   icon?: PhosphorIcon;
   title?: string;
-  children: ReactNode;
+  /** Detail shown in a tooltip on the title instead of a line of its own. */
+  hint?: string;
+  children?: ReactNode;
   /** Trailing controls, right-aligned on banner and inline. */
   actions?: ReactNode;
   className?: string;
 }
 
 /**
- * The one notice surface: a mark, optional title, one line of context and its
- * actions. Tone carries meaning; the variant carries the chrome.
+ * The one notice surface: a mark, optional title, one line of context (or a
+ * title hint) and its actions. Tone carries meaning; the variant carries the
+ * chrome.
  */
 export default function Notice({
   variant = "inline",
   tone = "neutral",
   icon: Icon,
   title,
+  hint,
   children,
   actions,
   className,
@@ -45,11 +50,17 @@ export default function Notice({
       ) : null}
       <div className="notice-copy">
         {title ? (
-          <h2 id={titleId} className="notice-title">
-            {title}
-          </h2>
+          <Tooltip hint={hint}>
+            <h2
+              id={titleId}
+              className={cn("notice-title", hint && "has-hint")}
+              tabIndex={hint ? 0 : undefined}
+            >
+              {title}
+            </h2>
+          </Tooltip>
         ) : null}
-        <p className="notice-body">{children}</p>
+        {children ? <p className="notice-body">{children}</p> : null}
       </div>
       {actions ? <div className="notice-actions">{actions}</div> : null}
     </section>

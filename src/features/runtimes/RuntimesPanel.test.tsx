@@ -293,6 +293,15 @@ describe("RuntimesPanel", () => {
     expect(checkbox.checked).toBe(false);
   });
 
+  it("shows an item's command on its meta line", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await expandGroup(user, /Ollama/);
+    const command = screen.getByText("ollama rm qwen2.5-coder:7b");
+    expect(command.getAttribute("dir")).toBe("ltr");
+    expect(command.closest(".runtimes-row-meta")).not.toBeNull();
+  });
+
   it("selects every model in a section with the bulk control", async () => {
     const user = userEvent.setup();
     renderPanel();

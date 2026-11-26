@@ -766,9 +766,15 @@ export async function interactionsSuite(page) {
     await sleep(500);
     const accessCleanup = await page.evaluate(`(function(){
       var note = document.querySelector('.access-inline');
+      function middle(el){ if (!el) return null; var r = el.getBoundingClientRect(); return r.top + r.height / 2; }
+      var body = middle(note && note.querySelector('.notice-body'));
+      var icon = middle(note && note.querySelector('.notice-icon svg'));
+      var action = middle(note && note.querySelector('.notice-actions button'));
       return {
         note: note ? note.textContent.trim() : null,
-        settings: note ? /system settings/i.test(note.textContent) : false
+        settings: note ? /system settings/i.test(note.textContent) : false,
+        bodyToAction: body != null && action != null ? Math.round(Math.abs(body - action)) : null,
+        iconToAction: icon != null && action != null ? Math.round(Math.abs(icon - action)) : null
       };
     })()`);
 
@@ -808,11 +814,14 @@ export async function interactionsSuite(page) {
         ),
         check(
           "access.cleanup-note",
-          Boolean(accessCleanup.note) && accessCleanup.settings,
+          Boolean(accessCleanup.note) &&
+            accessCleanup.settings &&
+            accessCleanup.bodyToAction <= 1 &&
+            accessCleanup.iconToAction <= 1,
           {
             phase: 1,
             expected:
-              "the Cleanup idle card warns that macOS hides app caches and offers System Settings",
+              "the Cleanup idle card warns that macOS hides app caches and offers System Settings, its mark, text and action on one vertical center",
             actual: accessCleanup,
             selector: ".access-inline",
             target: "src/features/cleanup/CleanupPage.tsx",
@@ -8354,7 +8363,7 @@ export async function debloatSuite(page) {
   // Open History dialog from header and close with Escape.
   const openedHistory = await page.evaluate(`(function(){
     var buttons = Array.from(document.querySelectorAll('.debloat-page header button'));
-    var btn = buttons.find(function(b){ return /history|السجل/i.test(b.textContent || ''); });
+    var btn = buttons.find(function(b){ return /history|السجل/i.test(b.getAttribute('aria-label') || b.textContent || ''); });
     if (!btn) return false;
     btn.click();
     return true;
@@ -8438,7 +8447,70 @@ export async function debloatSuite(page) {
     );
   }
 
+  const frames = {};
+  for (const [route, root, panels] of [
+    ["#/debloat", ".debloat-page", ".debloat-rail, .debloat-ledger"],
+    ["#/apps", ".apps-page", ".apps-panel"],
+    ["#/runtimes", ".runtimes-page", null],
+    ["#/", ".home-page", null],
+  ]) {
+    await goRoute(page, route, root);
+    await sleep(250);
+    frames[route] = await pageFrameMetrics(page, root, panels);
+  }
+  const debloatFrame = frames["#/debloat"];
+  const appsFrame = frames["#/apps"];
+  const footerInsets = Object.values(frames)
+    .filter((frame) => frame && frame.footerInset != null)
+    .map((frame) => frame.footerInset);
+  checks.push(
+    check(
+      "debloat.frame-matches-apps",
+      Boolean(debloatFrame && appsFrame) &&
+        debloatFrame.panelBottom != null &&
+        appsFrame.panelBottom != null &&
+        Math.abs(debloatFrame.panelBottom - appsFrame.panelBottom) <= 1 &&
+        debloatFrame.shadowRoom >= 32 &&
+        footerInsets.length === Object.keys(frames).length &&
+        Math.max(...footerInsets) - Math.min(...footerInsets) <= 1,
+      {
+        phase: 5,
+        expected:
+          "debloat panels end where the apps panel ends, keep 32px for their shadow before the clip edge, and every page footer sits the same distance from the window bottom",
+        actual: frames,
+        selector: ".page-footer",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+
   return checks;
+}
+
+async function pageFrameMetrics(page, root, panels) {
+  return page.evaluate(`(function(root, panels){
+    var pageEl = document.querySelector(root);
+    if (!pageEl) return null;
+    var footer = pageEl.querySelector('.page-footer');
+    var body = pageEl.querySelector('.page-body');
+    var scroller = pageEl.querySelector('.page-scroll');
+    var panelBottom = null;
+    if (panels) {
+      Array.from(pageEl.querySelectorAll(panels)).forEach(function(el){
+        var bottom = el.getBoundingClientRect().bottom;
+        if (panelBottom == null || bottom > panelBottom) panelBottom = bottom;
+      });
+    }
+    var clipEdge = Math.min(
+      body ? body.getBoundingClientRect().bottom : Infinity,
+      scroller ? scroller.getBoundingClientRect().bottom : Infinity
+    );
+    return {
+      footerInset: footer ? Math.round(innerHeight - footer.getBoundingClientRect().bottom) : null,
+      panelBottom: panelBottom == null ? null : Math.round(panelBottom),
+      shadowRoom: panelBottom == null ? null : Math.round(clipEdge - panelBottom)
+    };
+  })(${JSON.stringify(root)}, ${JSON.stringify(panels)})`);
 }
 
 async function ensureSnapshotsOpen(page) {
@@ -8715,8 +8787,9 @@ export async function appsSuite(page) {
       check("apps.disclosure", disclosureUnified(appsDisclosure), {
         phase: 5,
         expected:
-          "an app row opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and drawer, inert when closed",
+          "an app row opens and closes with the shared accordion: animated height, rotating chevron, no background tint while open, inert when closed",
         actual: appsDisclosure,
+        ...disclosureStall(appsDisclosure),
         selector: ".apps-item",
         target: "src/features/apps/AppsPage.tsx",
       }),
@@ -9046,8 +9119,9 @@ export async function duplicatesSuite(page) {
       check("duplicates.disclosure", disclosureUnified(groupDisclosure), {
         phase: 5,
         expected:
-          "a duplicate group opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and copies, inert when closed",
+          "a duplicate group opens and closes with the shared accordion: animated height, rotating chevron, no background tint while open, inert when closed",
         actual: groupDisclosure,
+        ...disclosureStall(groupDisclosure),
         selector: ".duplicate-group",
         target: "src/features/cleanup/DuplicateGroupRow.tsx",
       }),
@@ -9065,7 +9139,7 @@ export async function duplicatesSuite(page) {
         return button.textContent.indexOf('Keep') >= 0;
       });
       var compareButtons = Array.prototype.slice.call(document.querySelectorAll('.duplicate-group.is-open .duplicate-member-actions button')).filter(function(button){
-        return button.textContent.indexOf('Compare') >= 0;
+        return ((button.getAttribute('aria-label') || '') + button.textContent).indexOf('Compare') >= 0;
       });
       var keptRow = kept.length ? kept[0].closest('.duplicate-member') : null;
       return {
@@ -9470,18 +9544,12 @@ function disclosureSnapshot(selectors) {
     var item = head.closest(${JSON.stringify(selectors.item)});
     var region = item && item.querySelector('.motion-collapse');
     var chevron = item && item.querySelector(${JSON.stringify(selectors.chevron)});
-    var probe = document.createElement('div');
-    probe.style.background = 'var(--row-open)';
-    document.body.appendChild(probe);
-    var openToken = getComputedStyle(probe).backgroundColor;
-    probe.remove();
     return {
       expanded: head.getAttribute('aria-expanded'),
       state: region ? region.getAttribute('data-state') : null,
       inert: region ? region.hasAttribute('inert') : null,
       height: region ? Math.round(region.getBoundingClientRect().height) : null,
       itemBackground: item ? getComputedStyle(item).backgroundColor : null,
-      openToken: openToken,
       chevron: chevron ? getComputedStyle(chevron).transform : null,
       chevronTransition: chevron ? getComputedStyle(chevron).transitionDuration : null,
       regionTransition: region ? getComputedStyle(region).transitionDuration : null
@@ -9489,7 +9557,30 @@ function disclosureSnapshot(selectors) {
   })()`;
 }
 
+const FRAME_PROBE = `new Promise(function(resolve){
+  var frames = 0;
+  function tick(){ frames += 1; requestAnimationFrame(tick); }
+  requestAnimationFrame(tick);
+  setTimeout(function(){ resolve(frames); }, 300);
+})`;
+
+/**
+ * A hidden or occluded WKWebView stops animation frames and CSS transitions,
+ * which freezes every accordion half-open; report that as a skip, not a
+ * broken disclosure.
+ */
+function disclosureStall(result) {
+  return result?.stalled
+    ? {
+        skipped: true,
+        detail: `the webview drew ${result.frames} animation frames in 300ms; bring the app window forward and rerun`,
+      }
+    : {};
+}
+
 async function probeDisclosure(page, selectors) {
+  const frames = await page.evaluate(FRAME_PROBE);
+  if (frames < 3) return { stalled: true, frames };
   const script = disclosureSnapshot(selectors);
   const closedBefore = await page.evaluate(script);
   await page.click(selectors.head);
@@ -9515,7 +9606,7 @@ function disclosureUnified(result) {
     open.height > 0 &&
     opening &&
     opening.height < open.height &&
-    open.itemBackground === open.openToken &&
+    open.itemBackground === closedBefore.itemBackground &&
     open.chevron !== "none" &&
     parseFloat(open.chevronTransition) > 0 &&
     parseFloat(open.regionTransition) > 0 &&
@@ -9525,7 +9616,7 @@ function disclosureUnified(result) {
     closed.inert &&
     closed.height === 0 &&
     closed.chevron === "none" &&
-    closed.itemBackground !== open.openToken,
+    closed.itemBackground === closedBefore.itemBackground,
   );
 }
 
@@ -9754,8 +9845,9 @@ export async function runtimesSuite(page) {
         check("runtimes.disclosure", disclosureUnified(disclosure), {
           phase: 5,
           expected:
-            "a store group opens and closes with the shared accordion: animated height, rotating chevron, --row-open behind head and body, inert when closed",
+            "a store group opens and closes with the shared accordion: animated height, rotating chevron, no background tint while open, inert when closed",
           actual: disclosure,
+          ...disclosureStall(disclosure),
           selector: ".runtimes-group",
           target: "src/features/runtimes/RuntimesPanel.tsx",
         }),

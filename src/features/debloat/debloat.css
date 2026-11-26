@@ -1,11 +1,15 @@
 .debloat-page .page-body {
+  --debloat-gap: var(--section-gap);
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
 }
 
 .debloat-page.page-mode-fill .page-body {
-  gap: var(--space-3);
+  --debloat-gap: var(--space-3);
+}
+
+.debloat-page .page-body > :not(.page-footer) + :not(.page-footer) {
+  margin-block-start: var(--debloat-gap);
 }
 
 .debloat-page .page-subtitle {
@@ -88,6 +92,7 @@
   border: 0;
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .debloat-os-side {
@@ -142,7 +147,7 @@
 
 .debloat-rail {
   min-block-size: 0;
-  box-shadow: var(--surface-specular);
+  box-shadow: var(--shadow-card);
 }
 
 .debloat-rail-head {
@@ -350,6 +355,7 @@
   border: 0;
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .debloat-preset-strip {
@@ -855,6 +861,7 @@
   padding: var(--space-10) var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   text-align: center;
 }
 

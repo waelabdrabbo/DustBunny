@@ -29,14 +29,18 @@
   border: 0;
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   text-align: start;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-out),
     transform var(--motion-instant) var(--ease-out);
 }
 
 .start-card:hover:not(:disabled) {
   background: var(--surface-hover);
+  box-shadow: var(--shadow-raised);
+  transform: translateY(-1px);
 }
 
 .start-card:active:not(:disabled) {

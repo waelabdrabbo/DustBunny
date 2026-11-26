@@ -20,6 +20,9 @@ export default function RuntimesPage() {
           subtitle={t("runtimes.subtitle")}
         />
       }
+      footer={
+        desktop ? <PageFooter note={t("runtimes.safetyShort")} /> : undefined
+      }
     >
       {desktop ? (
         <RuntimesPanel />
@@ -31,7 +34,6 @@ export default function RuntimesPage() {
           body={t("errors.notTauriBody")}
         />
       )}
-      {desktop ? <PageFooter note={t("runtimes.safetyShort")} /> : null}
     </Page>
   );
 }

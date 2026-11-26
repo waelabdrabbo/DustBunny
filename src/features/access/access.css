@@ -1,5 +1,11 @@
 .access-inline {
+  align-items: center;
   margin-block: var(--space-3-5) 0;
+}
+
+.access-inline .notice-icon {
+  margin-block-start: 0;
+  line-height: 0;
 }
 
 .access-settings .access-status.is-denied {

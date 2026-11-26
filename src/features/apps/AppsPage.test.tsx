@@ -466,11 +466,13 @@ describe("AppsPage", () => {
 
     expect(reset).toBeDisabled();
     expect(uninstall).toBeDisabled();
-    expect(
-      within(lab).getByText(
-        "Quit ImageLab before uninstalling or resetting it.",
-      ),
-    ).toBeInTheDocument();
+    const reason = within(lab).getByText(
+      "Quit ImageLab before uninstalling or resetting it.",
+    );
+    expect(reason.closest(".apps-row-meta")).not.toBeNull();
+    expect(uninstall).toHaveAccessibleDescription(
+      "Quit ImageLab before uninstalling or resetting it.",
+    );
 
     await user.click(uninstall);
     expect(apiMock.appsPlan).not.toHaveBeenCalled();
@@ -520,6 +522,43 @@ describe("AppsPage", () => {
 
     await user.click(shared);
     expect(shared).toBeChecked();
+  });
+
+  it("toggles an artifact from anywhere on its row except its actions", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    await user.click(rowMain(PHOTO_ID));
+
+    const shared = within(row(PHOTO_ID)).getByRole("checkbox", {
+      name: "Select acme.shared",
+    });
+    const artifactRow = shared.closest(".apps-artifact-row") as HTMLElement;
+    const path = artifactRow.querySelector(
+      ".apps-artifact-path",
+    ) as HTMLElement;
+    expect(path).not.toHaveAttribute("tabindex");
+    expect(path).not.toHaveAttribute("data-state");
+
+    await user.click(path);
+    expect(shared).toBeChecked();
+
+    const [reveal] = within(artifactRow).getAllByRole("button", {
+      name: /acme\.shared/,
+    });
+    await user.click(reveal!);
+    expect(shared).toBeChecked();
+    expect(apiMock.revealPath).toHaveBeenCalled();
+
+    await user.click(artifactRow);
+    expect(shared).not.toBeChecked();
+
+    const bundle = within(row(PHOTO_ID)).getByRole("checkbox", {
+      name: "Select Photo Pro.app",
+    });
+    await user.click(bundle.closest(".apps-artifact-row") as HTMLElement);
+    expect(bundle).toBeChecked();
   });
 
   it("opens with the keyboard and closes on the next activation", async () => {

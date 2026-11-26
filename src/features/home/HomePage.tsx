@@ -339,6 +339,11 @@ export default function HomePage() {
   return (
     <Page
       className="home-page"
+      footer={
+        isTauri() ? (
+          <PageFooter note={t("home.dropHint")} trust={t("home.localOnly")} />
+        ) : undefined
+      }
       header={
         <PageHeader
           className="home-head"
@@ -399,9 +404,6 @@ export default function HomePage() {
       {disksSection}
       {recentSection}
 
-      {isTauri() ? (
-        <PageFooter note={t("home.dropHint")} trust={t("home.localOnly")} />
-      ) : null}
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
     </Page>
   );

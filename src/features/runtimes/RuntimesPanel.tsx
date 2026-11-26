@@ -170,8 +170,8 @@ function RuntimeRow({
                 })}
               </span>
             ) : null}
+            {item.command ? <CommandPreview command={item.command} /> : null}
           </span>
-          {item.command ? <CommandPreview command={item.command} /> : null}
         </span>
         <span className="runtimes-row-size">
           {item.measuring ? (

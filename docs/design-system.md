@@ -8,9 +8,10 @@ the tokens in this file — components consume semantic names, never raw hex.
 ## Principles
 
 1. **Tone, not lines.** No `border` at rest on cards, panels, inputs, buttons, chips, table
-   rows or dialogs. Elevation is a lightness step: `--bg` → `--surface` → `--surface-raised`.
-   `--border` and `--border-strong` remain declared for the few places that draw a mark
-   rather than a container (a checkbox edge is a fill, a chart axis is chart paint).
+   rows or dialogs. Elevation is a lightness step — `--bg` → `--surface` → `--surface-raised` —
+   plus one soft shadow from the scale. A shadow never pairs with a border, and a surface uses
+   the scale rather than a hand-written value. `--border` and `--border-strong` remain declared
+   for the few places that draw a mark rather than a container (a legend dot, a chart axis).
 2. **Colour is data.** The cyan accent marks data and focus: chart marks, usage bars,
    progress, selection. It never fills a button, tab, nav item or chip. Status colours
    (`--positive`, `--negative`, `--warning`, `--info`) are text and marks only, on a pale
@@ -31,21 +32,22 @@ the tokens in this file — components consume semantic names, never raw hex.
 Read the `:root` and `:root[data-theme="light"]` blocks in [app.css](../src/styles/app.css)
 for the values. The roles:
 
-| Group | Tokens | Use |
-| --- | --- | --- |
-| Ground | `--bg`, `--bg-elevated` | The window; the rail shares it, so the rail has no rule between it and the page |
-| Surfaces | `--surface`, `--surface-raised`, `--surface-hover`, `--surface-sunken` | Cards, floating layers, hover fills, wells. One step between each |
-| Selection | `--active`, `--row-hover`, `--row-open`, `--row-selected` | A hovered or chosen row; the selected row must not look like a hover |
-| Controls | `--control-bg`, `--control-bg-hover` | Secondary buttons, icon buttons on hover, switches, chips, kbd |
-| Fields | `--field-bg` | Inputs, selects, the search field, the search launcher, the shortcut recorder |
-| Tracks | `--track`, `--track-active` | Segmented controls and progress tracks |
-| Primary | `--primary-fill`, `--primary-ink`, `--primary-fill-hover` | The one primary action, by inversion |
-| Ink | `--text`, `--text-soft`, `--muted` | Primary text, secondary text, meta. Two greys only, far enough apart to read as two |
-| Accent | `--accent`, `--accent-ink`, `--accent-text`, `--accent-wash` | Data marks and focus. `--accent-text` is the readable accent on a ground |
-| Status | `--positive`, `--negative`, `--warning`, `--info`, `--negative-soft` | State words, dots and pale pills |
-| Radius | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-pill` | 6 / 10 / 14 / 16 / round |
-| Control size | `--control-sm`, `--control-md`, `--control-lg`, `--control-icon`, `--control-icon-sm` | 28 / 32 / 36 / 32 / 28 |
-| Type | `--fs-micro` … `--fs-title` | 11 / 12 / 13 / 14 / 16 / 19 / 24 / 32 |
+| Group        | Tokens                                                                                                                        | Use                                                                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ground       | `--bg`, `--bg-elevated`                                                                                                       | The window; the rail shares it, so the rail has no rule between it and the page                                                                             |
+| Surfaces     | `--surface`, `--surface-raised`, `--surface-hover`, `--surface-sunken`                                                        | Cards, floating layers, hover fills, wells. One step between each                                                                                           |
+| Selection    | `--active`, `--row-hover`, `--row-selected`                                                                                   | A hovered or chosen row; the selected row must not look like a hover                                                                                        |
+| Controls     | `--control-bg`, `--control-bg-hover`                                                                                          | Secondary buttons, icon buttons on hover, switches, chips, kbd                                                                                              |
+| Fields       | `--field-bg`                                                                                                                  | Inputs, selects, the search field, the search launcher, the shortcut recorder                                                                               |
+| Tracks       | `--track`, `--track-active`                                                                                                   | Segmented controls and progress tracks                                                                                                                      |
+| Primary      | `--primary-fill`, `--primary-ink`, `--primary-fill-hover`                                                                     | The one primary action, by inversion                                                                                                                        |
+| Ink          | `--text`, `--text-soft`, `--muted`                                                                                            | Primary text, secondary text, meta. Two greys only, far enough apart to read as two                                                                         |
+| Accent       | `--accent`, `--accent-ink`, `--accent-text`, `--accent-wash`                                                                  | Data marks and focus. `--accent-text` is the readable accent on a ground                                                                                    |
+| Status       | `--positive`, `--negative`, `--warning`, `--info`, `--negative-soft`                                                          | State words, dots and pale pills                                                                                                                            |
+| Radius       | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-pill`                                                   | 6 / 10 / 14 / 16 / round                                                                                                                                    |
+| Control size | `--control-sm`, `--control-md`, `--control-lg`, `--control-icon`, `--control-icon-sm`                                         | 28 / 32 / 36 / 32 / 28                                                                                                                                      |
+| Shadow       | `--shadow-card`, `--shadow-raised`, `--shadow-head`, `--shadow-control`, `--shadow-thumb`, `--shadow-soft`, `--shadow-dialog` | A resting surface, a lifted card, a scrolled page head, the primary pill, a switch thumb, a menu/tooltip/popover, a dialog. All are two-layer and low-alpha |
+| Type         | `--fs-micro` … `--fs-title`                                                                                                   | 11 / 12 / 13 / 14 / 16 / 19 / 24 / 32                                                                                                                       |
 
 Dark and light declare the same token set; `src/styles/theme.test.ts` fails a theme that
 drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and status text,
@@ -66,9 +68,12 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 - **Fields** — `TextField`, `SearchField`, `Select`: filled `--field-bg`, 10px radius, no
   border. Focus is an inset 1.5px ring in `--focus`, drawn on `:focus` (not `:focus-visible`),
   so it survives a scroll container's edge.
-- **Cards and panels** — `--surface`, 14px radius, no border and no shadow at rest. A
-  floating layer (dialog, menu, tooltip, toast, popover) may carry `--shadow-soft` or
-  `--shadow-dialog`; nothing else casts.
+- **Cards and panels** — `--surface`, 14px radius, no border, `--shadow-card` at rest. A
+  clickable card may rise on hover to `--shadow-raised` and 1px of lift. A floating layer
+  (dialog, menu, tooltip, toast, popover) uses `--shadow-soft` or `--shadow-dialog`. A page
+  head takes `--shadow-head` only once the body scrolls under it. A full-height pane that meets
+  a footer keeps a `--space-5` block-end inset in the page body, so its bottom shadow can paint
+  instead of being clipped at the footer. Nothing else casts.
 - **Rows** — a list row owns its own radius and hover fill; rows are separated by 2px of
   space, not by a rule. A table header is 12px `--muted` sentence case on the surface, with
   no band and no rule.
@@ -82,7 +87,9 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 
 ## What the system bans
 
-- Borders, hairlines, rules, dashed boxes, and box shadows on resting surfaces.
+- Borders, hairlines, rules and dashed boxes.
+- A shadow outside the scale, a coloured glow, or a shadow on a control that is not the
+  primary pill, a switch thumb or a floating layer.
 - The accent on buttons, tabs, navigation or chips; a second accent family.
 - Icons beside words on an action (`Scan settings`, `Refresh`, `Open in Finder`): the action
   is either an `IconButton` with its label in the tooltip, or a `Button` with words only.
@@ -94,7 +101,8 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 
 1. Pick a tone step, not a border: page → `--surface` → `--surface-raised`.
 2. Use `--radius-md` for a container and `--radius-sm` for its controls.
-3. If two things looked separated only by a line, separate them with space or a tone step.
+3. If two things looked separated only by a line, separate them with space, a tone step, or
+   `--shadow-card` + `--radius-md`.
 4. If a control lost its outline and now floats, give it `--control-bg` or `--field-bg`.
 5. Add no new hex. If a role is missing, add the token to both theme blocks and cover it in
    `theme.test.ts`.

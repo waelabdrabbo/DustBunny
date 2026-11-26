@@ -112,9 +112,11 @@ export default function AccessNotice({
     return (
       <Notice
         variant="banner"
+        className="access-notice"
         tone="warning"
         icon={ShieldWarningIcon}
         title={t("access.title")}
+        hint={t("access.body")}
         actions={
           <>
             <Button
@@ -133,9 +135,7 @@ export default function AccessNotice({
             </TextButton>
           </>
         }
-      >
-        {t("access.body")}
-      </Notice>
+      />
     );
   }
 
@@ -143,9 +143,11 @@ export default function AccessNotice({
     return (
       <Notice
         variant="banner"
+        className="access-notice"
         tone="positive"
         icon={CheckCircleIcon}
         title={t("access.grantedTitle")}
+        hint={t("access.grantedBody")}
         actions={
           <>
             {homeDir ? (
@@ -163,9 +165,7 @@ export default function AccessNotice({
             </TextButton>
           </>
         }
-      >
-        {t("access.grantedBody")}
-      </Notice>
+      />
     );
   }
 

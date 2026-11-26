@@ -87,6 +87,11 @@ export default function CleanupPage() {
     <Page
       className="cleanup-page"
       mode={results ? "fill" : "scroll"}
+      footer={
+        phase !== "unavailable" ? (
+          <PageFooter note={t("cleanup.safetyShort")} />
+        ) : undefined
+      }
       header={
         <PageHeader
           title={t("cleanup.title")}
@@ -392,10 +397,6 @@ export default function CleanupPage() {
           </p>
           <CleanupPanel scanId={scanId} />
         </>
-      ) : null}
-
-      {phase !== "unavailable" ? (
-        <PageFooter note={t("cleanup.safetyShort")} />
       ) : null}
     </Page>
   );

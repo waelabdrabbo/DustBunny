@@ -248,7 +248,15 @@ function ArtifactRow({
       className={cn(
         "apps-artifact-row",
         artifact.safety === "risky" && "is-risky",
+        !locked && "is-toggleable",
       )}
+      onClick={(event) => {
+        if (locked) return;
+        if ((event.target as Element).closest("button, input, label, a")) {
+          return;
+        }
+        onToggle(artifact.path_b64);
+      }}
     >
       <label className="apps-artifact-check">
         <Checkbox
@@ -259,11 +267,9 @@ function ArtifactRow({
         />
       </label>
       <div className="apps-artifact-copy">
-        <ReviewPath
-          className="apps-artifact-path"
-          path={artifact.path}
-          display={compactPath(artifact.path, 64)}
-        />
+        <span className="review-path apps-artifact-path" dir="ltr">
+          {compactPath(artifact.path, 64)}
+        </span>
         <span className="apps-artifact-marks">
           {artifact.safety === "risky" ? (
             <Tag tone="danger">{t("apps.safetyRisky")}</Tag>
@@ -989,6 +995,14 @@ function AppsContent() {
                                     })
                                   : t("apps.neverUsed")}
                               </span>
+                              {blocked ? (
+                                <span
+                                  className="apps-row-blocked"
+                                  id={blockedId}
+                                >
+                                  {blockedReasons.join(" ")}
+                                </span>
+                              ) : null}
                             </span>
                           </span>
                           <span className="apps-row-footprint">
@@ -1032,11 +1046,6 @@ function AppsContent() {
                             <TrashIcon />
                           </IconButton>
                         </div>
-                        {blocked ? (
-                          <p className="apps-row-blocked" id={blockedId}>
-                            {blockedReasons.join(" ")}
-                          </p>
-                        ) : null}
                       </div>
                       <Collapse open={expanded}>
                         <div
@@ -1148,6 +1157,7 @@ export default function AppsPage() {
       header={
         <PageHeader title={t("apps.title")} subtitle={t("apps.subtitle")} />
       }
+      footer={desktop ? <PageFooter note={t("apps.safetyShort")} /> : undefined}
     >
       {desktop ? (
         <AppsContent />
@@ -1161,7 +1171,6 @@ export default function AppsPage() {
           />
         </div>
       )}
-      {desktop ? <PageFooter note={t("apps.safetyShort")} /> : null}
     </Page>
   );
 }
