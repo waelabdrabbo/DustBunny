@@ -364,7 +364,6 @@ export default function CleanupPage() {
         <>
           <AccessNotice variant="inline" />
           <p className="cleanup-result-meta">
-            <HardDriveIcon size={14} aria-hidden="true" />
             <Tooltip value={rootPath}>
               <span
                 tabIndex={0}

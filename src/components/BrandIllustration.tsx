@@ -16,37 +16,6 @@ export default function BrandIllustration({ kind, className }: Props) {
         fill="none"
         aria-hidden="true"
       >
-        <defs>
-          <radialGradient id="db-sweep-glow" cx="50%" cy="50%" r="50%">
-            <stop
-              offset="0%"
-              stopColor="var(--brand-cyan)"
-              stopOpacity="0.24"
-            />
-            <stop
-              offset="68%"
-              stopColor="var(--brand-cyan)"
-              stopOpacity="0.05"
-            />
-            <stop offset="100%" stopColor="var(--brand-cyan)" stopOpacity="0" />
-          </radialGradient>
-          <linearGradient
-            id="db-sweep-arc"
-            x1="118"
-            y1="74"
-            x2="182"
-            y2="26"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop
-              offset="0%"
-              stopColor="var(--brand-cyan)"
-              stopOpacity="0.32"
-            />
-            <stop offset="100%" stopColor="var(--brand-cyan)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <circle cx="118" cy="74" r="68" fill="url(#db-sweep-glow)" />
         <circle
           cx="118"
           cy="74"
@@ -75,7 +44,8 @@ export default function BrandIllustration({ kind, className }: Props) {
         <g className="brand-sweep-rotor">
           <path
             d="M118 74 L118 14 A60 60 0 0 1 174 52 Z"
-            fill="url(#db-sweep-arc)"
+            fill="var(--accent)"
+            opacity="0.16"
           />
           <line
             x1="118"

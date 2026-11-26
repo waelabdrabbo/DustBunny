@@ -4,7 +4,6 @@ import {
   BookOpenTextIcon,
   CheckIcon,
   CopyIcon,
-  MagnifyingGlassIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -555,10 +554,6 @@ function HelpBody() {
                                     className="help-operator-chip"
                                     onClick={() => trySearchExample(example)}
                                   >
-                                    <MagnifyingGlassIcon
-                                      size={11}
-                                      aria-hidden="true"
-                                    />
                                     <code>{example}</code>
                                   </ChipButton>
                                 </Tooltip>

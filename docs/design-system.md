@@ -53,12 +53,13 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 
 ## Components
 
-- **Button** (`src/components/Button.tsx`) — text only. `variant`: default (control fill),
+- **Button** (`src/components/Button.tsx`) — text only, no icon slot. `variant`: default (control fill),
   primary (inverted), ghost (transparent), subtle (quiet text), danger, danger-ghost.
 - **IconButton** (`src/components/IconButton.tsx`) — a round 32px (or 28px `sm`) control for
   one icon. `label` is required: it is the accessible name and the tooltip. Pass
-  `tooltip={false}` only when an outer `Tooltip` already explains it. Every icon-only control
-  in the app is an `IconButton`; a raw `<button><svg/></button>` is not allowed.
+  `tooltip={false}` only when an outer `Tooltip` already explains it. A new icon-only action is
+  an `IconButton`, never a raw `<button><svg/></button>`; a control that already owns CSS for a
+  compound affordance (the live-updates chip) keeps it and carries a `Tooltip`.
 - **Tooltip** (`src/components/Tooltip.tsx`) — the shared hover/focus hint; one provider in
   `App.tsx`. `label` for a name, `value` for a path, `hint` for a sentence. Never a native
   `title`.

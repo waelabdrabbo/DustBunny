@@ -87,6 +87,7 @@ async function selectMenuPageItem(page, selector) {
 }
 
 async function setWindowSize(page, width, height) {
+  if (!width || !height) return;
   await appCommand(page, "dev_set_window_size", { width, height });
   await sleep(650);
 }
@@ -911,7 +912,7 @@ export async function interactionsSuite(page) {
   // dialog stands in for one here; Cmd/Ctrl+N and O open the native folder
   // picker, which blocks automation and stays a manual check.
   await goRoute(page, "#/", ".home-page");
-  await page.click(".home-page .head-actions .button.ghost");
+  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
   await page.waitForSelector(".scan-settings-dialog", 4000);
   await page.keyboard.press("?");
   await sleep(300);
@@ -937,7 +938,7 @@ export async function interactionsSuite(page) {
     var start = document.querySelector('.home-page .home-start');
     return {
       labels: actions
-        ? Array.prototype.map.call(actions.querySelectorAll('.button'), function (b) { return b.textContent.trim(); })
+        ? Array.prototype.map.call(actions.querySelectorAll('.icon-button'), function (b) { return b.getAttribute('aria-label'); })
         : [],
       remoteCard: !!start && Array.prototype.some.call(
         start.querySelectorAll('.start-card'),
@@ -945,7 +946,7 @@ export async function interactionsSuite(page) {
       )
     };
   })()`);
-  await page.click(".home-page .head-actions .button.ghost");
+  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
   await sleep(250);
   const scanSettings = await page.evaluate(`(function(){
@@ -968,7 +969,7 @@ export async function interactionsSuite(page) {
   );
   // WebKit does not focus a button on click, so focus the trigger first: that
   // is the state a keyboard user opens from, and the focus to restore.
-  const settingsTrigger = ".home-page .head-actions .button.ghost";
+  const settingsTrigger = '.home-page .head-actions .icon-button[aria-label="Scan settings"]';
   await page.focus(settingsTrigger);
   await page.click(settingsTrigger);
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
@@ -980,7 +981,7 @@ export async function interactionsSuite(page) {
   await page.keyboard.press("Escape");
   await sleep(350);
   const focusAfterClose = await page.evaluate(`(function(){
-    var trigger = document.querySelector('.home-page .head-actions .button.ghost');
+    var trigger = document.querySelector('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
     return {
       dialogs: document.querySelectorAll('.scan-settings-dialog').length,
       focusReturned: !!trigger && document.activeElement === trigger
@@ -2341,7 +2342,7 @@ export async function densitySuite(page) {
       return { cards: cards.length, perRow: rows.map(function(r){ return r.count; }) };
     })()`);
   const startSize = await page.evaluate(
-    "({ width: window.outerWidth, height: window.outerHeight })",
+    "({ width: window.outerWidth || window.innerWidth || 1440, height: window.outerHeight || window.innerHeight || 900 })",
   );
   await setWindowSize(page, 1600, 900);
   const startWide = await startRows();
@@ -2968,7 +2969,7 @@ export async function densitySuite(page) {
   // ---------- Scan settings modal ----------
   await setWindowSize(page, 980, 640);
   await goRoute(page, "#/", ".home-page");
-  await page.click(".home-page .head-actions .button.ghost");
+  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
   await page.waitForSelector(".scan-settings-dialog .scan-settings-body", 4000);
   await sleep(300);
   const settingsModal = await page.evaluate(`(function(){
@@ -5217,7 +5218,7 @@ export async function densitySuite(page) {
   })()`);
   await page.keyboard.press("Escape");
   await sleep(250);
-  await page.click(".home-page .head-actions .button.ghost");
+  await page.click('.home-page .head-actions .icon-button[aria-label="Scan settings"]');
   await page.waitForSelector(".scan-settings-dialog", 4000);
   await sleep(350);
   const narrowScanSettings = await page.evaluate(`(function(){
