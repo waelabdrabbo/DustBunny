@@ -1,7 +1,7 @@
 //! Live filesystem watching and automatic background catch-up sync for the Dust Index.
 
 use crate::live::{
-    self, LiveConfig, build_excludes, is_ignored, reconcile_dirs, target_dir_for_event,
+    self, LiveConfig, build_excludes_for_roots, is_ignored, reconcile_dirs, target_dir_for_event,
 };
 use crate::state::{AppState, IndexData, IndexStatus};
 use crossbeam_channel::{RecvTimeoutError, bounded};
@@ -274,7 +274,7 @@ fn run(app: AppHandle, config: LiveConfig, stop: Arc<AtomicBool>) -> Result<(), 
         }
     }
 
-    let excludes = build_excludes(&config.options.exclude_patterns);
+    let excludes = build_excludes_for_roots(&config.options.exclude_patterns, &config.roots);
     let app_data = if config.options.exclude_app_data {
         Some(dustbunny_core::default_data_dir())
     } else {
@@ -441,9 +441,7 @@ fn sync_in_background(app: AppHandle) {
     stop(&state, false);
     set_live_state(&app, &state, "syncing");
 
-    let mut options = settings.to_scan_options();
-    options.live_updates = false;
-    options.exclude_app_data = true;
+    let options = settings.to_index_scan_options();
 
     let prepared = match prepare_scan(ScanRequest { roots, options }) {
         Ok(prepared) => Arc::new(prepared),

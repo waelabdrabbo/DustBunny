@@ -285,6 +285,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const locale = i18n.language;
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
+  const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
   const [category, setCategory] = useState<CleanupCategory | null>(null);
@@ -296,7 +297,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const shownPlan = useHeldValue(reviewOpen, plan);
-  const [mode, setMode] = useState<"trash" | "permanent">("trash");
+  const [mode, setMode] = useState<"trash" | "permanent">(defaultDeleteMode);
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [resultBeforeBytes, setResultBeforeBytes] = useState(0);
@@ -1061,7 +1062,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     seededDuplicates.current = true;
     setKeepRule(settings.duplicate_keep_rule ?? "oldest");
     setIncludeSimilar(settings.similar_media_enabled ?? false);
-    setPreferFolder(settings.last_scan_root ?? null);
   }, [settingsQuery.data]);
 
   useEffect(() => {
@@ -1074,7 +1074,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     void runDuplicateScan(
       settings?.similar_media_enabled ?? false,
       settings?.duplicate_keep_rule ?? "oldest",
-      settings?.last_scan_root ?? null,
+      null,
     );
   }, [
     category,
@@ -1171,6 +1171,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       ),
     onSuccess: (next) => {
       setPlan(next);
+      setMode(settingsQuery.data?.delete_mode ?? defaultDeleteMode);
       setError(null);
       setResult(null);
       setReviewOpen(true);

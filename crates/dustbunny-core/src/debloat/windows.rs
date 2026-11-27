@@ -89,14 +89,45 @@ impl WindowsExecutor {
     }
 
     fn run_script(&self, script: &str, elevated: bool) -> Result<CommandOutput> {
+        if elevated {
+            let log_path = self.log_path()?;
+            let wrapped = format!(
+                "$dustbunnyLog = {}\ntry {{\n{}\n}} catch {{\n  ('DUSTBUNNY-ERR: ' + $_.Exception.Message) | Add-Content -Path $dustbunnyLog -Encoding UTF8\n  exit 1\n}}\n",
+                ps_quote(&log_path.to_string_lossy()),
+                script
+            );
+            let path = self.write_script(&wrapped)?;
+            let mut result = self.run_elevated_file(&path);
+            let _ = fs::remove_file(&path);
+            let logged = fs::read_to_string(&log_path).ok();
+            let _ = fs::remove_file(&log_path);
+            if let Ok(output) = &mut result
+                && let Some(logged) = logged
+                && !logged.trim().is_empty()
+            {
+                if !output.stdout.is_empty() {
+                    output.stdout.push('\n');
+                }
+                output.stdout.push_str(logged.trim());
+                if logged.contains("DUSTBUNNY-ERR:") {
+                    output.success = false;
+                    if output.code == 0 {
+                        output.code = 1;
+                    }
+                }
+            }
+            return result;
+        }
         let path = self.write_script(script)?;
-        let result = if elevated {
-            self.run_elevated_file(&path)
-        } else {
-            self.run_powershell_file(&path)
-        };
+        let result = self.run_powershell_file(&path);
         let _ = fs::remove_file(&path);
         result
+    }
+
+    fn log_path(&self) -> Result<PathBuf> {
+        let dir = self.app_data.join("debloat").join("runs");
+        fs::create_dir_all(&dir)?;
+        Ok(dir.join(format!("{}.log", uuid::Uuid::now_v7())))
     }
 
     fn write_script(&self, script: &str) -> Result<PathBuf> {
@@ -340,6 +371,7 @@ impl WindowsExecutor {
                 restart: Restart::None,
                 min_version: None,
                 max_version: None,
+                apply_enables: false,
                 operation: Operation::Windows(WindowsOperation::Startup(super::types::StartupOp {
                     hive,
                     key: RUN_KEY.to_owned(),
@@ -510,20 +542,15 @@ impl DebloatExecutor for WindowsExecutor {
         }
 
         let admin = self.is_admin();
-        let mut user_items: Vec<(usize, &ExecutionItem)> = Vec::new();
-        let mut admin_items: Vec<(usize, &ExecutionItem)> = Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            if item.tweak.requires_admin {
-                admin_items.push((index, item));
-            } else {
-                user_items.push((index, item));
-            }
-        }
-        let (user_script, user_represented) = apply_script(&user_items);
-        let (admin_script, admin_represented) = apply_script(&admin_items);
+        let indexed: Vec<(usize, &ExecutionItem)> = items.iter().enumerate().collect();
+        let (user_script, user_represented) =
+            apply_script_filtered(&indexed, Some(ScriptScope::User));
+        let (admin_script, admin_represented) =
+            apply_script_filtered(&indexed, Some(ScriptScope::Admin));
         let mut outputs: Vec<(Vec<usize>, CommandOutput)> = Vec::new();
         if !user_script.is_empty() {
-            for (index, item) in &user_items {
+            for index in &user_represented {
+                let item = &items[*index];
                 progress(PlatformProgress {
                     index: *index,
                     total,
@@ -538,7 +565,8 @@ impl DebloatExecutor for WindowsExecutor {
             outputs.push((user_represented, output));
         }
         if !admin_script.is_empty() {
-            for (index, item) in &admin_items {
+            for index in &admin_represented {
+                let item = &items[*index];
                 progress(PlatformProgress {
                     index: *index,
                     total,
@@ -584,54 +612,53 @@ impl DebloatExecutor for WindowsExecutor {
                     .collect());
             }
         };
-        for (indices, output) in &outputs {
-            for index in indices {
-                let item = &items[*index];
-                if let Some(result) = results[*index].take() {
-                    results[*index] = Some(result);
-                    continue;
-                }
-                let after = probe.states.get(&item.tweak.id).cloned();
-                let achieved = after.as_ref().and_then(|state| state.enabled(&item.tweak))
-                    == Some(item.desired_enabled)
-                    && !after
-                        .as_ref()
-                        .is_some_and(|state| state.partial(&item.tweak));
-                if achieved {
-                    progress(PlatformProgress {
-                        index: *index,
-                        total,
-                        tweak: item.tweak.clone(),
-                        status: "changed".to_owned(),
-                        message: "Change applied.".to_owned(),
-                    });
-                    results[*index] = Some(StepResult {
-                        tweak_id: item.tweak.id.clone(),
-                        status: super::types::ItemStatus::Changed,
-                        message: "Change applied.".to_owned(),
-                        after_state: after,
-                    });
-                } else {
-                    let message = if output.success {
-                        "The change did not take effect. Another policy or the edition of Windows may override it."
-                            .to_owned()
-                    } else {
-                        windows_failure_message(output)
-                    };
-                    progress(PlatformProgress {
-                        index: *index,
-                        total,
-                        tweak: item.tweak.clone(),
-                        status: "failed".to_owned(),
-                        message: message.clone(),
-                    });
-                    results[*index] = Some(StepResult {
-                        tweak_id: item.tweak.id.clone(),
-                        status: super::types::ItemStatus::Failed,
-                        message,
-                        after_state: after,
-                    });
-                }
+        for (index, item) in items.iter().enumerate() {
+            let covering: Vec<&CommandOutput> = outputs
+                .iter()
+                .filter_map(|(indices, output)| indices.contains(&index).then_some(output))
+                .collect();
+            if covering.is_empty() {
+                continue;
+            }
+            let after = probe.states.get(&item.tweak.id).cloned();
+            let achieved = after.as_ref().and_then(|state| state.enabled(&item.tweak))
+                == Some(item.desired_enabled)
+                && !after
+                    .as_ref()
+                    .is_some_and(|state| state.partial(&item.tweak));
+            if achieved {
+                progress(PlatformProgress {
+                    index,
+                    total,
+                    tweak: item.tweak.clone(),
+                    status: "changed".to_owned(),
+                    message: "Change applied.".to_owned(),
+                });
+                results[index] = Some(StepResult {
+                    tweak_id: item.tweak.id.clone(),
+                    status: super::types::ItemStatus::Changed,
+                    message: "Change applied.".to_owned(),
+                    after_state: after,
+                });
+            } else {
+                let failed_output = covering.iter().copied().find(|output| !output.success);
+                let message = match failed_output {
+                    Some(output) => windows_failure_message(output),
+                    None => "The change did not take effect. Another policy or the edition of Windows may override it.".to_owned(),
+                };
+                progress(PlatformProgress {
+                    index,
+                    total,
+                    tweak: item.tweak.clone(),
+                    status: "failed".to_owned(),
+                    message: message.clone(),
+                });
+                results[index] = Some(StepResult {
+                    tweak_id: item.tweak.id.clone(),
+                    status: super::types::ItemStatus::Failed,
+                    message,
+                    after_state: after,
+                });
             }
         }
         Ok(results
@@ -704,9 +731,11 @@ fn registry_state(spec: &RegistryValueSpec, entry: &WindowsRegistryProbe) -> Reg
 fn registry_data(kind: &str, data: Option<&serde_json::Value>) -> Option<RegistryData> {
     let data = data?;
     match kind {
-        "DWord" => Some(RegistryData::Dword {
-            value: data.as_u64().unwrap_or(0) as u32,
-        }),
+        "DWord" => data
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .or_else(|| data.as_i64().map(|value| value as i32 as u32))
+            .map(|value| RegistryData::Dword { value }),
         "String" => Some(RegistryData::String {
             value: data.as_str().unwrap_or_default().to_owned(),
         }),
@@ -758,7 +787,7 @@ fn ps_quote(value: &str) -> String {
 fn elevation_script(path: &Path) -> String {
     let quoted = format!("\"{}\"", path.to_string_lossy());
     format!(
-        "$ErrorActionPreference = 'Stop'\ntry {{ $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',{}) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message); exit 1 }}",
+        "$ErrorActionPreference = 'Stop'\ntry {{ $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',{}) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message); exit 1 }}",
         ps_quote(&quoted)
     )
 }
@@ -769,12 +798,12 @@ fn registry_path(spec: &RegistryValueSpec) -> String {
 
 fn ps_data(data: &RegistryData) -> String {
     match data {
-        RegistryData::Dword { value } => format!("{value} -PropertyType DWord"),
+        RegistryData::Dword { value } => format!("{} -Type DWord", *value as i32),
         RegistryData::String { value } => {
-            format!("{} -PropertyType String", ps_quote(value))
+            format!("{} -Type String", ps_quote(value))
         }
         RegistryData::ExpandString { value } => {
-            format!("{} -PropertyType ExpandString", ps_quote(value))
+            format!("{} -Type ExpandString", ps_quote(value))
         }
         RegistryData::Binary { value } => {
             let bytes = value
@@ -782,7 +811,7 @@ fn ps_data(data: &RegistryData) -> String {
                 .map(|byte| format!("0x{byte:02x}"))
                 .collect::<Vec<_>>()
                 .join(",");
-            format!("([byte[]]({bytes})) -PropertyType Binary")
+            format!("([byte[]]@({bytes})) -Type Binary")
         }
         RegistryData::MultiString { value } => {
             let values = value
@@ -790,7 +819,7 @@ fn ps_data(data: &RegistryData) -> String {
                 .map(|value| ps_quote(value))
                 .collect::<Vec<_>>()
                 .join(",");
-            format!("@({values}) -PropertyType MultiString")
+            format!("@({values}) -Type MultiString")
         }
     }
 }
@@ -814,10 +843,7 @@ fn delete_registry_line(spec: &RegistryValueSpec) -> String {
 }
 
 fn restore_error_line(message: &str) -> String {
-    format!(
-        "Write-Output {}",
-        ps_quote(&format!("DUSTBUNNY-ERR: {message}"))
-    )
+    format!("throw {}", ps_quote(&format!("DUSTBUNNY-ERR: {message}")))
 }
 
 fn restore_registry_line(spec: &RegistryValueSpec, before: &CapturedState) -> String {
@@ -927,7 +953,7 @@ fn appx_line(item: &ExecutionItem) -> String {
     let Operation::Windows(WindowsOperation::Appx(op)) = &item.tweak.operation else {
         return String::new();
     };
-    if item.desired_enabled {
+    if item.restore {
         let location = match &item.restore_state {
             CapturedState::WinAppx(state) => state.install_location.clone(),
             _ => None,
@@ -936,23 +962,38 @@ fn appx_line(item: &ExecutionItem) -> String {
             .map(|location| format!("{location}\\AppxManifest.xml"))
             .unwrap_or_default();
         format!(
-            "try {{ $manifest = {}; if (-not $manifest -or -not (Test-Path $manifest)) {{ $p = Get-AppxPackage -AllUsers -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $p) {{ throw 'Package files are not available. Reinstall {} from Microsoft Store.' }}; $manifest = Join-Path $p.InstallLocation 'AppxManifest.xml' }}; Add-AppxPackage -DisableDevelopmentMode -Register $manifest -ErrorAction Stop }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message) }}",
+            "$manifest = {}; if (-not $manifest -or -not (Test-Path $manifest)) {{ $p = Get-AppxPackage -AllUsers -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $p) {{ throw 'Package files are not available. Reinstall {} from Microsoft Store.' }}; $manifest = Join-Path $p.InstallLocation 'AppxManifest.xml' }}; Add-AppxPackage -DisableDevelopmentMode -Register $manifest -ErrorAction Stop",
             ps_quote(&manifest),
             ps_quote(&op.package),
             ps_quote(&item.tweak.name)
         )
     } else {
         format!(
-            "try {{ $p = Get-AppxPackage -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) {{ Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop }} }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message) }}",
+            "$p = Get-AppxPackage -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) {{ Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop }}",
             ps_quote(&op.package)
         )
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptScope {
+    User,
+    Admin,
+}
+
+#[cfg(test)]
 fn apply_script(items: &[(usize, &ExecutionItem)]) -> (String, Vec<usize>) {
+    apply_script_filtered(items, None)
+}
+
+fn apply_script_filtered(
+    items: &[(usize, &ExecutionItem)],
+    scope: Option<ScriptScope>,
+) -> (String, Vec<usize>) {
     let mut lines = vec![
-        "$ErrorActionPreference = 'Continue'".to_owned(),
+        "$ErrorActionPreference = 'Stop'".to_owned(),
         "$ProgressPreference = 'SilentlyContinue'".to_owned(),
+        "$dustbunnyErrors = [System.Collections.Generic.List[string]]::new()".to_owned(),
     ];
     let mut represented = Vec::new();
     for (index, item) in items {
@@ -960,7 +1001,15 @@ fn apply_script(items: &[(usize, &ExecutionItem)]) -> (String, Vec<usize>) {
         match &item.tweak.operation {
             Operation::Windows(WindowsOperation::Registry { values }) => {
                 for spec in values {
-                    if item.desired_enabled {
+                    let matches_scope = match scope {
+                        None => true,
+                        Some(ScriptScope::User) => spec.hive == RegistryHive::CurrentUser,
+                        Some(ScriptScope::Admin) => spec.hive == RegistryHive::LocalMachine,
+                    };
+                    if !matches_scope {
+                        continue;
+                    }
+                    if item.restore {
                         body.push(restore_registry_line(spec, &item.restore_state));
                     } else {
                         match &spec.write {
@@ -972,25 +1021,46 @@ fn apply_script(items: &[(usize, &ExecutionItem)]) -> (String, Vec<usize>) {
                     }
                 }
             }
-            Operation::Windows(WindowsOperation::Appx(_)) => body.push(appx_line(item)),
+            Operation::Windows(WindowsOperation::Appx(_)) => {
+                if scope != Some(ScriptScope::Admin) {
+                    body.push(appx_line(item));
+                }
+            }
             Operation::Windows(WindowsOperation::Service(op)) => {
-                body.push(service_line(op, item.desired_enabled, &item.restore_state));
+                if scope != Some(ScriptScope::User) {
+                    body.push(service_line(op, item.restore, &item.restore_state));
+                }
             }
             Operation::Windows(WindowsOperation::ScheduledTask(op)) => {
-                body.push(task_line(op, item.desired_enabled));
+                if scope != Some(ScriptScope::User) {
+                    body.push(task_line(op, item.desired_enabled));
+                }
             }
-            Operation::Windows(WindowsOperation::Startup(_)) => body.push(startup_line(item)),
+            Operation::Windows(WindowsOperation::Startup(op)) => {
+                let matches_scope = match scope {
+                    None => true,
+                    Some(ScriptScope::User) => op.hive == RegistryHive::CurrentUser,
+                    Some(ScriptScope::Admin) => op.hive == RegistryHive::LocalMachine,
+                };
+                if matches_scope {
+                    body.push(startup_line(item));
+                }
+            }
             Operation::MacOs(_) => {}
         }
         if body.is_empty() {
             continue;
         }
         lines.push(format!(
-            "try {{ {} }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message) }}",
+            "try {{ {} }} catch {{ $msg = $_.Exception.Message; if ($msg -notlike 'DUSTBUNNY-ERR:*') {{ $msg = 'DUSTBUNNY-ERR: ' + $msg }}; $dustbunnyErrors.Add($msg) }}",
             body.join("; ")
         ));
         represented.push(*index);
     }
+    if represented.is_empty() {
+        return (String::new(), Vec::new());
+    }
+    lines.push("if ($dustbunnyErrors.Count -gt 0) { $dustbunnyErrors | ForEach-Object { Write-Output $_ }; if ($dustbunnyLog) { $dustbunnyErrors | Set-Content -Path $dustbunnyLog -Encoding UTF8 }; exit 1 }".to_owned());
     (lines.join("\n"), represented)
 }
 
@@ -1031,7 +1101,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             ps_quote(&spec.name)
         ));
     }
-    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  if ($null -eq $regKey -or $null -eq $regKey.GetValue($spec.name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($spec.name)\n    $raw = $regKey.GetValue($spec.name)\n    $data = switch ($kind) {\n      'DWord' { [uint32]$raw }\n      'QWord' { [uint64]$raw }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
+    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  $raw = if ($null -ne $regKey) { $regKey.GetValue($spec.name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { $null }\n  if ($null -eq $regKey -or $null -eq $raw) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($spec.name)\n    $data = switch ($kind) {\n      'DWord' { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0) }\n      'QWord' { [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$raw), 0) }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
     script.push_str("$appxNames = @(");
     script.push_str(
         &appx_names
@@ -1059,7 +1129,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
         ));
     }
     script.push_str(")\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
-    script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $key = $hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n  $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n  if ($null -ne $regKey) {\n    foreach ($valueName in $regKey.GetValueNames()) {\n      if ([string]::IsNullOrEmpty($valueName)) { continue }\n      $kind = [string]$regKey.GetValueKind($valueName)\n      $startup.Add(@{ hive=$hive; name=[string]$valueName; value=[string]$regKey.GetValue($valueName); kind=$kind })\n    }\n  }\n}\n");
+    script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $key = $hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n  $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n  if ($null -ne $regKey) {\n    foreach ($valueName in $regKey.GetValueNames()) {\n      if ([string]::IsNullOrEmpty($valueName)) { continue }\n      $kind = [string]$regKey.GetValueKind($valueName)\n      $startup.Add(@{ hive=$hive; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind })\n    }\n  }\n}\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
     script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
     script
@@ -1232,6 +1302,11 @@ mod tests {
         let taskbar = probe.states.get("win.start.taskbar-left").unwrap();
         assert_eq!(
             taskbar.enabled(catalog.tweak("win.start.taskbar-left").unwrap()),
+            Some(false)
+        );
+        let taskview = probe.states.get("win.start.hide-taskview").unwrap();
+        assert_eq!(
+            taskview.enabled(catalog.tweak("win.start.hide-taskview").unwrap()),
             Some(true)
         );
         let clipchamp = probe.states.get("win.bloat.clipchamp").unwrap();
@@ -1297,14 +1372,15 @@ mod tests {
             tweak: tweak.clone(),
             before_state: before.clone(),
             restore_state: before.clone(),
-            desired_enabled: false,
+            desired_enabled: true,
             restore: false,
         };
         let (script, represented) = apply_script(&[(0, &item)]);
         assert!(represented.contains(&0));
         assert!(script.contains("Set-ItemProperty"));
+        assert!(!script.contains("Set-ItemProperty -Path") || !script.contains("-PropertyType"));
+        assert!(script.contains("-Type DWord"));
         assert!(script.contains("TaskbarAl"));
-        assert!(script.contains("DWord"));
         let restore = ExecutionItem {
             before_state: CapturedState::WinRegistry {
                 values: vec![RegistryValueState {
@@ -1317,12 +1393,132 @@ mod tests {
                 }],
             },
             restore_state: before,
-            desired_enabled: true,
+            desired_enabled: false,
+            restore: true,
             ..item
         };
         let (restore_script, _) = apply_script(&[(0, &restore)]);
         assert!(restore_script.contains("Set-ItemProperty"));
-        assert!(restore_script.contains("-Value 1"));
+        assert!(restore_script.contains("-Value 1 -Type DWord"));
+    }
+
+    #[test]
+    fn registry_scripts_use_valid_powershell_cmdlet_parameters() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        for tweak in &catalog.tweaks {
+            let item = ExecutionItem {
+                tweak: tweak.clone(),
+                before_state: CapturedState::WinRegistry { values: Vec::new() },
+                restore_state: CapturedState::WinRegistry { values: Vec::new() },
+                desired_enabled: tweak.applied_enabled(),
+                restore: false,
+            };
+            let (script, _) = apply_script(&[(0, &item)]);
+            for statement in script.split(';') {
+                if statement.contains("Set-ItemProperty") {
+                    assert!(
+                        !statement.contains("-PropertyType"),
+                        "Set-ItemProperty must use -Type, not -PropertyType in {}: {statement}",
+                        tweak.id
+                    );
+                }
+                if statement.contains("New-ItemProperty") {
+                    assert!(
+                        !statement.contains(" -Type "),
+                        "New-ItemProperty must use -PropertyType, not -Type in {}: {statement}",
+                        tweak.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_hkcu_and_hklm_tweaks_split_across_user_and_admin_scripts() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        for id in [
+            "win.ai.copilot",
+            "win.ai.recall",
+            "win.ai.click-to-do",
+            "win.ads.search-bing",
+            "win.features.game-dvr",
+        ] {
+            let tweak = catalog.tweak(id).unwrap().clone();
+            let item = ExecutionItem {
+                tweak,
+                before_state: CapturedState::WinRegistry { values: Vec::new() },
+                restore_state: CapturedState::WinRegistry { values: Vec::new() },
+                desired_enabled: false,
+                restore: false,
+            };
+            let indexed = vec![(0, &item)];
+            let (user_script, user_rep) = apply_script_filtered(&indexed, Some(ScriptScope::User));
+            let (admin_script, admin_rep) =
+                apply_script_filtered(&indexed, Some(ScriptScope::Admin));
+            assert_eq!(user_rep, vec![0], "{id} should have user ops");
+            assert_eq!(admin_rep, vec![0], "{id} should have admin ops");
+            assert!(user_script.contains("HKCU:\\"), "{id} user script");
+            assert!(
+                !user_script.contains("HKLM:\\"),
+                "{id} user script leaked HKLM"
+            );
+            assert!(admin_script.contains("HKLM:\\"), "{id} admin script");
+            assert!(
+                !admin_script.contains("HKCU:\\"),
+                "{id} admin script leaked HKCU"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_script_avoids_expand_and_signed_dword_overflow() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let script = probe_script(&catalog);
+        assert!(!script.contains("[uint32]$raw"));
+        assert!(
+            script.contains("[BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0)")
+        );
+        assert!(!script.contains("$raw = $regKey.GetValue($spec.name)"));
+        assert!(script.contains("DoNotExpandEnvironmentNames"));
+    }
+
+    #[test]
+    fn catalog_windows_defect_fixes_hold() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let task_names: std::collections::HashSet<&str> = catalog
+            .tweaks
+            .iter()
+            .filter(|t| t.id.starts_with("win.telemetry.task."))
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(task_names.len(), 7);
+        assert!(!task_names.contains("Telemetry scheduled task"));
+
+        let edge_ads = catalog.tweak("win.ads.edge-ads").unwrap();
+        let hide_first_run = edge_ads
+            .registry_values()
+            .unwrap()
+            .iter()
+            .find(|v| v.name == "HideFirstRunExperience")
+            .unwrap();
+        assert!(matches!(
+            hide_first_run.write,
+            RegistryWrite::Set {
+                data: RegistryData::Dword { value: 1 }
+            }
+        ));
+
+        let sticky = catalog.tweak("win.start.sticky-keys").unwrap();
+        assert!(version_supported(sticky, 22621).available);
+        assert!(version_supported(sticky, 26100).available);
+
+        let balanced = catalog
+            .preset(crate::debloat::types::PresetTier::Balanced)
+            .len();
+        let aggressive = catalog
+            .preset(crate::debloat::types::PresetTier::Aggressive)
+            .len();
+        assert!(aggressive > balanced);
     }
 
     #[test]
@@ -1494,6 +1690,7 @@ mod tests {
     fn elevation_script_uses_runas_flag() {
         let script = elevation_script(Path::new("C:\\Users\\me\\run.ps1"));
         assert!(script.contains("-Verb RunAs"));
+        assert!(script.contains("-WindowStyle Hidden"));
         assert!(script.contains("-File"));
         assert!(script.contains("DUSTBUNNY-ERR"));
         assert!(

@@ -1067,6 +1067,7 @@ export interface DebloatTweak {
   can_disable: boolean;
   enable_blocked_reason: string | null;
   managed: boolean;
+  apply_enables?: boolean;
 }
 
 export interface DebloatCategory {

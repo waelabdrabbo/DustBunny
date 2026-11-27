@@ -364,7 +364,8 @@ pub fn operation_problem(tweak: &Tweak) -> Option<String> {
 
 pub fn expected_admin(tweak: &Tweak) -> bool {
     match &tweak.operation {
-        Operation::MacOs(MacOperation::Launchd(_) | MacOperation::SpotlightIndex) => true,
+        Operation::MacOs(MacOperation::Launchd(op)) => op.domain != LaunchdDomain::Gui,
+        Operation::MacOs(MacOperation::SpotlightIndex) => true,
         Operation::MacOs(MacOperation::Defaults(_)) => false,
         Operation::Windows(WindowsOperation::Registry { values }) => values
             .iter()

@@ -7,7 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
-import { restartKey, riskKey } from "@/lib/debloat";
+import { isTweakApplied, restartKey, riskKey } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
 import IconButton from "@/components/IconButton";
@@ -46,7 +46,9 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
 }: Props) {
   const { t } = useTranslation();
   const unavailable = !tweak.available || tweak.enabled === null;
-  const enableBlocked = tweak.enabled === false && !tweak.can_enable;
+  const enableBlocked = tweak.apply_enables
+    ? tweak.enabled === true && !tweak.can_disable
+    : tweak.enabled === false && !tweak.can_enable;
   const switchDisabled = unavailable || enableBlocked;
   const switchHint = unavailable
     ? (tweak.unavailable_reason ?? t("debloat.unavailable"))
@@ -113,7 +115,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               {!tweak.available && !inUnavailableGroup ? (
                 <Tag tone="quiet">{t("debloat.unavailable")}</Tag>
               ) : null}
-              {tweak.enabled === false && !tweak.managed ? (
+              {isTweakApplied(tweak) && !tweak.managed ? (
                 <Tag tone="quiet">{t("debloat.offBeforeTag")}</Tag>
               ) : null}
             </div>

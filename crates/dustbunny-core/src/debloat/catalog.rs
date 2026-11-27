@@ -131,6 +131,7 @@ macro_rules! tweak {
             restart: $restart,
             min_version: None,
             max_version: None,
+            apply_enables: false,
             operation: $op,
         }
     };

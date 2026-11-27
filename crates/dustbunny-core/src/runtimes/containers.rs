@@ -103,9 +103,48 @@ pub(crate) fn parse_df(text: &str) -> Option<Vec<DfRow>> {
 /// `Total reclaimed space: 1.2GB` from a prune command's output.
 pub(crate) fn parse_reclaimed(text: &str) -> Option<u64> {
     text.lines().find_map(|line| {
-        let (_, value) = line.split_once("reclaimed space:")?;
-        parse_size(value)
+        let lower = line.to_ascii_lowercase();
+        let idx = lower.find("reclaimed space:")?;
+        parse_size(&line[idx + "reclaimed space:".len()..])
     })
+}
+
+fn parse_major_version(text: &str) -> Option<u32> {
+    let trimmed = text.trim().trim_start_matches('v');
+    let major = trimmed.split('.').next()?;
+    major.parse::<u32>().ok()
+}
+
+fn docker_supports_volume_prune_all(environment: &RuntimeEnvironment) -> bool {
+    let Some(Ok(output)) = environment.run(
+        Tool::Docker,
+        &["version", "--format", "{{.Server.Version}}"],
+        PROBE_TIMEOUT,
+    ) else {
+        return true;
+    };
+    if !output.success {
+        return true;
+    }
+    parse_major_version(&output.stdout).is_none_or(|major| major >= 23)
+}
+
+fn looks_like_daemon_stopped(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "cannot connect",
+        "is the docker daemon running",
+        "connection refused",
+        "not running",
+        "no such file or directory",
+        "cannot find the file",
+        "dial unix",
+        "pipe",
+        "podman machine",
+        "unable to connect",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 fn item_kind(target: PruneTarget) -> RuntimeItemKind {
@@ -163,7 +202,12 @@ fn probe_engine(environment: &RuntimeEnvironment, tool: Tool, runtime: RuntimeKi
             return output;
         }
         Some(Ok(result)) if !result.success => {
-            output.push_group(status_group(RuntimeStatus::DaemonStopped), Vec::new());
+            let status = if looks_like_daemon_stopped(&result.combined()) {
+                RuntimeStatus::DaemonStopped
+            } else {
+                RuntimeStatus::Failed
+            };
+            output.push_group(status_group(status), Vec::new());
             return output;
         }
         Some(Ok(result)) => match parse_df(&result.stdout) {
@@ -173,6 +217,15 @@ fn probe_engine(environment: &RuntimeEnvironment, tool: Tool, runtime: RuntimeKi
                 return output;
             }
         },
+    };
+    let all_volumes = if tool == Tool::Docker
+        && rows
+            .iter()
+            .any(|row| row.target == PruneTarget::Volumes && row.reclaimable > 0)
+    {
+        docker_supports_volume_prune_all(environment)
+    } else {
+        false
     };
     let prefix = match runtime {
         RuntimeKind::Podman => "podman",
@@ -190,6 +243,7 @@ fn probe_engine(environment: &RuntimeEnvironment, tool: Tool, runtime: RuntimeKi
         let op = CommandOp::EnginePrune {
             tool,
             target: row.target,
+            all_volumes: tool == Tool::Docker && row.target == PruneTarget::Volumes && all_volumes,
         };
         let id = format!("{prefix}:{}", target_slug(row.target));
         let count = match row.target {
@@ -396,5 +450,27 @@ mod tests {
         let journal = std::fs::read_to_string(dir.path().join("data/cleanup/journal.jsonl"))
             .expect("journal");
         assert!(journal.contains("\"mode\":\"permanent\""));
+    }
+
+    #[test]
+    fn docker_before_23_omits_all_flag_on_volume_prune() {
+        let dir = TempDir::new("docker-old");
+        let runner = ScriptedRunner::new(vec![
+            (
+                "docker|system df --format {{json .}}",
+                ScriptedRunner::ok(DOCKER_DF),
+            ),
+            (
+                "docker|version --format {{.Server.Version}}",
+                ScriptedRunner::ok("20.10.24\n"),
+            ),
+        ]);
+        let env = docker_environment(dir.path(), runner);
+        let result = probe(&env);
+        let volumes = result.item("docker:volumes").expect("volumes");
+        assert_eq!(
+            volumes.command.as_deref(),
+            Some(&["docker", "volume", "prune", "-f"].map(str::to_owned)[..])
+        );
     }
 }

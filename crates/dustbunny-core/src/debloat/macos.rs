@@ -429,21 +429,39 @@ impl MacExecutor {
         }
     }
 
-    fn privileged_script(&self, items: &[(usize, &ExecutionItem)]) -> (String, Vec<usize>) {
+    fn launchd_script(
+        &self,
+        items: &[(usize, &ExecutionItem)],
+        privileged_only: bool,
+    ) -> (String, Vec<usize>) {
         let mut lines = Vec::new();
         let mut represented = Vec::new();
         for (index, item) in items {
             match &item.tweak.operation {
                 Operation::MacOs(MacOperation::Launchd(op)) => {
-                    let domains = self.resolve_domains(&op.label, op.domain);
+                    let domains: Vec<String> = self
+                        .resolve_domains(&op.label, op.domain)
+                        .into_iter()
+                        .filter(|domain| {
+                            if privileged_only {
+                                domain == "system"
+                            } else {
+                                domain != "system"
+                            }
+                        })
+                        .collect();
                     if domains.is_empty() {
                         continue;
                     }
                     for domain in domains {
                         if item.desired_enabled {
-                            lines.push(format!("{LAUNCHCTL} enable {domain}/{}", op.label));
+                            lines
+                                .push(format!("{LAUNCHCTL} enable {domain}/{} || rc=$?", op.label));
                         } else {
-                            lines.push(format!("{LAUNCHCTL} disable {domain}/{}", op.label));
+                            lines.push(format!(
+                                "{LAUNCHCTL} disable {domain}/{} || rc=$?",
+                                op.label
+                            ));
                             lines.push(format!(
                                 "{LAUNCHCTL} bootout {domain}/{} >/dev/null 2>&1 || true",
                                 op.label
@@ -452,19 +470,31 @@ impl MacExecutor {
                     }
                     represented.push(*index);
                 }
-                Operation::MacOs(MacOperation::SpotlightIndex) => {
+                Operation::MacOs(MacOperation::SpotlightIndex) if privileged_only => {
                     if item.desired_enabled {
-                        lines.push(format!("{MDUTIL} -a -i on"));
-                        lines.push(format!("{MDUTIL} -a -E"));
+                        lines.push(format!("{MDUTIL} -a -i on || rc=$?"));
+                        lines.push(format!("{MDUTIL} -a -E || rc=$?"));
                     } else {
-                        lines.push(format!("{MDUTIL} -a -d"));
+                        lines.push(format!("{MDUTIL} -a -d || rc=$?"));
                     }
                     represented.push(*index);
                 }
                 _ => {}
             }
         }
-        (lines.join("; "), represented)
+        if lines.is_empty() {
+            return (String::new(), Vec::new());
+        }
+        let mut script = String::from("rc=0; ");
+        script.push_str(&lines.join("; "));
+        script.push_str("; exit $rc");
+        (script, represented)
+    }
+
+    fn run_user_shell(&self, script: &str) -> CommandOutput {
+        self.runner
+            .run(SHELL, &["-c".to_owned(), script.to_owned()])
+            .unwrap_or_else(|err| CommandOutput::failure(-1, err.to_string()))
     }
 
     fn run_privileged(&self, uid: u32, script: &str) -> CommandOutput {
@@ -570,15 +600,22 @@ impl DebloatExecutor for MacExecutor {
                     },
                 });
             }
-            let (script, represented) = self.privileged_script(&privileged);
-            let output = if script.is_empty() {
-                CommandOutput::failure(1, "These services are not present on this macOS build.")
-            } else {
-                self.run_privileged(uid, &script)
-            };
+            let (user_script, user_represented) = self.launchd_script(&privileged, false);
+            let (priv_script, priv_represented) = self.launchd_script(&privileged, true);
+            let mut outputs: Vec<(Vec<usize>, CommandOutput)> = Vec::new();
+            if !user_script.is_empty() {
+                outputs.push((user_represented, self.run_user_shell(&user_script)));
+            }
+            if !priv_script.is_empty() {
+                outputs.push((priv_represented, self.run_privileged(uid, &priv_script)));
+            }
             let cache = self.refresh_cache(uid);
             for (index, item) in &privileged {
-                if !represented.contains(index) {
+                let covering: Vec<&CommandOutput> = outputs
+                    .iter()
+                    .filter_map(|(indices, output)| indices.contains(index).then_some(output))
+                    .collect();
+                if covering.is_empty() {
                     results[*index] = Some(StepResult::failed(
                         &item.tweak,
                         "This service is not present on this macOS build.",
@@ -605,10 +642,10 @@ impl DebloatExecutor for MacExecutor {
                         after_state: after,
                     });
                 } else {
-                    let message = if output.success {
-                        "The service did not reach the requested state.".to_owned()
-                    } else {
-                        Self::failure_message(&output)
+                    let failed_output = covering.iter().copied().find(|output| !output.success);
+                    let message = match failed_output {
+                        Some(output) => Self::failure_message(output),
+                        None => "The service did not reach the requested state.".to_owned(),
                     };
                     progress(PlatformProgress {
                         index: *index,
@@ -675,27 +712,34 @@ impl MacExecutor {
         let major = parse_version(&os.version)
             .map(|version| version.0)
             .unwrap_or(0);
-        for tweak in &catalog.tweaks {
+        for tweak in &mut catalog.tweaks {
             let support = version_supported(tweak, major);
             if !support.available {
                 probe.availability.insert(tweak.id.clone(), support);
                 continue;
             }
-            match &tweak.operation {
+            let tweak_id = tweak.id.clone();
+            match &mut tweak.operation {
                 Operation::MacOs(MacOperation::Launchd(op)) => {
                     let domains = self.resolve_domains(&op.label, op.domain);
                     if domains.is_empty() {
                         probe.availability.insert(
-                            tweak.id.clone(),
+                            tweak_id,
                             Availability::no(
                                 "This service is not present on this macOS build.".to_owned(),
                             ),
                         );
                         continue;
                     }
+                    if op.domain == LaunchdDomain::Auto
+                        && domains.iter().all(|domain| domain != "system")
+                    {
+                        op.domain = LaunchdDomain::Gui;
+                        tweak.requires_admin = false;
+                    }
                     let Some((system, gui)) = launchd.as_ref() else {
                         probe.availability.insert(
-                            tweak.id.clone(),
+                            tweak_id,
                             Availability::no(
                                 "launchd state could not be read, so this change cannot be verified."
                                     .to_owned(),
@@ -720,10 +764,8 @@ impl MacExecutor {
                             })
                             .collect(),
                     };
-                    probe.states.insert(tweak.id.clone(), state);
-                    probe
-                        .availability
-                        .insert(tweak.id.clone(), Availability::yes());
+                    probe.states.insert(tweak_id.clone(), state);
+                    probe.availability.insert(tweak_id, Availability::yes());
                 }
                 Operation::MacOs(MacOperation::Defaults(op)) => {
                     match defaults.get(&(op.domain.clone(), op.key.clone())) {
@@ -1128,5 +1170,81 @@ mod tests {
     fn cancelled_authorization_is_reported() {
         let output = CommandOutput::failure(1, "execution error: User canceled. (-128)");
         assert!(MacExecutor::failure_message(&output).contains("cancelled"));
+    }
+
+    #[test]
+    fn pure_gui_launch_agent_skips_admin_prompt_and_propagates_disable_exit_code() {
+        let (root, dirs) = temp_dirs();
+        fs::write(dirs[1].join("com.apple.Siri.agent.plist"), "").unwrap();
+        let mut catalog = catalog_for(TargetPlatform::MacOs);
+        let mapped = vec![
+            (format!("{SW_VERS}|-productVersion"), ok("27.2\n")),
+            (format!("{SW_VERS}|-buildVersion"), ok("26B123\n")),
+            (format!("{UNAME}|-m"), ok("arm64\n")),
+            (
+                format!("{CSRUTIL}|status"),
+                ok("System Integrity Protection status: enabled.\n"),
+            ),
+            (format!("{ID}|-u"), ok("502\n")),
+            (
+                format!("{LAUNCHCTL}|print-disabled system"),
+                ok("disabled services = {\n}\n"),
+            ),
+            (
+                format!("{LAUNCHCTL}|print-disabled gui/502"),
+                ok("disabled services = {\n}\n"),
+            ),
+            (format!("{MDUTIL}|-s /"), ok("/:\n\tIndexing enabled.\n")),
+            (
+                format!("{DEFAULTS}|read com.apple.AdLib allowApplePersonalizedAdvertising"),
+                ok("1\n"),
+            ),
+            (
+                format!("{DEFAULTS}|read com.apple.AdLib allowIdentifierForAdvertising"),
+                ok("0\n"),
+            ),
+            (format!("{SHELL}|-c"), ok("")),
+        ];
+        let runner = TestRunner::mapped(mapped);
+        let executor = MacExecutor::with_runner(Arc::clone(&runner) as SharedRunner, dirs);
+        let _ = executor.probe_catalog(&mut catalog).unwrap();
+        let siri = catalog.tweak("mac.ai.siri-agent").unwrap().clone();
+        assert!(!siri.requires_admin);
+        assert!(crate::debloat::safety::validate_tweak(&siri).is_ok());
+
+        let before = CapturedState::MacLaunchd {
+            domains: vec![LaunchdDomainState {
+                domain: "gui/502".to_owned(),
+                present: true,
+                disabled: false,
+            }],
+        };
+        let items = vec![ExecutionItem {
+            tweak: siri,
+            before_state: before.clone(),
+            restore_state: before,
+            desired_enabled: false,
+            restore: false,
+        }];
+        let (user_script, user_rep) = executor.launchd_script(&[(0, &items[0])], false);
+        let (priv_script, priv_rep) = executor.launchd_script(&[(0, &items[0])], true);
+        assert_eq!(user_rep, vec![0]);
+        assert!(priv_rep.is_empty());
+        assert!(priv_script.is_empty());
+        assert!(user_script.starts_with("rc=0; "));
+        assert!(user_script.contains("launchctl disable gui/502/com.apple.Siri.agent || rc=$?"));
+        assert!(user_script.ends_with("; exit $rc"));
+
+        let mut progress = |_update: PlatformProgress| {};
+        let _ = executor.execute(&items, false, &mut progress).unwrap();
+        let calls = runner.calls();
+        assert!(!calls.iter().any(|(program, _)| program == OSASCRIPT));
+        assert!(calls.iter().any(|(program, args)| {
+            program == SHELL
+                && args
+                    .iter()
+                    .any(|arg| arg.contains("launchctl disable gui/502/com.apple.Siri.agent"))
+        }));
+        let _ = fs::remove_dir_all(root);
     }
 }

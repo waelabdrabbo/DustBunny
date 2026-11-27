@@ -3,7 +3,7 @@ use dustbunny_core::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, CleanupThresholds,
     DuplicateOptions, SafetyLevel, apply_duplicates, collect_duplicate_candidates_for_env,
     delete_paths_permanently, find_duplicates, plan_from_nodes, read_journal_page,
-    scan_tree_for_cleanup_with_thresholds, trash_paths, validate_path_for_cleanup,
+    scan_tree_for_cleanup_with_thresholds, trash_paths, validate_path_for_cleanup_with_protected,
 };
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::paths::OsBytes;
@@ -99,12 +99,23 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
         ));
     }
     let plan = if !args.paths.is_empty() {
+        let settings = Settings::load_or_default(&store.paths.settings_file);
+        let protected: Vec<PathBuf> = settings
+            .protect_user_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect();
         let items = args
             .paths
             .iter()
             .map(PathBuf::from)
             .map(|path| {
-                validate_path_for_cleanup(&path, &roots, &store.paths.root)?;
+                validate_path_for_cleanup_with_protected(
+                    &path,
+                    &roots,
+                    &store.paths.root,
+                    &protected,
+                )?;
                 let metadata = std::fs::symlink_metadata(&path)?;
                 let allocated = allocated_bytes(&metadata);
                 Ok(CleanupPlanItem {

@@ -1498,7 +1498,7 @@ export default function ScanPage() {
                     locale={locale}
                     theme={theme}
                     onFocus={focusChartNode}
-                    onReveal={revealNode}
+                    onReveal={remote ? undefined : revealNode}
                     onGroup={
                       activeExt === null && activeOther
                         ? openMoreGroup

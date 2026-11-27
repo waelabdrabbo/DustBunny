@@ -5,8 +5,9 @@
 //! separate vectors so live updates do not require renumbering the arena.
 
 use crate::paths::OsBytes;
-use crate::platform::{EntryKind, FLAG_DENIED, FLAG_PARTIAL, FLAG_SCAN_ROOT};
+use crate::platform::{EntryKind, FLAG_DENIED, FLAG_HARDLINK_DUP, FLAG_PARTIAL, FLAG_SCAN_ROOT};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub type NodeId = u32;
@@ -39,6 +40,18 @@ pub struct DirData {
     pub children: Vec<NodeId>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct HardlinkGroup {
+    allocated: u64,
+    nodes: Vec<NodeId>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct HardlinkTracker {
+    by_identity: HashMap<(u64, u64), HardlinkGroup>,
+    by_node: HashMap<NodeId, (u64, u64)>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tree {
     pub nodes: Vec<Node>,
@@ -51,6 +64,8 @@ pub struct Tree {
     pub total_allocated: u64,
     pub total_files: u32,
     pub total_dirs: u32,
+    #[serde(skip)]
+    hardlinks: HardlinkTracker,
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +99,7 @@ impl Tree {
             total_allocated: 0,
             total_files: 0,
             total_dirs: 0,
+            hardlinks: HardlinkTracker::default(),
         };
         let root = tree.push_node(Node {
             parent: 0,
@@ -402,13 +418,20 @@ impl Tree {
         let parent = node.parent;
         let mut stack = vec![id];
         let mut dead = 0u32;
+        let mut lost_primaries: Vec<(u64, u64)> = Vec::new();
         while let Some(current) = stack.pop() {
             let n = &mut self.nodes[current as usize];
             if n.dead {
                 continue;
             }
+            let was_primary = n.flags & FLAG_HARDLINK_DUP == 0 && n.allocated > 0;
             n.dead = true;
             dead += 1;
+            if let Some(identity) = self.hardlinks.by_node.remove(&current)
+                && was_primary
+            {
+                lost_primaries.push(identity);
+            }
             if n.kind == EntryKind::Directory {
                 let dir_index = n.dir_index as usize;
                 if let Some(dir) = self.dirs.get_mut(dir_index) {
@@ -436,9 +459,81 @@ impl Tree {
                 current = self.nodes[current as usize].parent;
             }
         }
+        for identity in lost_primaries {
+            self.promote_hardlink(identity);
+        }
         self.dead_count = self.dead_count.saturating_add(dead.max(removed_nodes));
         self.sync_bottom();
         Some(dead)
+    }
+
+    pub fn has_live_hardlink(&self, identity: (u64, u64)) -> bool {
+        self.hardlinks
+            .by_identity
+            .get(&identity)
+            .is_some_and(|group| {
+                group
+                    .nodes
+                    .iter()
+                    .any(|&node_id| !self.nodes[node_id as usize].dead)
+            })
+    }
+
+    pub fn register_hardlink(&mut self, identity: (u64, u64), id: NodeId, allocated: u64) {
+        self.hardlinks.by_node.insert(id, identity);
+        let group = self.hardlinks.by_identity.entry(identity).or_default();
+        if allocated > 0 {
+            group.allocated = allocated;
+        }
+        if !group.nodes.contains(&id) {
+            group.nodes.push(id);
+        }
+    }
+
+    pub fn update_hardlink_allocated(&mut self, identity: (u64, u64), allocated: u64) {
+        if let Some(group) = self.hardlinks.by_identity.get_mut(&identity) {
+            group.allocated = allocated;
+        }
+    }
+
+    pub fn set_flag(&mut self, id: NodeId, flag: u16, enabled: bool) {
+        if let Some(node) = self.nodes.get_mut(id as usize) {
+            if enabled {
+                node.flags |= flag;
+            } else {
+                node.flags &= !flag;
+            }
+        }
+    }
+
+    fn promote_hardlink(&mut self, identity: (u64, u64)) {
+        let Some(group) = self.hardlinks.by_identity.get_mut(&identity) else {
+            return;
+        };
+        group
+            .nodes
+            .retain(|&node_id| !self.nodes[node_id as usize].dead);
+        if group.nodes.is_empty() {
+            self.hardlinks.by_identity.remove(&identity);
+            return;
+        }
+        let already_billed = group
+            .nodes
+            .iter()
+            .any(|&node_id| self.nodes[node_id as usize].flags & FLAG_HARDLINK_DUP == 0);
+        if already_billed {
+            return;
+        }
+        let allocated = group.allocated;
+        let survivor = group.nodes[0];
+        let node = &mut self.nodes[survivor as usize];
+        node.flags &= !FLAG_HARDLINK_DUP;
+        let parent = node.parent;
+        let old_alloc = node.allocated;
+        node.allocated = allocated;
+        if allocated > old_alloc {
+            self.propagate(parent, 0, allocated - old_alloc, 0, 0);
+        }
     }
 
     pub fn mark_flag(&mut self, id: NodeId, flag: u16) {
@@ -957,5 +1052,29 @@ mod tests {
             .map(|id| tree.name(id))
             .collect();
         assert_eq!(names, ["a", "b", "c", "m", "Q", "y", "z"]);
+    }
+
+    #[test]
+    fn hardlink_promotion_preserves_allocated_bytes_when_primary_removed() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/hardlinks"), 0, 0, 1);
+        let first = tree.insert_entry(root, file("a.bin", 4096, 8192)).unwrap();
+        tree.register_hardlink((1, 99), first, 8192);
+        let mut second_entry = file("b.bin", 4096, 0);
+        second_entry.flags = crate::platform::FLAG_HARDLINK_DUP;
+        let second = tree.insert_entry(root, second_entry).unwrap();
+        tree.register_hardlink((1, 99), second, 8192);
+
+        assert_eq!(tree.nodes[root as usize].allocated, 8192);
+        assert!(tree.nodes[second as usize].flags & crate::platform::FLAG_HARDLINK_DUP != 0);
+
+        tree.remove_subtree(first);
+        assert_eq!(tree.nodes[root as usize].allocated, 8192);
+        assert_eq!(tree.nodes[second as usize].allocated, 8192);
+        assert_eq!(
+            tree.nodes[second as usize].flags & crate::platform::FLAG_HARDLINK_DUP,
+            0
+        );
+        assert!(tree.ensure_consistent());
     }
 }

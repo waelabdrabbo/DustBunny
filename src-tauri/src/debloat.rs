@@ -185,42 +185,28 @@ pub async fn debloat_apply(
     request: ApplyRequest,
 ) -> ApiResult<HistoryRecord> {
     let _guard = begin_run(&state)?;
-    let stored = {
-        let mut plans = state
-            .plans
-            .lock()
-            .map_err(|_| ApiError::from("debloat plan lock poisoned".to_owned()))?;
-        if request.dry_run {
-            plans.get(&request.token).map(|stored| StoredPlan {
-                plan: stored.plan.clone(),
-                created: stored.created,
-            })
-        } else {
-            plans.remove(&request.token)
-        }
-    }
-    .ok_or_else(|| ApiError {
-        code: "plan_expired".to_owned(),
-        message: "That review expired. Review the changes again before applying.".to_owned(),
-    })?;
-    if stored.created.elapsed() > PLAN_TTL {
-        return Err(ApiError {
-            code: "plan_expired".to_owned(),
-            message: "That review expired. Review the changes again before applying.".to_owned(),
-        });
-    }
+    let stored = take_plan(&state, &request.token, request.dry_run)?;
     let selection = stored.plan.selection.clone();
     if selection.is_empty() {
+        restore_plan(&state, &request.token, stored, request.dry_run);
         return Err(ApiError {
             code: "empty_selection".to_owned(),
             message: "There are no executable changes in that review.".to_owned(),
+        });
+    }
+    if !request.dry_run && stored.plan.requires_consent && !request.consent {
+        restore_plan(&state, &request.token, stored, request.dry_run);
+        return Err(ApiError {
+            code: "safety".to_owned(),
+            message: "This selection includes a high-risk change. Review it and confirm explicitly before applying."
+                .to_owned(),
         });
     }
     let root = data_root(&app);
     let progress_app = app.clone();
     let run_id = uuid::Uuid::now_v7().to_string();
     let probe_run = run_id.clone();
-    let record = off_thread("debloat apply", move || {
+    let result = off_thread("debloat apply", move || {
         let Some(executor) = debloat::current_executor(&root) else {
             return Err(ApiError {
                 code: "unsupported".to_owned(),
@@ -242,8 +228,51 @@ pub async fn debloat_apply(
         )?;
         Ok(result.record)
     })
-    .await?;
-    Ok(record)
+    .await;
+    match result {
+        Ok(record) => Ok(record),
+        Err(err) => {
+            restore_plan(&state, &request.token, stored, request.dry_run);
+            Err(err)
+        }
+    }
+}
+
+fn take_plan(state: &DebloatState, token: &str, dry_run: bool) -> ApiResult<StoredPlan> {
+    let stored = {
+        let mut plans = state
+            .plans
+            .lock()
+            .map_err(|_| ApiError::from("debloat plan lock poisoned".to_owned()))?;
+        if dry_run {
+            plans.get(token).map(|stored| StoredPlan {
+                plan: stored.plan.clone(),
+                created: stored.created,
+            })
+        } else {
+            plans.remove(token)
+        }
+    }
+    .ok_or_else(|| ApiError {
+        code: "plan_expired".to_owned(),
+        message: "That review expired. Review the changes again before applying.".to_owned(),
+    })?;
+    if stored.created.elapsed() > PLAN_TTL {
+        return Err(ApiError {
+            code: "plan_expired".to_owned(),
+            message: "That review expired. Review the changes again before applying.".to_owned(),
+        });
+    }
+    Ok(stored)
+}
+
+fn restore_plan(state: &DebloatState, token: &str, stored: StoredPlan, dry_run: bool) {
+    if dry_run || stored.created.elapsed() >= PLAN_TTL {
+        return;
+    }
+    if let Ok(mut plans) = state.plans.lock() {
+        plans.entry(token.to_owned()).or_insert(stored);
+    }
 }
 
 #[tauri::command]
@@ -325,4 +354,43 @@ pub async fn debloat_restore_all(
         Ok(result.record)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dustbunny_core::debloat::{Restart, TargetPlatform};
+
+    #[test]
+    fn restore_plan_preserves_unexpired_token_for_retry() {
+        let state = DebloatState::default();
+        let token = "token-retry";
+        let stored = StoredPlan {
+            plan: DebloatPlan {
+                token: token.to_owned(),
+                platform: TargetPlatform::MacOs,
+                os_name: "macOS".to_owned(),
+                changes: Vec::new(),
+                skipped: Vec::new(),
+                requires_admin: false,
+                requires_consent: true,
+                restart: Restart::None,
+                warnings: Vec::new(),
+                dry_run: true,
+                generated_at: "2026-01-01T00:00:00Z".to_owned(),
+                selection: vec![ChangeRequest {
+                    id: "mac.system.spotlight-index".to_owned(),
+                    enabled: false,
+                }],
+            },
+            created: Instant::now(),
+        };
+        state.plans.lock().unwrap().insert(token.to_owned(), stored);
+
+        let taken = take_plan(&state, token, false).unwrap();
+        assert!(state.plans.lock().unwrap().get(token).is_none());
+
+        restore_plan(&state, token, taken, false);
+        assert!(take_plan(&state, token, false).is_ok());
+    }
 }

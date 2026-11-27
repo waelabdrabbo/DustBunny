@@ -337,6 +337,9 @@ export default function ExtensionsPanel({
     };
   }, [releaseLandsOnTray, stageItems]);
 
+  const deleteMode = useAppStore((state) => state.deleteMode);
+  const permanentDelete = deleteMode === "permanent";
+
   const trash = useMutation({
     mutationFn: async (items: StagedItem[]) => {
       const plan = await api.cleanupPreview(
@@ -348,7 +351,7 @@ export default function ExtensionsPanel({
         })),
       );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, "trash", true);
+      return api.cleanupExecute(plan.token, deleteMode, true);
     },
     onSuccess: (result, items) => {
       const first = items[0];
@@ -360,11 +363,16 @@ export default function ExtensionsPanel({
         });
       } else {
         toast({
-          title: t("inspector.trashed"),
+          title: t(permanentDelete ? "inspector.deleted" : "inspector.trashed"),
           message:
             items.length === 1
               ? (first?.name ?? "")
-              : t("inspector.trashedMany", { count: items.length }),
+              : t(
+                  permanentDelete
+                    ? "inspector.deletedMany"
+                    : "inspector.trashedMany",
+                  { count: items.length },
+                ),
           tone: "success",
         });
       }
@@ -408,30 +416,43 @@ export default function ExtensionsPanel({
           : null;
       const only = items.length === 1 ? items[0] : null;
       const confirmed = await confirmDestructive({
-        title: t("inspector.trashTitle"),
+        title: t(
+          permanentDelete ? "inspector.deleteTitle" : "inspector.trashTitle",
+        ),
         message: only
           ? t(
-              only.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody",
+              permanentDelete
+                ? only.is_dir
+                  ? "inspector.deleteFolderBody"
+                  : "inspector.deleteBody"
+                : only.is_dir
+                  ? "inspector.trashFolderBody"
+                  : "inspector.trashBody",
               {
                 name: only.name,
                 size: formatBytes(only.bytes, locale),
               },
             )
-          : t("inspector.trashManyBody", {
-              count: items.length,
-              size: formatBytes(
-                items.reduce((sum, item) => sum + item.bytes, 0),
-                locale,
-              ),
-            }),
-        okLabel: t("inspector.trash"),
+          : t(
+              permanentDelete
+                ? "inspector.deleteManyBody"
+                : "inspector.trashManyBody",
+              {
+                count: items.length,
+                size: formatBytes(
+                  items.reduce((sum, item) => sum + item.bytes, 0),
+                  locale,
+                ),
+              },
+            ),
+        okLabel: t(permanentDelete ? "inspector.delete" : "inspector.trash"),
         cancelLabel: t("common.cancel"),
         tone: "danger",
         returnFocus,
       });
       if (confirmed) trashMutate(items);
     },
-    [locale, t, trashMutate, trashPending],
+    [locale, permanentDelete, t, trashMutate, trashPending],
   );
 
   const trayElement = readOnly

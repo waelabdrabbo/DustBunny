@@ -37,15 +37,37 @@ pub enum EntryKind {
 }
 
 pub fn entry_kind(file_type: FileType) -> EntryKind {
+    if file_type.is_symlink() {
+        return EntryKind::Symlink;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if file_type.is_symlink_dir() || file_type.is_symlink_file() {
+            return EntryKind::Symlink;
+        }
+    }
     if file_type.is_dir() {
         EntryKind::Directory
-    } else if file_type.is_symlink() {
-        EntryKind::Symlink
     } else if file_type.is_file() {
         EntryKind::File
     } else {
         EntryKind::Other
     }
+}
+
+pub fn entry_kind_from_metadata(metadata: &Metadata) -> EntryKind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let attrs = metadata.file_attributes();
+        if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return EntryKind::Symlink;
+        }
+    }
+    entry_kind(metadata.file_type())
 }
 
 /// Logical and allocated bytes, plus the platform identity.
@@ -106,7 +128,7 @@ pub struct EntryMeta {
 
 impl EntryMeta {
     pub fn from_metadata(name: &[u8], metadata: &Metadata) -> Self {
-        let kind = entry_kind(metadata.file_type());
+        let kind = entry_kind_from_metadata(metadata);
         let sized = sized_meta(metadata, Path::new(""));
         let directory = kind == EntryKind::Directory;
         Self {

@@ -227,14 +227,36 @@ function TriCheckbox({
   );
 }
 
+function groupKey(group: Pick<RuntimeGroup, "runtime" | "location">): string {
+  return group.location ? `${group.runtime}:${group.location}` : group.runtime;
+}
+
+function daemonStatusBadge(status: RuntimeGroup["status"]): {
+  tone: "live" | "warning" | "danger";
+  key: string;
+} {
+  switch (status) {
+    case "ready":
+      return { tone: "live", key: "runtimes.daemonRunning" };
+    case "timed_out":
+      return { tone: "warning", key: "runtimes.daemonTimedOut" };
+    case "failed":
+      return { tone: "danger", key: "runtimes.daemonFailed" };
+    default:
+      return { tone: "warning", key: "runtimes.daemonStopped" };
+  }
+}
+
 function GroupHead({
   group,
+  controlsId,
   open,
   selected,
   onToggleOpen,
   onToggleItems,
 }: {
   group: RuntimeGroup;
+  controlsId: string;
   open: boolean;
   selected: Set<string>;
   onToggleOpen: () => void;
@@ -244,6 +266,7 @@ function GroupHead({
   const locale = i18n.language;
   const runtime = t(`runtimes.runtime.${group.runtime}`);
   const daemon = containerRuntimes.includes(group.runtime);
+  const badge = daemonStatusBadge(group.status);
   const ids = group.items.filter((item) => !item.in_use).map((item) => item.id);
   const count = group.items.length;
   const picked = ids.filter((id) => selected.has(id)).length;
@@ -252,22 +275,14 @@ function GroupHead({
       type="button"
       className="runtimes-group-main"
       aria-expanded={open}
-      aria-controls={count > 0 ? `runtimes-group-${group.runtime}` : undefined}
+      aria-controls={count > 0 ? controlsId : undefined}
       onClick={onToggleOpen}
     >
       <RuntimeMark runtime={group.runtime} />
       <span className="runtimes-group-identity">
         <span className="runtimes-group-title">
           <strong>{runtime}</strong>
-          {daemon ? (
-            <Tag tone={group.status === "ready" ? "live" : "warning"}>
-              {t(
-                group.status === "ready"
-                  ? "runtimes.daemonRunning"
-                  : "runtimes.daemonStopped",
-              )}
-            </Tag>
-          ) : null}
+          {daemon ? <Tag tone={badge.tone}>{t(badge.key)}</Tag> : null}
           {picked > 0 ? (
             <span className="runtimes-group-selected">
               {t("runtimes.groupSelected", {
@@ -388,7 +403,7 @@ function RuntimeReviewDialog({
   const shownIds = useHeldValue(Boolean(itemIds), itemIds);
   const shownPlan = useHeldValue(Boolean(itemIds), plan);
   const [planError, setPlanError] = useState<string | null>(null);
-  const [executeError, setExecuteError] = useState<string | null>(null);
+  const [executeErrors, setExecuteErrors] = useState<string[]>([]);
   const [steps, setSteps] = useState<Record<string, StepState>>({});
   const lastRequest = useRef<string[] | null>(null);
 
@@ -397,7 +412,7 @@ function RuntimeReviewDialog({
     onMutate: () => {
       setPlan(null);
       setPlanError(null);
-      setExecuteError(null);
+      setExecuteErrors([]);
       setSteps({});
     },
     onSuccess: (next) => setPlan(next),
@@ -454,11 +469,14 @@ function RuntimeReviewDialog({
         setPlan(null);
         onClose();
       } else {
-        const failure = result.steps.find((step) => !step.ok)?.message;
-        setExecuteError(failure ?? null);
+        const failures = result.steps
+          .filter((step) => !step.ok)
+          .map((step) => step.message)
+          .filter((message): message is string => Boolean(message));
+        setExecuteErrors(failures);
       }
     },
-    onError: (error) => setExecuteError(errorMessage(error)),
+    onError: (error) => setExecuteErrors([errorMessage(error)]),
   });
 
   const running = executeMutation.isPending;
@@ -578,10 +596,12 @@ function RuntimeReviewDialog({
             ) : (
               <InlineLoading label={t("runtimes.planProgress")} />
             )}
-            {executeError ? (
-              <p className="form-error" role="alert">
-                {executeError}
-              </p>
+            {executeErrors.length > 0 ? (
+              <div className="form-error" role="alert">
+                {executeErrors.map((message, index) => (
+                  <p key={`${index}-${message}`}>{message}</p>
+                ))}
+              </div>
             ) : null}
           </div>
           <DialogActions>
@@ -619,18 +639,31 @@ export default function RuntimesPanel() {
     queryFn: () => api.runtimesProbe(false),
     staleTime: 60_000,
   });
+  const [awaitingRefresh, setAwaitingRefresh] = useState(false);
+  const refreshSnapshotRef = useRef<RuntimeGroup[] | null>(null);
   const refresh = useMutation({
     mutationFn: () => api.runtimesProbe(true),
-    onSuccess: (groups) => queryClient.setQueryData(runtimesQueryKey, groups),
-    onError: (error) =>
+    onSuccess: (groups) => {
+      refreshSnapshotRef.current = groups;
+      queryClient.setQueryData(runtimesQueryKey, groups);
+      setAwaitingRefresh(groups.length > 0);
+    },
+    onError: (error) => {
+      setAwaitingRefresh(false);
       toast({
         title: t("runtimes.errorTitle"),
         message: errorMessage(error),
         tone: "danger",
-      }),
+      });
+    },
   });
+  useEffect(() => {
+    if (awaitingRefresh && query.data !== refreshSnapshotRef.current) {
+      setAwaitingRefresh(false);
+    }
+  }, [awaitingRefresh, query.data]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<Set<RuntimeKind>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<ModelSort>("size");
   const [review, setReview] = useState<string[] | null>(null);
   const seen = useRef<Set<string>>(new Set());
@@ -671,11 +704,11 @@ export default function RuntimesPanel() {
       return next;
     });
 
-  const toggleGroup = (runtime: RuntimeKind) =>
+  const toggleGroup = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current);
-      if (next.has(runtime)) next.delete(runtime);
-      else next.add(runtime);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
 
@@ -709,7 +742,7 @@ export default function RuntimesPanel() {
   const sdkGroups = inGroups(sdkRuntimes);
   const measuring = items.some((item) => item.measuring);
   const selectedMeasuring = selectedItems.some((item) => item.measuring);
-  const refreshing = refresh.isPending;
+  const refreshing = refresh.isPending || awaitingRefresh;
 
   if (query.isPending) {
     return (
@@ -791,22 +824,22 @@ export default function RuntimesPanel() {
     list: RuntimeGroup[],
     emptyNote: (group: RuntimeGroup) => string | null,
   ) =>
-    list.map((group) => {
+    list.map((group, index) => {
       const note = emptyNote(group);
-      const open = expanded.has(group.runtime);
+      const key = groupKey(group);
+      const controlsId = `runtimes-group-${group.runtime}-${index}`;
+      const open = expanded.has(key);
       const ids = group.items
         .filter((item) => !item.in_use)
         .map((item) => item.id);
       return (
-        <div
-          className={cn("runtimes-group", open && "is-open")}
-          key={group.runtime}
-        >
+        <div className={cn("runtimes-group", open && "is-open")} key={key}>
           <GroupHead
             group={group}
+            controlsId={controlsId}
             open={open}
             selected={selected}
-            onToggleOpen={() => toggleGroup(group.runtime)}
+            onToggleOpen={() => toggleGroup(key)}
             onToggleItems={(on) => setMany(ids, on)}
           />
           <GroupStatus group={group} />
@@ -817,7 +850,7 @@ export default function RuntimesPanel() {
             <Collapse open={open}>
               <ul
                 className="runtimes-list runtimes-group-items"
-                id={`runtimes-group-${group.runtime}`}
+                id={controlsId}
               >
                 {group.items.map((item) => (
                   <RuntimeRow

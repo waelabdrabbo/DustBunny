@@ -7,8 +7,8 @@ use crate::coverage::{
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
-    EntryKind, EntryMeta, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL,
-    FLAG_SYMLINK, crosses_device, device_id, mount_usage,
+    EntryKind, EntryMeta, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_HIDDEN, FLAG_PLACEHOLDER,
+    FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id, mount_usage,
 };
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -589,17 +589,21 @@ where
         if result.read_error || !result.entries.is_empty() {
             let mut batch: Vec<NewEntry> = Vec::with_capacity(result.entries.len());
             let mut dir_jobs: Vec<(usize, PathBuf, u64, bool, bool)> = Vec::new();
+            let mut hardlink_entries: Vec<(usize, (u64, u64), u64)> = Vec::new();
             for entry in result.entries {
-                let mut allocated = entry.allocated;
+                let real_allocated = entry.allocated;
+                let mut allocated = real_allocated;
                 let mut flags = entry.flags;
                 if entry.kind != EntryKind::Directory
                     && entry.nlink > 1
                     && let Some(identity) = entry.identity
-                    && !accumulator.hardlinks_seen.insert(identity)
                 {
-                    allocated = 0;
-                    flags |= FLAG_HARDLINK_DUP;
-                    accumulator.progress.hardlinks += 1;
+                    hardlink_entries.push((batch.len(), identity, real_allocated));
+                    if !accumulator.hardlinks_seen.insert(identity) {
+                        allocated = 0;
+                        flags |= FLAG_HARDLINK_DUP;
+                        accumulator.progress.hardlinks += 1;
+                    }
                 }
 
                 match entry.kind {
@@ -646,6 +650,11 @@ where
             } else {
                 tree.insert_entries_batch(result.parent_id, batch)
             };
+            for (idx, identity, real_allocated) in hardlink_entries {
+                if let Some(&new_id) = inserted_ids.get(idx) {
+                    tree.register_hardlink(identity, new_id, real_allocated);
+                }
+            }
             accumulator.progress.total_files = tree.total_files;
             accumulator.progress.total_dirs = tree.total_dirs;
             accumulator.progress.logical = tree.total_logical;
@@ -1209,6 +1218,10 @@ fn admit(
     mut candidate: Candidate<'_>,
     meta: EntryMeta,
 ) {
+    if !context.include_hidden && (meta.flags & FLAG_HIDDEN != 0) {
+        listing.excluded_entries += 1;
+        return;
+    }
     let mut flags = meta.flags;
     let mut allocated = meta.allocated;
     let mut size = meta.size;
@@ -1289,11 +1302,11 @@ fn classify_io_error(err: &std::io::Error) -> IssueKind {
     }
 }
 
-fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
+pub fn default_excludes_for_paths(roots: &[PathBuf]) -> Vec<String> {
     let mut excludes = Vec::new();
     #[cfg(not(target_os = "windows"))]
     {
-        if roots.iter().any(|root| root.path == Path::new("/")) {
+        if roots.iter().any(|root| root == Path::new("/")) {
             excludes.extend(
                 [
                     "/proc/**",
@@ -1312,6 +1325,11 @@ fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
         let _ = roots;
     }
     excludes
+}
+
+fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
+    let paths: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
+    default_excludes_for_paths(&paths)
 }
 
 #[cfg(test)]

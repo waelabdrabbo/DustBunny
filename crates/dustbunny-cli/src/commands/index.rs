@@ -105,9 +105,7 @@ fn build(
         .iter()
         .map(|path| path.display().to_string())
         .collect();
-    let mut options = settings.to_scan_options();
-    options.live_updates = false;
-    options.exclude_app_data = true;
+    let options = settings.to_index_scan_options();
     let prepared = prepare_scan(ScanRequest {
         roots: roots.clone(),
         options: options.clone(),

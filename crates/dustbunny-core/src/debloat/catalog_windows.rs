@@ -149,36 +149,46 @@ const BLOAT_APPS: &[BloatApp] = &[
     },
 ];
 
-fn scheduled_task_tweaks() -> Vec<(String, String)> {
+fn scheduled_task_tweaks() -> Vec<(String, String, &'static str)> {
     [
         (
             "\\Microsoft\\Windows\\Application Experience\\",
             "Microsoft Compatibility Appraiser",
+            "Compatibility Appraiser task",
         ),
         (
             "\\Microsoft\\Windows\\Application Experience\\",
             "ProgramDataUpdater",
+            "Program Data Updater task",
         ),
         (
             "\\Microsoft\\Windows\\Customer Experience Improvement Program\\",
             "Consolidator",
+            "CEIP Consolidator task",
         ),
         (
             "\\Microsoft\\Windows\\Customer Experience Improvement Program\\",
             "UsbCeip",
+            "USB CEIP telemetry task",
         ),
         (
             "\\Microsoft\\Windows\\DiskDiagnostic\\",
             "Microsoft-Windows-DiskDiagnosticDataCollector",
+            "Disk Diagnostic Data Collector task",
         ),
-        ("\\Microsoft\\Windows\\Autochk\\", "Proxy"),
+        (
+            "\\Microsoft\\Windows\\Autochk\\",
+            "Proxy",
+            "Autochk Proxy telemetry task",
+        ),
         (
             "\\Microsoft\\Windows\\Windows Error Reporting\\",
             "QueueReporting",
+            "Windows Error Reporting queue task",
         ),
     ]
     .iter()
-    .map(|(path, name)| (path.to_string(), name.to_string()))
+    .map(|(path, name, label)| (path.to_string(), name.to_string(), *label))
     .collect()
 }
 
@@ -385,7 +395,7 @@ pub fn catalog() -> Catalog {
             set_dword(HKLM, POLICIES_EDGE, "DiagnosticData", 0),
         ])
     ));
-    for (path, name) in scheduled_task_tweaks() {
+    for (path, name, label) in scheduled_task_tweaks() {
         let id = format!(
             "win.telemetry.task.{}",
             name.to_ascii_lowercase().replace(' ', "-")
@@ -393,7 +403,7 @@ pub fn catalog() -> Catalog {
         tweaks.push(tweak!(
             id,
             "telemetry",
-            "Telemetry scheduled task",
+            label,
             format!("Disables the {name} scheduled task."),
             format!(
                 "The {name} task collects compatibility or usage telemetry for Windows. This turns its schedule off and leaves the task definition in place, so it can be enabled again exactly as it was."
@@ -738,7 +748,7 @@ pub fn catalog() -> Catalog {
             set_dword(HKLM, POLICIES_EDGE, "UserFeedbackAllowed", 0),
             set_dword(HKLM, POLICIES_EDGE, "ShowRecommendationsEnabled", 0),
             set_dword(HKLM, POLICIES_EDGE, "WalletDonationEnabled", 0),
-            set_dword(HKLM, POLICIES_EDGE, "HideFirstRunExperience", 0),
+            set_dword(HKLM, POLICIES_EDGE, "HideFirstRunExperience", 1),
             set_dword(HKLM, POLICIES_EDGE, "DefaultBrowserSettingEnabled", 0),
             set_dword(HKLM, POLICIES_EDGE, "DefaultBrowserSettingsCampaignEnabled", 0),
             set_dword(
@@ -875,7 +885,7 @@ pub fn catalog() -> Catalog {
         "More room for app buttons.",
         "The taskbar search box is not shown. Press the Windows key and type to search.",
         Risk::Low,
-        None,
+        Some(PresetTier::Aggressive),
         Restart::Explorer,
         registry(vec![set_dword(
             HKCU,
@@ -893,7 +903,7 @@ pub fn catalog() -> Catalog {
         "A cleaner taskbar.",
         "The Task View button is no longer visible.",
         Risk::Low,
-        None,
+        Some(PresetTier::Aggressive),
         Restart::Explorer,
         registry(vec![set_dword(
             HKCU,
@@ -1219,7 +1229,7 @@ pub fn catalog() -> Catalog {
         "Less battery use and network activity during sleep.",
         "Downloads and syncing pause while the PC sleeps.",
         Risk::Medium,
-        None,
+        Some(PresetTier::Aggressive),
         Restart::Restart,
         registry(vec![
             set_dword(
@@ -1292,7 +1302,7 @@ pub fn catalog() -> Catalog {
         "Cleanup only happens when you choose it.",
         "Temporary files may grow until you clean them up.",
         Risk::Medium,
-        None,
+        Some(PresetTier::Aggressive),
         Restart::None,
         registry(vec![set_dword(
             HKCU,
@@ -1310,7 +1320,7 @@ pub fn catalog() -> Catalog {
         "A clean boot state and fewer stale driver states.",
         "Boot may take a little longer.",
         Risk::Medium,
-        None,
+        Some(PresetTier::Aggressive),
         Restart::Restart,
         registry(vec![set_dword(
             HKLM,
@@ -1369,12 +1379,22 @@ pub fn catalog() -> Catalog {
             | "win.ads.start-recommendations"
             | "win.start.hide-all-apps"
             | "win.start.phone-link" => tweak.min_version = Some(22621),
-            "win.ai.recall" | "win.ai.click-to-do" | "win.start.sticky-keys" => {
+            "win.ai.recall" | "win.ai.click-to-do" => {
                 tweak.min_version = Some(26100);
             }
             "win.start.end-task" => tweak.min_version = Some(22631),
             "win.start.hide-chat" => tweak.max_version = Some(22621),
             _ => {}
+        }
+        if matches!(
+            tweak.id.as_str(),
+            "win.start.taskbar-left"
+                | "win.start.end-task"
+                | "win.start.last-active-click"
+                | "win.start.file-extensions"
+                | "win.start.hidden-files"
+        ) {
+            tweak.apply_enables = true;
         }
     }
 

@@ -199,6 +199,18 @@ impl Settings {
             live_updates: self.live_updates,
         }
     }
+
+    pub fn to_index_scan_options(&self) -> crate::scan::ScanOptions {
+        let mut options = self.to_scan_options();
+        options.live_updates = false;
+        options.exclude_app_data = true;
+        for pattern in &self.index_exclude_patterns {
+            if !options.exclude_patterns.contains(pattern) {
+                options.exclude_patterns.push(pattern.clone());
+            }
+        }
+        options
+    }
 }
 
 /// Validate and normalize a global shortcut chord such as
@@ -413,5 +425,23 @@ mod tests {
         assert!(normalize_shortcut_chord("k").is_err());
         assert!(normalize_shortcut_chord("Shift").is_err());
         assert!(normalize_shortcut_chord("Ctrl+Enter").is_err());
+    }
+
+    #[test]
+    fn to_index_scan_options_merges_index_exclude_patterns() {
+        let settings = Settings {
+            exclude_patterns: vec!["node_modules".to_owned(), "target".to_owned()],
+            index_exclude_patterns: vec!["target".to_owned(), ".git".to_owned()],
+            ..Settings::default()
+        };
+        let options = settings.to_index_scan_options();
+        assert_eq!(
+            options.exclude_patterns,
+            vec![
+                "node_modules".to_owned(),
+                "target".to_owned(),
+                ".git".to_owned()
+            ]
+        );
     }
 }

@@ -345,7 +345,15 @@
     "queuedMany": "{{count}} items",
     "trashManyBody": "{{count}} items ({{size}}) will move to Trash. You can restore them from the Trash.",
     "trashedMany_one": "1 item moved to Trash",
-    "trashedMany_other": "{{count}} items moved to Trash"
+    "trashedMany_other": "{{count}} items moved to Trash",
+    "delete": "Delete permanently",
+    "deleteTitle": "Delete permanently?",
+    "deleteBody": "“{{name}}” ({{size}}) will be deleted permanently. This cannot be undone.",
+    "deleteFolderBody": "“{{name}}” ({{size}}) and everything inside it will be deleted permanently. This cannot be undone.",
+    "deleted": "Deleted permanently",
+    "deleteManyBody": "{{count}} items ({{size}}) will be deleted permanently. This cannot be undone.",
+    "deletedMany_one": "1 item deleted permanently",
+    "deletedMany_other": "{{count}} items deleted permanently"
   },
   "coverage": {
     "title": "Coverage",
@@ -815,6 +823,8 @@
     "inUse": "In use",
     "daemonRunning": "Running",
     "daemonStopped": "Not running",
+    "daemonTimedOut": "Timed out",
+    "daemonFailed": "Unavailable",
     "nothingToPrune": "Nothing to reclaim right now.",
     "nothingStored": "No local data stored here yet.",
     "footerSelected_one": "{{formatted}} item selected",

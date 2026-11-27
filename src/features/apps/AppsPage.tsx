@@ -338,13 +338,14 @@ function AppReviewDialog({
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
+  const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<AppActionPlan | null>(null);
   const shownRequest = useHeldValue(Boolean(request), request);
   const shownPlan = useHeldValue(Boolean(request), plan);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeError, setExecuteError] = useState<string | null>(null);
-  const [deleteMode, setDeleteMode] = useState<DeleteMode>("trash");
+  const [deleteMode, setDeleteMode] = useState<DeleteMode>(defaultDeleteMode);
   const lastRequest = useRef<AppReviewRequest | null>(null);
 
   const planMutation = useMutation({
@@ -354,7 +355,7 @@ function AppReviewDialog({
       setPlan(null);
       setPlanError(null);
       setExecuteError(null);
-      setDeleteMode("trash");
+      setDeleteMode(defaultDeleteMode);
     },
     onSuccess: (next) => setPlan(next),
     onError: (error) => setPlanError(errorMessage(error)),

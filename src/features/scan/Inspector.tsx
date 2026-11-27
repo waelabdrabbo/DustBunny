@@ -621,6 +621,9 @@ export default function Inspector({
     };
   }, [queueRows, releaseLandsOnTray]);
 
+  const deleteMode = useAppStore((state) => state.deleteMode);
+  const permanentDelete = deleteMode === "permanent";
+
   const trash = useMutation({
     mutationFn: async (rows: NodeRow[]) => {
       const plan = await api.cleanupPreview(
@@ -632,7 +635,7 @@ export default function Inspector({
         })),
       );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, "trash", true);
+      return api.cleanupExecute(plan.token, deleteMode, true);
     },
     onSuccess: (result, rows) => {
       const first = rows[0];
@@ -644,11 +647,16 @@ export default function Inspector({
         });
       } else {
         toast({
-          title: t("inspector.trashed"),
+          title: t(permanentDelete ? "inspector.deleted" : "inspector.trashed"),
           message:
             rows.length === 1
               ? (first?.name ?? "")
-              : t("inspector.trashedMany", { count: rows.length }),
+              : t(
+                  permanentDelete
+                    ? "inspector.deletedMany"
+                    : "inspector.trashedMany",
+                  { count: rows.length },
+                ),
           tone: "success",
         });
       }
@@ -686,29 +694,43 @@ export default function Inspector({
           : null;
       const only = rows.length === 1 ? rows[0] : null;
       const confirmed = await confirmDestructive({
-        title: t("inspector.trashTitle"),
+        title: t(
+          permanentDelete ? "inspector.deleteTitle" : "inspector.trashTitle",
+        ),
         message: only
           ? t(
-              only.is_dir ? "inspector.trashFolderBody" : "inspector.trashBody",
+              permanentDelete
+                ? only.is_dir
+                  ? "inspector.deleteFolderBody"
+                  : "inspector.deleteBody"
+                : only.is_dir
+                  ? "inspector.trashFolderBody"
+                  : "inspector.trashBody",
               {
                 name: only.name,
                 size: formatBytes(rowBytes(only, metric), locale),
               },
             )
-          : t("inspector.trashManyBody", {
-              count: rows.length,
-              size: formatBytes(
-                rows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
-                locale,
-              ),
-            }),
-        okLabel: t("inspector.trash"),
+          : t(
+              permanentDelete
+                ? "inspector.deleteManyBody"
+                : "inspector.trashManyBody",
+              {
+                count: rows.length,
+                size: formatBytes(
+                  rows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
+                  locale,
+                ),
+              },
+            ),
+        okLabel: t(permanentDelete ? "inspector.delete" : "inspector.trash"),
         cancelLabel: t("common.cancel"),
+        tone: permanentDelete ? "danger" : undefined,
         returnFocus,
       });
       if (confirmed) trashMutate(rows);
     },
-    [locale, metric, t, trashMutate, trashPending],
+    [locale, metric, permanentDelete, t, trashMutate, trashPending],
   );
 
   useEffect(() => {

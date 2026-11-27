@@ -103,6 +103,10 @@ export function filterTweaks(
   return tweaks.filter((tweak) => matchesTweak(tweak, query, category));
 }
 
+export function isTweakApplied(tweak: DebloatTweak): boolean {
+  return tweak.apply_enables ? tweak.enabled === true : tweak.enabled === false;
+}
+
 export function matchesStatus(
   tweak: DebloatTweak,
   status: DebloatStatusFilter,
@@ -110,9 +114,11 @@ export function matchesStatus(
 ): boolean {
   switch (status) {
     case "enabled":
-      return tweak.available && tweak.enabled === true;
+      return (
+        tweak.available && tweak.enabled !== null && !isTweakApplied(tweak)
+      );
     case "optimized":
-      return tweak.available && tweak.enabled === false;
+      return tweak.available && isTweakApplied(tweak);
     case "pending":
       return tweak.id in selection;
     default:
@@ -168,8 +174,10 @@ export function presetSelection(
   const next: DebloatSelection = {};
   for (const id of preset.tweak_ids) {
     const tweak = byId.get(id);
-    if (!tweak || !tweak.available || tweak.enabled !== true) continue;
-    next[id] = false;
+    if (!tweak || !tweak.available || tweak.enabled === null) continue;
+    const target = Boolean(tweak.apply_enables);
+    if (tweak.enabled === target) continue;
+    next[id] = target;
   }
   return next;
 }

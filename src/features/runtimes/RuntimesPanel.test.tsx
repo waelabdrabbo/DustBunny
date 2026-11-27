@@ -525,4 +525,124 @@ describe("RuntimesPanel", () => {
       await screen.findByText("No developer or AI runtimes detected"),
     ).toBeTruthy();
   });
+
+  it("keys multi-root groups independently, distinguishes failed/timed_out status, and lists all step errors", async () => {
+    const user = userEvent.setup();
+    apiMock.runtimesProbe.mockResolvedValue([
+      {
+        runtime: "lm_studio",
+        status: "ready",
+        location: "/Models/A",
+        total_bytes: 1_000_000,
+        items: [
+          item({
+            id: "lmstudio:/Models/A:org/m1",
+            runtime: "lm_studio",
+            name: "org/m1",
+            bytes: 1_000_000,
+          }),
+        ],
+      },
+      {
+        runtime: "lm_studio",
+        status: "ready",
+        location: "/Models/B",
+        total_bytes: 2_000_000,
+        items: [
+          item({
+            id: "lmstudio:/Models/B:org/m2",
+            runtime: "lm_studio",
+            name: "org/m2",
+            bytes: 2_000_000,
+          }),
+        ],
+      },
+      {
+        runtime: "docker",
+        status: "timed_out",
+        location: "/usr/local/bin/docker",
+        total_bytes: 0,
+        items: [],
+      },
+      {
+        runtime: "podman",
+        status: "failed",
+        location: "/opt/podman/bin/podman",
+        total_bytes: 0,
+        items: [],
+      },
+    ]);
+    apiMock.runtimesPlan.mockResolvedValue({
+      token: "plan-partial",
+      steps: [
+        {
+          id: "lmstudio:/Models/A:org/m1",
+          runtime: "lm_studio",
+          kind: "model",
+          name: "org/m1",
+          bytes: 1_000_000,
+          safety: "review",
+          command: null,
+          paths: ["/Models/A/org/m1"],
+        },
+        {
+          id: "lmstudio:/Models/B:org/m2",
+          runtime: "lm_studio",
+          kind: "model",
+          name: "org/m2",
+          bytes: 2_000_000,
+          safety: "review",
+          command: null,
+          paths: ["/Models/B/org/m2"],
+        },
+      ],
+      total_bytes: 3_000_000,
+      warnings: [],
+    });
+    apiMock.runtimesExecute.mockResolvedValue({
+      token: "plan-partial",
+      steps: [
+        {
+          id: "lmstudio:/Models/A:org/m1",
+          ok: false,
+          bytes: 0,
+          trashed: false,
+          message: "first failure",
+        },
+        {
+          id: "lmstudio:/Models/B:org/m2",
+          ok: false,
+          bytes: 0,
+          trashed: false,
+          message: "second failure",
+        },
+      ],
+      bytes: 0,
+      trashed_bytes: 0,
+      removed: 0,
+      failed: 2,
+      finished_at: "2026-11-25T00:00:00Z",
+    });
+
+    renderPanel();
+    const lmsHeaders = await screen.findAllByRole("button", {
+      name: /LM Studio/,
+    });
+    expect(lmsHeaders).toHaveLength(2);
+    await user.click(lmsHeaders[0]!);
+    expect(lmsHeaders[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(lmsHeaders[1]!.getAttribute("aria-expanded")).toBe("false");
+
+    expect(screen.getByText("Timed out")).toBeTruthy();
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all in Local AI models" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /Clean up/ }));
+    expect(await within(dialog).findByText("first failure")).toBeTruthy();
+    expect(within(dialog).getByText("second failure")).toBeTruthy();
+  });
 });

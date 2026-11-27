@@ -345,12 +345,22 @@ pub struct Tweak {
     pub restart: Restart,
     pub min_version: Option<u32>,
     pub max_version: Option<u32>,
+    #[serde(default)]
+    pub apply_enables: bool,
     pub operation: Operation,
 }
 
 impl Tweak {
     pub fn is_platform(&self, platform: TargetPlatform) -> bool {
         self.platform == platform
+    }
+
+    pub fn applied_enabled(&self) -> bool {
+        self.apply_enables
+    }
+
+    pub fn default_enabled(&self) -> bool {
+        !self.apply_enables
     }
 
     pub fn launchd_label(&self) -> Option<&str> {
@@ -557,7 +567,12 @@ impl CapturedState {
                         matched += 1;
                     }
                 }
-                Some(matched != specs.len())
+                let all_matched = matched == specs.len();
+                Some(if tweak.apply_enables {
+                    all_matched
+                } else {
+                    !all_matched
+                })
             }
             Self::WinAppx(state) => Some(state.installed),
             Self::WinService { start } => {
@@ -710,6 +725,8 @@ pub struct TweakView {
     pub can_disable: bool,
     pub enable_blocked_reason: Option<String>,
     pub managed: bool,
+    #[serde(default)]
+    pub apply_enables: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

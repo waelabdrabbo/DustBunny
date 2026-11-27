@@ -385,32 +385,44 @@ export default function RemoteScanDialog({
                   />
                 </FormField>
                 {form.method === "key" ? (
-                  <FormField label={t("connections.keyPath")}>
-                    <div className="field-with-action">
-                      <input
-                        className="field"
-                        dir="ltr"
-                        value={form.keyPath}
-                        placeholder="~/.ssh/id_ed25519"
-                        onChange={(event) =>
-                          update("keyPath", event.target.value)
-                        }
-                      />
-                      <IconButton
-                        type="button"
-                        size="sm"
-                        label={t("connections.chooseKey")}
-                        onClick={async () => {
-                          const path = await api.pickFile(
-                            t("connections.chooseKey"),
-                          );
-                          if (path) update("keyPath", path);
-                        }}
-                      >
-                        <FolderOpenIcon />
-                      </IconButton>
-                    </div>
-                  </FormField>
+                  <>
+                    <FormField label={t("connections.keyPath")}>
+                      <div className="field-with-action">
+                        <input
+                          className="field"
+                          dir="ltr"
+                          value={form.keyPath}
+                          placeholder="~/.ssh/id_ed25519"
+                          onChange={(event) =>
+                            update("keyPath", event.target.value)
+                          }
+                        />
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          label={t("connections.chooseKey")}
+                          onClick={async () => {
+                            const path = await api.pickFile(
+                              t("connections.chooseKey"),
+                            );
+                            if (path) update("keyPath", path);
+                          }}
+                        >
+                          <FolderOpenIcon />
+                        </IconButton>
+                      </div>
+                    </FormField>
+                    <TextField
+                      label={t("connections.passphrase")}
+                      dir="ltr"
+                      type="password"
+                      autoComplete="current-password"
+                      value={form.passphrase}
+                      onChange={(event) =>
+                        update("passphrase", event.target.value)
+                      }
+                    />
+                  </>
                 ) : null}
                 {form.method === "password" ? (
                   <TextField

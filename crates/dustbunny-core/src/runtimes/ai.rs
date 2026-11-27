@@ -252,9 +252,32 @@ pub(crate) fn probe_ollama(environment: &RuntimeEnvironment) -> ProbeOutput {
     output
 }
 
-/// Remove one model. `ollama rm` is preferred so a running daemon stays
-/// consistent; when it is absent or fails, the manifest is trashed with only
-/// the blobs no other manifest references, counted afresh at this moment.
+/// Manifest plus every refcount==1 blob that an offline Ollama removal would trash.
+pub(crate) fn ollama_offline_paths(models_dir: &Path, name: &str, manifest: &Path) -> Vec<PathBuf> {
+    let models = read_ollama_models(models_dir);
+    let Some(model) = models.iter().find(|model| model.name == name) else {
+        return vec![manifest.to_path_buf()];
+    };
+    let counts = refcounts(&models);
+    let blobs = models_dir.join("blobs");
+    let mut paths = vec![model.manifest.clone()];
+    for digest in &model.digests {
+        if counts.get(digest.as_str()).copied() == Some(1)
+            && let Some(blob) = blob_file_name(digest)
+        {
+            let path = blobs.join(blob);
+            if path.exists() {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+/// Remove one model. When the `ollama` CLI is installed, removal goes through
+/// `ollama rm` and fails loudly rather than silently falling back to trashing
+/// files the user did not review. When `ollama` is absent (offline mode), the
+/// manifest and every refcount==1 blob shown during review move to the Trash.
 pub(crate) fn remove_ollama_model(
     environment: &RuntimeEnvironment,
     step: &RuntimePlanStep,
@@ -290,22 +313,49 @@ pub(crate) fn remove_ollama_model(
         .fold(0u64, |total, metadata| {
             total.saturating_add(crate::platform::sized_meta(&metadata, &blobs).allocated)
         });
-    if let Some(Ok(output)) = environment.run(Tool::Ollama, &["rm", name], OLLAMA_RM_TIMEOUT)
-        && output.success
-    {
-        let remaining: u64 = unique
-            .iter()
-            .filter_map(|path| std::fs::symlink_metadata(path).ok())
-            .fold(0u64, |total, metadata| {
-                total.saturating_add(crate::platform::sized_meta(&metadata, &blobs).allocated)
-            });
-        return Ok(RuntimeStepResult {
-            id: step.id.clone(),
-            ok: true,
-            bytes: unique_bytes.saturating_sub(remaining),
-            trashed: false,
-            message: None,
-        });
+    if let Some(outcome) = environment.run(Tool::Ollama, &["rm", name], OLLAMA_RM_TIMEOUT) {
+        match outcome {
+            Ok(output) if output.success => {
+                let remaining: u64 = unique
+                    .iter()
+                    .filter_map(|path| std::fs::symlink_metadata(path).ok())
+                    .fold(0u64, |total, metadata| {
+                        total.saturating_add(
+                            crate::platform::sized_meta(&metadata, &blobs).allocated,
+                        )
+                    });
+                return Ok(RuntimeStepResult {
+                    id: step.id.clone(),
+                    ok: true,
+                    bytes: unique_bytes.saturating_sub(remaining),
+                    trashed: false,
+                    message: None,
+                });
+            }
+            Ok(output) => {
+                let detail = output.combined();
+                return Ok(RuntimeStepResult {
+                    id: step.id.clone(),
+                    ok: false,
+                    bytes: 0,
+                    trashed: false,
+                    message: Some(format!(
+                        "ollama rm {name} failed ({detail}); no files were trashed automatically."
+                    )),
+                });
+            }
+            Err(err) => {
+                return Ok(RuntimeStepResult {
+                    id: step.id.clone(),
+                    ok: false,
+                    bytes: 0,
+                    trashed: false,
+                    message: Some(format!(
+                        "ollama rm {name} failed ({err}); no files were trashed automatically."
+                    )),
+                });
+            }
+        }
     }
     let mut paths = vec![model.manifest.clone()];
     paths.extend(unique);
@@ -667,6 +717,11 @@ mod tests {
         );
         let probed = probe(&env);
         let plan = plan(&env, &probed, &["ollama:llama3:latest".to_owned()]).expect("plan");
+        assert!(
+            plan.steps[0].paths.len() == 2,
+            "offline plan must preview both manifest and refcount==1 blob: {:?}",
+            plan.steps[0].paths
+        );
         let result = execute(&env, &plan, &dir.path().join("data"), &mut |_| {}).expect("execute");
         assert_eq!(result.removed, 1, "{:?}", result.steps);
         let blobs = models.join("blobs");
@@ -681,6 +736,39 @@ mod tests {
         let remaining = read_ollama_models(&models);
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].name, "llama3:instruct");
+    }
+
+    #[test]
+    fn ollama_rm_failure_does_not_silently_trash_files() {
+        let dir = TempDir::new("ollama-rm-fail");
+        let models = ollama_fixture(dir.path());
+        let runner = ScriptedRunner::new(vec![(
+            "ollama|rm llama3:latest",
+            Ok(crate::debloat::runner::CommandOutput::failure(
+                1,
+                "could not connect to ollama app",
+            )),
+        )]);
+        let mut env = RuntimeEnvironment::for_test(PlatformKind::Macos, dir.path(), runner);
+        env.tools = super::super::ToolPaths::default().with(Tool::Ollama, "/usr/local/bin/ollama");
+        let probed = probe(&env);
+        let plan = plan(&env, &probed, &["ollama:llama3:latest".to_owned()]).expect("plan");
+        let result = execute(&env, &plan, &dir.path().join("data"), &mut |_| {}).expect("execute");
+        assert_eq!(result.failed, 1);
+        assert_eq!(result.removed, 0);
+        assert!(
+            models
+                .join("manifests/registry.ollama.ai/library/llama3/latest")
+                .exists(),
+            "manifest must remain untouched when ollama rm fails"
+        );
+        assert!(
+            models
+                .join("blobs")
+                .join(blob_file_name(&digest('b')).unwrap())
+                .exists(),
+            "blob must remain untouched when ollama rm fails"
+        );
     }
 
     #[test]

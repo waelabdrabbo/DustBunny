@@ -9,10 +9,10 @@ use crossbeam_channel::{RecvTimeoutError, bounded};
 use dustbunny_core::coverage::RootCoverage;
 use dustbunny_core::paths::{OsBytes, path_key};
 use dustbunny_core::platform::{
-    EntryKind, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_filesystem, device_id,
-    entry_kind, hidden_flag, is_cloud_placeholder, sized_meta,
+    EntryKind, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_filesystem,
+    device_id, entry_kind_from_metadata, hidden_flag, is_cloud_placeholder, sized_meta,
 };
-use dustbunny_core::scan::{PreparedScan, ScanOptions};
+use dustbunny_core::scan::{PreparedScan, ScanOptions, default_excludes_for_paths};
 use dustbunny_core::store::{LiveStateMeta, SnapshotMeta, SnapshotStore, SnapshotTotals};
 use dustbunny_core::tree::{NewEntry, NodeId, Tree};
 use dustbunny_core::volumes::{mount_points, skips_mount};
@@ -84,8 +84,14 @@ impl ChangeStats {
     }
 }
 
-pub(crate) fn build_excludes(patterns: &[String]) -> GlobSet {
+pub(crate) fn build_excludes_for_roots(patterns: &[String], roots: &[(PathBuf, u64)]) -> GlobSet {
     let mut glob_builder = GlobSetBuilder::new();
+    let root_paths: Vec<PathBuf> = roots.iter().map(|(path, _)| path.clone()).collect();
+    for pattern in default_excludes_for_paths(&root_paths) {
+        if let Ok(glob) = Glob::new(&pattern) {
+            glob_builder.add(glob);
+        }
+    }
     for pattern in patterns {
         if let Ok(glob) = Glob::new(pattern) {
             glob_builder.add(glob);
@@ -292,7 +298,7 @@ fn run(
             .map_err(|err| Error::internal(format!("cannot watch {}: {err}", root.display())))?;
     }
 
-    let excludes = build_excludes(&config.options.exclude_patterns);
+    let excludes = build_excludes_for_roots(&config.options.exclude_patterns, &config.roots);
     let app_data = if config.options.exclude_app_data {
         Some(dustbunny_core::default_data_dir())
     } else {
@@ -536,7 +542,10 @@ fn list_dir(
                 continue;
             }
         };
-        let kind = entry_kind(metadata.file_type());
+        if !config.options.include_hidden && hidden_flag(&name_bytes, &metadata) != 0 {
+            continue;
+        }
+        let kind = entry_kind_from_metadata(&metadata);
         if kind == EntryKind::Directory
             && skips_mount(
                 config.mounts.contains(&path_key(&path)),
@@ -580,6 +589,8 @@ fn removed_entries(node: &dustbunny_core::tree::Node) -> u64 {
 /// cannot park every reader behind the walk.
 struct PreparedEntry {
     entry: NewEntry,
+    identity: Option<(u64, u64)>,
+    real_allocated: u64,
     denied: bool,
     children: Vec<PreparedEntry>,
 }
@@ -651,9 +662,11 @@ fn prepare_entry(
     roots: &[(PathBuf, u64)],
     listing: &mut PreparedListing,
 ) -> PreparedEntry {
-    let entry = entry_from_metadata(name, path, metadata, kind);
+    let (entry, identity, real_allocated) = entry_from_metadata(name, path, metadata, kind);
     let mut prepared = PreparedEntry {
         entry,
+        identity,
+        real_allocated,
         denied: false,
         children: Vec::new(),
     };
@@ -681,7 +694,10 @@ fn prepare_entry(
             listing.errors = true;
             continue;
         };
-        let child_kind = entry_kind(child_meta.file_type());
+        if !config.options.include_hidden && hidden_flag(&child_name, &child_meta) != 0 {
+            continue;
+        }
+        let child_kind = entry_kind_from_metadata(&child_meta);
         if child_kind == EntryKind::Directory
             && skips_mount(
                 config.mounts.contains(&path_key(&child_path)),
@@ -711,12 +727,21 @@ fn prepare_entry(
 fn insert_prepared(
     tree: &mut Tree,
     parent: NodeId,
-    prepared: PreparedEntry,
+    mut prepared: PreparedEntry,
     stats: &mut ChangeStats,
 ) {
+    if let Some(identity) = prepared.identity
+        && tree.has_live_hardlink(identity)
+    {
+        prepared.entry.allocated = 0;
+        prepared.entry.flags |= FLAG_HARDLINK_DUP;
+    }
     let Some(node_id) = tree.insert_entry(parent, prepared.entry) else {
         return;
     };
+    if let Some(identity) = prepared.identity {
+        tree.register_hardlink(identity, node_id, prepared.real_allocated);
+    }
     stats.added += 1;
     if prepared.denied {
         tree.set_denied(node_id);
@@ -731,11 +756,12 @@ fn entry_from_metadata(
     path: &Path,
     metadata: &std::fs::Metadata,
     kind: EntryKind,
-) -> NewEntry {
+) -> (NewEntry, Option<(u64, u64)>, u64) {
     let mut flags = hidden_flag(name, metadata);
     let sized = sized_meta(metadata, path);
     let mut size = sized.size;
     let mut allocated = sized.allocated;
+    let mut identity = None;
     match kind {
         EntryKind::Directory => {
             size = 0;
@@ -753,17 +779,26 @@ fn entry_from_metadata(
             if is_cloud_placeholder(metadata) {
                 flags |= FLAG_PLACEHOLDER;
                 allocated = 0;
+            } else if sized.nlink > 1
+                && let Some(id) = sized.identity
+            {
+                identity = Some((id.device, id.inode));
             }
         }
     }
-    NewEntry {
-        name: name.to_vec(),
-        kind,
-        flags,
-        size,
-        allocated,
-        mtime: mtime_seconds(metadata),
-    }
+    let real_allocated = allocated;
+    (
+        NewEntry {
+            name: name.to_vec(),
+            kind,
+            flags,
+            size,
+            allocated,
+            mtime: mtime_seconds(metadata),
+        },
+        identity,
+        real_allocated,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -809,11 +844,40 @@ fn refresh_dir(
                 if entry.kind != EntryKind::Directory {
                     let sized = sized_meta(&entry.metadata, &entry.path);
                     let mtime = mtime_seconds(&entry.metadata);
-                    if existing_node.size != sized.size
-                        || existing_node.allocated != sized.allocated
-                        || existing_node.mtime != mtime
+                    let placeholder =
+                        entry.kind == EntryKind::File && is_cloud_placeholder(&entry.metadata);
+                    let hardlink_dup = entry.kind == EntryKind::File
+                        && !placeholder
+                        && sized.nlink > 1
+                        && (existing_node.flags & FLAG_HARDLINK_DUP != 0);
+                    let allocated = if entry.kind != EntryKind::File || placeholder || hardlink_dup
                     {
-                        tree.update_file_metadata(existing_id, sized.size, sized.allocated, mtime);
+                        0
+                    } else {
+                        sized.allocated
+                    };
+                    if entry.kind == EntryKind::File
+                        && !placeholder
+                        && sized.nlink > 1
+                        && let Some(id) = sized.identity
+                    {
+                        let identity = (id.device, id.inode);
+                        tree.register_hardlink(identity, existing_id, sized.allocated);
+                        if !hardlink_dup {
+                            tree.update_hardlink_allocated(identity, sized.allocated);
+                        }
+                    }
+                    let was_placeholder = existing_node.flags & FLAG_PLACEHOLDER != 0;
+                    let was_hardlink_dup = existing_node.flags & FLAG_HARDLINK_DUP != 0;
+                    if existing_node.size != sized.size
+                        || existing_node.allocated != allocated
+                        || existing_node.mtime != mtime
+                        || was_placeholder != placeholder
+                        || was_hardlink_dup != hardlink_dup
+                    {
+                        tree.set_flag(existing_id, FLAG_PLACEHOLDER, placeholder);
+                        tree.set_flag(existing_id, FLAG_HARDLINK_DUP, hardlink_dup);
+                        tree.update_file_metadata(existing_id, sized.size, allocated, mtime);
                         stats.modified += 1;
                     }
                 }
@@ -868,10 +932,19 @@ fn add_entry(
     stats: &mut ChangeStats,
     recurse: bool,
 ) -> Result<(), Error> {
-    let Some(node_id) = tree.insert_entry(parent, entry_from_metadata(name, path, metadata, kind))
-    else {
+    let (mut new_entry, identity, real_allocated) = entry_from_metadata(name, path, metadata, kind);
+    if let Some(identity) = identity
+        && tree.has_live_hardlink(identity)
+    {
+        new_entry.allocated = 0;
+        new_entry.flags |= FLAG_HARDLINK_DUP;
+    }
+    let Some(node_id) = tree.insert_entry(parent, new_entry) else {
         return Ok(());
     };
+    if let Some(identity) = identity {
+        tree.register_hardlink(identity, node_id, real_allocated);
+    }
     stats.added += 1;
     if kind == EntryKind::Directory && recurse {
         let root_device = root_device_for(path, roots);
@@ -895,7 +968,10 @@ fn add_entry(
                 stats.errors = true;
                 continue;
             };
-            let child_kind = entry_kind(child_meta.file_type());
+            if !config.options.include_hidden && hidden_flag(&child_name, &child_meta) != 0 {
+                continue;
+            }
+            let child_kind = entry_kind_from_metadata(&child_meta);
             if child_kind == EntryKind::Directory
                 && skips_mount(
                     config.mounts.contains(&path_key(&child_path)),
@@ -1127,6 +1203,34 @@ mod tests {
         let bulk_id = tree.find_by_path(&bulk).unwrap();
         assert_eq!(tree.children(bulk_id).len(), 1000);
         assert!(tree.ensure_consistent());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinks_stay_deduplicated_across_live_reconciliation() {
+        let fixture = Fixture::new("hardlinks");
+        let original = fixture.root.join("orig.bin");
+        let link = fixture.root.join("link.bin");
+        fs::write(&original, vec![9u8; 64 * 1024]).unwrap();
+        fixture.refresh();
+        let after_orig = fixture.tree.read().unwrap().total_allocated;
+
+        fs::hard_link(&original, &link).unwrap();
+        fixture.refresh();
+        let after_link = fixture.tree.read().unwrap().total_allocated;
+        assert_eq!(
+            after_link, after_orig,
+            "adding a hardlink must not double-count allocated bytes"
+        );
+
+        fs::remove_file(&original).unwrap();
+        fixture.refresh();
+        let after_remove = fixture.tree.read().unwrap().total_allocated;
+        assert_eq!(
+            after_remove, after_orig,
+            "removing the primary hardlink must promote the surviving sibling"
+        );
+        assert!(fixture.tree.read().unwrap().ensure_consistent());
     }
 
     #[test]

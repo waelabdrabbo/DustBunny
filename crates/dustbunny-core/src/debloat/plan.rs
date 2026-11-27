@@ -119,12 +119,32 @@ fn view_for(
     } else {
         availability.reason.clone()
     };
-    let can_enable = if enabled == Some(false) {
-        managed || can_enable_without_baseline(tweak)
+    let (can_enable, can_disable, restore_blocked) = if tweak.apply_enables {
+        let can_enable = available && enabled == Some(false);
+        let can_disable = if enabled == Some(true) {
+            managed || can_enable_without_baseline(tweak)
+        } else {
+            false
+        };
+        (
+            can_enable,
+            can_disable,
+            enabled == Some(true) && !can_disable,
+        )
     } else {
-        false
+        let can_enable = if enabled == Some(false) {
+            managed || can_enable_without_baseline(tweak)
+        } else {
+            false
+        };
+        let can_disable = available && enabled == Some(true);
+        (
+            can_enable,
+            can_disable,
+            enabled == Some(false) && !can_enable,
+        )
     };
-    let enable_blocked_reason = if enabled == Some(false) && !can_enable {
+    let enable_blocked_reason = if restore_blocked {
         Some(if tweak.platform == TargetPlatform::Windows {
             "No original Windows state was captured for this change. Turn it back on in Windows Settings instead."
                 .to_owned()
@@ -135,7 +155,6 @@ fn view_for(
     } else {
         None
     };
-    let can_disable = available && enabled == Some(true);
     let state_label = state
         .map(|state| state.state_label(tweak))
         .unwrap_or_else(|| "Unverified".to_owned());
@@ -161,6 +180,7 @@ fn view_for(
         can_disable,
         enable_blocked_reason,
         managed,
+        apply_enables: tweak.apply_enables,
     }
 }
 
@@ -271,6 +291,15 @@ fn plan_changes(
             skipped.push(skipped_item(
                 view.enable_blocked_reason.clone().unwrap_or_else(|| {
                     "DustBunny cannot enable this change without a captured original state."
+                        .to_owned()
+                }),
+            ));
+            continue;
+        }
+        if !request.enabled && !view.can_disable {
+            skipped.push(skipped_item(
+                view.enable_blocked_reason.clone().unwrap_or_else(|| {
+                    "DustBunny cannot restore this change without a captured original state."
                         .to_owned()
                 }),
             ));
@@ -492,9 +521,11 @@ fn run_items(
     }
 
     let mut entries = Vec::new();
+    let mut newly_inserted = HashSet::new();
     if kind == HistoryKind::Apply {
         for (change, before_state, _restore_state) in &items {
             if !baseline.contains_key(&change.tweak.id) {
+                newly_inserted.insert(change.tweak.id.clone());
                 entries.push(BaselineEntry {
                     tweak_id: change.tweak.id.clone(),
                     name: change.tweak.name.clone(),
@@ -517,7 +548,7 @@ fn run_items(
             before_state: before_state.clone(),
             restore_state: restore_state.clone(),
             desired_enabled: change.to_enabled,
-            restore: change.to_enabled,
+            restore: change.to_enabled != change.tweak.apply_enables,
         })
         .collect();
     let total = execution.len();
@@ -537,7 +568,21 @@ fn run_items(
         );
     };
     let _ = total;
-    let steps = executor.execute(&execution, dry_run, &mut progress_callback)?;
+    let steps = match executor.execute(&execution, dry_run, &mut progress_callback) {
+        Ok(steps) => steps,
+        Err(err) => {
+            if !dry_run && !newly_inserted.is_empty() {
+                let rollback: Vec<String> = newly_inserted.into_iter().collect();
+                if let Err(rollback_err) = store.remove_baselines(&rollback) {
+                    tracing::warn!(
+                        ?rollback_err,
+                        "could not roll back debloat baselines after execution error"
+                    );
+                }
+            }
+            return Err(err);
+        }
+    };
     let mut by_id: HashMap<String, StepResult> = steps
         .into_iter()
         .map(|step| (step.tweak_id.clone(), step))
@@ -567,6 +612,18 @@ fn run_items(
             && baseline_matches_after(entry, step.after_state.as_ref(), &change.tweak)
         {
             restored_baselines.push(change.tweak.id.clone());
+        } else if step.status == ItemStatus::Failed && newly_inserted.contains(&change.tweak.id) {
+            let untouched = match step.after_state.as_ref() {
+                None => true,
+                Some(after) => {
+                    after == &before_state
+                        || (!after.partial(&change.tweak)
+                            && after.enabled(&change.tweak) == before_state.enabled(&change.tweak))
+                }
+            };
+            if untouched {
+                restored_baselines.push(change.tweak.id.clone());
+            }
         }
         history_items.push(history_item(&change, before_state, &step, &change.tweak));
     }
@@ -669,7 +726,8 @@ pub fn apply_selection(
         let Some(current) = current else {
             continue;
         };
-        let restore_state = if change.to_enabled {
+        let is_restore = change.to_enabled != change.tweak.apply_enables;
+        let restore_state = if is_restore {
             baseline
                 .get(&change.tweak.id)
                 .map(|entry| entry.state.clone())
@@ -954,22 +1012,19 @@ pub fn overview(
         if view.available {
             counts.available += 1;
         }
-        match view.enabled {
-            Some(true) => counts.enabled += 1,
-            Some(false) => {
-                counts.disabled += 1;
-                if view.managed {
-                    counts.disabled_managed += 1;
-                } else {
-                    counts.disabled_preexisting += 1;
-                }
+        let is_applied = view.enabled == Some(view.apply_enables);
+        let is_default = view.enabled == Some(!view.apply_enables);
+        if is_default {
+            counts.enabled += 1;
+        } else if is_applied {
+            counts.disabled += 1;
+            if view.managed {
+                counts.disabled_managed += 1;
+            } else {
+                counts.disabled_preexisting += 1;
             }
-            None => {}
         }
-        if view.available
-            && view.enabled == Some(true)
-            && view.preset == Some(PresetTier::Essential)
-        {
+        if view.available && is_default && view.preset == Some(PresetTier::Essential) {
             counts.recommended += 1;
         }
         if view.risk == Risk::High {
@@ -1001,7 +1056,7 @@ pub fn overview(
                 available: category_views.iter().filter(|view| view.available).count(),
                 disabled: category_views
                     .iter()
-                    .filter(|view| view.enabled == Some(false))
+                    .filter(|view| view.enabled == Some(view.apply_enables))
                     .count(),
             }
         })
@@ -1236,7 +1291,7 @@ mod tests {
                         index_enabled: item.desired_enabled,
                     },
                     Operation::Windows(WindowsOperation::Registry { values }) => {
-                        if item.desired_enabled {
+                        if item.restore {
                             item.restore_state.clone()
                         } else {
                             CapturedState::WinRegistry {
@@ -1426,7 +1481,7 @@ mod tests {
         let tweak = catalog
             .tweaks
             .iter()
-            .find(|tweak| tweak.id == "win.start.taskbar-left")
+            .find(|tweak| tweak.id == "win.start.hide-taskview")
             .unwrap()
             .clone();
         executor.set(
@@ -1436,7 +1491,7 @@ mod tests {
                     hive: RegistryHive::CurrentUser,
                     key: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
                         .to_owned(),
-                    name: "TaskbarAl".to_owned(),
+                    name: "ShowTaskViewButton".to_owned(),
                     exists: true,
                     data: Some(RegistryData::Dword { value: 0 }),
                 }],
@@ -1519,14 +1574,14 @@ mod tests {
         let tweak = catalog
             .tweaks
             .iter()
-            .find(|tweak| tweak.id == "win.start.taskbar-left")
+            .find(|tweak| tweak.id == "win.start.hide-taskview")
             .unwrap()
             .clone();
         let current = CapturedState::WinRegistry {
             values: vec![RegistryValueState {
                 hive: RegistryHive::CurrentUser,
                 key: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced".to_owned(),
-                name: "TaskbarAl".to_owned(),
+                name: "ShowTaskViewButton".to_owned(),
                 exists: true,
                 data: Some(RegistryData::Dword { value: 0 }),
             }],
@@ -1535,7 +1590,7 @@ mod tests {
             values: vec![RegistryValueState {
                 hive: RegistryHive::CurrentUser,
                 key: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced".to_owned(),
-                name: "TaskbarAl".to_owned(),
+                name: "ShowTaskViewButton".to_owned(),
                 exists: true,
                 data: Some(RegistryData::Dword { value: 1 }),
             }],
@@ -1616,11 +1671,11 @@ mod tests {
             &store,
             &[ChangeRequest {
                 id: tweak.id.clone(),
-                enabled: false,
+                enabled: true,
             }],
             false,
             false,
-            "run-disable",
+            "run-enable-positive",
             &mut progress,
         )
         .unwrap();
@@ -1628,12 +1683,12 @@ mod tests {
         let baseline = store.load_baseline().unwrap();
         assert_eq!(
             baseline.get(&tweak.id).unwrap().state.enabled(&tweak),
-            Some(true)
+            Some(false)
         );
         let restored = restore_from_history(
             &executor,
             &store,
-            "run-disable",
+            "run-enable-positive",
             &[],
             false,
             false,
@@ -1643,6 +1698,62 @@ mod tests {
         .unwrap();
         assert_eq!(restored.record.changed(), 1);
         assert!(store.load_baseline().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    struct FailingExecutor(FakeExecutor);
+
+    impl DebloatExecutor for FailingExecutor {
+        fn platform(&self) -> TargetPlatform {
+            self.0.platform()
+        }
+
+        fn probe(&self, catalog: &mut super::super::types::Catalog) -> Result<ProbeResult> {
+            self.0.probe(catalog)
+        }
+
+        fn execute(
+            &self,
+            items: &[ExecutionItem],
+            _dry_run: bool,
+            _progress: &mut dyn FnMut(PlatformProgress),
+        ) -> Result<Vec<StepResult>> {
+            Ok(items
+                .iter()
+                .map(|item| StepResult {
+                    tweak_id: item.tweak.id.clone(),
+                    status: ItemStatus::Failed,
+                    message: "Administrator authorization was cancelled.".to_owned(),
+                    after_state: Some(item.before_state.clone()),
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn failed_first_time_apply_rolls_back_newly_inserted_baseline() {
+        let root = temp_root("rollback-baseline");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = FailingExecutor(FakeExecutor::new(TargetPlatform::MacOs));
+        let mut progress = |_update: ProgressUpdate| {};
+        let result = apply_selection(
+            &executor,
+            &store,
+            &[ChangeRequest {
+                id: mac_telemetry_id(),
+                enabled: false,
+            }],
+            false,
+            false,
+            "run-cancelled",
+            &mut progress,
+        )
+        .unwrap();
+        assert_eq!(result.record.status, RecordStatus::Failed);
+        assert!(
+            store.load_baseline().unwrap().is_empty(),
+            "untouched tweak must not remain permanently managed after cancelled apply"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

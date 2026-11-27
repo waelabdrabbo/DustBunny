@@ -30,7 +30,12 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
     let cache = environment.cache_dir.as_deref();
     let local = environment.data_local_dir.as_deref();
     let platform = environment.platform;
-    let xdg_cache = home.join(".cache");
+    let xdg_cache = match platform {
+        PlatformKind::Linux => cache
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join(".cache")),
+        _ => home.join(".cache"),
+    };
 
     if let Some(cache) = cache {
         let brew = match platform {
@@ -114,10 +119,12 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
     }
 
     if environment.tools.get(Tool::Uv).is_some() {
-        let uv = match platform {
-            PlatformKind::Windows => local.map(|local| local.join("uv").join("cache")),
+        let uv = environment.uv_cache_dir.clone().or_else(|| match platform {
+            PlatformKind::Windows => local
+                .map(|local| local.join("uv").join("cache"))
+                .or_else(|| cache.map(|cache| cache.join("uv").join("cache"))),
             _ => Some(xdg_cache.join("uv")),
-        };
+        });
         if let Some(uv) = uv {
             stores.push(Store {
                 name: "uv",
@@ -128,21 +135,60 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         }
     }
 
-    for base in ["miniconda3", "anaconda3", "miniforge3", "mambaforge"] {
-        let root = home.join(base);
-        let program = match platform {
-            PlatformKind::Windows => root.join("Scripts").join("conda.exe"),
-            _ => root.join("bin").join("conda"),
-        };
-        if program.is_file() {
-            stores.push(Store {
-                name: "conda",
-                paths: vec![root.join("pkgs")],
-                removal: Removal::Command(CommandOp::CondaClean { program }),
-                safety: SafetyLevel::Review,
-            });
-            break;
+    let conda_program = environment
+        .tools
+        .get(Tool::Conda)
+        .or_else(|| environment.tools.get(Tool::Mamba))
+        .or_else(|| environment.tools.get(Tool::Micromamba))
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            [
+                "miniconda3",
+                "anaconda3",
+                "miniforge3",
+                "mambaforge",
+                "micromamba",
+            ]
+            .iter()
+            .find_map(|base| {
+                let root = home.join(base);
+                let candidates: Vec<PathBuf> = match platform {
+                    PlatformKind::Windows => vec![
+                        root.join("Scripts").join("conda.exe"),
+                        root.join("condabin").join("conda.exe"),
+                        root.join("Library").join("bin").join("micromamba.exe"),
+                    ],
+                    _ => vec![
+                        root.join("bin").join("conda"),
+                        root.join("bin").join("mamba"),
+                        root.join("bin").join("micromamba"),
+                    ],
+                };
+                candidates.into_iter().find(|path| path.is_file())
+            })
+        });
+    if let Some(program) = conda_program {
+        let mut pkgs = environment.conda_pkgs_dirs.clone();
+        if let Some(prefix) = program.parent().and_then(Path::parent) {
+            pkgs.push(prefix.join("pkgs"));
         }
+        pkgs.push(home.join(".conda").join("pkgs"));
+        for base in [
+            "miniconda3",
+            "anaconda3",
+            "miniforge3",
+            "mambaforge",
+            "micromamba",
+        ] {
+            pkgs.push(home.join(base).join("pkgs"));
+        }
+        let pkgs = super::dedupe(pkgs);
+        stores.push(Store {
+            name: "conda",
+            paths: pkgs,
+            removal: Removal::Command(CommandOp::CondaClean { program }),
+            safety: SafetyLevel::Review,
+        });
     }
     stores
 }
@@ -289,5 +335,26 @@ mod tests {
         assert!(result.steps[0].ok);
         assert_eq!(result.bytes, 0, "nothing was removed by the scripted prune");
         assert!(store.join("aa").exists());
+    }
+
+    #[test]
+    fn conda_uses_discovered_tool_and_conda_pkgs_dirs() {
+        let dir = TempDir::new("conda-custom");
+        let custom_pkgs = dir.path().join("custom-conda-pkgs");
+        write_file(&custom_pkgs.join("pkg.tar.bz2"), 8192);
+        let mut env = RuntimeEnvironment::for_test(
+            PlatformKind::Linux,
+            dir.path(),
+            ScriptedRunner::new(Vec::new()),
+        );
+        env.tools = ToolPaths::default().with(Tool::Micromamba, "/usr/local/bin/micromamba");
+        env.conda_pkgs_dirs = vec![custom_pkgs];
+        let probed = probe(&env);
+        let conda = probed.item("pkg:conda").expect("conda item");
+        assert!(conda.bytes >= 8192);
+        assert_eq!(
+            conda.command.as_deref(),
+            Some(&["micromamba", "clean", "--all", "--yes"].map(str::to_owned)[..])
+        );
     }
 }

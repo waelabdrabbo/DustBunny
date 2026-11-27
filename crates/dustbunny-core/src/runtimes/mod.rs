@@ -135,6 +135,8 @@ pub(crate) enum Tool {
     Pnpm,
     Uv,
     Conda,
+    Mamba,
+    Micromamba,
 }
 
 impl Tool {
@@ -147,6 +149,8 @@ impl Tool {
             Self::Pnpm => "pnpm",
             Self::Uv => "uv",
             Self::Conda => "conda",
+            Self::Mamba => "mamba",
+            Self::Micromamba => "micromamba",
         }
     }
 }
@@ -164,12 +168,20 @@ pub(crate) enum PruneTarget {
 /// only variable parts are values the probe read and validated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommandOp {
-    EnginePrune { tool: Tool, target: PruneTarget },
+    EnginePrune {
+        tool: Tool,
+        target: PruneTarget,
+        all_volumes: bool,
+    },
     SimctlDeleteUnavailable,
-    SimctlRuntimeDelete { identifier: String },
+    SimctlRuntimeDelete {
+        identifier: String,
+    },
     PnpmStorePrune,
     UvCachePrune,
-    CondaClean { program: PathBuf },
+    CondaClean {
+        program: PathBuf,
+    },
 }
 
 impl CommandOp {
@@ -185,11 +197,17 @@ impl CommandOp {
 
     fn args(&self) -> Vec<String> {
         let parts: Vec<&str> = match self {
-            Self::EnginePrune { tool, target } => match (tool, target) {
+            Self::EnginePrune {
+                tool,
+                target,
+                all_volumes,
+            } => match (tool, target) {
                 (_, PruneTarget::BuildCache) => vec!["builder", "prune", "-a", "-f"],
                 (_, PruneTarget::Images) => vec!["image", "prune", "-a", "-f"],
                 (_, PruneTarget::Containers) => vec!["container", "prune", "-f"],
-                (Tool::Docker, PruneTarget::Volumes) => vec!["volume", "prune", "-a", "-f"],
+                (Tool::Docker, PruneTarget::Volumes) if *all_volumes => {
+                    vec!["volume", "prune", "-a", "-f"]
+                }
                 (_, PruneTarget::Volumes) => vec!["volume", "prune", "-f"],
             },
             Self::SimctlDeleteUnavailable => vec!["simctl", "delete", "unavailable"],
@@ -209,7 +227,15 @@ impl CommandOp {
     }
 
     fn preview(&self) -> Vec<String> {
-        let mut preview = vec![self.tool().program().to_owned()];
+        let head = match self {
+            Self::CondaClean { program } => program
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("conda")
+                .to_owned(),
+            _ => self.tool().program().to_owned(),
+        };
+        let mut preview = vec![head];
         preview.extend(self.args());
         preview
     }
@@ -318,6 +344,11 @@ impl ToolPaths {
                     );
                     directories.push(files.join("RedHat").join("Podman"));
                 }
+                directories.extend(
+                    [home_join(&[".local", "bin"]), home_join(&[".cargo", "bin"])]
+                        .into_iter()
+                        .flatten(),
+                );
             }
         }
         let mut paths = HashMap::new();
@@ -329,6 +360,8 @@ impl ToolPaths {
             Tool::Pnpm,
             Tool::Uv,
             Tool::Conda,
+            Tool::Mamba,
+            Tool::Micromamba,
         ] {
             if tool == Tool::Xcrun && platform != PlatformKind::Macos {
                 continue;
@@ -385,6 +418,8 @@ pub struct RuntimeEnvironment {
     pub lmstudio_models: Vec<PathBuf>,
     pub comfyui_models: Vec<PathBuf>,
     pub cargo_home: Option<PathBuf>,
+    pub conda_pkgs_dirs: Vec<PathBuf>,
+    pub uv_cache_dir: Option<PathBuf>,
     pub(crate) tools: ToolPaths,
     pub runner: SharedTimedRunner,
     pub trasher: Trasher,
@@ -403,12 +438,33 @@ impl RuntimeEnvironment {
                 .map(PathBuf::from)
         };
         let ollama_models = env_path("OLLAMA_MODELS").or_else(|| {
-            home.as_ref()
-                .map(|home| home.join(".ollama").join("models"))
+            let user_dir = home
+                .as_ref()
+                .map(|home| home.join(".ollama").join("models"));
+            if platform == PlatformKind::Linux && user_dir.as_ref().is_none_or(|dir| !dir.is_dir())
+            {
+                let system_dir = PathBuf::from("/usr/share/ollama/.ollama/models");
+                if system_dir.is_dir() {
+                    return Some(system_dir);
+                }
+            }
+            user_dir
+        });
+        let xdg_cache = env_path("XDG_CACHE_HOME").or_else(|| {
+            if platform == PlatformKind::Linux {
+                known.cache.clone()
+            } else {
+                None
+            }
         });
         let hf_hub = env_path("HF_HUB_CACHE")
             .or_else(|| env_path("HUGGINGFACE_HUB_CACHE"))
             .or_else(|| env_path("HF_HOME").map(|home| home.join("hub")))
+            .or_else(|| {
+                xdg_cache
+                    .as_ref()
+                    .map(|cache| cache.join("huggingface").join("hub"))
+            })
             .or_else(|| {
                 home.as_ref()
                     .map(|home| home.join(".cache").join("huggingface").join("hub"))
@@ -424,6 +480,14 @@ impl RuntimeEnvironment {
         }
         let cargo_home =
             env_path("CARGO_HOME").or_else(|| home.as_ref().map(|home| home.join(".cargo")));
+        let conda_pkgs_dirs: Vec<PathBuf> = std::env::var_os("CONDA_PKGS_DIRS")
+            .map(|value| {
+                std::env::split_paths(&value)
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let uv_cache_dir = env_path("UV_CACHE_DIR");
         let tools = ToolPaths::discover(platform, home.as_deref());
         Self {
             platform,
@@ -435,6 +499,8 @@ impl RuntimeEnvironment {
             lmstudio_models: dedupe(lmstudio_models),
             comfyui_models: dedupe(comfyui_models),
             cargo_home,
+            conda_pkgs_dirs,
+            uv_cache_dir,
             tools,
             runner: system_timed_runner(),
             trasher: crate::cleanup::trash_paths,
@@ -472,6 +538,8 @@ impl RuntimeEnvironment {
             lmstudio_models: vec![home.join(".lmstudio").join("models")],
             comfyui_models: vec![home.join("ComfyUI").join("models")],
             cargo_home: Some(home.join(".cargo")),
+            conda_pkgs_dirs: Vec::new(),
+            uv_cache_dir: None,
             tools: ToolPaths::default(),
             runner,
             trasher: crate::cleanup::delete_paths_permanently,
@@ -682,14 +750,24 @@ pub fn plan(
             .ok_or_else(|| Error::safety(format!("{id} has no cleanup action")))?;
         let (command, paths) = match op {
             RuntimeOp::TrashPaths { paths, .. } => (None, paths.iter().map(display).collect()),
-            RuntimeOp::OllamaRemove { name, manifest, .. } => {
+            RuntimeOp::OllamaRemove {
+                models_dir,
+                name,
+                manifest,
+            } => {
                 if environment.tools.get(Tool::Ollama).is_some() {
                     (
                         Some(vec!["ollama".to_owned(), "rm".to_owned(), name.clone()]),
                         Vec::new(),
                     )
                 } else {
-                    (None, vec![display(manifest)])
+                    (
+                        None,
+                        ai::ollama_offline_paths(models_dir, name, manifest)
+                            .into_iter()
+                            .map(display)
+                            .collect(),
+                    )
                 }
             }
             RuntimeOp::Command { op, .. } => (Some(op.preview()), Vec::new()),
@@ -1285,6 +1363,7 @@ mod tests {
         let prune = CommandOp::EnginePrune {
             tool: Tool::Docker,
             target: PruneTarget::BuildCache,
+            all_volumes: true,
         };
         assert_eq!(prune.preview(), ["docker", "builder", "prune", "-a", "-f"]);
         assert_eq!(

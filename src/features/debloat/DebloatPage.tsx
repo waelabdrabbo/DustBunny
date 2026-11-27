@@ -218,12 +218,18 @@ export default function DebloatPage() {
       let current = 0;
       let projected = 0;
       for (const item of catTweaks) {
-        const isDisabled = item.enabled === false;
+        const applied = item.apply_enables
+          ? item.enabled === true
+          : item.enabled === false;
         const target = previewSelection[item.id];
-        const nextDisabled =
-          target !== undefined ? target === false : isDisabled;
-        if (isDisabled) current += 1;
-        if (nextDisabled) projected += 1;
+        const nextApplied =
+          target !== undefined
+            ? item.apply_enables
+              ? target === true
+              : target === false
+            : applied;
+        if (applied) current += 1;
+        if (nextApplied) projected += 1;
       }
       return {
         id: cat.id,

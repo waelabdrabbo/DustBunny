@@ -470,12 +470,43 @@ enum ChildAction {
     Descend { ai: bool },
 }
 
+struct HeapCandidate {
+    allocated: u64,
+    id: NodeId,
+    category: CleanupCategory,
+    safety: SafetyLevel,
+    reason: &'static str,
+    path: PathBuf,
+}
+
+impl PartialEq for HeapCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.allocated == other.allocated && self.id == other.id
+    }
+}
+
+impl Eq for HeapCandidate {}
+
+impl PartialOrd for HeapCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapCandidate {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .allocated
+            .cmp(&self.allocated)
+            .then_with(|| other.id.cmp(&self.id))
+    }
+}
+
 struct Accumulator<'a> {
     tree: &'a Tree,
     scan_id: &'a str,
     environment: &'a CleanupEnvironment,
-    items: Vec<CleanupItem>,
-    categories: Vec<CategorySummary>,
+    heap: std::collections::BinaryHeap<HeapCandidate>,
     truncated: bool,
 }
 
@@ -485,8 +516,7 @@ impl<'a> Accumulator<'a> {
             tree,
             scan_id,
             environment,
-            items: Vec::new(),
-            categories: Vec::new(),
+            heap: std::collections::BinaryHeap::new(),
             truncated: false,
         }
     }
@@ -498,63 +528,64 @@ impl<'a> Accumulator<'a> {
         safety: SafetyLevel,
         reason: &'static str,
     ) {
-        if self.items.len() >= MAX_CLEANUP_ITEMS {
-            self.truncated = true;
-            return;
-        }
         let path = self.tree.path(id);
         if self.environment.is_excluded(&path) {
             return;
         }
-        let node = &self.tree.nodes[id as usize];
-        self.items.push(CleanupItem {
-            node_id: id,
-            scan_id: self.scan_id.to_owned(),
+        let allocated = self.tree.nodes[id as usize].allocated;
+        if self.heap.len() >= MAX_CLEANUP_ITEMS {
+            self.truncated = true;
+            let smallest = self.heap.peek().map(|item| item.allocated).unwrap_or(0);
+            if allocated <= smallest {
+                return;
+            }
+            self.heap.pop();
+        }
+        self.heap.push(HeapCandidate {
+            allocated,
+            id,
             category,
             safety,
-            name: self.tree.name(id),
-            path_b64: crate::store::encode_path(&path),
-            path: path.display().to_string(),
-            size: node.size,
-            allocated: node.allocated,
-            mtime: node.mtime,
-            is_dir: node.kind == EntryKind::Directory,
-            file_type: cleanup_file_type(self.tree.name_bytes(id), node.kind),
-            reason: reason.to_owned(),
-            duplicate: None,
+            reason,
+            path,
         });
-        if let Some(summary) = self
-            .categories
-            .iter_mut()
-            .find(|summary| summary.category == category)
-        {
-            summary.count += 1;
-            summary.bytes = summary.bytes.saturating_add(node.allocated);
-            if safety == SafetyLevel::Safe {
-                summary.safe_bytes = summary.safe_bytes.saturating_add(node.allocated);
-            }
-        } else {
-            self.categories.push(CategorySummary {
-                category,
-                label: category_label(category).to_owned(),
-                count: 1,
-                bytes: node.allocated,
-                safe_bytes: if safety == SafetyLevel::Safe {
-                    node.allocated
-                } else {
-                    0
-                },
-            });
-        }
     }
 
-    fn finish(mut self) -> CleanupScan {
-        self.categories
-            .sort_by_key(|summary| std::cmp::Reverse(summary.bytes));
+    fn finish(self) -> CleanupScan {
+        let mut selected: Vec<HeapCandidate> = self.heap.into_vec();
+        selected.sort_by(|left, right| {
+            right
+                .allocated
+                .cmp(&left.allocated)
+                .then_with(|| left.path.cmp(&right.path))
+        });
+        let items: Vec<CleanupItem> = selected
+            .into_iter()
+            .map(|entry| {
+                let node = &self.tree.nodes[entry.id as usize];
+                CleanupItem {
+                    node_id: entry.id,
+                    scan_id: self.scan_id.to_owned(),
+                    category: entry.category,
+                    safety: entry.safety,
+                    name: self.tree.name(entry.id),
+                    path_b64: crate::store::encode_path(&entry.path),
+                    path: entry.path.display().to_string(),
+                    size: node.size,
+                    allocated: node.allocated,
+                    mtime: node.mtime,
+                    is_dir: node.kind == EntryKind::Directory,
+                    file_type: cleanup_file_type(self.tree.name_bytes(entry.id), node.kind),
+                    reason: entry.reason.to_owned(),
+                    duplicate: None,
+                }
+            })
+            .collect();
+        let categories = summarize_categories(&items);
         CleanupScan {
             scan_id: self.scan_id.to_owned(),
-            categories: self.categories,
-            items: self.items,
+            categories,
+            items,
             truncated: self.truncated,
             duplicates_truncated: false,
         }
@@ -1073,7 +1104,7 @@ fn classify_existing_with_thresholds(
             ));
         }
     } else {
-        if in_downloads && age_seconds > thresholds.old_download_seconds {
+        if in_downloads && allocated > 0 && age_seconds > thresholds.old_download_seconds {
             return Some((
                 CleanupCategory::OldDownloads,
                 SafetyLevel::Review,
@@ -1225,25 +1256,75 @@ pub fn scan_tree_for_cleanup_with_duplicates(
     scan
 }
 
-/// Reject paths that are outside all scan roots, equal to a scan root, or in
-/// protected system/app locations.
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut tail: Vec<OsString> = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if let Ok(mut canonical) = std::fs::canonicalize(parent) {
+            for component in tail.into_iter().rev() {
+                canonical.push(component);
+            }
+            return canonical;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
+}
+
+fn resolve_cleanup_target(path: &Path) -> Result<PathBuf> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            Error::NotFound(path.display().to_string())
+        } else {
+            Error::Io(err)
+        }
+    })?;
+    if metadata.file_type().is_symlink() {
+        let parent = path
+            .parent()
+            .ok_or_else(|| Error::safety(format!("{} has no parent directory", path.display())))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| Error::safety(format!("{} has no file name", path.display())))?;
+        Ok(std::fs::canonicalize(parent)?.join(name))
+    } else {
+        Ok(std::fs::canonicalize(path)?)
+    }
+}
+
+/// Reject paths that are outside all scan roots, equal to a scan root, in
+/// user-protected paths, or in protected system/app locations.
 pub fn validate_path_for_cleanup(
     path: &Path,
     scan_roots: &[PathBuf],
     data_dir: &Path,
 ) -> Result<()> {
-    if !path.exists() {
-        return Err(Error::NotFound(path.display().to_string()));
-    }
-    let canonical = std::fs::canonicalize(path)?;
-    let data_key = path_key(data_dir);
-    let canonical_key = path_key(&canonical);
-    if canonical_key == data_key || canonical_key.starts_with(&data_key) {
+    validate_path_for_cleanup_with_protected(path, scan_roots, data_dir, &[])
+}
+
+pub fn validate_path_for_cleanup_with_protected(
+    path: &Path,
+    scan_roots: &[PathBuf],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<()> {
+    let resolved = resolve_cleanup_target(path)?;
+    let data_norm = canonicalize_best_effort(data_dir);
+    if path_is_under(&resolved, &data_norm) || path_is_under(&data_norm, &resolved) {
         return Err(Error::safety("DustBunny's data directory is protected"));
     }
+    let resolved_key = path_key(&resolved);
     let inside_scope = scan_roots.iter().any(|root| {
-        let root_key = path_key(root);
-        canonical_key.starts_with(&root_key) && canonical_key != root_key
+        let root_norm = canonicalize_best_effort(root);
+        let root_key = path_key(&root_norm);
+        path_is_under(&resolved, &root_norm) && resolved_key != root_key
     });
     if !inside_scope {
         return Err(Error::safety(format!(
@@ -1251,10 +1332,22 @@ pub fn validate_path_for_cleanup(
             path.display()
         )));
     }
+    for protected in user_protected {
+        if protected.as_os_str().is_empty() {
+            continue;
+        }
+        let protected_norm = canonicalize_best_effort(protected);
+        if path_is_under(&resolved, &protected_norm) || path_is_under(&protected_norm, &resolved) {
+            return Err(Error::safety(format!(
+                "{} is protected by your ignore list",
+                path.display()
+            )));
+        }
+    }
     for protected in protected_paths() {
-        let is_root = protected.as_slice() == b"/";
-        if canonical_key == *protected
-            || (!is_root && canonical_key.starts_with(protected.as_slice()))
+        let is_root = protected == Path::new("/");
+        if (is_root && resolved == Path::new("/"))
+            || (!is_root && path_is_under(&resolved, protected))
         {
             return Err(Error::safety(format!(
                 "{} is a protected system location",
@@ -1265,8 +1358,8 @@ pub fn validate_path_for_cleanup(
     Ok(())
 }
 
-fn protected_paths() -> &'static [Vec<u8>] {
-    static PROTECTED: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+fn protected_paths() -> &'static [PathBuf] {
+    static PROTECTED: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     PROTECTED.get_or_init(|| {
         #[allow(unused_mut)]
         let mut paths: Vec<PathBuf> = vec![
@@ -1306,7 +1399,7 @@ fn protected_paths() -> &'static [Vec<u8>] {
                 paths.push(PathBuf::from(drive));
             }
         }
-        paths.into_iter().map(|path| path_key(&path)).collect()
+        paths
     })
 }
 
@@ -1316,6 +1409,17 @@ pub fn plan_from_nodes(
     nodes: Vec<NodeId>,
     scan_roots: &[PathBuf],
     data_dir: &Path,
+) -> Result<CleanupPlan> {
+    plan_from_nodes_with_protected(tree, scan_id, nodes, scan_roots, data_dir, &[])
+}
+
+pub fn plan_from_nodes_with_protected(
+    tree: &Tree,
+    scan_id: &str,
+    nodes: Vec<NodeId>,
+    scan_roots: &[PathBuf],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
 ) -> Result<CleanupPlan> {
     let mut seen = std::collections::HashSet::with_capacity(nodes.len());
     let mut selected_set = std::collections::HashSet::with_capacity(nodes.len());
@@ -1335,7 +1439,7 @@ pub fn plan_from_nodes(
             return Err(Error::safety("the scan root cannot be cleaned"));
         }
         let path = tree.path(node);
-        validate_path_for_cleanup(&path, scan_roots, data_dir)?;
+        validate_path_for_cleanup_with_protected(&path, scan_roots, data_dir, user_protected)?;
         if selected_ancestors.contains(&node) {
             continue;
         }
@@ -2029,6 +2133,155 @@ mod tests {
             .find(|summary| summary.category == CleanupCategory::DeveloperArtifacts)
             .unwrap();
         assert_eq!(summary.count, MAX_CLEANUP_ITEMS);
+    }
+
+    #[test]
+    fn cap_keeps_largest_items_across_late_subtrees() {
+        let now = now_seconds();
+        let old = now - 40 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        let early = fixture.dir(root, "a-early");
+        for index in 0..MAX_CLEANUP_ITEMS {
+            fixture.file(early, &format!("tiny-{index}.log"), 1024, old);
+        }
+        let late = fixture.dir(root, "z-late");
+        fixture.file(late, "huge.log", 200 * 1024 * 1024, old);
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
+        assert!(scan.truncated);
+        assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS);
+        assert!(
+            scan.items.iter().any(|entry| entry.name == "huge.log"),
+            "largest late-DFS item must displace smaller entries"
+        );
+    }
+
+    #[test]
+    fn old_downloads_skips_zero_allocated_placeholders() {
+        let now = now_seconds();
+        let old = now - 40 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        let downloads = fixture.dir(root, "Downloads");
+        fixture
+            .tree
+            .insert_entry(
+                downloads,
+                NewEntry {
+                    name: b"placeholder.dmg".to_vec(),
+                    kind: EntryKind::File,
+                    flags: 0,
+                    size: 50 * 1024 * 1024,
+                    allocated: 0,
+                    mtime: old,
+                },
+            )
+            .unwrap();
+        fixture.file(downloads, "real.dmg", 4096, old);
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
+        assert!(item(&scan, "placeholder.dmg").is_none());
+        assert_eq!(
+            item(&scan, "real.dmg").map(|entry| entry.category),
+            Some(CleanupCategory::OldDownloads)
+        );
+    }
+
+    #[test]
+    fn validate_path_blocks_sibling_prefix_and_user_protected_paths() {
+        let base = std::env::temp_dir().join(format!("dustbunny-val-{}", uuid::Uuid::now_v7()));
+        let scan_root = base.join("project");
+        let sibling_root = base.join("project2");
+        let data_dir = base.join("data");
+        let kept_dir = scan_root.join("keep");
+        fs::create_dir_all(&kept_dir).unwrap();
+        fs::create_dir_all(&sibling_root).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let inside_file = scan_root.join("ok.txt");
+        let sibling_file = sibling_root.join("escape.txt");
+        let kept_file = kept_dir.join("secret.txt");
+        fs::write(&inside_file, b"ok").unwrap();
+        fs::write(&sibling_file, b"no").unwrap();
+        fs::write(&kept_file, b"keep").unwrap();
+
+        let roots = vec![scan_root.clone()];
+        let user_protected = vec![kept_dir.clone()];
+
+        assert!(
+            validate_path_for_cleanup_with_protected(
+                &inside_file,
+                &roots,
+                &data_dir,
+                &user_protected
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_path_for_cleanup_with_protected(
+                &sibling_file,
+                &roots,
+                &data_dir,
+                &user_protected
+            )
+            .is_err(),
+            "sibling prefix must not bypass scope"
+        );
+        assert!(
+            validate_path_for_cleanup_with_protected(
+                &kept_file,
+                &roots,
+                &data_dir,
+                &user_protected
+            )
+            .is_err(),
+            "user protected file must be refused"
+        );
+
+        #[cfg(unix)]
+        {
+            let broken_link = scan_root.join("broken-link");
+            std::os::unix::fs::symlink(base.join("does-not-exist"), &broken_link).unwrap();
+            assert!(
+                validate_path_for_cleanup_with_protected(
+                    &broken_link,
+                    &roots,
+                    &data_dir,
+                    &user_protected
+                )
+                .is_ok(),
+                "broken symlink inside scope should validate cleanly"
+            );
+
+            let external_link = scan_root.join("ext-link");
+            std::os::unix::fs::symlink(&sibling_file, &external_link).unwrap();
+            assert!(
+                validate_path_for_cleanup_with_protected(
+                    &external_link,
+                    &roots,
+                    &data_dir,
+                    &user_protected
+                )
+                .is_ok(),
+                "unlinking a symlink inside scope does not follow its target"
+            );
+
+            let dir_link = scan_root.join("dir-link");
+            std::os::unix::fs::symlink(&sibling_root, &dir_link).unwrap();
+            assert!(
+                validate_path_for_cleanup_with_protected(
+                    &dir_link.join("escape.txt"),
+                    &roots,
+                    &data_dir,
+                    &user_protected
+                )
+                .is_err(),
+                "file accessed through a symlinked directory outside scope must be refused"
+            );
+        }
+
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

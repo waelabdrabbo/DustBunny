@@ -5,6 +5,7 @@ import type {
   ChartKind,
   ChartLens,
   ChartMetric,
+  DeleteMode,
   ScanOrigin,
   SearchSource,
   Settings,
@@ -46,6 +47,7 @@ interface AppUiState {
   chartDepth: number;
   chartMaxChildren: number;
   chartMetric: ChartMetric;
+  deleteMode: DeleteMode;
   liveUpdates: boolean;
   shortcutsOpen: boolean;
   settingsSection: SettingsSection | null;
@@ -129,6 +131,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   chartDepth: 4,
   chartMaxChildren: 12,
   chartMetric: "allocated",
+  deleteMode: "trash",
   liveUpdates: true,
   shortcutsOpen: false,
   settingsSection: null,
@@ -211,6 +214,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
       settings.chart_depth === current.chartDepth &&
       settings.chart_max_children === current.chartMaxChildren &&
       settings.chart_metric === current.chartMetric &&
+      settings.delete_mode === current.deleteMode &&
       settings.live_updates === current.liveUpdates
     ) {
       return;
@@ -222,6 +226,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
       chartDepth: settings.chart_depth,
       chartMaxChildren: settings.chart_max_children,
       chartMetric: settings.chart_metric,
+      deleteMode: settings.delete_mode,
       liveUpdates: settings.live_updates,
     });
   },

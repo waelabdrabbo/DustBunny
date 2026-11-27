@@ -17,8 +17,9 @@ use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
     CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
     clear_summary, collect_duplicate_candidates_for_env, delete_paths_permanently, find_duplicates,
-    plan_from_nodes, read_journal_page, read_summary, scan_tree_for_cleanup_with_thresholds,
-    summarize_journal, trash_paths, validate_path_for_cleanup, write_summary,
+    plan_from_nodes_with_protected, read_journal_page, read_summary,
+    scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
+    validate_path_for_cleanup_with_protected, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
@@ -642,9 +643,7 @@ pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResul
             .iter()
             .map(|root| root.display().to_string())
             .collect();
-        let mut options = settings.to_scan_options();
-        options.live_updates = false;
-        options.exclude_app_data = true;
+        let options = settings.to_index_scan_options();
         let prepared = match prepare_scan(ScanRequest { roots, options }) {
             Ok(prepared) => Arc::new(prepared),
             Err(err) => {
@@ -2650,16 +2649,23 @@ fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<C
         });
     }
     let scope_roots = cleanup_scope_roots(&view);
+    let user_protected: Vec<PathBuf> = state
+        .settings()
+        .protect_user_paths
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     let tree = view
         .tree
         .read()
         .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    let mut plan = plan_from_nodes(
+    let mut plan = plan_from_nodes_with_protected(
         &tree,
         &view.id,
         request.items.iter().map(|item| item.node_id).collect(),
         &scope_roots,
         &state.store.paths.root,
+        &user_protected,
     )?;
     let selection: std::collections::HashMap<u32, (CleanupCategory, SafetyLevel)> = request
         .items
@@ -2754,11 +2760,18 @@ fn execute_cleanup(
         }
     };
     let scan_roots = cleanup_scope_roots(&view);
+    let user_protected: Vec<PathBuf> = state
+        .settings()
+        .protect_user_paths
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     for item in &plan.items {
-        if let Err(err) = validate_path_for_cleanup(
+        if let Err(err) = validate_path_for_cleanup_with_protected(
             &PathBuf::from(&item.path),
             &scan_roots,
             &state.store.paths.root,
+            &user_protected,
         ) {
             restore_cleanup_plan(state, &plan);
             return Err(ApiError::from(err));
@@ -2772,7 +2785,7 @@ fn execute_cleanup(
     let gone_items: Vec<(NodeId, PathBuf)> = plan
         .items
         .iter()
-        .filter(|item| !Path::new(&item.path).exists())
+        .filter(|item| std::fs::symlink_metadata(&item.path).is_err())
         .map(|item| (item.node_id, PathBuf::from(&item.path)))
         .collect();
     let removed_paths: Vec<PathBuf> = gone_items.iter().map(|(_, path)| path.clone()).collect();
@@ -3073,7 +3086,7 @@ pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
                     meta.live = live.clone();
                 }
                 HistoryEntry {
-                    available: live.is_some(),
+                    available: live.is_some() || state.store.keeps_tree(&meta.id),
                     meta,
                 }
             })

@@ -57,14 +57,29 @@ impl SizeCache {
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
+        use std::io::Write as _;
+
         let path = data_dir.join(Self::RELATIVE_PATH);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(Error::from)?;
         }
         let encoded = serde_json::to_vec(self).map_err(Error::from)?;
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, encoded).map_err(Error::from)?;
-        std::fs::rename(&temp, &path).map_err(Error::from)?;
+        let temp = path.with_file_name(format!(".size-cache.{}.tmp", uuid::Uuid::now_v7()));
+        {
+            let mut file = std::fs::File::create(&temp).map_err(Error::from)?;
+            file.write_all(&encoded).map_err(Error::from)?;
+            file.sync_all().map_err(Error::from)?;
+        }
+        if let Err(err) = std::fs::rename(&temp, &path) {
+            let _ = std::fs::remove_file(&path);
+            std::fs::rename(&temp, &path).map_err(|second| {
+                let _ = std::fs::remove_file(&temp);
+                Error::Io(std::io::Error::new(
+                    err.kind(),
+                    format!("cannot replace {}: {second}", path.display()),
+                ))
+            })?;
+        }
         Ok(())
     }
 
@@ -110,4 +125,28 @@ fn now_secs() -> i64 {
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_overwrites_existing_cache_file_cleanly() {
+        let root =
+            std::env::temp_dir().join(format!("dustbunny-size-cache-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("sample");
+        std::fs::create_dir_all(&target).unwrap();
+
+        let mut cache = SizeCache::default();
+        cache.insert(&target, 1024);
+        cache.save(&root).unwrap();
+        cache.insert(&target, 2048);
+        cache.save(&root).unwrap();
+
+        let loaded = SizeCache::load(&root);
+        assert_eq!(loaded.get(&target), Some(2048));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
