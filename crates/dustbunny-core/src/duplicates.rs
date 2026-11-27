@@ -1,13 +1,17 @@
-//! Duplicate detection, keep-rule election, and similar-media matching.
+//! Duplicate detection, zero-loss deduplication, keep-rule election, and
+//! similar-media matching.
 //!
-//! The exact pass narrows candidates by size, confirms them with CRC-32 and a
-//! byte-for-byte comparison, and stops at a read budget. The perceptual pass
-//! hashes the luma of downscaled images and clusters near matches under its own
-//! file and byte budget. Both passes skip hardlink siblings by `(device,
-//! inode)`, because removing one link frees nothing. Keep-rule election is pure,
-//! so changing which copy is kept never re-reads the disk.
+//! The exact pass narrows candidates by size, pre-filters with multi-threaded
+//! head+tail BLAKE3 samples, and confirms matches with multi-threaded full-file
+//! BLAKE3 hashing using 1 MiB I/O buffers. The perceptual pass supports dHash
+//! and pHash over images (including HEIC/RAW/TIFF/AVIF via platform decoders),
+//! keyframe-hashed videos, and energy-envelope hashed audio files.
 
-use crate::cleanup::{CleanupCategory, CleanupItem, DuplicateInfo, SafetyLevel};
+use crate::blake3_hash::Blake3Hasher;
+use crate::cleanup::{
+    CleanupCategory, CleanupFailure, CleanupItem, DuplicateInfo, SafetyLevel,
+    validate_path_for_cleanup_with_protected,
+};
 use crate::cleanup_env::CleanupEnvironment;
 use crate::error::{Error, Result};
 use crate::filetypes::{FileType, classify as classify_file_type};
@@ -43,6 +47,67 @@ pub enum DuplicateKeepRule {
 pub enum MatchKind {
     ExactBytes,
     SimilarImage { similarity_pct: u8 },
+    SimilarVideo { similarity_pct: u8 },
+    SimilarAudio { similarity_pct: u8 },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerceptualHashAlgorithm {
+    #[default]
+    DHash,
+    PHash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimilarMediaOptions {
+    pub threshold_pct: u8,
+    pub algorithm: PerceptualHashAlgorithm,
+    pub include_video: bool,
+    pub include_audio: bool,
+}
+
+impl Default for SimilarMediaOptions {
+    fn default() -> Self {
+        Self {
+            threshold_pct: 90,
+            algorithm: PerceptualHashAlgorithm::DHash,
+            include_video: false,
+            include_audio: false,
+        }
+    }
+}
+
+impl SimilarMediaOptions {
+    pub fn clamped_threshold_pct(self) -> u8 {
+        self.threshold_pct.clamp(70, 99)
+    }
+
+    pub fn max_distance(self) -> u32 {
+        let pct = u32::from(self.clamped_threshold_pct());
+        let allowed_diff = 100u32.saturating_sub(pct);
+        ((allowed_diff * 64) / 100).clamp(1, 20)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeduplicateMode {
+    #[default]
+    Auto,
+    CloneOrReflink,
+    Hardlink,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ZeroLossDeduplicateResult {
+    pub replaced: usize,
+    pub failed: usize,
+    pub bytes_reclaimed: u64,
+    pub strategy_used: String,
+    pub errors: Vec<CleanupFailure>,
+    pub finished_at: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +137,10 @@ pub struct SimilarScanSummary {
     pub truncated: bool,
     pub canceled: bool,
     pub scanned_images: usize,
+    #[serde(default)]
+    pub scanned_videos: usize,
+    #[serde(default)]
+    pub scanned_audios: usize,
     pub duration_ms: u64,
 }
 
@@ -100,12 +169,15 @@ pub(crate) const DUPLICATE_MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const DUPLICATE_MAX_ITEMS: usize = 1000;
 
 const HEAD_SAMPLE_BYTES: usize = 16 * 1024;
-const FULL_HASH_BUF_BYTES: usize = 512 * 1024;
+const FULL_HASH_BUF_BYTES: usize = 1024 * 1024;
 const SIMILAR_MIN_BYTES: u64 = 32 * 1024;
+const SIMILAR_VIDEO_MIN_BYTES: u64 = 128 * 1024;
+const SIMILAR_AUDIO_MIN_BYTES: u64 = 32 * 1024;
 const SIMILAR_MAX_IMAGES: usize = 20_000;
+const SIMILAR_MAX_VIDEOS: usize = 1_500;
+const SIMILAR_MAX_AUDIOS: usize = 4_000;
 const SIMILAR_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SIMILAR_MAX_WORKERS: usize = 8;
-const DHASH_MAX_DISTANCE: u32 = 6;
 const DHASH_BANDS: usize = 7;
 const DHASH_BAND_BITS: u32 = 9;
 const DHASH_BAND_MASK: u64 = 0x1ff;
@@ -155,11 +227,13 @@ pub struct DuplicateScan {
 }
 
 /// Files gathered from a tree before any content is read: exact-pass candidates
-/// and the image pool for the perceptual pass.
+/// and the image/video/audio pools for the perceptual pass.
 #[derive(Clone, Debug, Default)]
 pub struct DuplicateCandidates {
     pub exact: Vec<DuplicateCandidate>,
     pub images: Vec<DuplicateCandidate>,
+    pub videos: Vec<DuplicateCandidate>,
+    pub audios: Vec<DuplicateCandidate>,
 }
 
 /// Files eligible for a content comparison. Matched cleanup directories such
@@ -286,10 +360,78 @@ pub fn collect_image_candidates(tree: &Tree) -> Vec<DuplicateCandidate> {
     images
 }
 
+pub fn collect_media_candidates(
+    tree: &Tree,
+) -> (
+    Vec<DuplicateCandidate>,
+    Vec<DuplicateCandidate>,
+    Vec<DuplicateCandidate>,
+) {
+    let mut images = Vec::new();
+    let mut videos = Vec::new();
+    let mut audios = Vec::new();
+    let mut stack: Vec<NodeId> = tree.scan_roots();
+    while let Some(id) = stack.pop() {
+        let node = &tree.nodes[id as usize];
+        if node.dead || id == tree.root_id {
+            continue;
+        }
+        if node.kind == EntryKind::Directory {
+            if !tree.is_root(id) && is_protected_component(&tree.name(id)) {
+                continue;
+            }
+            for child in tree.children(id).iter().copied() {
+                if !tree.nodes[child as usize].dead {
+                    stack.push(child);
+                }
+            }
+            continue;
+        }
+        if node.kind != EntryKind::File || node.allocated == 0 {
+            continue;
+        }
+        let name = tree.name(id);
+        let bytes = name.as_bytes();
+        let is_img = node.size >= SIMILAR_MIN_BYTES && is_similar_extension(bytes);
+        let is_vid = !is_img && node.size >= SIMILAR_VIDEO_MIN_BYTES && is_video_extension(bytes);
+        let is_aud =
+            !is_img && !is_vid && node.size >= SIMILAR_AUDIO_MIN_BYTES && is_audio_extension(bytes);
+        if !is_img && !is_vid && !is_aud {
+            continue;
+        }
+        let path = tree.path(id);
+        if is_cache_or_system_path(&path) {
+            continue;
+        }
+        let candidate = DuplicateCandidate {
+            node_id: id,
+            name,
+            path,
+            size: node.size,
+            allocated: node.allocated,
+            mtime: node.mtime,
+        };
+        if is_img {
+            images.push(candidate);
+        } else if is_vid {
+            videos.push(candidate);
+        } else {
+            audios.push(candidate);
+        }
+    }
+    images.sort_by(|left, right| left.path.cmp(&right.path));
+    videos.sort_by(|left, right| left.path.cmp(&right.path));
+    audios.sort_by(|left, right| left.path.cmp(&right.path));
+    (images, videos, audios)
+}
+
 pub fn collect_candidates(tree: &Tree, options: &DuplicateOptions) -> DuplicateCandidates {
+    let (images, videos, audios) = collect_media_candidates(tree);
     DuplicateCandidates {
         exact: collect_duplicate_candidates(tree, options.min_bytes),
-        images: collect_image_candidates(tree),
+        images,
+        videos,
+        audios,
     }
 }
 
@@ -307,6 +449,16 @@ pub fn collect_candidates_for_env(
             .collect(),
         images: candidates
             .images
+            .into_iter()
+            .filter(|candidate| !environment.is_excluded(&candidate.path))
+            .collect(),
+        videos: candidates
+            .videos
+            .into_iter()
+            .filter(|candidate| !environment.is_excluded(&candidate.path))
+            .collect(),
+        audios: candidates
+            .audios
             .into_iter()
             .filter(|candidate| !environment.is_excluded(&candidate.path))
             .collect(),
@@ -402,6 +554,29 @@ pub fn scan_groups_from_candidates(
     prefer_prefix: Option<&Path>,
     cancel: &AtomicBool,
 ) -> DuplicateScanResult {
+    scan_groups_with_options(
+        scan_id,
+        candidates,
+        options,
+        include_similar,
+        SimilarMediaOptions::default(),
+        keep_rule,
+        prefer_prefix,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn scan_groups_with_options(
+    scan_id: &str,
+    candidates: DuplicateCandidates,
+    options: &DuplicateOptions,
+    include_similar: bool,
+    similar_options: SimilarMediaOptions,
+    keep_rule: DuplicateKeepRule,
+    prefer_prefix: Option<&Path>,
+    cancel: &AtomicBool,
+) -> DuplicateScanResult {
     let started = Instant::now();
     let exact = exact_groups(candidates.exact, options, Some(cancel), options.max_items);
     let mut groups = Vec::with_capacity(exact.groups.len());
@@ -421,7 +596,14 @@ pub fn scan_groups_from_candidates(
     let hashed_files = exact.hashed_files;
 
     let (clusters, similar) = if include_similar {
-        run_similar(candidates.images, &exact_excluded, cancel)
+        run_similar_media(
+            candidates.images,
+            candidates.videos,
+            candidates.audios,
+            &exact_excluded,
+            similar_options,
+            cancel,
+        )
     } else {
         (
             Vec::new(),
@@ -430,6 +612,8 @@ pub fn scan_groups_from_candidates(
                 truncated: false,
                 canceled: false,
                 scanned_images: 0,
+                scanned_videos: 0,
+                scanned_audios: 0,
                 duration_ms: 0,
             },
         )
@@ -569,9 +753,6 @@ fn exact_groups(
     let mut truncated = false;
     let mut hashed_files = 0usize;
     let mut hashed_bytes = 0u64;
-    let mut hash_buf = vec![0u8; FULL_HASH_BUF_BYTES];
-    let mut verify_left_buf = vec![0u8; FULL_HASH_BUF_BYTES];
-    let mut verify_right_buf = vec![0u8; FULL_HASH_BUF_BYTES];
 
     'groups: for (_, files) in size_groups {
         if matched.len() >= max_groups || canceled(cancel) {
@@ -590,24 +771,26 @@ fn exact_groups(
         }
 
         let to_hash: Vec<DuplicateCandidate> = if file_size > HEAD_SAMPLE_BYTES as u64 {
-            let mut sample_buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
-            for file in candidates {
-                if canceled(cancel) {
-                    truncated = true;
-                    break 'groups;
-                }
-                if let Ok((sample_hash, read_bytes)) =
-                    hash_file_head_tail(&file.path, file_size, &mut hash_buf[..HEAD_SAMPLE_BYTES])
-                {
-                    hashed_bytes = hashed_bytes.saturating_add(read_bytes as u64);
-                    sample_buckets.entry(sample_hash).or_default().push(file);
+            let (sample_hashes, sample_bytes, sample_canceled) =
+                parallel_head_tail_blake3(&candidates, file_size, cancel);
+            hashed_bytes = hashed_bytes.saturating_add(sample_bytes);
+            if sample_canceled {
+                truncated = true;
+                break 'groups;
+            }
+            let mut sample_buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
+            for (file, digest) in candidates.into_iter().zip(sample_hashes) {
+                if let Some(digest) = digest {
+                    sample_buckets.entry(digest).or_default().push(file);
                 }
             }
-            sample_buckets
+            let mut surviving: Vec<DuplicateCandidate> = sample_buckets
                 .into_values()
                 .filter(|bucket| bucket.len() > 1)
                 .flatten()
-                .collect()
+                .collect();
+            surviving.sort_by(|left, right| left.path.cmp(&right.path));
+            surviving
         } else {
             candidates
         };
@@ -627,23 +810,19 @@ fn exact_groups(
             truncated = true;
         }
 
-        let mut buckets: HashMap<u32, Vec<DuplicateCandidate>> = HashMap::new();
-        for file in to_hash.into_iter().take(available) {
-            if canceled(cancel) {
-                truncated = true;
-                break 'groups;
-            }
-            if hashed_files >= options.max_files
-                || hashed_bytes.saturating_add(file_size) > options.max_bytes
-            {
-                truncated = true;
-                break;
-            }
-            let hash = hash_file(&file.path, &mut hash_buf, cancel);
-            hashed_files += 1;
-            hashed_bytes = hashed_bytes.saturating_add(file_size);
-            if let Ok(hash) = hash {
-                buckets.entry(hash).or_default().push(file);
+        let batch: Vec<DuplicateCandidate> = to_hash.into_iter().take(available).collect();
+        let (full_hashes, batch_hashed, batch_canceled) = parallel_full_blake3(&batch, cancel);
+        hashed_files += batch_hashed;
+        hashed_bytes = hashed_bytes.saturating_add((batch_hashed as u64).saturating_mul(file_size));
+        if batch_canceled {
+            truncated = true;
+            break 'groups;
+        }
+
+        let mut buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
+        for (file, digest) in batch.into_iter().zip(full_hashes) {
+            if let Some(digest) = digest {
+                buckets.entry(digest).or_default().push(file);
             }
         }
         let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets
@@ -651,20 +830,16 @@ fn exact_groups(
             .filter(|bucket| bucket.len() > 1)
             .collect();
         buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
-        for bucket in buckets {
-            for mut group in
-                verify_bucket(bucket, &mut verify_left_buf, &mut verify_right_buf, cancel)
-            {
-                group.sort_by(|left, right| {
-                    left.mtime
-                        .cmp(&right.mtime)
-                        .then_with(|| left.path.cmp(&right.path))
-                });
-                matched.push(group);
-                if matched.len() >= max_groups {
-                    truncated = true;
-                    break 'groups;
-                }
+        for mut group in buckets {
+            group.sort_by(|left, right| {
+                left.mtime
+                    .cmp(&right.mtime)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            matched.push(group);
+            if matched.len() >= max_groups {
+                truncated = true;
+                break 'groups;
             }
         }
     }
@@ -674,6 +849,133 @@ fn exact_groups(
         truncated,
         hashed_files,
     }
+}
+
+fn parallel_head_tail_blake3(
+    candidates: &[DuplicateCandidate],
+    file_size: u64,
+    cancel: Option<&AtomicBool>,
+) -> (Vec<Option<[u8; 32]>>, u64, bool) {
+    let count = candidates.len();
+    if count <= 2 {
+        let mut buf = vec![0u8; HEAD_SAMPLE_BYTES];
+        let mut out = Vec::with_capacity(count);
+        let mut total = 0u64;
+        for candidate in candidates {
+            if canceled(cancel) {
+                return (out, total, true);
+            }
+            match hash_file_head_tail_blake3(&candidate.path, file_size, &mut buf) {
+                Ok((digest, read_bytes)) => {
+                    total = total.saturating_add(read_bytes as u64);
+                    out.push(Some(digest));
+                }
+                Err(_) => out.push(None),
+            }
+        }
+        return (out, total, false);
+    }
+
+    let next = AtomicUsize::new(0);
+    let total_bytes = AtomicU64::new(0);
+    let was_canceled = AtomicBool::new(false);
+    let results: Mutex<Vec<Option<[u8; 32]>>> = Mutex::new(vec![None; count]);
+    let workers = similar_workers().min(count);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut buf = vec![0u8; HEAD_SAMPLE_BYTES];
+                loop {
+                    if canceled(cancel) {
+                        was_canceled.store(true, AtomicOrdering::Relaxed);
+                        break;
+                    }
+                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some(candidate) = candidates.get(index) else {
+                        break;
+                    };
+                    if let Ok((digest, read_bytes)) =
+                        hash_file_head_tail_blake3(&candidate.path, file_size, &mut buf)
+                    {
+                        total_bytes.fetch_add(read_bytes as u64, AtomicOrdering::Relaxed);
+                        if let Ok(mut guard) = results.lock() {
+                            guard[index] = Some(digest);
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    (
+        results
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        total_bytes.load(AtomicOrdering::Relaxed),
+        was_canceled.load(AtomicOrdering::Relaxed),
+    )
+}
+
+fn parallel_full_blake3(
+    candidates: &[DuplicateCandidate],
+    cancel: Option<&AtomicBool>,
+) -> (Vec<Option<[u8; 32]>>, usize, bool) {
+    let count = candidates.len();
+    if count <= 2 {
+        let mut buf = vec![0u8; FULL_HASH_BUF_BYTES];
+        let mut out = Vec::with_capacity(count);
+        let mut hashed = 0usize;
+        for candidate in candidates {
+            if canceled(cancel) {
+                return (out, hashed, true);
+            }
+            hashed += 1;
+            match hash_file_blake3(&candidate.path, &mut buf, cancel) {
+                Ok(digest) => out.push(Some(digest)),
+                Err(_) => out.push(None),
+            }
+        }
+        return (out, hashed, canceled(cancel));
+    }
+
+    let next = AtomicUsize::new(0);
+    let hashed = AtomicUsize::new(0);
+    let was_canceled = AtomicBool::new(false);
+    let results: Mutex<Vec<Option<[u8; 32]>>> = Mutex::new(vec![None; count]);
+    let workers = similar_workers().min(count);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut buf = vec![0u8; FULL_HASH_BUF_BYTES];
+                loop {
+                    if canceled(cancel) {
+                        was_canceled.store(true, AtomicOrdering::Relaxed);
+                        break;
+                    }
+                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some(candidate) = candidates.get(index) else {
+                        break;
+                    };
+                    hashed.fetch_add(1, AtomicOrdering::Relaxed);
+                    if let Ok(digest) = hash_file_blake3(&candidate.path, &mut buf, cancel)
+                        && let Ok(mut guard) = results.lock()
+                    {
+                        guard[index] = Some(digest);
+                    }
+                }
+            });
+        }
+    });
+
+    (
+        results
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        hashed.load(AtomicOrdering::Relaxed),
+        was_canceled.load(AtomicOrdering::Relaxed),
+    )
 }
 
 /// Keep one candidate per `(device, inode)` pair. A second hardlink to the same
@@ -704,48 +1006,6 @@ fn canceled(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
 }
 
-fn verify_bucket(
-    bucket: Vec<DuplicateCandidate>,
-    left_buf: &mut [u8],
-    right_buf: &mut [u8],
-    cancel: Option<&AtomicBool>,
-) -> Vec<Vec<DuplicateCandidate>> {
-    let mut groups = Vec::new();
-    let mut used = vec![false; bucket.len()];
-    for index in 0..bucket.len() {
-        if canceled(cancel) {
-            break;
-        }
-        if used[index] {
-            continue;
-        }
-        used[index] = true;
-        let mut group = vec![bucket[index].clone()];
-        for candidate in index + 1..bucket.len() {
-            if canceled(cancel) {
-                break;
-            }
-            if used[candidate] {
-                continue;
-            }
-            if files_equal(
-                &bucket[index].path,
-                &bucket[candidate].path,
-                left_buf,
-                right_buf,
-                cancel,
-            ) {
-                used[candidate] = true;
-                group.push(bucket[candidate].clone());
-            }
-        }
-        if group.len() > 1 {
-            groups.push(group);
-        }
-    }
-    groups
-}
-
 fn read_chunk(file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0usize;
     while filled < buffer.len() {
@@ -758,15 +1018,15 @@ fn read_chunk(file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
-fn hash_file_head_tail(
+fn hash_file_head_tail_blake3(
     path: &Path,
     file_size: u64,
     buffer: &mut [u8],
-) -> std::io::Result<(u32, usize)> {
+) -> std::io::Result<([u8; 32], usize)> {
     use std::io::{Seek, SeekFrom};
 
     let mut file = File::open(path)?;
-    let mut hasher = crc32fast::Hasher::new();
+    let mut hasher = Blake3Hasher::new();
     let head = read_chunk(&mut file, buffer)?;
     hasher.update(&buffer[..head]);
     let mut total_read = head;
@@ -782,9 +1042,13 @@ fn hash_file_head_tail(
     Ok((hasher.finalize(), total_read))
 }
 
-fn hash_file(path: &Path, buffer: &mut [u8], cancel: Option<&AtomicBool>) -> std::io::Result<u32> {
+fn hash_file_blake3(
+    path: &Path,
+    buffer: &mut [u8],
+    cancel: Option<&AtomicBool>,
+) -> std::io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
-    let mut hasher = crc32fast::Hasher::new();
+    let mut hasher = Blake3Hasher::new();
     loop {
         if canceled(cancel) {
             return Err(std::io::Error::new(
@@ -801,48 +1065,256 @@ fn hash_file(path: &Path, buffer: &mut [u8], cancel: Option<&AtomicBool>) -> std
     Ok(hasher.finalize())
 }
 
-fn files_equal(
-    left: &Path,
-    right: &Path,
-    left_buf: &mut [u8],
-    right_buf: &mut [u8],
-    cancel: Option<&AtomicBool>,
-) -> bool {
-    let (Ok(mut left), Ok(mut right)) = (File::open(left), File::open(right)) else {
-        return false;
-    };
-    let mut left_pos = 0usize;
-    let mut left_len = 0usize;
-    let mut right_pos = 0usize;
-    let mut right_len = 0usize;
-    loop {
-        if canceled(cancel) {
-            return false;
-        }
-        if left_pos == left_len {
-            left_pos = 0;
-            left_len = match left.read(left_buf) {
-                Ok(n) => n,
-                Err(_) => return false,
-            };
-        }
-        if right_pos == right_len {
-            right_pos = 0;
-            right_len = match right.read(right_buf) {
-                Ok(n) => n,
-                Err(_) => return false,
-            };
-        }
-        if left_len == 0 || right_len == 0 {
-            return left_len == 0 && right_len == 0;
-        }
-        let compared = (left_len - left_pos).min(right_len - right_pos);
-        if left_buf[left_pos..left_pos + compared] != right_buf[right_pos..right_pos + compared] {
-            return false;
-        }
-        left_pos += compared;
-        right_pos += compared;
+/// Replace byte-identical duplicates with APFS clones (`clonefile`), Btrfs/XFS
+/// reflinks (`FICLONE`), or hardlinks so every file path remains intact while
+/// reclaiming physical disk blocks.
+pub fn deduplicate_group_zero_loss(
+    kept_path: &Path,
+    target_paths: &[PathBuf],
+    mode: DeduplicateMode,
+    scope_roots: &[PathBuf],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<ZeroLossDeduplicateResult> {
+    let kept_meta = std::fs::metadata(kept_path)?;
+    if !kept_meta.is_file() {
+        return Err(Error::InvalidPath(format!(
+            "kept path is not a regular file: {}",
+            kept_path.display()
+        )));
     }
+    let kept_size = kept_meta.len();
+    let kept_id = crate::platform::sized_meta(&kept_meta, kept_path).identity;
+    let mut buf = vec![0u8; FULL_HASH_BUF_BYTES];
+    let kept_digest = hash_file_blake3(kept_path, &mut buf, None)?;
+
+    let mut replaced = 0usize;
+    let mut failed = 0usize;
+    let mut bytes_reclaimed = 0u64;
+    let mut used_clone = false;
+    let mut used_hardlink = false;
+    let mut errors = Vec::new();
+
+    for target in target_paths {
+        if target == kept_path {
+            continue;
+        }
+        if let Err(err) =
+            validate_path_for_cleanup_with_protected(target, scope_roots, data_dir, user_protected)
+        {
+            failed += 1;
+            errors.push(CleanupFailure {
+                path: target.display().to_string(),
+                message: err.to_string(),
+            });
+            continue;
+        }
+        let target_meta = match std::fs::symlink_metadata(target) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: target.display().to_string(),
+                    message: "target is not a regular file".to_owned(),
+                });
+                continue;
+            }
+            Err(err) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: target.display().to_string(),
+                    message: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let target_sized = crate::platform::sized_meta(&target_meta, target);
+        if kept_id.is_some() && target_sized.identity == kept_id {
+            continue;
+        }
+        if target_meta.len() != kept_size {
+            failed += 1;
+            errors.push(CleanupFailure {
+                path: target.display().to_string(),
+                message: "file size changed since scan; skipped for safety".to_owned(),
+            });
+            continue;
+        }
+        match hash_file_blake3(target, &mut buf, None) {
+            Ok(digest) if digest == kept_digest => {}
+            Ok(_) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: target.display().to_string(),
+                    message: "file contents differ from kept copy; skipped for safety".to_owned(),
+                });
+                continue;
+            }
+            Err(err) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: target.display().to_string(),
+                    message: err.to_string(),
+                });
+                continue;
+            }
+        }
+
+        match replace_duplicate_zero_loss(kept_path, target, mode) {
+            Ok(strategy) => {
+                replaced += 1;
+                bytes_reclaimed = bytes_reclaimed.saturating_add(target_sized.allocated);
+                if strategy == "hardlink" {
+                    used_hardlink = true;
+                } else {
+                    used_clone = true;
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: target.display().to_string(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    let strategy_used = match (used_clone, used_hardlink) {
+        (true, true) => "mixed".to_owned(),
+        (true, false) => {
+            #[cfg(target_os = "macos")]
+            {
+                "apfs_clone".to_owned()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                "reflink".to_owned()
+            }
+        }
+        (false, true) => "hardlink".to_owned(),
+        (false, false) => "none".to_owned(),
+    };
+
+    Ok(ZeroLossDeduplicateResult {
+        replaced,
+        failed,
+        bytes_reclaimed,
+        strategy_used,
+        errors,
+        finished_at: crate::now_rfc3339(),
+    })
+}
+
+fn replace_duplicate_zero_loss(
+    kept_path: &Path,
+    target_path: &Path,
+    mode: DeduplicateMode,
+) -> std::io::Result<&'static str> {
+    let parent = target_path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no parent dir")
+    })?;
+    let temp_name = format!(".dustbunny-dedup-{}.tmp", uuid::Uuid::now_v7());
+    let temp_path = parent.join(temp_name);
+
+    let strategy = match mode {
+        DeduplicateMode::CloneOrReflink => {
+            create_cow_clone(kept_path, &temp_path)?;
+            "clone"
+        }
+        DeduplicateMode::Hardlink => {
+            std::fs::hard_link(kept_path, &temp_path)?;
+            "hardlink"
+        }
+        DeduplicateMode::Auto => {
+            if create_cow_clone(kept_path, &temp_path).is_ok() {
+                "clone"
+            } else {
+                let _ = std::fs::remove_file(&temp_path);
+                std::fs::hard_link(kept_path, &temp_path)?;
+                "hardlink"
+            }
+        }
+    };
+
+    if let Err(err) = atomic_replace_file(&temp_path, target_path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err);
+    }
+    Ok(strategy)
+}
+
+fn atomic_replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::rename(source, destination)
+    }
+    #[cfg(windows)]
+    {
+        let backup = destination.with_extension(format!("dustbunny-bak-{}", uuid::Uuid::now_v7()));
+        std::fs::rename(destination, &backup)?;
+        match std::fs::rename(source, destination) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&backup);
+                Ok(())
+            }
+            Err(err) => {
+                let _ = std::fs::rename(&backup, destination);
+                Err(err)
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn create_cow_clone(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    unsafe extern "C" {
+        fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32)
+        -> libc::c_int;
+    }
+
+    let c_src = CString::new(src.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "nul in src path"))?;
+    let c_dst = CString::new(dst.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "nul in dst path"))?;
+    let rc = unsafe { clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn create_cow_clone(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd as _;
+
+    const FICLONE: libc::c_ulong = 0x4004_9409;
+    let src_file = File::open(src)?;
+    let dst_file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)?;
+    let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE as _, src_file.as_raw_fd()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        let err = std::io::Error::last_os_error();
+        drop(dst_file);
+        let _ = std::fs::remove_file(dst);
+        Err(err)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn create_cow_clone(_src: &Path, _dst: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "copy-on-write cloning is not supported on this platform",
+    ))
 }
 
 fn exact_group_detail(group_id: u64, group: &[DuplicateCandidate]) -> DuplicateGroupDetail {
@@ -874,33 +1346,47 @@ fn member_from_candidate(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimilarMediaKind {
+    Image,
+    Video,
+    Audio,
+}
+
 #[derive(Clone, Debug)]
-struct ImageFingerprint {
+struct MediaFingerprint {
     node_id: NodeId,
     path: PathBuf,
     name: String,
     allocated: u64,
     mtime: i64,
     hash: u64,
-    dimensions: (u32, u32),
+    dimensions: Option<(u32, u32)>,
 }
 
 struct SimilarCluster {
+    kind: SimilarMediaKind,
     max_distance: u32,
-    members: Vec<ImageFingerprint>,
+    members: Vec<MediaFingerprint>,
 }
 
-fn run_similar(
-    candidates: Vec<DuplicateCandidate>,
+fn run_similar_media(
+    image_candidates: Vec<DuplicateCandidate>,
+    video_candidates: Vec<DuplicateCandidate>,
+    audio_candidates: Vec<DuplicateCandidate>,
     exact_members: &HashSet<NodeId>,
+    options: SimilarMediaOptions,
     cancel: &AtomicBool,
 ) -> (Vec<SimilarCluster>, SimilarScanSummary) {
     let started = Instant::now();
+    let max_distance = options.max_distance();
     let mut summary = SimilarScanSummary {
         enabled: true,
         truncated: false,
         canceled: cancel.load(AtomicOrdering::Relaxed),
         scanned_images: 0,
+        scanned_videos: 0,
+        scanned_audios: 0,
         duration_ms: 0,
     };
     if summary.canceled {
@@ -908,29 +1394,103 @@ fn run_similar(
         return (Vec::new(), summary);
     }
 
-    let mut images: Vec<DuplicateCandidate> = candidates
+    let mut all_clusters = Vec::new();
+
+    let (img_clusters, img_scanned, img_trunc) = run_similar_images(
+        image_candidates,
+        exact_members,
+        options.algorithm,
+        max_distance,
+        cancel,
+    );
+    summary.scanned_images = img_scanned;
+    summary.truncated |= img_trunc;
+    all_clusters.extend(img_clusters);
+
+    if options.include_video && !cancel.load(AtomicOrdering::Relaxed) {
+        let (vid_clusters, vid_scanned, vid_trunc) = run_similar_videos(
+            video_candidates,
+            exact_members,
+            options.algorithm,
+            max_distance,
+            cancel,
+        );
+        summary.scanned_videos = vid_scanned;
+        summary.truncated |= vid_trunc;
+        all_clusters.extend(vid_clusters);
+    }
+
+    if options.include_audio && !cancel.load(AtomicOrdering::Relaxed) {
+        let (aud_clusters, aud_scanned, aud_trunc) =
+            run_similar_audios(audio_candidates, exact_members, max_distance, cancel);
+        summary.scanned_audios = aud_scanned;
+        summary.truncated |= aud_trunc;
+        all_clusters.extend(aud_clusters);
+    }
+
+    all_clusters.sort_by(|left, right| {
+        let left_total: u64 = left.members.iter().map(|member| member.allocated).sum();
+        let right_total: u64 = right.members.iter().map(|member| member.allocated).sum();
+        right_total
+            .cmp(&left_total)
+            .then_with(|| left.members[0].path.cmp(&right.members[0].path))
+    });
+
+    summary.canceled = cancel.load(AtomicOrdering::Relaxed);
+    summary.duration_ms = started.elapsed().as_millis() as u64;
+    (all_clusters, summary)
+}
+
+fn filter_similar_pool(
+    candidates: Vec<DuplicateCandidate>,
+    exact_members: &HashSet<NodeId>,
+    min_bytes: u64,
+    max_items: usize,
+    ext_check: fn(&[u8]) -> bool,
+) -> (Vec<DuplicateCandidate>, bool) {
+    let mut items: Vec<DuplicateCandidate> = candidates
         .into_iter()
         .filter(|candidate| !exact_members.contains(&candidate.node_id))
-        .filter(|candidate| candidate.size >= SIMILAR_MIN_BYTES && candidate.allocated > 0)
-        .filter(|candidate| is_similar_extension(candidate.name.as_bytes()))
+        .filter(|candidate| candidate.size >= min_bytes && candidate.allocated > 0)
+        .filter(|candidate| ext_check(candidate.name.as_bytes()))
         .filter(|candidate| !is_cache_or_system_path(&candidate.path))
         .collect();
-    images.sort_by(|left, right| left.path.cmp(&right.path));
+    items.sort_by(|left, right| left.path.cmp(&right.path));
     let mut identities: HashSet<FileIdentity> = HashSet::new();
-    images.retain(|candidate| match file_identity(&candidate.path) {
+    items.retain(|candidate| match file_identity(&candidate.path) {
         Some(identity) => identities.insert(identity),
         None => true,
     });
-    if images.len() > SIMILAR_MAX_IMAGES {
-        images.truncate(SIMILAR_MAX_IMAGES);
-        summary.truncated = true;
+    let mut truncated = false;
+    if items.len() > max_items {
+        items.truncate(max_items);
+        truncated = true;
     }
+    (items, truncated)
+}
 
+fn run_similar_images(
+    candidates: Vec<DuplicateCandidate>,
+    exact_members: &HashSet<NodeId>,
+    algorithm: PerceptualHashAlgorithm,
+    max_distance: u32,
+    cancel: &AtomicBool,
+) -> (Vec<SimilarCluster>, usize, bool) {
+    let (images, mut truncated) = filter_similar_pool(
+        candidates,
+        exact_members,
+        SIMILAR_MIN_BYTES,
+        SIMILAR_MAX_IMAGES,
+        is_similar_extension,
+    );
     let count = images.len();
+    if count == 0 {
+        return (Vec::new(), 0, truncated);
+    }
     let next = AtomicUsize::new(0);
     let read_bytes = AtomicU64::new(0);
     let exceeded = AtomicBool::new(false);
-    let results: Mutex<Vec<Option<ImageFingerprint>>> =
+    let results: Mutex<Vec<Option<MediaFingerprint>>> =
         Mutex::new((0..count).map(|_| None).collect());
     let workers = similar_workers().min(count.max(1));
 
@@ -953,11 +1513,76 @@ fn run_similar(
                         exceeded.store(true, AtomicOrdering::Relaxed);
                         break;
                     }
-                    if let Ok((hash, dimensions)) = dhash(&candidate.path)
+                    if let Ok((hash, dimensions)) = hash_image(&candidate.path, algorithm)
                         && let Ok(mut slot) = results.lock()
                         && let Some(slot) = slot.get_mut(index)
                     {
-                        *slot = Some(ImageFingerprint {
+                        *slot = Some(MediaFingerprint {
+                            node_id: candidate.node_id,
+                            path: candidate.path.clone(),
+                            name: candidate.name.clone(),
+                            allocated: candidate.allocated,
+                            mtime: candidate.mtime,
+                            hash,
+                            dimensions: Some(dimensions),
+                        });
+                    }
+                }
+            });
+        }
+    });
+
+    let fingerprints: Vec<MediaFingerprint> = results
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    let scanned = fingerprints.len();
+    truncated |= exceeded.load(AtomicOrdering::Relaxed);
+    let clusters = cluster_fingerprints(fingerprints, SimilarMediaKind::Image, max_distance);
+    (clusters, scanned, truncated)
+}
+
+fn run_similar_videos(
+    candidates: Vec<DuplicateCandidate>,
+    exact_members: &HashSet<NodeId>,
+    algorithm: PerceptualHashAlgorithm,
+    max_distance: u32,
+    cancel: &AtomicBool,
+) -> (Vec<SimilarCluster>, usize, bool) {
+    let (videos, mut truncated) = filter_similar_pool(
+        candidates,
+        exact_members,
+        SIMILAR_VIDEO_MIN_BYTES,
+        SIMILAR_MAX_VIDEOS,
+        is_video_extension,
+    );
+    let count = videos.len();
+    if count < 2 {
+        return (Vec::new(), 0, truncated);
+    }
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<MediaFingerprint>>> =
+        Mutex::new((0..count).map(|_| None).collect());
+    let workers = similar_workers().min(4).min(count);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if cancel.load(AtomicOrdering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some(candidate) = videos.get(index) else {
+                        break;
+                    };
+                    if let Ok((hash, dimensions)) = video_keyframe_hash(&candidate.path, algorithm)
+                        && let Ok(mut slot) = results.lock()
+                        && let Some(slot) = slot.get_mut(index)
+                    {
+                        *slot = Some(MediaFingerprint {
                             node_id: candidate.node_id,
                             path: candidate.path.clone(),
                             name: candidate.name.clone(),
@@ -972,18 +1597,79 @@ fn run_similar(
         }
     });
 
-    let fingerprints: Vec<ImageFingerprint> = results
+    let fingerprints: Vec<MediaFingerprint> = results
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .into_iter()
         .flatten()
         .collect();
-    summary.scanned_images = fingerprints.len();
-    summary.truncated |= exceeded.load(AtomicOrdering::Relaxed);
-    summary.canceled = cancel.load(AtomicOrdering::Relaxed);
-    let clusters = cluster_fingerprints(fingerprints);
-    summary.duration_ms = started.elapsed().as_millis() as u64;
-    (clusters, summary)
+    let scanned = fingerprints.len();
+    truncated |= false;
+    let clusters = cluster_fingerprints(fingerprints, SimilarMediaKind::Video, max_distance);
+    (clusters, scanned, truncated)
+}
+
+fn run_similar_audios(
+    candidates: Vec<DuplicateCandidate>,
+    exact_members: &HashSet<NodeId>,
+    max_distance: u32,
+    cancel: &AtomicBool,
+) -> (Vec<SimilarCluster>, usize, bool) {
+    let (audios, truncated) = filter_similar_pool(
+        candidates,
+        exact_members,
+        SIMILAR_AUDIO_MIN_BYTES,
+        SIMILAR_MAX_AUDIOS,
+        is_audio_extension,
+    );
+    let count = audios.len();
+    if count < 2 {
+        return (Vec::new(), 0, truncated);
+    }
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<MediaFingerprint>>> =
+        Mutex::new((0..count).map(|_| None).collect());
+    let workers = similar_workers().min(count);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if cancel.load(AtomicOrdering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some(candidate) = audios.get(index) else {
+                        break;
+                    };
+                    if let Ok(hash) = audio_envelope_hash(&candidate.path)
+                        && let Ok(mut slot) = results.lock()
+                        && let Some(slot) = slot.get_mut(index)
+                    {
+                        *slot = Some(MediaFingerprint {
+                            node_id: candidate.node_id,
+                            path: candidate.path.clone(),
+                            name: candidate.name.clone(),
+                            allocated: candidate.allocated,
+                            mtime: candidate.mtime,
+                            hash,
+                            dimensions: None,
+                        });
+                    }
+                }
+            });
+        }
+    });
+
+    let fingerprints: Vec<MediaFingerprint> = results
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    let scanned = fingerprints.len();
+    let clusters = cluster_fingerprints(fingerprints, SimilarMediaKind::Audio, max_distance);
+    (clusters, scanned, truncated)
 }
 
 fn similar_workers() -> usize {
@@ -993,8 +1679,17 @@ fn similar_workers() -> usize {
         .clamp(2, SIMILAR_MAX_WORKERS)
 }
 
-fn dhash(path: &Path) -> std::result::Result<(u64, (u32, u32)), image::ImageError> {
-    let image = decode_image(path)?;
+fn hash_image(
+    path: &Path,
+    algorithm: PerceptualHashAlgorithm,
+) -> std::result::Result<(u64, (u32, u32)), image::ImageError> {
+    match algorithm {
+        PerceptualHashAlgorithm::DHash => dhash(path),
+        PerceptualHashAlgorithm::PHash => phash(path),
+    }
+}
+
+fn dhash_from_image(image: &image::DynamicImage) -> (u64, (u32, u32)) {
     let dimensions = image.dimensions();
     let luma = image.to_luma8();
     let small = image::imageops::resize(&luma, 9, 8, image::imageops::FilterType::Triangle);
@@ -1010,15 +1705,387 @@ fn dhash(path: &Path) -> std::result::Result<(u64, (u32, u32)), image::ImageErro
             bit += 1;
         }
     }
-    Ok((hash, dimensions))
+    (hash, dimensions)
+}
+
+fn phash_from_image(image: &image::DynamicImage) -> (u64, (u32, u32)) {
+    let dimensions = image.dimensions();
+    let luma = image.to_luma8();
+    let small = image::imageops::resize(&luma, 32, 32, image::imageops::FilterType::Triangle);
+
+    let mut pixels = [[0.0f64; 32]; 32];
+    for (y, row) in pixels.iter_mut().enumerate() {
+        for (x, cell) in row.iter_mut().enumerate() {
+            *cell = f64::from(small.get_pixel(x as u32, y as u32)[0]);
+        }
+    }
+
+    let mut cos_table = [[0.0f64; 32]; 8];
+    for (u, row) in cos_table.iter_mut().enumerate() {
+        let alpha = if u == 0 {
+            std::f64::consts::FRAC_1_SQRT_2
+        } else {
+            1.0
+        };
+        for (x, entry) in row.iter_mut().enumerate() {
+            *entry =
+                alpha * ((2.0 * x as f64 + 1.0) * u as f64 * std::f64::consts::PI / 64.0).cos();
+        }
+    }
+
+    let mut row_dct = [[0.0f64; 8]; 32];
+    for y in 0..32 {
+        for u in 0..8 {
+            let mut sum = 0.0;
+            for x in 0..32 {
+                sum += pixels[y][x] * cos_table[u][x];
+            }
+            row_dct[y][u] = sum;
+        }
+    }
+
+    let mut dct = [0.0f64; 64];
+    for v in 0..8 {
+        for u in 0..8 {
+            let mut sum = 0.0;
+            for y in 0..32 {
+                sum += row_dct[y][u] * cos_table[v][y];
+            }
+            dct[v * 8 + u] = sum;
+        }
+    }
+
+    let mut ac_values: Vec<f64> = dct[1..].to_vec();
+    ac_values.sort_by(|a, b| a.total_cmp(b));
+    let median = ac_values[ac_values.len() / 2];
+
+    let mut hash = 0u64;
+    for (index, &value) in dct.iter().enumerate() {
+        if index > 0 && value > median {
+            hash |= 1u64 << index;
+        }
+    }
+    (hash, dimensions)
+}
+
+fn dhash(path: &Path) -> std::result::Result<(u64, (u32, u32)), image::ImageError> {
+    let image = decode_image(path)?;
+    Ok(dhash_from_image(&image))
+}
+
+pub fn phash(path: &Path) -> std::result::Result<(u64, (u32, u32)), image::ImageError> {
+    let image = decode_image(path)?;
+    Ok(phash_from_image(&image))
 }
 
 fn decode_image(path: &Path) -> std::result::Result<image::DynamicImage, image::ImageError> {
-    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(IMAGE_MAX_ALLOC);
-    reader.limits(limits);
-    reader.decode()
+    let primary = (|| -> std::result::Result<image::DynamicImage, image::ImageError> {
+        let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(IMAGE_MAX_ALLOC);
+        reader.limits(limits);
+        reader.decode()
+    })();
+    if primary.is_ok() {
+        return primary;
+    }
+    if needs_external_image_decoder(path)
+        && let Ok(decoded) = decode_image_via_platform_tool(path)
+    {
+        return Ok(decoded);
+    }
+    primary
+}
+
+fn needs_external_image_decoder(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| is_extended_image_extension(name.as_bytes()))
+        .unwrap_or(false)
+}
+
+fn decode_image_via_platform_tool(
+    path: &Path,
+) -> std::result::Result<image::DynamicImage, image::ImageError> {
+    let temp = std::env::temp_dir().join(format!("dustbunny-img-{}.png", uuid::Uuid::now_v7()));
+
+    #[cfg(target_os = "macos")]
+    let converted = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png", "-Z", "512"])
+        .arg(path)
+        .arg("--out")
+        .arg(&temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+
+    #[cfg(not(target_os = "macos"))]
+    let converted = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-vf", "scale='min(512,iw)':-1"])
+        .arg(&temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+        || std::process::Command::new("magick")
+            .arg(path)
+            .args(["-thumbnail", "512x512>"])
+            .arg(&temp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+
+    if !converted {
+        let _ = std::fs::remove_file(&temp);
+        return Err(image::ImageError::Unsupported(
+            image::error::UnsupportedError::from_format_and_kind(
+                image::error::ImageFormatHint::Unknown,
+                image::error::UnsupportedErrorKind::Format(image::error::ImageFormatHint::Unknown),
+            ),
+        ));
+    }
+
+    let decoded = image::open(&temp);
+    let _ = std::fs::remove_file(&temp);
+    decoded
+}
+
+fn video_keyframe_hash(
+    path: &Path,
+    algorithm: PerceptualHashAlgorithm,
+) -> std::io::Result<(u64, Option<(u32, u32)>)> {
+    let temp = std::env::temp_dir().join(format!("dustbunny-vid-{}.png", uuid::Uuid::now_v7()));
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "00:00:01", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-vf", "scale='min(320,iw)':-1"])
+        .arg(&temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success() && temp.is_file());
+
+    let extracted = if ok {
+        Some(temp.clone())
+    } else {
+        let _ = std::fs::remove_file(&temp);
+        #[cfg(target_os = "macos")]
+        {
+            let dir = std::env::temp_dir().join(format!("dustbunny-ql-{}", uuid::Uuid::now_v7()));
+            if std::fs::create_dir_all(&dir).is_ok() {
+                let status = std::process::Command::new("qlmanage")
+                    .args(["-t", "-s", "256", "-o"])
+                    .arg(&dir)
+                    .arg(path)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+                let found = if status.is_ok_and(|s| s.success()) {
+                    std::fs::read_dir(&dir).ok().and_then(|entries| {
+                        entries
+                            .flatten()
+                            .map(|entry| entry.path())
+                            .find(|p| p.extension().is_some_and(|e| e == "png"))
+                    })
+                } else {
+                    None
+                };
+                if let Some(png) = found {
+                    if std::fs::rename(&png, &temp).is_ok() {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        Some(temp.clone())
+                    } else {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        None
+                    }
+                } else {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    };
+
+    let Some(frame_path) = extracted else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no video keyframe decoder available",
+        ));
+    };
+
+    let result = image::open(&frame_path)
+        .map(|img| {
+            let (hash, dims) = match algorithm {
+                PerceptualHashAlgorithm::DHash => dhash_from_image(&img),
+                PerceptualHashAlgorithm::PHash => phash_from_image(&img),
+            };
+            (hash, Some(dims))
+        })
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()));
+    let _ = std::fs::remove_file(&frame_path);
+    result
+}
+
+pub fn audio_envelope_hash(path: &Path) -> std::io::Result<u64> {
+    if let Ok(samples) = decode_wav_mono_samples(path)
+        && samples.len() >= 65
+    {
+        return Ok(energy_envelope_dhash(&samples));
+    }
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-t", "60", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
+        .output()?;
+    if !output.status.success() || output.stdout.len() < 130 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "cannot decode audio stream",
+        ));
+    }
+    let samples: Vec<f32> = output
+        .stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
+        .collect();
+    Ok(energy_envelope_dhash(&samples))
+}
+
+fn decode_wav_mono_samples(path: &Path) -> std::io::Result<Vec<f32>> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header)?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a WAV file",
+        ));
+    }
+
+    let mut audio_format = 1u16;
+    let mut channels = 1u16;
+    let mut bits_per_sample = 16u16;
+    let mut data_bytes: Vec<u8> = Vec::new();
+    let max_read = 8 * 1024 * 1024usize;
+
+    loop {
+        let mut chunk_head = [0u8; 8];
+        if file.read_exact(&mut chunk_head).is_err() {
+            break;
+        }
+        let chunk_id = &chunk_head[0..4];
+        let chunk_size = u32::from_le_bytes(chunk_head[4..8].try_into().unwrap()) as usize;
+        if chunk_id == b"fmt " && chunk_size >= 16 {
+            let mut fmt = vec![0u8; chunk_size.min(64)];
+            file.read_exact(&mut fmt)?;
+            audio_format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            channels = u16::from_le_bytes([fmt[2], fmt[3]]).max(1);
+            bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+            if chunk_size > fmt.len() {
+                use std::io::{Seek, SeekFrom};
+                let _ = file.seek(SeekFrom::Current((chunk_size - fmt.len()) as i64));
+            }
+        } else if chunk_id == b"data" {
+            let to_read = chunk_size.min(max_read);
+            data_bytes.resize(to_read, 0);
+            let n = read_chunk(&mut file, &mut data_bytes)?;
+            data_bytes.truncate(n);
+            break;
+        } else {
+            use std::io::{Seek, SeekFrom};
+            let skip = chunk_size + (chunk_size & 1);
+            if file.seek(SeekFrom::Current(skip as i64)).is_err() {
+                break;
+            }
+        }
+    }
+
+    if data_bytes.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "WAV missing data chunk",
+        ));
+    }
+
+    let ch = usize::from(channels);
+    let mut samples = Vec::new();
+    match (audio_format, bits_per_sample) {
+        (1, 16) => {
+            let frame_bytes = 2 * ch;
+            for frame in data_bytes.chunks_exact(frame_bytes) {
+                let mut sum = 0.0f32;
+                for c in 0..ch {
+                    let v = i16::from_le_bytes([frame[c * 2], frame[c * 2 + 1]]);
+                    sum += f32::from(v) / 32768.0;
+                }
+                samples.push(sum / ch as f32);
+            }
+        }
+        (1, 8) => {
+            for frame in data_bytes.chunks_exact(ch) {
+                let mut sum = 0.0f32;
+                for &b in frame {
+                    sum += (f32::from(b) - 128.0) / 128.0;
+                }
+                samples.push(sum / ch as f32);
+            }
+        }
+        (3, 32) => {
+            let frame_bytes = 4 * ch;
+            for frame in data_bytes.chunks_exact(frame_bytes) {
+                let mut sum = 0.0f32;
+                for c in 0..ch {
+                    let v = f32::from_le_bytes(frame[c * 4..c * 4 + 4].try_into().unwrap());
+                    sum += v;
+                }
+                samples.push(sum / ch as f32);
+            }
+        }
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "unsupported WAV encoding",
+            ));
+        }
+    }
+    Ok(samples)
+}
+
+fn energy_envelope_dhash(samples: &[f32]) -> u64 {
+    const WINDOWS: usize = 65;
+    let chunk_size = (samples.len() / WINDOWS).max(1);
+    let mut energies = [0.0f64; WINDOWS];
+    for (idx, energy) in energies.iter_mut().enumerate() {
+        let start = idx * chunk_size;
+        let end = ((idx + 1) * chunk_size).min(samples.len());
+        if start >= end {
+            break;
+        }
+        let sum_sq: f64 = samples[start..end]
+            .iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum();
+        *energy = (sum_sq / (end - start) as f64).sqrt();
+    }
+    let mut hash = 0u64;
+    for bit in 0..64 {
+        if energies[bit] > energies[bit + 1] {
+            hash |= 1u64 << bit;
+        }
+    }
+    hash
 }
 
 fn image_error(error: image::ImageError) -> Error {
@@ -1032,30 +2099,48 @@ fn band_key(hash: u64, band: usize) -> u16 {
     ((hash >> (band as u32 * DHASH_BAND_BITS)) & DHASH_BAND_MASK) as u16
 }
 
-fn cluster_fingerprints(fingerprints: Vec<ImageFingerprint>) -> Vec<SimilarCluster> {
+fn cluster_fingerprints(
+    fingerprints: Vec<MediaFingerprint>,
+    kind: SimilarMediaKind,
+    max_distance: u32,
+) -> Vec<SimilarCluster> {
     let mut clusters = SimilarClusters::new(fingerprints.len());
-    for band in 0..DHASH_BANDS {
-        let mut buckets: HashMap<u16, Vec<usize>> = HashMap::new();
-        for (index, fingerprint) in fingerprints.iter().enumerate() {
-            buckets
-                .entry(band_key(fingerprint.hash, band))
-                .or_default()
-                .push(index);
-        }
-        for bucket in buckets.values() {
-            if bucket.len() < 2 {
-                continue;
+    if max_distance <= 6 && fingerprints.len() > 256 {
+        for band in 0..DHASH_BANDS {
+            let mut buckets: HashMap<u16, Vec<usize>> = HashMap::new();
+            for (index, fingerprint) in fingerprints.iter().enumerate() {
+                buckets
+                    .entry(band_key(fingerprint.hash, band))
+                    .or_default()
+                    .push(index);
             }
-            for (position, &left) in bucket.iter().enumerate() {
-                for &right in &bucket[position + 1..] {
-                    if clusters.same(left, right) {
-                        continue;
+            for bucket in buckets.values() {
+                if bucket.len() < 2 {
+                    continue;
+                }
+                for (position, &left) in bucket.iter().enumerate() {
+                    for &right in &bucket[position + 1..] {
+                        if clusters.same(left, right) {
+                            continue;
+                        }
+                        let distance =
+                            (fingerprints[left].hash ^ fingerprints[right].hash).count_ones();
+                        if distance <= max_distance {
+                            clusters.union(left, right, distance);
+                        }
                     }
-                    let distance =
-                        (fingerprints[left].hash ^ fingerprints[right].hash).count_ones();
-                    if distance <= DHASH_MAX_DISTANCE {
-                        clusters.union(left, right, distance);
-                    }
+                }
+            }
+        }
+    } else {
+        for left in 0..fingerprints.len() {
+            for right in left + 1..fingerprints.len() {
+                if clusters.same(left, right) {
+                    continue;
+                }
+                let distance = (fingerprints[left].hash ^ fingerprints[right].hash).count_ones();
+                if distance <= max_distance {
+                    clusters.union(left, right, distance);
                 }
             }
         }
@@ -1074,6 +2159,7 @@ fn cluster_fingerprints(fingerprints: Vec<ImageFingerprint>) -> Vec<SimilarClust
         members.sort_by(|&left, &right| fingerprints[left].path.cmp(&fingerprints[right].path));
         let max_distance = clusters.distance(root);
         similar.push(SimilarCluster {
+            kind,
             max_distance,
             members: members
                 .into_iter()
@@ -1140,11 +2226,21 @@ fn similarity_pct(max_distance: u32) -> u8 {
 }
 
 fn similar_group_detail(group_id: u64, cluster: &SimilarCluster) -> DuplicateGroupDetail {
+    let pct = similarity_pct(cluster.max_distance);
+    let match_kind = match cluster.kind {
+        SimilarMediaKind::Image => MatchKind::SimilarImage {
+            similarity_pct: pct,
+        },
+        SimilarMediaKind::Video => MatchKind::SimilarVideo {
+            similarity_pct: pct,
+        },
+        SimilarMediaKind::Audio => MatchKind::SimilarAudio {
+            similarity_pct: pct,
+        },
+    };
     DuplicateGroupDetail {
         group_id,
-        match_kind: MatchKind::SimilarImage {
-            similarity_pct: similarity_pct(cluster.max_distance),
-        },
+        match_kind,
         members: cluster
             .members
             .iter()
@@ -1156,7 +2252,7 @@ fn similar_group_detail(group_id: u64, cluster: &SimilarCluster) -> DuplicateGro
                 allocated: fingerprint.allocated,
                 mtime: fingerprint.mtime,
                 file_type: classify_file_type(fingerprint.name.as_bytes()),
-                dimensions: Some(fingerprint.dimensions),
+                dimensions: fingerprint.dimensions,
                 kept: false,
             })
             .collect(),
@@ -1164,7 +2260,27 @@ fn similar_group_detail(group_id: u64, cluster: &SimilarCluster) -> DuplicateGro
     }
 }
 
-fn is_similar_extension(name: &[u8]) -> bool {
+pub fn is_extended_image_extension(name: &[u8]) -> bool {
+    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+        return false;
+    };
+    let extension = &name[dot + 1..];
+    extension.eq_ignore_ascii_case(b"heic")
+        || extension.eq_ignore_ascii_case(b"heif")
+        || extension.eq_ignore_ascii_case(b"tif")
+        || extension.eq_ignore_ascii_case(b"tiff")
+        || extension.eq_ignore_ascii_case(b"avif")
+        || extension.eq_ignore_ascii_case(b"dng")
+        || extension.eq_ignore_ascii_case(b"cr2")
+        || extension.eq_ignore_ascii_case(b"cr3")
+        || extension.eq_ignore_ascii_case(b"nef")
+        || extension.eq_ignore_ascii_case(b"arw")
+        || extension.eq_ignore_ascii_case(b"orf")
+        || extension.eq_ignore_ascii_case(b"rw2")
+        || extension.eq_ignore_ascii_case(b"raf")
+}
+
+pub fn is_similar_extension(name: &[u8]) -> bool {
     let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
         return false;
     };
@@ -1173,6 +2289,35 @@ fn is_similar_extension(name: &[u8]) -> bool {
         || extension.eq_ignore_ascii_case(b"jpeg")
         || extension.eq_ignore_ascii_case(b"png")
         || extension.eq_ignore_ascii_case(b"webp")
+        || is_extended_image_extension(name)
+}
+
+fn is_video_extension(name: &[u8]) -> bool {
+    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+        return false;
+    };
+    let extension = &name[dot + 1..];
+    extension.eq_ignore_ascii_case(b"mp4")
+        || extension.eq_ignore_ascii_case(b"mov")
+        || extension.eq_ignore_ascii_case(b"mkv")
+        || extension.eq_ignore_ascii_case(b"m4v")
+        || extension.eq_ignore_ascii_case(b"avi")
+        || extension.eq_ignore_ascii_case(b"webm")
+}
+
+fn is_audio_extension(name: &[u8]) -> bool {
+    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+        return false;
+    };
+    let extension = &name[dot + 1..];
+    extension.eq_ignore_ascii_case(b"wav")
+        || extension.eq_ignore_ascii_case(b"mp3")
+        || extension.eq_ignore_ascii_case(b"m4a")
+        || extension.eq_ignore_ascii_case(b"aac")
+        || extension.eq_ignore_ascii_case(b"flac")
+        || extension.eq_ignore_ascii_case(b"ogg")
+        || extension.eq_ignore_ascii_case(b"opus")
+        || extension.eq_ignore_ascii_case(b"aiff")
 }
 
 fn is_protected_component(name: &str) -> bool {
@@ -1952,6 +3097,169 @@ mod tests {
                 .groups
                 .iter()
                 .any(|g| matches!(g.match_kind, MatchKind::SimilarImage { .. }))
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn zero_loss_deduplication_replaces_identical_copies_and_rejects_modified_files() {
+        let root = temp_root("zero-loss-dedup");
+        let data_dir = temp_root("zero-loss-data");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let kept = root.join("kept.bin");
+        let dup = root.join("dup.bin");
+        let modified = root.join("modified.bin");
+        fs::write(&kept, vec![0x5Au8; 16_384]).unwrap();
+        fs::write(&dup, vec![0x5Au8; 16_384]).unwrap();
+        fs::write(&modified, vec![0x42u8; 16_384]).unwrap();
+
+        let result = deduplicate_group_zero_loss(
+            &kept,
+            &[dup.clone(), modified.clone()],
+            DeduplicateMode::Auto,
+            std::slice::from_ref(&root),
+            &data_dir,
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(result.replaced, 1);
+        assert_eq!(result.failed, 1);
+        assert!(result.bytes_reclaimed > 0);
+        assert_eq!(fs::read(&dup).unwrap(), fs::read(&kept).unwrap());
+        assert_eq!(fs::read(&modified).unwrap(), vec![0x42u8; 16_384]);
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn phash_and_extended_image_extensions_and_similar_wav_audio_work() {
+        assert!(is_similar_extension(b"IMG_001.HEIC"));
+        assert!(is_similar_extension(b"photo.heif"));
+        assert!(is_similar_extension(b"scan.tiff"));
+        assert!(is_similar_extension(b"shot.avif"));
+        assert!(is_similar_extension(b"raw.DNG"));
+        assert!(is_similar_extension(b"canon.CR3"));
+        assert!(!is_similar_extension(b"notes.txt"));
+
+        let root = temp_root("phash-and-wav");
+        fs::create_dir_all(&root).unwrap();
+        let photo = image::RgbImage::from_fn(400, 300, |x, y| {
+            let fx = x as f64 / 400.0;
+            let fy = y as f64 / 300.0;
+            let mut v = 40.0 + 110.0 * fx * (1.0 - fy);
+            if x > 60 && x < 190 && y > 40 && y < 210 {
+                v += 95.0;
+            }
+            let dx = x as f64 - 290.0;
+            let dy = y as f64 - 190.0;
+            if dx * dx + dy * dy < 55.0 * 55.0 {
+                v = 240.0;
+            }
+            if y > 240 && x < 240 {
+                v = 20.0;
+            }
+            let b = v.clamp(0.0, 255.0) as u8;
+            image::Rgb([b, b, b])
+        });
+        photo.save(root.join("p1.png")).unwrap();
+        let resized =
+            image::imageops::resize(&photo, 240, 180, image::imageops::FilterType::Triangle);
+        resized.save(root.join("p2.jpg")).unwrap();
+        let other = image::RgbImage::from_fn(400, 300, |x, y| {
+            let mut v = 220.0 - 180.0 * (y as f64 / 300.0);
+            if x > 220 && y < 130 {
+                v = 15.0;
+            }
+            if ((x / 45) + (y / 45)) % 2 == 0 {
+                v = (v * 0.6).clamp(0.0, 255.0);
+            }
+            let b = v.clamp(0.0, 255.0) as u8;
+            image::Rgb([b, b, b])
+        });
+        other.save(root.join("p3.png")).unwrap();
+        let (h1, _) = phash(&root.join("p1.png")).unwrap();
+        let (h2, _) = phash(&root.join("p2.jpg")).unwrap();
+        let (h3, _) = phash(&root.join("p3.png")).unwrap();
+        assert!((h1 ^ h2).count_ones() <= 4);
+        assert!((h1 ^ h3).count_ones() > 10);
+
+        fn write_wav(path: &Path, amp_scale: f32) {
+            let num_samples = 24_000usize;
+            let data_size = (num_samples * 2) as u32;
+            let mut bytes = Vec::with_capacity(44 + data_size as usize);
+            bytes.extend_from_slice(b"RIFF");
+            bytes.extend_from_slice(&(36 + data_size).to_le_bytes());
+            bytes.extend_from_slice(b"WAVE");
+            bytes.extend_from_slice(b"fmt ");
+            bytes.extend_from_slice(&16u32.to_le_bytes());
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&8000u32.to_le_bytes());
+            bytes.extend_from_slice(&16000u32.to_le_bytes());
+            bytes.extend_from_slice(&2u16.to_le_bytes());
+            bytes.extend_from_slice(&16u16.to_le_bytes());
+            bytes.extend_from_slice(b"data");
+            bytes.extend_from_slice(&data_size.to_le_bytes());
+            for i in 0..num_samples {
+                let t = i as f32 / 8000.0;
+                let envelope = 0.2 + 0.8 * ((t * 4.5).sin().abs());
+                let sample =
+                    (envelope * (t * 440.0 * std::f32::consts::TAU).sin() * amp_scale * 30000.0)
+                        as i16;
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+            fs::write(path, bytes).unwrap();
+        }
+
+        let wav_a = root.join("track_a.wav");
+        let wav_b = root.join("track_b.wav");
+        write_wav(&wav_a, 1.0);
+        write_wav(&wav_b, 0.82);
+
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
+        insert_file(
+            &mut tree,
+            scan_root,
+            "track_a.wav",
+            fs::metadata(&wav_a).unwrap().len(),
+            1_700_000_000,
+        );
+        insert_file(
+            &mut tree,
+            scan_root,
+            "track_b.wav",
+            fs::metadata(&wav_b).unwrap().len(),
+            1_700_000_000,
+        );
+
+        let cancel = AtomicBool::new(false);
+        let candidates = collect_candidates(&tree, &DuplicateOptions::default());
+        let result = scan_groups_with_options(
+            "scan",
+            candidates,
+            &DuplicateOptions::default(),
+            true,
+            SimilarMediaOptions {
+                threshold_pct: 90,
+                algorithm: PerceptualHashAlgorithm::PHash,
+                include_video: false,
+                include_audio: true,
+            },
+            DuplicateKeepRule::Oldest,
+            None,
+            &cancel,
+        );
+        assert_eq!(result.similar.scanned_audios, 2);
+        assert!(
+            result
+                .groups
+                .iter()
+                .any(|g| matches!(g.match_kind, MatchKind::SimilarAudio { .. }))
         );
         let _ = fs::remove_dir_all(root);
     }

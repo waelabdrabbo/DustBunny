@@ -521,6 +521,9 @@ export interface Settings {
   low_disk_threshold_gb?: number;
   /** 0 turns cleanup reminders off; 7, 14, and 30 are the supported cadence. */
   maintenance_reminder_days?: number;
+  similar_media_options?: SimilarMediaOptions;
+  scheduled_scan?: ScheduledScanConfig;
+  hygiene_rules?: HygieneRule[];
 }
 
 export type NotificationStatus = "granted" | "denied" | "prompt" | "unknown";
@@ -593,7 +596,34 @@ export type DuplicateKeepRule =
 export type MatchKind =
   | "exact_bytes"
   | { exact_bytes: null }
-  | { similar_image: { similarity_pct: number } };
+  | { similar_image: { similarity_pct: number } }
+  | { similar_video: { similarity_pct: number } }
+  | { similar_audio: { similarity_pct: number } };
+
+export type PerceptualHashAlgorithm = "d_hash" | "p_hash";
+
+export interface SimilarMediaOptions {
+  threshold_pct: number;
+  algorithm: PerceptualHashAlgorithm;
+  include_video: boolean;
+  include_audio: boolean;
+}
+
+export type DeduplicateMode = "auto" | "clone_or_reflink" | "hardlink";
+
+export interface CleanupFailure {
+  path: string;
+  message: string;
+}
+
+export interface ZeroLossDeduplicateResult {
+  replaced: number;
+  failed: number;
+  bytes_reclaimed: number;
+  strategy_used: string;
+  errors: CleanupFailure[];
+  finished_at: string;
+}
 
 export interface DuplicateMember {
   node_id: number;
@@ -619,7 +649,155 @@ export interface SimilarScanSummary {
   truncated: boolean;
   canceled: boolean;
   scanned_images: number;
+  scanned_videos?: number;
+  scanned_audios?: number;
   duration_ms: number;
+}
+
+export type DomainKind = "browser" | "messaging" | "ios_backup" | "system_wide";
+
+export type DomainActionKind =
+  | "delete_path"
+  | "sqlite_vacuum"
+  | "elevated_delete"
+  | "elevated_journal_vacuum";
+
+export interface DomainItemMetadata {
+  browser_name?: string;
+  profile_name?: string;
+  freelist_bytes?: number;
+  device_name?: string;
+  product_name?: string;
+  ios_version?: string;
+  last_backup_date?: string;
+  udid?: string;
+}
+
+export interface DomainCleanerItem {
+  id: string;
+  domain: DomainKind;
+  group: string;
+  label: string;
+  detail: string;
+  path: string;
+  path_b64: string;
+  bytes: number;
+  safety: SafetyLevel;
+  action: DomainActionKind;
+  requires_elevation: boolean;
+  blocked_by_running_app?: string;
+  metadata?: DomainItemMetadata;
+}
+
+export interface DomainCleanerScan {
+  items: DomainCleanerItem[];
+  total_bytes: number;
+  running_browsers: string[];
+  scanned_at: string;
+}
+
+export interface DomainCleanSelection {
+  path_b64: string;
+  action: DomainActionKind;
+  domain: DomainKind;
+  browser_name?: string | null;
+}
+
+export interface DomainCleanResult {
+  cleaned: number;
+  failed: number;
+  bytes_reclaimed: number;
+  errors: CleanupFailure[];
+  finished_at: string;
+}
+
+export interface TrashVolumeSummary {
+  volume_id: string;
+  volume_name: string;
+  mount: string;
+  trash_path: string;
+  items: number;
+  bytes: number;
+  restricted: boolean;
+  is_external: boolean;
+}
+
+export interface TrashEntry {
+  name: string;
+  path: string;
+  path_b64: string;
+  original_path?: string;
+  volume_mount: string;
+  volume_name: string;
+  is_dir: boolean;
+  bytes: number;
+  deleted_at?: number;
+  is_external: boolean;
+}
+
+export interface TrashOverview {
+  supported: boolean;
+  total_items: number;
+  total_bytes: number;
+  restricted: boolean;
+  volumes: TrashVolumeSummary[];
+  entries: TrashEntry[];
+}
+
+export interface TrashRestoreResult {
+  restored_path: string;
+  bytes: number;
+}
+
+export interface ScheduledScanConfig {
+  enabled: boolean;
+  interval_hours: number;
+  roots: string[];
+  last_run_at: number | null;
+}
+
+export type RuleAction = "trash" | "preview_only";
+
+export interface HygieneRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  folder: string;
+  min_age_days: number;
+  min_size_mb: number;
+  extensions: string[];
+  name_pattern: string | null;
+  recursive: boolean;
+  action: RuleAction;
+  last_run_at: number | null;
+}
+
+export interface HygieneMatch {
+  path: string;
+  name: string;
+  bytes: number;
+  mtime: number;
+  age_days: number;
+}
+
+export interface HygieneRulePreview {
+  rule_id: string;
+  rule_name: string;
+  folder: string;
+  matched_items: HygieneMatch[];
+  total_bytes: number;
+  truncated: boolean;
+}
+
+export interface HygieneRuleRunResult {
+  rule_id: string;
+  rule_name: string;
+  trashed: number;
+  skipped: number;
+  failed: number;
+  bytes: number;
+  errors: CleanupFailure[];
+  ran_at: string;
 }
 
 export interface DuplicateScanResult {

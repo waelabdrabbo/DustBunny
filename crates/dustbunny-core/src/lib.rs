@@ -5,6 +5,8 @@
 //! Tauri app and the CLI share exactly the same behaviour.
 
 pub mod apps;
+pub mod automation;
+pub mod blake3_hash;
 pub mod catalog;
 pub mod cleanup;
 pub mod cleanup_env;
@@ -14,6 +16,7 @@ pub mod diff;
 #[cfg(target_os = "macos")]
 mod dir_bulk;
 pub mod dir_win;
+pub mod domain_cleaners;
 pub mod duplicates;
 pub mod error;
 pub mod export;

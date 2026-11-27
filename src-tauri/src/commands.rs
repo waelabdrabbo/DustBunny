@@ -13,6 +13,10 @@ use dustbunny_core::apps::{
     discover_apps_fast, execute_app_action, finish_pending_sizes, list_apps, list_apps_with,
     measure_single_app, plan_app_action, quit_app, refresh_app_status, uninstall_homebrew_cask,
 };
+use dustbunny_core::automation::{
+    HygieneRule, HygieneRulePreview, HygieneRuleRunResult, evaluate_hygiene_rule,
+    execute_hygiene_rule,
+};
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
     CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
@@ -23,10 +27,15 @@ use dustbunny_core::cleanup::{
 };
 use dustbunny_core::cleanup_env::path_is_under;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
+use dustbunny_core::domain_cleaners::{
+    DomainCleanResult, DomainCleanSelection, DomainCleanerScan, execute_domain_clean,
+    scan_domain_cleaners,
+};
 use dustbunny_core::duplicates::{
-    DuplicateCandidates, DuplicateKeepRule, DuplicateScanResult, apply_keep_rule,
-    collect_candidates_for_env, scan_groups_from_candidates, structural_clutter,
-    thumbnail_data_url,
+    DeduplicateMode, DuplicateCandidates, DuplicateKeepRule, DuplicateScanResult,
+    SimilarMediaOptions, ZeroLossDeduplicateResult, apply_keep_rule, collect_candidates_for_env,
+    deduplicate_group_zero_loss, is_similar_extension, scan_groups_with_options,
+    structural_clutter, thumbnail_data_url,
 };
 use dustbunny_core::export::{
     ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_comparison,
@@ -52,7 +61,9 @@ use dustbunny_core::source::{
 };
 use dustbunny_core::storage_hidden;
 use dustbunny_core::store::{CoverageSummary, LiveStateMeta, SnapshotMeta, SnapshotTotals};
-use dustbunny_core::trash_ops::{self, TrashEmptyResult, TrashInfo};
+use dustbunny_core::trash_ops::{
+    self, TrashEmptyResult, TrashInfo, TrashOverview, TrashRestoreResult,
+};
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
@@ -2385,6 +2396,7 @@ pub async fn duplicates_scan(
     include_similar: bool,
     keep_rule: DuplicateKeepRule,
     prefer_folder: Option<String>,
+    similar_options: Option<SimilarMediaOptions>,
 ) -> ApiResult<DuplicateScanResult> {
     off_thread("duplicates scan", move || {
         let state = app.state::<AppState>();
@@ -2415,12 +2427,15 @@ pub async fn duplicates_scan(
                 .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
             collect_candidates_for_env(&tree, &options, &environment)
         };
+        let effective_similar =
+            similar_options.unwrap_or_else(|| state.settings().similar_media_options);
         let prefer_prefix = prefer_folder.as_deref().map(Path::new);
-        let result = scan_groups_from_candidates(
+        let result = scan_groups_with_options(
             &view.id,
             candidates,
             &options,
             include_similar,
+            effective_similar,
             keep_rule,
             prefer_prefix,
             &cancel,
@@ -2430,6 +2445,72 @@ pub async fn duplicates_scan(
         }
         if let Ok(mut slot) = state.duplicates_revisions.lock() {
             slot.insert(view.id.clone(), revision);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn duplicates_deduplicate_zero_loss(
+    app: AppHandle,
+    scan_id: String,
+    kept_path_b64: String,
+    target_path_b64s: Vec<String>,
+    mode: DeduplicateMode,
+) -> ApiResult<ZeroLossDeduplicateResult> {
+    off_thread("zero-loss deduplicate", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        if view.is_remote() || view.is_read_only_volume() {
+            return Err(ApiError {
+                code: "read_only".to_owned(),
+                message: "zero-loss deduplication requires a writable local scan".to_owned(),
+            });
+        }
+        let scope_roots = cleanup_scope_roots(&view);
+        let kept_path =
+            dustbunny_core::store::decode_path(&kept_path_b64).map_err(ApiError::from)?;
+        if !scope_roots
+            .iter()
+            .any(|root| path_is_under(&kept_path, root))
+        {
+            return Err(ApiError::from(Error::safety(format!(
+                "{} is outside the active scan",
+                kept_path.display()
+            ))));
+        }
+        let mut targets = Vec::with_capacity(target_path_b64s.len());
+        for encoded in &target_path_b64s {
+            targets.push(dustbunny_core::store::decode_path(encoded).map_err(ApiError::from)?);
+        }
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let result = deduplicate_group_zero_loss(
+            &kept_path,
+            &targets,
+            mode,
+            &scope_roots,
+            &state.store.paths.root,
+            &user_protected,
+        )
+        .map_err(ApiError::from)?;
+        if result.replaced > 0 {
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                "zero_loss_dedup",
+                &scan_id,
+                result.replaced,
+                result.failed,
+                result.bytes_reclaimed,
+                &result.finished_at,
+            );
+            state.invalidate_duplicates(&scan_id);
+            state.invalidate_cleanup_caches();
         }
         Ok(result)
     })
@@ -2555,14 +2636,14 @@ fn path_in_active_scan(state: &AppState, path: &Path) -> bool {
 }
 
 fn is_thumbnail_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "webp" | "gif"
-            )
-        })
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    is_similar_extension(name.as_bytes())
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
 }
 
 #[tauri::command]
@@ -3748,7 +3829,39 @@ pub async fn trash_info() -> ApiResult<TrashInfo> {
 }
 
 #[tauri::command]
+pub async fn trash_overview() -> ApiResult<TrashOverview> {
+    off_thread("trash overview", move || {
+        Ok(trash_ops::inspect_trash_overview())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn trash_restore(
+    app: AppHandle,
+    path_b64: String,
+    destination_override: Option<String>,
+) -> ApiResult<TrashRestoreResult> {
+    off_thread("trash restore", move || {
+        let dest = destination_override.as_deref().map(Path::new);
+        let result = trash_ops::restore_trash_entry(&path_b64, dest).map_err(ApiError::from)?;
+        app.state::<AppState>().invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn trash_empty(app: AppHandle, confirmed: bool) -> ApiResult<TrashEmptyResult> {
+    trash_empty_volume(app, None, confirmed).await
+}
+
+#[tauri::command]
+pub async fn trash_empty_volume(
+    app: AppHandle,
+    volume_mount: Option<String>,
+    confirmed: bool,
+) -> ApiResult<TrashEmptyResult> {
     off_thread("empty trash", move || {
         if !confirmed {
             return Err(ApiError {
@@ -3756,7 +3869,7 @@ pub async fn trash_empty(app: AppHandle, confirmed: bool) -> ApiResult<TrashEmpt
                 message: "emptying Trash requires explicit confirmation".to_owned(),
             });
         }
-        let result = trash_ops::empty_trash()?;
+        let result = trash_ops::empty_trash_volume(volume_mount.as_deref())?;
         let state = app.state::<AppState>();
         if let Err(err) = append_trash_empty_journal(&state.store.paths.root, &result) {
             tracing::warn!(?err, "cannot write trash empty journal entry");
@@ -3765,6 +3878,204 @@ pub async fn trash_empty(app: AppHandle, confirmed: bool) -> ApiResult<TrashEmpt
         Ok(result)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn domain_cleaners_scan(include_system_wide: bool) -> ApiResult<DomainCleanerScan> {
+    off_thread("domain cleaners scan", move || {
+        Ok(scan_domain_cleaners(include_system_wide))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn domain_cleaners_execute(
+    app: AppHandle,
+    selections: Vec<DomainCleanSelection>,
+    permanent: bool,
+    confirmed: bool,
+) -> ApiResult<DomainCleanResult> {
+    off_thread("domain cleaners execute", move || {
+        if !confirmed {
+            return Err(ApiError {
+                code: "confirmation_required".to_owned(),
+                message: "executing domain cleanup requires confirmation".to_owned(),
+            });
+        }
+        let state = app.state::<AppState>();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let result = execute_domain_clean(
+            &selections,
+            permanent,
+            &state.store.paths.root,
+            &user_protected,
+        )
+        .map_err(ApiError::from)?;
+        if result.cleaned > 0 {
+            let mode = if permanent { "permanent" } else { "trash" };
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                mode,
+                "domain_cleaners",
+                result.cleaned,
+                result.failed,
+                result.bytes_reclaimed,
+                &result.finished_at,
+            );
+            state.invalidate_cleanup_caches();
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn hygiene_rule_preview(
+    app: AppHandle,
+    rule: HygieneRule,
+) -> ApiResult<HygieneRulePreview> {
+    off_thread("hygiene rule preview", move || {
+        let state = app.state::<AppState>();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        evaluate_hygiene_rule(
+            &rule,
+            &state.store.paths.root,
+            &user_protected,
+            dustbunny_core::automation::now_unix(),
+        )
+        .map_err(ApiError::from)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn hygiene_rule_run(
+    app: AppHandle,
+    rule: HygieneRule,
+    dry_run: bool,
+) -> ApiResult<HygieneRuleRunResult> {
+    off_thread("hygiene rule run", move || {
+        let state = app.state::<AppState>();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let now = dustbunny_core::automation::now_unix();
+        let result = execute_hygiene_rule(
+            &rule,
+            &state.store.paths.root,
+            &user_protected,
+            dry_run,
+            now,
+        )
+        .map_err(ApiError::from)?;
+        if !dry_run && result.trashed > 0 {
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                "trash",
+                &format!("rule:{}", rule.id),
+                result.trashed,
+                result.failed,
+                result.bytes,
+                &result.ran_at,
+            );
+            let mut settings = state.settings();
+            if let Some(existing) = settings.hygiene_rules.iter_mut().find(|r| r.id == rule.id) {
+                existing.last_run_at = Some(now);
+                let _ = state.save_settings(settings);
+            }
+            state.invalidate_cleanup_caches();
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn scheduled_scan_run_now(app: AppHandle) -> ApiResult<SnapshotMeta> {
+    off_thread("scheduled scan", move || run_scheduled_scan_sync(&app)).await
+}
+
+pub fn run_scheduled_scan_sync(app: &AppHandle) -> ApiResult<SnapshotMeta> {
+    let state = app.state::<AppState>();
+    let mut settings = state.settings();
+    let roots: Vec<PathBuf> = if settings.scheduled_scan.roots.is_empty() {
+        vec![
+            dustbunny_core::volumes::home_dir()
+                .ok_or_else(|| ApiError::from("cannot resolve home directory".to_owned()))?,
+        ]
+    } else {
+        settings
+            .scheduled_scan
+            .roots
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect()
+    };
+    if roots.is_empty() {
+        return Err(ApiError::from(
+            "no valid roots configured for scheduled scan".to_owned(),
+        ));
+    }
+    let mut options = settings.to_scan_options();
+    options.live_updates = false;
+    let request = ScanRequest { roots, options };
+    let prepared = prepare_scan(request).map_err(ApiError::from)?;
+    let outcome = run_scan(&prepared, |_| {}).map_err(ApiError::from)?;
+    let finished = dustbunny_core::now_rfc3339();
+    let meta = state
+        .store
+        .save_record(&prepared, &outcome, &finished)
+        .map_err(ApiError::from)?;
+    settings.scheduled_scan.last_run_at = Some(dustbunny_core::automation::now_unix());
+    let _ = state.save_settings(settings);
+    let _ = app.emit("scheduled-scan-finished", &meta);
+    Ok(meta)
+}
+
+pub(crate) fn append_pro_cleanup_journal(
+    data_root: &Path,
+    mode: &str,
+    scan_id: &str,
+    removed: usize,
+    failed: usize,
+    bytes: u64,
+    at: &str,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = data_root.join("cleanup");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("journal.jsonl");
+    let entry = json!({
+        "at": at,
+        "scan_id": scan_id,
+        "token": "",
+        "items": [],
+        "mode": mode,
+        "removed": removed,
+        "failed": failed,
+        "bytes": bytes,
+        "errors": [],
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{entry}")?;
+    Ok(())
 }
 
 fn append_trash_empty_journal(data_root: &Path, result: &TrashEmptyResult) -> std::io::Result<()> {

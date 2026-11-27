@@ -253,12 +253,14 @@ export const api = {
     includeSimilar: boolean,
     keepRule: import("./types").DuplicateKeepRule,
     preferFolder: string | null,
+    similarOptions?: import("./types").SimilarMediaOptions,
   ) =>
     invoke<import("./types").DuplicateScanResult>("duplicates_scan", {
       scanId,
       includeSimilar,
       keepRule,
       preferFolder,
+      ...(similarOptions ? { similarOptions } : {}),
     }),
   duplicatesApplyRule: (
     scanId: string,
@@ -272,6 +274,46 @@ export const api = {
     }),
   duplicatesCancel: (scanId: string) =>
     invoke<void>("duplicates_cancel", { scanId }),
+  duplicatesDeduplicateZeroLoss: (
+    scanId: string,
+    keptPathB64: string,
+    targetPathB64s: string[],
+    mode: import("./types").DeduplicateMode = "auto",
+  ) =>
+    invoke<import("./types").ZeroLossDeduplicateResult>(
+      "duplicates_deduplicate_zero_loss",
+      {
+        scanId,
+        keptPathB64,
+        targetPathB64s,
+        mode,
+      },
+    ),
+  domainCleanersScan: (includeSystemWide = false) =>
+    invoke<import("./types").DomainCleanerScan>("domain_cleaners_scan", {
+      includeSystemWide,
+    }),
+  domainCleanersExecute: (
+    selections: import("./types").DomainCleanSelection[],
+    permanent: boolean,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").DomainCleanResult>("domain_cleaners_execute", {
+      selections,
+      permanent,
+      confirmed,
+    }),
+  hygieneRulePreview: (rule: import("./types").HygieneRule) =>
+    invoke<import("./types").HygieneRulePreview>("hygiene_rule_preview", {
+      rule,
+    }),
+  hygieneRuleRun: (rule: import("./types").HygieneRule, dryRun: boolean) =>
+    invoke<import("./types").HygieneRuleRunResult>("hygiene_rule_run", {
+      rule,
+      dryRun,
+    }),
+  scheduledScanRunNow: () =>
+    invoke<import("./types").SnapshotMeta>("scheduled_scan_run_now"),
   mediaThumbnail: (pathB64: string, maxPx: number) =>
     invoke<string>("media_thumbnail", { pathB64, maxPx }),
   appsList: (force = false) =>
@@ -421,8 +463,20 @@ export const api = {
   quitNow: () => invoke<void>("quit_now"),
   openTrash: () => invoke<void>("trash_open"),
   trashInfo: () => invoke<import("./types").TrashInfo>("trash_info"),
+  trashOverview: () =>
+    invoke<import("./types").TrashOverview>("trash_overview"),
+  trashRestore: (pathB64: string, destinationOverride?: string | null) =>
+    invoke<import("./types").TrashRestoreResult>("trash_restore", {
+      pathB64,
+      destinationOverride: destinationOverride ?? null,
+    }),
   trashEmpty: (confirmed: boolean) =>
     invoke<import("./types").TrashEmptyResult>("trash_empty", { confirmed }),
+  trashEmptyVolume: (volumeMount: string | null, confirmed: boolean) =>
+    invoke<import("./types").TrashEmptyResult>("trash_empty_volume", {
+      volumeMount,
+      confirmed,
+    }),
   debloatOverview: () =>
     invoke<import("./types").DebloatOverview>("debloat_overview"),
   debloatPlan: (selection: import("./types").DebloatChangeRequest[]) =>

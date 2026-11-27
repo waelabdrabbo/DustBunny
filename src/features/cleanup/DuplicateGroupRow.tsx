@@ -97,6 +97,12 @@ export function groupSimilarity(group: DuplicateGroupDetail): number | null {
   if ("similar_image" in kind && kind.similar_image) {
     return kind.similar_image.similarity_pct;
   }
+  if ("similar_video" in kind && kind.similar_video) {
+    return kind.similar_video.similarity_pct;
+  }
+  if ("similar_audio" in kind && kind.similar_audio) {
+    return kind.similar_audio.similarity_pct;
+  }
   return null;
 }
 

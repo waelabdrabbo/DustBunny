@@ -1,0 +1,1009 @@
+import { useCallback, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowCounterClockwiseIcon,
+  ArrowsClockwiseIcon,
+  BroomIcon,
+  CalendarBlankIcon,
+  ChatCircleDotsIcon,
+  DeviceMobileIcon,
+  EyeIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  HardDrivesIcon,
+  PlayIcon,
+  PlusIcon,
+  ShieldWarningIcon,
+  TrashIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { api } from "@/lib/api";
+import { confirmDestructive } from "@/lib/confirm";
+import { errorMessage } from "@/lib/errors";
+import {
+  cn,
+  compactPath,
+  formatBytes,
+  formatCount,
+  formatRelative,
+} from "@/lib/format";
+import { useAppStore } from "@/lib/store";
+import type {
+  DomainCleanerItem,
+  DomainKind,
+  HygieneRule,
+  HygieneRulePreview,
+  RuleAction,
+  ScheduledScanConfig,
+  Settings,
+} from "@/lib/types";
+import Button from "@/components/Button";
+import Checkbox from "@/components/Checkbox";
+import EmptyState from "@/components/EmptyState";
+import IconButton from "@/components/IconButton";
+import InlineLoading from "@/components/InlineLoading";
+import Notice from "@/components/Notice";
+import RowMark from "@/components/RowMark";
+import SegmentedControl from "@/components/SegmentedControl";
+import Select from "@/components/Select";
+import SelectionBar from "@/components/SelectionBar";
+import SizeFigure from "@/components/SizeFigure";
+import Tag from "@/components/Tag";
+import TextField from "@/components/TextField";
+
+type DomainFilter = "all" | DomainKind;
+
+const DEFAULT_SCHEDULE: ScheduledScanConfig = {
+  enabled: false,
+  interval_hours: 168,
+  roots: [],
+  last_run_at: null,
+};
+
+function domainIcon(kind: DomainKind) {
+  switch (kind) {
+    case "browser":
+      return GlobeIcon;
+    case "messaging":
+      return ChatCircleDotsIcon;
+    case "ios_backup":
+      return DeviceMobileIcon;
+    case "system_wide":
+      return ShieldWarningIcon;
+  }
+}
+
+export function DomainCleanersView() {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const toast = useAppStore((s) => s.toast);
+  const queryClient = useQueryClient();
+  const [filter, setFilter] = useState<DomainFilter>("all");
+  const [includeSystemWide, setIncludeSystemWide] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const scan = useQuery({
+    queryKey: ["domainCleaners", includeSystemWide],
+    queryFn: () => api.domainCleanersScan(includeSystemWide),
+  });
+
+  const visibleItems = useMemo(() => {
+    const items = scan.data?.items ?? [];
+    if (filter === "all") return items;
+    return items.filter((item) => item.domain === filter);
+  }, [scan.data?.items, filter]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, DomainCleanerItem[]>();
+    for (const item of visibleItems) {
+      const list = map.get(item.group) ?? [];
+      list.push(item);
+      map.set(item.group, list);
+    }
+    return Array.from(map.entries());
+  }, [visibleItems]);
+
+  const selectedItems = useMemo(() => {
+    const items = scan.data?.items ?? [];
+    return items.filter(
+      (item) => selected.has(item.id) && !item.blocked_by_running_app,
+    );
+  }, [scan.data?.items, selected]);
+
+  const selectedBytes = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.bytes, 0),
+    [selectedItems],
+  );
+
+  const toggleItem = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selectAllSafe = useCallback(() => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const item of visibleItems) {
+        if (item.safety === "safe" && !item.blocked_by_running_app) {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  }, [visibleItems]);
+
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  const execute = useMutation({
+    mutationFn: ({ permanent }: { permanent: boolean }) =>
+      api.domainCleanersExecute(
+        selectedItems.map((item) => ({
+          path_b64: item.path_b64,
+          action: item.action,
+          domain: item.domain,
+          browser_name: item.metadata?.browser_name ?? null,
+        })),
+        permanent,
+        true,
+      ),
+    onSuccess: (res) => {
+      setSelected(new Set());
+      toast({
+        title: t("cleanup.domainCleanDoneTitle"),
+        message: t("cleanup.domainCleanDoneBody", {
+          count: formatCount(res.cleaned, locale),
+          size: formatBytes(res.bytes_reclaimed, locale),
+        }),
+        tone: res.failed > 0 ? "neutral" : "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["domainCleaners"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const runClean = async (permanent: boolean) => {
+    if (selectedItems.length === 0 || execute.isPending) return;
+    const hasElevated = selectedItems.some((i) => i.requires_elevation);
+    const confirmed = await confirmDestructive({
+      title: permanent
+        ? t("cleanup.domainConfirmPermanentTitle")
+        : t("cleanup.domainConfirmTrashTitle"),
+      message: hasElevated
+        ? t("cleanup.domainConfirmElevatedBody", {
+            count: formatCount(selectedItems.length, locale),
+            size: formatBytes(selectedBytes, locale),
+          })
+        : t("cleanup.domainConfirmBody", {
+            count: formatCount(selectedItems.length, locale),
+            size: formatBytes(selectedBytes, locale),
+          }),
+      okLabel: permanent
+        ? t("cleanup.deletePermanently")
+        : t("cleanup.moveToTrash"),
+      cancelLabel: t("common.cancel"),
+      tone: permanent ? "danger" : "primary",
+    });
+    if (confirmed) {
+      execute.mutate({ permanent });
+    }
+  };
+
+  return (
+    <div className="pro-cleanup-view">
+      <div className="pro-cleanup-toolbar">
+        <SegmentedControl
+          label={t("cleanup.domainFilterLabel")}
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "all", label: t("cleanup.filterAll") },
+            { value: "browser", label: t("cleanup.domainBrowsers") },
+            { value: "messaging", label: t("cleanup.domainMessaging") },
+            { value: "ios_backup", label: t("cleanup.domainIosBackups") },
+            { value: "system_wide", label: t("cleanup.domainSystemWide") },
+          ]}
+        />
+        <div className="pro-cleanup-toolbar-end">
+          <label className="pro-cleanup-toggle">
+            <Checkbox
+              checked={includeSystemWide}
+              onChange={(e) => {
+                setIncludeSystemWide(e.target.checked);
+                if (e.target.checked && filter !== "all") {
+                  setFilter("system_wide");
+                }
+              }}
+              aria-label={t("cleanup.includeSystemWide")}
+            />
+            <span>{t("cleanup.includeSystemWide")}</span>
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={selectAllSafe}
+            disabled={visibleItems.length === 0}
+          >
+            {t("cleanup.selectSafe")}
+          </Button>
+          <IconButton
+            type="button"
+            size="sm"
+            label={t("common.refresh")}
+            onClick={() => void scan.refetch()}
+          >
+            <ArrowsClockwiseIcon />
+          </IconButton>
+        </div>
+      </div>
+
+      {scan.data && scan.data.running_browsers.length > 0 ? (
+        <Notice variant="note" tone="warning" icon={WarningIcon}>
+          {t("cleanup.runningBrowsersNotice", {
+            browsers: scan.data.running_browsers.join(", "),
+          })}
+        </Notice>
+      ) : null}
+
+      {scan.isLoading ? (
+        <InlineLoading label={t("cleanup.domainScanning")} />
+      ) : scan.isError ? (
+        <EmptyState
+          icon={WarningIcon}
+          surface="card"
+          title={t("errors.generic")}
+          body={errorMessage(scan.error)}
+          action={{
+            label: t("common.retry"),
+            primary: true,
+            onClick: () => void scan.refetch(),
+          }}
+        />
+      ) : grouped.length === 0 ? (
+        <EmptyState
+          icon={BroomIcon}
+          surface="card"
+          title={t("cleanup.domainEmptyTitle")}
+          body={t("cleanup.domainEmptyBody")}
+        />
+      ) : (
+        <div className="pro-cleanup-groups">
+          {grouped.map(([groupName, groupItems]) => {
+            const firstItem = groupItems[0];
+            if (!firstItem) return null;
+            const GroupIcon = domainIcon(firstItem.domain);
+            const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
+            return (
+              <section key={groupName} className="pro-cleanup-card">
+                <header className="pro-cleanup-card-head">
+                  <div className="pro-cleanup-card-title">
+                    <RowMark>
+                      <GroupIcon size={15} />
+                    </RowMark>
+                    <strong>{groupName}</strong>
+                  </div>
+                  <SizeFigure
+                    value={formatBytes(groupTotal, locale)}
+                    size="sm"
+                  />
+                </header>
+                <div className="pro-cleanup-card-list">
+                  {groupItems.map((item) => {
+                    const checked = selected.has(item.id);
+                    const blocked = Boolean(item.blocked_by_running_app);
+                    return (
+                      <div
+                        key={item.id}
+                        className={cn(
+                          "pro-cleanup-row",
+                          checked && "is-selected",
+                          blocked && "is-blocked",
+                        )}
+                      >
+                        <label className="cleanup-check">
+                          <Checkbox
+                            checked={checked}
+                            disabled={blocked}
+                            onChange={() => toggleItem(item.id)}
+                            aria-label={item.label}
+                          />
+                        </label>
+                        <div className="pro-cleanup-row-copy">
+                          <div className="pro-cleanup-row-title">
+                            <span>{item.label}</span>
+                            <Tag
+                              tone={
+                                item.safety === "safe"
+                                  ? "live"
+                                  : item.safety === "risky"
+                                    ? "warning"
+                                    : "neutral"
+                              }
+                            >
+                              {item.safety === "safe"
+                                ? t("cleanup.safe")
+                                : item.safety === "risky"
+                                  ? t("cleanup.risky")
+                                  : t("cleanup.reviewLabel")}
+                            </Tag>
+                            {item.action === "sqlite_vacuum" ? (
+                              <Tag tone="quiet">SQLite VACUUM</Tag>
+                            ) : null}
+                            {item.requires_elevation ? (
+                              <Tag tone="warning">
+                                {t("cleanup.adminRequired")}
+                              </Tag>
+                            ) : null}
+                            {blocked ? (
+                              <Tag tone="warning">
+                                {t("cleanup.browserRunningBadge", {
+                                  app: item.blocked_by_running_app,
+                                })}
+                              </Tag>
+                            ) : null}
+                          </div>
+                          <p className="pro-cleanup-row-detail">
+                            {item.detail}
+                          </p>
+                          <p className="pro-cleanup-row-path" dir="ltr">
+                            {compactPath(item.path, 80)}
+                          </p>
+                        </div>
+                        <SizeFigure
+                          value={formatBytes(item.bytes, locale)}
+                          size="sm"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      <SelectionBar
+        label={t("cleanup.selectedCount", { count: selectedItems.length })}
+        value={formatBytes(selectedBytes, locale)}
+        hint={selectedItems.length === 0 ? t("cleanup.selectHint") : undefined}
+      >
+        {selectedItems.length > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={clearSelection}
+            disabled={execute.isPending}
+          >
+            {t("cleanup.clearSelection")}
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="danger-ghost"
+          disabled={selectedItems.length === 0 || execute.isPending}
+          onClick={() => void runClean(true)}
+        >
+          {t("cleanup.deletePermanently")}
+        </Button>
+        <Button
+          type="button"
+          variant="primary"
+          disabled={selectedItems.length === 0 || execute.isPending}
+          loading={execute.isPending}
+          onClick={() => void runClean(false)}
+        >
+          {t("cleanup.cleanSelected")}
+        </Button>
+      </SelectionBar>
+    </div>
+  );
+}
+
+export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const toast = useAppStore((s) => s.toast);
+  const queryClient = useQueryClient();
+  const [restoringPath, setRestoringPath] = useState<string | null>(null);
+  const [emptyingMount, setEmptyingMount] = useState<string | null>(null);
+
+  const overview = useQuery({
+    queryKey: ["trashOverview"],
+    queryFn: () =>
+      typeof api.trashOverview === "function"
+        ? api.trashOverview()
+        : Promise.resolve(null),
+  });
+
+  const restore = useMutation({
+    mutationFn: (pathB64: string) => api.trashRestore(pathB64),
+    onSuccess: (res) => {
+      setRestoringPath(null);
+      toast({
+        title: t("cleanup.trashRestoredTitle"),
+        message: t("cleanup.trashRestoredBody", {
+          path: compactPath(res.restored_path, 52),
+        }),
+        tone: "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      onChanged();
+    },
+    onError: (err) => {
+      setRestoringPath(null);
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const emptyVolume = useMutation({
+    mutationFn: (mount: string) => api.trashEmptyVolume(mount, true),
+    onSuccess: (res) => {
+      setEmptyingMount(null);
+      toast({
+        title: t("cleanup.trashEmptiedTitle"),
+        message: t("cleanup.trashEmptiedBody", {
+          count: formatCount(res.removed, locale),
+          size: formatBytes(res.bytes, locale),
+        }),
+        tone: "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      onChanged();
+    },
+    onError: (err) => {
+      setEmptyingMount(null);
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const data = overview.data;
+  if (!data || !data.supported) return null;
+
+  const externalVolumes = data.volumes.filter((v) => v.is_external);
+
+  return (
+    <div className="trash-browser">
+      {externalVolumes.length > 0 ? (
+        <section className="pro-cleanup-card">
+          <header className="pro-cleanup-card-head">
+            <div className="pro-cleanup-card-title">
+              <RowMark>
+                <HardDrivesIcon size={15} />
+              </RowMark>
+              <strong>{t("cleanup.externalTrashTitle")}</strong>
+            </div>
+          </header>
+          <div className="pro-cleanup-card-list">
+            {externalVolumes.map((vol) => (
+              <div key={vol.volume_id} className="pro-cleanup-row">
+                <div className="pro-cleanup-row-copy">
+                  <div className="pro-cleanup-row-title">
+                    <span>{vol.volume_name}</span>
+                    <Tag tone="quiet">{vol.mount}</Tag>
+                  </div>
+                  <p className="pro-cleanup-row-detail">
+                    {t("cleanup.trashStats", {
+                      count: formatCount(vol.items, locale),
+                      size: formatBytes(vol.bytes, locale),
+                    })}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger-ghost"
+                  disabled={vol.items === 0 || emptyingMount === vol.mount}
+                  loading={emptyingMount === vol.mount}
+                  onClick={async () => {
+                    const ok = await confirmDestructive({
+                      title: t("cleanup.emptyTrashConfirmTitle"),
+                      message: t("cleanup.emptyTrashConfirmBody", {
+                        count: formatCount(vol.items, locale),
+                        size: formatBytes(vol.bytes, locale),
+                      }),
+                      okLabel: t("cleanup.emptyTrash"),
+                      cancelLabel: t("common.cancel"),
+                      tone: "danger",
+                    });
+                    if (ok) {
+                      setEmptyingMount(vol.mount);
+                      emptyVolume.mutate(vol.mount);
+                    }
+                  }}
+                >
+                  {t("cleanup.emptyTrash")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {data.entries.length > 0 ? (
+        <section className="pro-cleanup-card">
+          <header className="pro-cleanup-card-head">
+            <div className="pro-cleanup-card-title">
+              <RowMark>
+                <TrashIcon size={15} />
+              </RowMark>
+              <strong>{t("cleanup.trashBrowserTitle")}</strong>
+            </div>
+            <SizeFigure
+              value={formatBytes(data.total_bytes, locale)}
+              size="sm"
+            />
+          </header>
+          <div className="pro-cleanup-card-list">
+            {data.entries.map((entry) => (
+              <div key={entry.path_b64} className="pro-cleanup-row">
+                <div className="pro-cleanup-row-copy">
+                  <div className="pro-cleanup-row-title">
+                    <span dir="auto">{entry.name}</span>
+                    {entry.is_external ? (
+                      <Tag tone="quiet">{entry.volume_name}</Tag>
+                    ) : null}
+                  </div>
+                  {entry.original_path ? (
+                    <p className="pro-cleanup-row-path" dir="ltr">
+                      {compactPath(entry.original_path, 72)}
+                    </p>
+                  ) : null}
+                </div>
+                <SizeFigure
+                  value={formatBytes(entry.bytes, locale)}
+                  caption={
+                    entry.deleted_at
+                      ? formatRelative(
+                          new Date(entry.deleted_at * 1000).toISOString(),
+                          locale,
+                        )
+                      : undefined
+                  }
+                  size="sm"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={restoringPath === entry.path_b64}
+                  loading={restoringPath === entry.path_b64}
+                  onClick={() => {
+                    setRestoringPath(entry.path_b64);
+                    restore.mutate(entry.path_b64);
+                  }}
+                >
+                  {t("cleanup.trashRestore")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+export function AutomationView() {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const toast = useAppStore((s) => s.toast);
+  const queryClient = useQueryClient();
+
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settingsGet,
+  });
+
+  const [newName, setNewName] = useState("");
+  const [newFolder, setNewFolder] = useState("");
+  const [newMinAge, setNewMinAge] = useState("30");
+  const [newMinSize, setNewMinSize] = useState("0");
+  const [newExtensions, setNewExtensions] = useState("dmg, pkg, zip");
+  const [newAction, setNewAction] = useState<RuleAction>("trash");
+  const [newRecursive, setNewRecursive] = useState(false);
+  const [preview, setPreview] = useState<HygieneRulePreview | null>(null);
+
+  const settings = settingsQuery.data;
+  const schedule = settings?.scheduled_scan ?? DEFAULT_SCHEDULE;
+  const rules = settings?.hygiene_rules ?? [];
+
+  const saveSettings = useMutation({
+    mutationFn: (next: Settings) => api.settingsSet(next),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["settings"], saved);
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const runScheduledNow = useMutation({
+    mutationFn: () => api.scheduledScanRunNow(),
+    onSuccess: () => {
+      toast({
+        title: t("cleanup.scheduledScanRanTitle"),
+        message: t("cleanup.scheduledScanRanBody"),
+        tone: "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["history"] });
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const previewRule = useMutation({
+    mutationFn: (rule: HygieneRule) => api.hygieneRulePreview(rule),
+    onSuccess: (res) => setPreview(res),
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const runRule = useMutation({
+    mutationFn: (rule: HygieneRule) => api.hygieneRuleRun(rule, false),
+    onSuccess: (res) => {
+      toast({
+        title: t("cleanup.hygieneRuleRanTitle"),
+        message: t("cleanup.hygieneRuleRanBody", {
+          count: formatCount(res.trashed, locale),
+          size: formatBytes(res.bytes, locale),
+        }),
+        tone: res.failed > 0 ? "neutral" : "success",
+      });
+      setPreview(null);
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const updateSchedule = (patch: Partial<ScheduledScanConfig>) => {
+    if (!settings) return;
+    saveSettings.mutate({
+      ...settings,
+      scheduled_scan: { ...schedule, ...patch },
+    });
+  };
+
+  const updateRules = (nextRules: HygieneRule[]) => {
+    if (!settings) return;
+    saveSettings.mutate({
+      ...settings,
+      hygiene_rules: nextRules,
+    });
+  };
+
+  const addRule = () => {
+    if (!settings || !newFolder.trim()) return;
+    const exts = newExtensions
+      .split(",")
+      .map((e) => e.trim().replace(/^\./, "").toLowerCase())
+      .filter(Boolean);
+    const rule: HygieneRule = {
+      id: `rule-${Date.now()}`,
+      name: newName.trim() || compactPath(newFolder.trim(), 32),
+      enabled: true,
+      folder: newFolder.trim(),
+      min_age_days: Math.max(0, Number.parseInt(newMinAge, 10) || 0),
+      min_size_mb: Math.max(0, Number.parseInt(newMinSize, 10) || 0),
+      extensions: exts,
+      name_pattern: null,
+      recursive: newRecursive,
+      action: newAction,
+      last_run_at: null,
+    };
+    updateRules([...rules, rule]);
+    setNewName("");
+    setNewFolder("");
+  };
+
+  if (settingsQuery.isLoading) {
+    return <InlineLoading label={t("common.loading")} />;
+  }
+
+  return (
+    <div className="pro-cleanup-view">
+      <section className="pro-cleanup-card">
+        <header className="pro-cleanup-card-head">
+          <div className="pro-cleanup-card-title">
+            <RowMark>
+              <CalendarBlankIcon size={15} />
+            </RowMark>
+            <div>
+              <strong>{t("cleanup.scheduledScanTitle")}</strong>
+              <p className="pro-cleanup-row-detail">
+                {t("cleanup.scheduledScanBody")}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            loading={runScheduledNow.isPending}
+            onClick={() => runScheduledNow.mutate()}
+          >
+            {t("cleanup.runScanNow")}
+          </Button>
+        </header>
+        <div className="pro-automation-grid">
+          <label className="pro-cleanup-toggle">
+            <Checkbox
+              checked={schedule.enabled}
+              onChange={(e) => updateSchedule({ enabled: e.target.checked })}
+              aria-label={t("cleanup.scheduledScanEnable")}
+            />
+            <span>{t("cleanup.scheduledScanEnable")}</span>
+          </label>
+          <div className="pro-automation-field">
+            <span>{t("cleanup.scheduledScanCadence")}</span>
+            <Select
+              aria-label={t("cleanup.scheduledScanCadence")}
+              value={String(schedule.interval_hours)}
+              onValueChange={(v) =>
+                updateSchedule({ interval_hours: Number(v) })
+              }
+              options={[
+                { value: "24", label: t("cleanup.cadenceDaily") },
+                { value: "72", label: t("cleanup.cadenceEvery3Days") },
+                { value: "168", label: t("cleanup.cadenceWeekly") },
+                { value: "720", label: t("cleanup.cadenceMonthly") },
+              ]}
+            />
+          </div>
+          {schedule.last_run_at ? (
+            <p className="pro-cleanup-row-detail">
+              {t("cleanup.lastRan", {
+                when: formatRelative(
+                  new Date(schedule.last_run_at * 1000).toISOString(),
+                  locale,
+                ),
+              })}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="pro-cleanup-card">
+        <header className="pro-cleanup-card-head">
+          <div className="pro-cleanup-card-title">
+            <RowMark>
+              <ArrowCounterClockwiseIcon size={15} />
+            </RowMark>
+            <div>
+              <strong>{t("cleanup.hygieneRulesTitle")}</strong>
+              <p className="pro-cleanup-row-detail">
+                {t("cleanup.hygieneRulesBody")}
+              </p>
+            </div>
+          </div>
+        </header>
+
+        <div className="pro-rule-builder">
+          <TextField
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            label={t("cleanup.ruleNameLabel")}
+            placeholder={t("cleanup.ruleNamePlaceholder")}
+          />
+          <div className="pro-rule-folder-row">
+            <TextField
+              value={newFolder}
+              onChange={(e) => setNewFolder(e.target.value)}
+              label={t("cleanup.ruleFolderLabel")}
+              placeholder={t("cleanup.ruleFolderPlaceholder")}
+            />
+            <IconButton
+              type="button"
+              size="sm"
+              label={t("common.chooseFolder")}
+              onClick={async () => {
+                const picked = await api.pickFolder(t("common.chooseFolder"));
+                if (picked) setNewFolder(picked);
+              }}
+            >
+              <FolderOpenIcon />
+            </IconButton>
+          </div>
+          <div className="pro-rule-params">
+            <TextField
+              value={newMinAge}
+              numeric
+              onChange={(e) => setNewMinAge(e.target.value)}
+              label={t("cleanup.ruleMinAgeLabel")}
+              placeholder="30"
+            />
+            <TextField
+              value={newMinSize}
+              numeric
+              onChange={(e) => setNewMinSize(e.target.value)}
+              label={t("cleanup.ruleMinSizeLabel")}
+              placeholder="0"
+            />
+            <TextField
+              value={newExtensions}
+              onChange={(e) => setNewExtensions(e.target.value)}
+              label={t("cleanup.ruleExtensionsLabel")}
+              placeholder="dmg, pkg, zip"
+            />
+            <Select
+              aria-label={t("cleanup.ruleActionLabel")}
+              value={newAction}
+              onValueChange={(v) => setNewAction(v as RuleAction)}
+              options={[
+                { value: "trash", label: t("cleanup.moveToTrash") },
+                { value: "preview_only", label: t("cleanup.rulePreviewOnly") },
+              ]}
+            />
+          </div>
+          <div className="pro-rule-builder-footer">
+            <label className="pro-cleanup-toggle">
+              <Checkbox
+                checked={newRecursive}
+                onChange={(e) => setNewRecursive(e.target.checked)}
+                aria-label={t("cleanup.ruleRecursive")}
+              />
+              <span>{t("cleanup.ruleRecursive")}</span>
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={!newFolder.trim() || saveSettings.isPending}
+              onClick={addRule}
+            >
+              {t("cleanup.addRule")}
+            </Button>
+          </div>
+        </div>
+
+        {rules.length === 0 ? (
+          <EmptyState
+            icon={PlusIcon}
+            title={t("cleanup.hygieneRulesEmptyTitle")}
+            body={t("cleanup.hygieneRulesEmptyBody")}
+          />
+        ) : (
+          <div className="pro-cleanup-card-list">
+            {rules.map((rule) => (
+              <div key={rule.id} className="pro-cleanup-row">
+                <label className="cleanup-check">
+                  <Checkbox
+                    checked={rule.enabled}
+                    onChange={(e) =>
+                      updateRules(
+                        rules.map((r) =>
+                          r.id === rule.id
+                            ? { ...r, enabled: e.target.checked }
+                            : r,
+                        ),
+                      )
+                    }
+                    aria-label={rule.name}
+                  />
+                </label>
+                <div className="pro-cleanup-row-copy">
+                  <div className="pro-cleanup-row-title">
+                    <strong>{rule.name}</strong>
+                    <Tag tone={rule.action === "trash" ? "live" : "quiet"}>
+                      {rule.action === "trash"
+                        ? t("cleanup.moveToTrash")
+                        : t("cleanup.rulePreviewOnly")}
+                    </Tag>
+                  </div>
+                  <p className="pro-cleanup-row-path" dir="ltr">
+                    {compactPath(rule.folder, 72)}
+                  </p>
+                  <p className="pro-cleanup-row-detail">
+                    {t("cleanup.ruleSummary", {
+                      days: rule.min_age_days,
+                      mb: rule.min_size_mb,
+                      exts:
+                        rule.extensions.length > 0
+                          ? rule.extensions.join(", ")
+                          : "*",
+                    })}
+                  </p>
+                </div>
+                <div className="pro-rule-actions">
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("cleanup.previewRule")}
+                    onClick={() => previewRule.mutate(rule)}
+                  >
+                    <EyeIcon />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("cleanup.runRuleNow")}
+                    onClick={() => runRule.mutate(rule)}
+                  >
+                    <PlayIcon />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("cleanup.deleteRule")}
+                    onClick={() =>
+                      updateRules(rules.filter((r) => r.id !== rule.id))
+                    }
+                  >
+                    <TrashIcon />
+                  </IconButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {preview ? (
+          <div className="pro-rule-preview">
+            <Notice variant="note">
+              {t("cleanup.rulePreviewSummary", {
+                name: preview.rule_name,
+                count: formatCount(preview.matched_items.length, locale),
+                size: formatBytes(preview.total_bytes, locale),
+              })}
+            </Notice>
+            {preview.matched_items.slice(0, 12).map((item) => (
+              <div key={item.path} className="pro-rule-preview-item">
+                <span dir="auto">{item.name}</span>
+                <SizeFigure
+                  value={formatBytes(item.bytes, locale)}
+                  caption={t("cleanup.daysCount", { count: item.age_days })}
+                  size="sm"
+                />
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}

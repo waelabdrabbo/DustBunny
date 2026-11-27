@@ -51,8 +51,10 @@ import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
 import DuplicateGroupList, {
   applyKeptChoice,
+  groupSimilarity,
   keptMember,
 } from "./DuplicateGroupRow";
+import { TrashBrowserSection } from "./ProCleanupViews";
 import ExportDialog from "@/components/ExportDialog";
 import Select from "@/components/Select";
 import type {
@@ -66,6 +68,8 @@ import type {
   DuplicateMember,
   DuplicateScanResult,
   FileType,
+  PerceptualHashAlgorithm,
+  SimilarMediaOptions,
 } from "@/lib/types";
 
 import Button from "@/components/Button";
@@ -311,6 +315,13 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [keepRule, setKeepRule] = useState<DuplicateKeepRule>("oldest");
   const [preferFolder, setPreferFolder] = useState<string | null>(null);
   const [includeSimilar, setIncludeSimilar] = useState(false);
+  const [similarOptions, setSimilarOptions] = useState<SimilarMediaOptions>({
+    threshold_pct: 90,
+    algorithm: "d_hash",
+    include_video: false,
+    include_audio: false,
+  });
+  const [zeroLossBusy, setZeroLossBusy] = useState(false);
   const [duplicateData, setDuplicateData] =
     useState<DuplicateScanResult | null>(null);
   const [duplicateBusy, setDuplicateBusy] = useState<"scan" | "rule" | null>(
@@ -918,6 +929,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       similar: boolean,
       rule: DuplicateKeepRule,
       prefer: string | null,
+      optionsOverride?: SimilarMediaOptions,
     ) => {
       const run = ++duplicateRun.current;
       cancelingDuplicateScan.current = false;
@@ -925,7 +937,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setDuplicateBusy("scan");
       setDuplicateError(null);
       try {
-        const result = await api.duplicatesScan(scanId, similar, rule, prefer);
+        const result = optionsOverride
+          ? await api.duplicatesScan(
+              scanId,
+              similar,
+              rule,
+              prefer,
+              optionsOverride,
+            )
+          : await api.duplicatesScan(scanId, similar, rule, prefer);
         if (run !== duplicateRun.current) return;
         cancelingDuplicateScan.current = false;
         setCancelingDuplicates(false);
@@ -942,6 +962,99 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     },
     [adoptDuplicateResult, scanId],
   );
+
+  const updateSimilarOptions = useCallback(
+    (patch: Partial<SimilarMediaOptions>) => {
+      const next = { ...similarOptions, ...patch };
+      setSimilarOptions(next);
+      if (includeSimilar) {
+        void runDuplicateScan(true, keepRule, preferFolder, next);
+      }
+    },
+    [includeSimilar, keepRule, preferFolder, runDuplicateScan, similarOptions],
+  );
+
+  const selectedExactGroups = useMemo(() => {
+    const groups = duplicateData?.groups ?? [];
+    return groups
+      .filter((group) => groupSimilarity(group) === null)
+      .map((group) => {
+        const kept = keptMember(group);
+        const targets = group.members.filter(
+          (member) => !member.kept && selected.has(member.node_id),
+        );
+        return kept && targets.length > 0 ? { kept, targets } : null;
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [duplicateData?.groups, selected]);
+
+  const runZeroLossDedup = useCallback(async () => {
+    if (selectedExactGroups.length === 0 || zeroLossBusy) return;
+    const totalTargets = selectedExactGroups.reduce(
+      (sum, entry) => sum + entry.targets.length,
+      0,
+    );
+    const totalReclaim = selectedExactGroups.reduce(
+      (sum, entry) =>
+        sum + entry.targets.reduce((acc, m) => acc + m.allocated, 0),
+      0,
+    );
+    const confirmed = await confirmDestructive({
+      title: t("cleanup.zeroLossConfirmTitle"),
+      message: t("cleanup.zeroLossConfirmBody", {
+        count: formatCount(totalTargets, locale),
+        size: formatBytes(totalReclaim, locale),
+      }),
+      okLabel: t("cleanup.zeroLossAction"),
+      cancelLabel: t("common.cancel"),
+      tone: "primary",
+    });
+    if (!confirmed) return;
+
+    setZeroLossBusy(true);
+    let replaced = 0;
+    let bytesReclaimed = 0;
+    let failed = 0;
+    try {
+      for (const entry of selectedExactGroups) {
+        const res = await api.duplicatesDeduplicateZeroLoss(
+          scanId,
+          entry.kept.path_b64,
+          entry.targets.map((m) => m.path_b64),
+          "auto",
+        );
+        replaced += res.replaced;
+        bytesReclaimed += res.bytes_reclaimed;
+        failed += res.failed;
+      }
+      toast({
+        title: t("cleanup.zeroLossDoneTitle"),
+        message: t("cleanup.zeroLossDoneBody", {
+          count: formatCount(replaced, locale),
+          size: formatBytes(bytesReclaimed, locale),
+        }),
+        tone: failed > 0 ? "neutral" : "success",
+      });
+      setSelected(new Set());
+      setDuplicateData(null);
+      setDuplicateEpoch((v) => v + 1);
+      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    } catch (err) {
+      fail(err);
+    } finally {
+      setZeroLossBusy(false);
+    }
+  }, [
+    fail,
+    locale,
+    queryClient,
+    scanId,
+    selectedExactGroups,
+    t,
+    toast,
+    zeroLossBusy,
+  ]);
 
   const applyDuplicateRule = useCallback(
     async (
@@ -1563,6 +1676,84 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   />
                   <span>{t("cleanup.includeSimilar")}</span>
                 </label>
+                {selectedExactGroups.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    loading={zeroLossBusy}
+                    disabled={duplicateBusy !== null || zeroLossBusy}
+                    onClick={() => void runZeroLossDedup()}
+                  >
+                    {t("cleanup.zeroLossAction")}
+                  </Button>
+                ) : null}
+                {includeSimilar ? (
+                  <div className="cleanup-similar-options">
+                    <div className="cleanup-duplicates-field">
+                      <span>{t("cleanup.similarAlgoLabel")}</span>
+                      <Select
+                        className="compact"
+                        aria-label={t("cleanup.similarAlgoLabel")}
+                        value={similarOptions.algorithm}
+                        disabled={duplicateBusy !== null}
+                        onValueChange={(v) =>
+                          updateSimilarOptions({
+                            algorithm: v as PerceptualHashAlgorithm,
+                          })
+                        }
+                        options={[
+                          { value: "d_hash", label: "dHash" },
+                          { value: "p_hash", label: "pHash (DCT)" },
+                        ]}
+                      />
+                    </div>
+                    <div className="cleanup-duplicates-field">
+                      <span>{t("cleanup.similarThresholdLabel")}</span>
+                      <Select
+                        className="compact"
+                        aria-label={t("cleanup.similarThresholdLabel")}
+                        value={String(similarOptions.threshold_pct)}
+                        disabled={duplicateBusy !== null}
+                        onValueChange={(v) =>
+                          updateSimilarOptions({ threshold_pct: Number(v) })
+                        }
+                        options={[
+                          { value: "80", label: "80%" },
+                          { value: "85", label: "85%" },
+                          { value: "90", label: "90%" },
+                          { value: "95", label: "95%" },
+                        ]}
+                      />
+                    </div>
+                    <label className="cleanup-similar-toggle">
+                      <Checkbox
+                        checked={similarOptions.include_video}
+                        disabled={duplicateBusy !== null}
+                        onChange={(e) =>
+                          updateSimilarOptions({
+                            include_video: e.target.checked,
+                          })
+                        }
+                        aria-label={t("cleanup.similarVideos")}
+                      />
+                      <span>{t("cleanup.similarVideos")}</span>
+                    </label>
+                    <label className="cleanup-similar-toggle">
+                      <Checkbox
+                        checked={similarOptions.include_audio}
+                        disabled={duplicateBusy !== null}
+                        onChange={(e) =>
+                          updateSimilarOptions({
+                            include_audio: e.target.checked,
+                          })
+                        }
+                        aria-label={t("cleanup.similarAudio")}
+                      />
+                      <span>{t("cleanup.similarAudio")}</span>
+                    </label>
+                  </div>
+                ) : null}
                 {duplicateBusy === "scan" ? (
                   <>
                     <span className="duplicate-scan-status" role="status">
@@ -1644,41 +1835,53 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           ) : null}
 
           {category === "trash" && trashInfo.data?.supported ? (
-            <div className="cleanup-trash-bar">
-              <div className="cleanup-trash-copy">
-                <strong>
-                  {trashInfo.data.restricted
-                    ? t("cleanup.trashRestricted")
-                    : t("cleanup.trashStats", {
-                        count: formatCount(trashInfo.data.items, locale),
-                        size: formatBytes(trashInfo.data.bytes, locale),
-                      })}
-                </strong>
+            <>
+              <div className="cleanup-trash-bar">
+                <div className="cleanup-trash-copy">
+                  <strong>
+                    {trashInfo.data.restricted
+                      ? t("cleanup.trashRestricted")
+                      : t("cleanup.trashStats", {
+                          count: formatCount(trashInfo.data.items, locale),
+                          size: formatBytes(trashInfo.data.bytes, locale),
+                        })}
+                  </strong>
+                </div>
+                <div className="cleanup-trash-actions">
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    onClick={() => void api.openTrash().catch(fail)}
+                    label={t("cleanup.openTrash")}
+                  >
+                    <ArrowSquareOutIcon />
+                  </IconButton>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger-ghost"
+                    disabled={
+                      emptyTrash.isPending ||
+                      (!trashInfo.data.restricted && trashInfo.data.items === 0)
+                    }
+                    loading={emptyTrash.isPending}
+                    onClick={() => void requestEmptyTrash()}
+                  >
+                    {t("cleanup.emptyTrash")}
+                  </Button>
+                </div>
               </div>
-              <div className="cleanup-trash-actions">
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => void api.openTrash().catch(fail)}
-                  label={t("cleanup.openTrash")}
-                >
-                  <ArrowSquareOutIcon />
-                </IconButton>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="danger-ghost"
-                  disabled={
-                    emptyTrash.isPending ||
-                    (!trashInfo.data.restricted && trashInfo.data.items === 0)
-                  }
-                  loading={emptyTrash.isPending}
-                  onClick={() => void requestEmptyTrash()}
-                >
-                  {t("cleanup.emptyTrash")}
-                </Button>
-              </div>
-            </div>
+              <TrashBrowserSection
+                onChanged={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["cleanupScan", scanId],
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: ["cleanupActivity"],
+                  });
+                }}
+              />
+            </>
           ) : null}
 
           <Toolbar className="cleanup-list-tools">

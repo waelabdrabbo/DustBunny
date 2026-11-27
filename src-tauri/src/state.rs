@@ -515,6 +515,15 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    pub fn save_settings(&self, mut next: Settings) -> dustbunny_core::Result<Settings> {
+        next.sanitize();
+        next.save(&self.store.paths.settings_file)?;
+        if let Ok(mut slot) = self.settings.write() {
+            *slot = next.clone();
+        }
+        Ok(next)
+    }
+
     /// The platform's cleanup profile and installed-app catalog. Walking
     /// `/Applications` and parsing a plist per bundle is worth keeping.
     pub fn cleanup_environment(&self) -> Arc<CleanupEnvironment> {

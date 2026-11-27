@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   FolderOpenIcon,
   HardDriveIcon,
@@ -19,6 +20,7 @@ import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import type { CleanupCategory } from "@/lib/types";
 import Page from "@/app/Page";
 import CleanupPanel from "./CleanupPanel";
+import { AutomationView, DomainCleanersView } from "./ProCleanupViews";
 import { useSmartCleanup } from "./useSmartCleanup";
 import AccessNotice from "@/features/access/AccessNotice";
 
@@ -29,8 +31,11 @@ import TextButton from "@/components/TextButton";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
+import SegmentedControl from "@/components/SegmentedControl";
 import Tooltip from "@/components/Tooltip";
 import Chip from "@/components/Chip";
+
+type CleanupTab = "smart" | "domains" | "automation";
 /** The categories the first screen explains, in the order it explains them. */
 const introCategories: CleanupCategory[] = [
   "developer_artifacts",
@@ -46,6 +51,7 @@ const introCategories: CleanupCategory[] = [
 export default function CleanupPage() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
+  const [tab, setTab] = useState<CleanupTab>("smart");
   const {
     phase,
     scanId,
@@ -86,7 +92,7 @@ export default function CleanupPage() {
   return (
     <Page
       className="cleanup-page"
-      mode={results ? "fill" : "scroll"}
+      mode={tab === "smart" && results ? "fill" : "scroll"}
       footer={
         phase !== "unavailable" ? (
           <PageFooter note={t("cleanup.safetyShort")} />
@@ -97,26 +103,40 @@ export default function CleanupPage() {
           title={t("cleanup.title")}
           subtitle={t("cleanup.subtitle")}
           actions={
-            results && scanId ? (
-              <>
-                <Button
-                  variant={hasItems ? "ghost" : "primary"}
-                  disabled={busy}
-                  loading={busy}
-                  onClick={rescan}
-                >
-                  {t("scan.rescan")}
-                </Button>
-                <IconButton
-                  type="button"
-                  disabled={busy}
-                  onClick={pickAndStart}
-                  label={t("common.chooseFolder")}
-                >
-                  <FolderOpenIcon />
-                </IconButton>
-              </>
-            ) : null
+            <>
+              {phase !== "unavailable" ? (
+                <SegmentedControl
+                  label={t("cleanup.viewSwitcherLabel")}
+                  value={tab}
+                  onChange={setTab}
+                  options={[
+                    { value: "smart", label: t("cleanup.tabSmart") },
+                    { value: "domains", label: t("cleanup.tabDomains") },
+                    { value: "automation", label: t("cleanup.tabAutomation") },
+                  ]}
+                />
+              ) : null}
+              {tab === "smart" && results && scanId ? (
+                <>
+                  <Button
+                    variant={hasItems ? "ghost" : "primary"}
+                    disabled={busy}
+                    loading={busy}
+                    onClick={rescan}
+                  >
+                    {t("scan.rescan")}
+                  </Button>
+                  <IconButton
+                    type="button"
+                    disabled={busy}
+                    onClick={pickAndStart}
+                    label={t("common.chooseFolder")}
+                  >
+                    <FolderOpenIcon />
+                  </IconButton>
+                </>
+              ) : null}
+            </>
           }
         />
       }
@@ -130,7 +150,15 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "idle" ? (
+      {phase !== "unavailable" && tab === "domains" ? (
+        <DomainCleanersView />
+      ) : null}
+
+      {phase !== "unavailable" && tab === "automation" ? (
+        <AutomationView />
+      ) : null}
+
+      {tab === "smart" && phase === "idle" ? (
         <section
           className="cleanup-start"
           aria-labelledby="cleanup-start-title"
@@ -177,9 +205,11 @@ export default function CleanupPage() {
         </section>
       ) : null}
 
-      {phase === "idle" ? <AccessNotice variant="inline" /> : null}
+      {tab === "smart" && phase === "idle" ? (
+        <AccessNotice variant="inline" />
+      ) : null}
 
-      {phase === "idle" ? (
+      {tab === "smart" && phase === "idle" ? (
         <section
           className="cleanup-catalogue"
           aria-labelledby="cleanup-catalogue-title"
@@ -202,7 +232,7 @@ export default function CleanupPage() {
         </section>
       ) : null}
 
-      {phase === "scanning" ? (
+      {tab === "smart" && phase === "scanning" ? (
         <section className="cleanup-scan-card" aria-busy="true">
           <div className="cleanup-scan-head">
             <div>
@@ -255,7 +285,7 @@ export default function CleanupPage() {
         </section>
       ) : null}
 
-      {phase === "analyzing" ? (
+      {tab === "smart" && phase === "analyzing" ? (
         <EmptyState
           busy
           size="large"
@@ -265,7 +295,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "failed" ? (
+      {tab === "smart" && phase === "failed" ? (
         <EmptyState
           icon={WarningIcon}
           size="large"
@@ -287,7 +317,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "canceled" ? (
+      {tab === "smart" && phase === "canceled" ? (
         <EmptyState
           icon={StopIcon}
           size="large"
@@ -308,7 +338,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "missing" ? (
+      {tab === "smart" && phase === "missing" ? (
         <EmptyState
           icon={HardDriveIcon}
           size="large"
@@ -329,7 +359,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "read-only" ? (
+      {tab === "smart" && phase === "read-only" ? (
         <EmptyState
           icon={HardDriveIcon}
           size="large"
@@ -345,7 +375,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {phase === "error" ? (
+      {tab === "smart" && phase === "error" ? (
         <EmptyState
           icon={WarningIcon}
           size="large"
@@ -367,7 +397,7 @@ export default function CleanupPage() {
         />
       ) : null}
 
-      {results && scanId && summary ? (
+      {tab === "smart" && results && scanId && summary ? (
         <>
           <AccessNotice variant="inline" />
           <p className="cleanup-result-meta">

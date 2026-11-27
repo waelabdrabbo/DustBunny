@@ -83,7 +83,90 @@ fn refresh_companion(
     if due {
         *last_alert_check = Some(Instant::now());
         alerts::check_and_notify(app, volumes);
+        run_due_automation(app);
     }
+}
+
+fn run_due_automation(app: &AppHandle) {
+    if scan_running(app) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let now = dustbunny_core::automation::now_unix();
+
+    if dustbunny_core::automation::is_scheduled_scan_due(&settings.scheduled_scan, now) {
+        let app_clone = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("dustbunny-scheduled-scan".to_owned())
+            .spawn(move || {
+                if let Err(err) = crate::commands::run_scheduled_scan_sync(&app_clone) {
+                    tracing::warn!(?err, "scheduled background scan failed");
+                }
+            });
+    }
+
+    let due_rules: Vec<_> = settings
+        .hygiene_rules
+        .iter()
+        .filter(|rule| dustbunny_core::automation::is_rule_due(rule, now))
+        .cloned()
+        .collect();
+    if due_rules.is_empty() {
+        return;
+    }
+
+    let data_root = state.store.paths.root.clone();
+    let user_protected: Vec<std::path::PathBuf> = settings
+        .protect_user_paths
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    let app_clone = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("dustbunny-hygiene-rules".to_owned())
+        .spawn(move || {
+            let mut updated_ids = Vec::new();
+            for rule in due_rules {
+                match dustbunny_core::automation::execute_hygiene_rule(
+                    &rule,
+                    &data_root,
+                    &user_protected,
+                    false,
+                    now,
+                ) {
+                    Ok(res) => {
+                        updated_ids.push(rule.id.clone());
+                        if res.trashed > 0 {
+                            let _ = crate::commands::append_pro_cleanup_journal(
+                                &data_root,
+                                "trash",
+                                &format!("rule:{}", rule.id),
+                                res.trashed,
+                                res.failed,
+                                res.bytes,
+                                &res.ran_at,
+                            );
+                            let _ = app_clone.emit("automation-rule-ran", &res);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(rule = %rule.name, ?err, "hygiene rule failed");
+                    }
+                }
+            }
+            if !updated_ids.is_empty() {
+                let st = app_clone.state::<AppState>();
+                let mut current = st.settings();
+                for rule in &mut current.hygiene_rules {
+                    if updated_ids.contains(&rule.id) {
+                        rule.last_run_at = Some(now);
+                    }
+                }
+                let _ = st.save_settings(current);
+                st.invalidate_cleanup_caches();
+            }
+        });
 }
 
 fn scan_running(app: &AppHandle) -> bool {

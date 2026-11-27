@@ -1,0 +1,1562 @@
+//! Domain-specific junk cleaners:
+//! - Profile-aware Browser Cleaner (Safari, Chrome, Arc, Brave, Edge, Firefox)
+//!   including SQLite VACUUM and running-browser guards
+//! - Mail, Messages & Chat attachment / media caches
+//! - iOS / iPadOS Device Backups (`MobileSync/Backup`)
+//! - Opt-in Scoped System-Wide Cleanup with strict allowlist validation
+
+use crate::cleanup::{CleanupFailure, SafetyLevel, validate_path_for_cleanup_with_protected};
+use crate::error::{Error, Result};
+use crate::store::{decode_path, encode_path};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainKind {
+    Browser,
+    Messaging,
+    IosBackup,
+    SystemWide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainActionKind {
+    DeletePath,
+    SqliteVacuum,
+    ElevatedDelete,
+    ElevatedJournalVacuum,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DomainItemMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freelist_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ios_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_backup_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udid: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DomainCleanerItem {
+    pub id: String,
+    pub domain: DomainKind,
+    pub group: String,
+    pub label: String,
+    pub detail: String,
+    pub path: String,
+    pub path_b64: String,
+    pub bytes: u64,
+    pub safety: SafetyLevel,
+    pub action: DomainActionKind,
+    pub requires_elevation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by_running_app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<DomainItemMetadata>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DomainCleanerScan {
+    pub items: Vec<DomainCleanerItem>,
+    pub total_bytes: u64,
+    pub running_browsers: Vec<String>,
+    pub scanned_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DomainCleanSelection {
+    pub path_b64: String,
+    pub action: DomainActionKind,
+    pub domain: DomainKind,
+    #[serde(default)]
+    pub browser_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DomainCleanResult {
+    pub cleaned: usize,
+    pub failed: usize,
+    pub bytes_reclaimed: u64,
+    pub errors: Vec<CleanupFailure>,
+    pub finished_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct DomainEnvironment {
+    pub home_dir: PathBuf,
+    pub system_library_caches: Option<PathBuf>,
+    pub private_var_folders: Option<PathBuf>,
+    pub windows_root: Option<PathBuf>,
+    pub linux_apt_archives: Option<PathBuf>,
+    pub linux_journal_dir: Option<PathBuf>,
+    pub running_processes: HashSet<String>,
+}
+
+impl DomainEnvironment {
+    pub fn current() -> Self {
+        let home_dir = crate::volumes::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let running_processes = detect_running_process_names();
+        Self {
+            home_dir,
+            system_library_caches: if cfg!(target_os = "macos") {
+                Some(PathBuf::from("/Library/Caches"))
+            } else {
+                None
+            },
+            private_var_folders: if cfg!(target_os = "macos") {
+                Some(PathBuf::from("/private/var/folders"))
+            } else {
+                None
+            },
+            windows_root: if cfg!(target_os = "windows") {
+                Some(PathBuf::from(
+                    std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned()),
+                ))
+            } else {
+                None
+            },
+            linux_apt_archives: if cfg!(target_os = "linux") {
+                Some(PathBuf::from("/var/cache/apt/archives"))
+            } else {
+                None
+            },
+            linux_journal_dir: if cfg!(target_os = "linux") {
+                Some(PathBuf::from("/var/log/journal"))
+            } else {
+                None
+            },
+            running_processes,
+        }
+    }
+}
+
+pub fn scan_domain_cleaners(include_system_wide: bool) -> DomainCleanerScan {
+    let env = DomainEnvironment::current();
+    scan_domain_cleaners_in(&env, include_system_wide)
+}
+
+pub fn scan_domain_cleaners_in(
+    env: &DomainEnvironment,
+    include_system_wide: bool,
+) -> DomainCleanerScan {
+    let mut items = Vec::new();
+    let running_browsers = detect_running_browsers(&env.running_processes);
+
+    scan_browsers(env, &running_browsers, &mut items);
+    scan_messaging_and_mail(env, &mut items);
+    scan_ios_backups(env, &mut items);
+    if include_system_wide {
+        scan_system_wide(env, &mut items);
+    }
+
+    items.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.group.cmp(&right.group))
+            .then_with(|| left.label.cmp(&right.label))
+    });
+    let total_bytes = items.iter().map(|item| item.bytes).sum();
+    DomainCleanerScan {
+        items,
+        total_bytes,
+        running_browsers: running_browsers.into_iter().collect(),
+        scanned_at: crate::now_rfc3339(),
+    }
+}
+
+fn detect_running_process_names() -> HashSet<String> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes()
+        .values()
+        .map(|proc_info| proc_info.name().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+fn detect_running_browsers(procs: &HashSet<String>) -> HashSet<String> {
+    let mut running = HashSet::new();
+    let specs: &[(&str, &[&str])] = &[
+        ("Safari", &["safari"]),
+        ("Google Chrome", &["google chrome", "chrome", "chrome.exe"]),
+        ("Arc", &["arc", "arc.exe"]),
+        ("Brave", &["brave browser", "brave", "brave.exe"]),
+        (
+            "Microsoft Edge",
+            &["microsoft edge", "msedge", "msedge.exe"],
+        ),
+        ("Firefox", &["firefox", "firefox-bin", "firefox.exe"]),
+    ];
+    for (label, needles) in specs {
+        if procs.iter().any(|p| {
+            needles
+                .iter()
+                .any(|n| p == *n || p.starts_with(&format!("{n} ")))
+        }) {
+            running.insert((*label).to_owned());
+        }
+    }
+    running
+}
+
+fn scan_browsers(
+    env: &DomainEnvironment,
+    running_browsers: &HashSet<String>,
+    out: &mut Vec<DomainCleanerItem>,
+) {
+    let home = &env.home_dir;
+    let running_guard = |browser: &str| -> Option<String> {
+        if running_browsers.contains(browser) {
+            Some(browser.to_owned())
+        } else {
+            None
+        }
+    };
+
+    // Safari (macOS)
+    let safari_targets: &[(&str, PathBuf, SafetyLevel, &str)] = &[
+        (
+            "Safari Cache",
+            home.join("Library/Caches/com.apple.Safari"),
+            SafetyLevel::Safe,
+            "Cached web assets and page previews.",
+        ),
+        (
+            "Safari WebKit Cache",
+            home.join("Library/Containers/com.apple.Safari/Data/Library/Caches"),
+            SafetyLevel::Safe,
+            "Sandboxed WebKit network cache.",
+        ),
+        (
+            "Safari Cookies",
+            home.join("Library/Containers/com.apple.Safari/Data/Library/Cookies"),
+            SafetyLevel::Risky,
+            "Site cookies and login sessions.",
+        ),
+        (
+            "Safari Website Data (IndexedDB & Service Workers)",
+            home.join("Library/Safari/Databases"),
+            SafetyLevel::Review,
+            "Offline site databases and local storage.",
+        ),
+    ];
+    for (label, path, safety, detail) in safari_targets {
+        if path.exists() {
+            let bytes = dir_or_file_size(path);
+            if bytes > 0 {
+                out.push(make_browser_item(
+                    "Safari",
+                    "Default",
+                    label,
+                    detail,
+                    path,
+                    bytes,
+                    *safety,
+                    DomainActionKind::DeletePath,
+                    running_guard("Safari"),
+                    None,
+                ));
+            }
+        }
+    }
+    let safari_history = home.join("Library/Safari/History.db");
+    if let Some(freelist) = sqlite_freelist_bytes(&safari_history)
+        && freelist >= 4096
+    {
+        out.push(make_browser_item(
+            "Safari",
+            "Default",
+            "Compact History database (SQLite VACUUM)",
+            "Reclaims unused freelist pages without deleting browsing history.",
+            &safari_history,
+            freelist,
+            SafetyLevel::Safe,
+            DomainActionKind::SqliteVacuum,
+            running_guard("Safari"),
+            Some(freelist),
+        ));
+    }
+
+    // Chromium-family browsers across macOS, Linux, and Windows
+    let chromium_roots: Vec<(&str, Vec<PathBuf>, Vec<PathBuf>)> = vec![
+        (
+            "Google Chrome",
+            vec![
+                home.join("Library/Application Support/Google/Chrome"),
+                home.join(".config/google-chrome"),
+                home.join("AppData/Local/Google/Chrome/User Data"),
+            ],
+            vec![
+                home.join("Library/Caches/Google/Chrome"),
+                home.join(".cache/google-chrome"),
+            ],
+        ),
+        (
+            "Arc",
+            vec![
+                home.join("Library/Application Support/Arc/User Data"),
+                home.join("AppData/Local/Packages/TheBrowserCompany.Arc_ttt1ap7aakyb4/LocalCache/Local/Arc/User Data"),
+            ],
+            vec![home.join("Library/Caches/company.thebrowser.Browser")],
+        ),
+        (
+            "Brave",
+            vec![
+                home.join("Library/Application Support/BraveSoftware/Brave-Browser"),
+                home.join(".config/BraveSoftware/Brave-Browser"),
+                home.join("AppData/Local/BraveSoftware/Brave-Browser/User Data"),
+            ],
+            vec![
+                home.join("Library/Caches/BraveSoftware/Brave-Browser"),
+                home.join(".cache/BraveSoftware/Brave-Browser"),
+            ],
+        ),
+        (
+            "Microsoft Edge",
+            vec![
+                home.join("Library/Application Support/Microsoft Edge"),
+                home.join(".config/microsoft-edge"),
+                home.join("AppData/Local/Microsoft/Edge/User Data"),
+            ],
+            vec![
+                home.join("Library/Caches/Microsoft Edge"),
+                home.join(".cache/microsoft-edge"),
+            ],
+        ),
+    ];
+
+    for (browser, data_roots, cache_roots) in chromium_roots {
+        let blocked = running_guard(browser);
+        for cache_root in cache_roots {
+            if !cache_root.is_dir() {
+                continue;
+            }
+            for profile in chromium_profiles(&cache_root) {
+                let profile_name = profile
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Default")
+                    .to_owned();
+                for sub in ["Cache", "Code Cache", "GPUCache"] {
+                    let target = profile.join(sub);
+                    if target.exists() {
+                        let bytes = dir_or_file_size(&target);
+                        if bytes > 0 {
+                            out.push(make_browser_item(
+                                browser,
+                                &profile_name,
+                                &format!("{sub} (System Cache)"),
+                                "Cached scripts, images, and compiled shaders.",
+                                &target,
+                                bytes,
+                                SafetyLevel::Safe,
+                                DomainActionKind::DeletePath,
+                                blocked.clone(),
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        for data_root in data_roots {
+            if !data_root.is_dir() {
+                continue;
+            }
+            for profile in chromium_profiles(&data_root) {
+                let profile_name = profile
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Default")
+                    .to_owned();
+                let profile_targets: &[(&str, &str, SafetyLevel, &str)] = &[
+                    (
+                        "Cache",
+                        "HTTP Cache",
+                        SafetyLevel::Safe,
+                        "Temporary cached web resources.",
+                    ),
+                    (
+                        "Code Cache",
+                        "JavaScript & WASM Code Cache",
+                        SafetyLevel::Safe,
+                        "Compiled script cache that regenerates automatically.",
+                    ),
+                    (
+                        "GPUCache",
+                        "GPU Shader Cache",
+                        SafetyLevel::Safe,
+                        "Compiled GPU pipeline cache.",
+                    ),
+                    (
+                        "Service Worker",
+                        "Service Workers",
+                        SafetyLevel::Review,
+                        "Offline web app workers and cached bundles.",
+                    ),
+                    (
+                        "IndexedDB",
+                        "IndexedDB Site Storage",
+                        SafetyLevel::Review,
+                        "Per-site structured databases; may reset offline web apps.",
+                    ),
+                    (
+                        "Sessions",
+                        "Open Tab Sessions",
+                        SafetyLevel::Risky,
+                        "Saved open tabs and window restore state.",
+                    ),
+                    (
+                        "Cookies",
+                        "Cookies",
+                        SafetyLevel::Risky,
+                        "Site cookies; clearing signs you out of websites.",
+                    ),
+                ];
+                for (sub, label, safety, detail) in profile_targets {
+                    let target = profile.join(sub);
+                    if target.exists() {
+                        let bytes = dir_or_file_size(&target);
+                        if bytes > 0 {
+                            out.push(make_browser_item(
+                                browser,
+                                &profile_name,
+                                label,
+                                detail,
+                                &target,
+                                bytes,
+                                *safety,
+                                DomainActionKind::DeletePath,
+                                blocked.clone(),
+                                None,
+                            ));
+                        }
+                    }
+                }
+                for db_name in ["History", "Favicons", "Web Data"] {
+                    let db_path = profile.join(db_name);
+                    if let Some(freelist) = sqlite_freelist_bytes(&db_path)
+                        && freelist >= 4096
+                    {
+                        out.push(make_browser_item(
+                            browser,
+                            &profile_name,
+                            &format!("Compact {db_name} database (SQLite VACUUM)"),
+                            "Reclaims empty SQLite pages without removing your data.",
+                            &db_path,
+                            freelist,
+                            SafetyLevel::Safe,
+                            DomainActionKind::SqliteVacuum,
+                            blocked.clone(),
+                            Some(freelist),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Firefox profiles across macOS, Linux, and Windows
+    let firefox_roots = [
+        home.join("Library/Application Support/Firefox/Profiles"),
+        home.join(".mozilla/firefox"),
+        home.join("AppData/Roaming/Mozilla/Firefox/Profiles"),
+    ];
+    let firefox_cache_roots = [
+        home.join("Library/Caches/Firefox/Profiles"),
+        home.join(".cache/mozilla/firefox"),
+        home.join("AppData/Local/Mozilla/Firefox/Profiles"),
+    ];
+    let ff_blocked = running_guard("Firefox");
+
+    for root in firefox_cache_roots {
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let profile_dir = entry.path();
+                if !profile_dir.is_dir() {
+                    continue;
+                }
+                let profile_name = entry.file_name().to_string_lossy().into_owned();
+                let cache2 = profile_dir.join("cache2");
+                if cache2.exists() {
+                    let bytes = dir_or_file_size(&cache2);
+                    if bytes > 0 {
+                        out.push(make_browser_item(
+                            "Firefox",
+                            &profile_name,
+                            "Disk Cache (cache2)",
+                            "Cached web content that Firefox rebuilds automatically.",
+                            &cache2,
+                            bytes,
+                            SafetyLevel::Safe,
+                            DomainActionKind::DeletePath,
+                            ff_blocked.clone(),
+                            None,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    for root in firefox_roots {
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let profile_dir = entry.path();
+                if !profile_dir.is_dir() {
+                    continue;
+                }
+                let profile_name = entry.file_name().to_string_lossy().into_owned();
+                if !profile_dir.join("places.sqlite").is_file()
+                    && !profile_dir.join("cookies.sqlite").is_file()
+                    && !profile_dir.join("storage").is_dir()
+                {
+                    continue;
+                }
+                let targets: &[(&str, &str, SafetyLevel, &str)] = &[
+                    (
+                        "sessionstore-backups",
+                        "Session Restore Backups",
+                        SafetyLevel::Review,
+                        "Previous tab session recovery files.",
+                    ),
+                    (
+                        "storage/default",
+                        "IndexedDB & Service Workers",
+                        SafetyLevel::Review,
+                        "Offline website databases and cached workers.",
+                    ),
+                    (
+                        "cookies.sqlite",
+                        "Cookies",
+                        SafetyLevel::Risky,
+                        "Site cookies; clearing signs you out of websites.",
+                    ),
+                ];
+                for (sub, label, safety, detail) in targets {
+                    let target = profile_dir.join(sub);
+                    if target.exists() {
+                        let bytes = dir_or_file_size(&target);
+                        if bytes > 0 {
+                            out.push(make_browser_item(
+                                "Firefox",
+                                &profile_name,
+                                label,
+                                detail,
+                                &target,
+                                bytes,
+                                *safety,
+                                DomainActionKind::DeletePath,
+                                ff_blocked.clone(),
+                                None,
+                            ));
+                        }
+                    }
+                }
+                for db_name in ["places.sqlite", "favicons.sqlite"] {
+                    let db_path = profile_dir.join(db_name);
+                    if let Some(freelist) = sqlite_freelist_bytes(&db_path)
+                        && freelist >= 4096
+                    {
+                        out.push(make_browser_item(
+                            "Firefox",
+                            &profile_name,
+                            &format!("Compact {db_name} (SQLite VACUUM)"),
+                            "Reclaims empty SQLite pages while preserving bookmarks and history.",
+                            &db_path,
+                            freelist,
+                            SafetyLevel::Safe,
+                            DomainActionKind::SqliteVacuum,
+                            ff_blocked.clone(),
+                            Some(freelist),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_browser_item(
+    browser: &str,
+    profile: &str,
+    label: &str,
+    detail: &str,
+    path: &Path,
+    bytes: u64,
+    safety: SafetyLevel,
+    action: DomainActionKind,
+    blocked_by_running_app: Option<String>,
+    freelist_bytes: Option<u64>,
+) -> DomainCleanerItem {
+    let path_b64 = encode_path(path);
+    DomainCleanerItem {
+        id: format!("browser:{browser}:{profile}:{label}:{path_b64}"),
+        domain: DomainKind::Browser,
+        group: format!("{browser} ({profile})"),
+        label: label.to_owned(),
+        detail: detail.to_owned(),
+        path: path.display().to_string(),
+        path_b64,
+        bytes,
+        safety,
+        action,
+        requires_elevation: false,
+        blocked_by_running_app,
+        metadata: Some(DomainItemMetadata {
+            browser_name: Some(browser.to_owned()),
+            profile_name: Some(profile.to_owned()),
+            freelist_bytes,
+            ..Default::default()
+        }),
+    }
+}
+
+fn chromium_profiles(root: &Path) -> Vec<PathBuf> {
+    let mut profiles = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "Default" || name.starts_with("Profile ") || name == "Guest Profile" {
+                profiles.push(path);
+            }
+        }
+    }
+    profiles.sort();
+    profiles
+}
+
+fn scan_messaging_and_mail(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+    let home = &env.home_dir;
+    let specs: &[(&str, &str, PathBuf, SafetyLevel, &str)] = &[
+        (
+            "Apple Mail",
+            "Mail Downloads",
+            home.join("Library/Containers/com.apple.mail/Data/Library/Mail Downloads"),
+            SafetyLevel::Safe,
+            "Local copies of email attachments opened from Mail; originals remain on the mail server.",
+        ),
+        (
+            "Apple Mail",
+            "Legacy Mail Downloads",
+            home.join("Library/Mail Downloads"),
+            SafetyLevel::Safe,
+            "Cached email attachment downloads.",
+        ),
+        (
+            "Apple Messages",
+            "Messages Attachments",
+            home.join("Library/Messages/Attachments"),
+            SafetyLevel::Review,
+            "Photos, videos, and files received in Messages. Back up anything you want to keep.",
+        ),
+        (
+            "Slack",
+            "Slack Media & Web Cache",
+            home.join("Library/Application Support/Slack/Cache"),
+            SafetyLevel::Safe,
+            "Cached images and workspace assets downloaded by Slack.",
+        ),
+        (
+            "Slack",
+            "Slack Service Worker Cache",
+            home.join("Library/Application Support/Slack/Service Worker/CacheStorage"),
+            SafetyLevel::Safe,
+            "Offline service-worker bundles for Slack.",
+        ),
+        (
+            "Slack",
+            "Slack Cache (Windows/Linux)",
+            home.join("AppData/Roaming/Slack/Cache"),
+            SafetyLevel::Safe,
+            "Cached Slack media and web assets.",
+        ),
+        (
+            "Discord",
+            "Discord Media Cache",
+            home.join("Library/Application Support/discord/Cache"),
+            SafetyLevel::Safe,
+            "Cached images, emojis, and embedded media from Discord channels.",
+        ),
+        (
+            "Discord",
+            "Discord Code Cache",
+            home.join("Library/Application Support/discord/Code Cache"),
+            SafetyLevel::Safe,
+            "Compiled JavaScript cache for Discord.",
+        ),
+        (
+            "Discord",
+            "Discord Cache (Windows)",
+            home.join("AppData/Roaming/discord/Cache"),
+            SafetyLevel::Safe,
+            "Cached Discord media assets.",
+        ),
+        (
+            "Discord",
+            "Discord Cache (Linux)",
+            home.join(".config/discord/Cache"),
+            SafetyLevel::Safe,
+            "Cached Discord media assets.",
+        ),
+        (
+            "Telegram",
+            "Telegram Desktop Media Cache",
+            home.join("Library/Application Support/Telegram Desktop/tdata/user_data"),
+            SafetyLevel::Safe,
+            "Locally cached Telegram photos, voice messages, and videos.",
+        ),
+        (
+            "Telegram",
+            "Telegram macOS Media Cache",
+            home.join(
+                "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/account-0/postbox/media",
+            ),
+            SafetyLevel::Safe,
+            "Cached media downloaded by Telegram for macOS.",
+        ),
+        (
+            "WhatsApp",
+            "WhatsApp Media Cache",
+            home.join("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media"),
+            SafetyLevel::Review,
+            "Downloaded photos, videos, and documents from WhatsApp chats.",
+        ),
+        (
+            "WhatsApp",
+            "WhatsApp Web Cache",
+            home.join("Library/Application Support/WhatsApp/Cache"),
+            SafetyLevel::Safe,
+            "Temporary media cache for WhatsApp Desktop.",
+        ),
+    ];
+
+    for (group, label, path, safety, detail) in specs {
+        if !path.exists() {
+            continue;
+        }
+        let bytes = dir_or_file_size(path);
+        if bytes == 0 {
+            continue;
+        }
+        let path_b64 = encode_path(path);
+        out.push(DomainCleanerItem {
+            id: format!("messaging:{group}:{label}:{path_b64}"),
+            domain: DomainKind::Messaging,
+            group: (*group).to_owned(),
+            label: (*label).to_owned(),
+            detail: (*detail).to_owned(),
+            path: path.display().to_string(),
+            path_b64,
+            bytes,
+            safety: *safety,
+            action: DomainActionKind::DeletePath,
+            requires_elevation: false,
+            blocked_by_running_app: None,
+            metadata: None,
+        });
+    }
+}
+
+fn scan_ios_backups(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+    let home = &env.home_dir;
+    let backup_roots = [
+        home.join("Library/Application Support/MobileSync/Backup"),
+        home.join("AppData/Roaming/Apple Computer/MobileSync/Backup"),
+        home.join("Apple/MobileSync/Backup"),
+    ];
+
+    for root in backup_roots {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let backup_dir = entry.path();
+            if !backup_dir.is_dir() {
+                continue;
+            }
+            let udid = entry.file_name().to_string_lossy().into_owned();
+            let info_plist = backup_dir.join("Info.plist");
+            let meta = parse_ios_backup_info(&info_plist, &udid);
+            let bytes = dir_or_file_size(&backup_dir);
+            if bytes == 0 {
+                continue;
+            }
+            let device_name = meta
+                .device_name
+                .clone()
+                .unwrap_or_else(|| format!("iOS Device ({udid})"));
+            let mut subtitle_parts = Vec::new();
+            if let Some(product) = &meta.product_name {
+                subtitle_parts.push(product.clone());
+            }
+            if let Some(version) = &meta.ios_version {
+                subtitle_parts.push(format!("iOS {version}"));
+            }
+            if let Some(date) = &meta.last_backup_date {
+                subtitle_parts.push(format!("Last backup {date}"));
+            }
+            let detail = if subtitle_parts.is_empty() {
+                format!("Local iOS/iPadOS backup ({udid}).")
+            } else {
+                subtitle_parts.join(" · ")
+            };
+            let path_b64 = encode_path(&backup_dir);
+            out.push(DomainCleanerItem {
+                id: format!("ios_backup:{udid}"),
+                domain: DomainKind::IosBackup,
+                group: "iOS / iPadOS Device Backups".to_owned(),
+                label: device_name,
+                detail,
+                path: backup_dir.display().to_string(),
+                path_b64,
+                bytes,
+                safety: SafetyLevel::Review,
+                action: DomainActionKind::DeletePath,
+                requires_elevation: false,
+                blocked_by_running_app: None,
+                metadata: Some(meta),
+            });
+        }
+    }
+}
+
+pub fn parse_ios_backup_info(info_plist: &Path, udid: &str) -> DomainItemMetadata {
+    let mut meta = DomainItemMetadata {
+        udid: Some(udid.to_owned()),
+        ..Default::default()
+    };
+    let Ok(value) = plist::Value::from_file(info_plist) else {
+        return meta;
+    };
+    let Some(dict) = value.as_dictionary() else {
+        return meta;
+    };
+    meta.device_name = dict
+        .get("Device Name")
+        .and_then(|v| v.as_string())
+        .map(str::to_owned);
+    meta.product_name = dict
+        .get("Product Name")
+        .or_else(|| dict.get("Product Type"))
+        .and_then(|v| v.as_string())
+        .map(str::to_owned);
+    meta.ios_version = dict
+        .get("Product Version")
+        .and_then(|v| v.as_string())
+        .map(str::to_owned);
+    meta.last_backup_date = dict.get("Last Backup Date").and_then(|v| {
+        v.as_date()
+            .map(|date| date.to_xml_format())
+            .or_else(|| v.as_string().map(str::to_owned))
+    });
+    meta
+}
+
+fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+    // macOS /Library/Caches (third-party subdirs only)
+    if let Some(sys_caches) = &env.system_library_caches
+        && let Ok(entries) = std::fs::read_dir(sys_caches)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_apple_system_name(&name) {
+                continue;
+            }
+            let bytes = dir_or_file_size(&path);
+            if bytes < 1024 * 1024 {
+                continue;
+            }
+            let path_b64 = encode_path(&path);
+            out.push(DomainCleanerItem {
+                id: format!("sys:macos-cache:{path_b64}"),
+                domain: DomainKind::SystemWide,
+                group: "System-Wide Caches (Elevated)".to_owned(),
+                label: format!("/Library/Caches/{name}"),
+                detail: "Third-party system cache under /Library/Caches. Requires administrator confirmation.".to_owned(),
+                path: path.display().to_string(),
+                path_b64,
+                bytes,
+                safety: SafetyLevel::Review,
+                action: DomainActionKind::ElevatedDelete,
+                requires_elevation: true,
+                blocked_by_running_app: None,
+                metadata: None,
+            });
+        }
+    }
+
+    // macOS /private/var/folders user cache (`C` dir)
+    if let Some(var_folders) = &env.private_var_folders
+        && let Ok(top) = std::fs::read_dir(var_folders)
+    {
+        for bucket in top.flatten() {
+            let Ok(subs) = std::fs::read_dir(bucket.path()) else {
+                continue;
+            };
+            for sub in subs.flatten() {
+                let c_dir = sub.path().join("C");
+                if !c_dir.is_dir() {
+                    continue;
+                }
+                let bytes = dir_or_file_size(&c_dir);
+                if bytes < 10 * 1024 * 1024 {
+                    continue;
+                }
+                let path_b64 = encode_path(&c_dir);
+                out.push(DomainCleanerItem {
+                    id: format!("sys:var-folders:{path_b64}"),
+                    domain: DomainKind::SystemWide,
+                    group: "System-Wide Caches (Elevated)".to_owned(),
+                    label: format!("Per-user cache ({})", c_dir.display()),
+                    detail: "macOS per-user temporary cache directory under /private/var/folders."
+                        .to_owned(),
+                    path: c_dir.display().to_string(),
+                    path_b64,
+                    bytes,
+                    safety: SafetyLevel::Review,
+                    action: DomainActionKind::ElevatedDelete,
+                    requires_elevation: true,
+                    blocked_by_running_app: None,
+                    metadata: None,
+                });
+            }
+        }
+    }
+
+    // Windows C:\Windows\Temp and SoftwareDistribution\Download
+    if let Some(win_root) = &env.windows_root {
+        let win_targets = [
+            (
+                "Windows Temp Folder",
+                win_root.join("Temp"),
+                "System-wide temporary files in Windows\\Temp.",
+            ),
+            (
+                "Windows Update Download Cache",
+                win_root.join("SoftwareDistribution").join("Download"),
+                "Downloaded Windows Update payloads that have already been installed.",
+            ),
+        ];
+        for (label, path, detail) in win_targets {
+            if !path.is_dir() {
+                continue;
+            }
+            let bytes = dir_or_file_size(&path);
+            if bytes == 0 {
+                continue;
+            }
+            let path_b64 = encode_path(&path);
+            out.push(DomainCleanerItem {
+                id: format!("sys:win:{label}"),
+                domain: DomainKind::SystemWide,
+                group: "System-Wide Caches (Elevated)".to_owned(),
+                label: label.to_owned(),
+                detail: detail.to_owned(),
+                path: path.display().to_string(),
+                path_b64,
+                bytes,
+                safety: SafetyLevel::Review,
+                action: DomainActionKind::ElevatedDelete,
+                requires_elevation: true,
+                blocked_by_running_app: None,
+                metadata: None,
+            });
+        }
+    }
+
+    // Linux /var/cache/apt/archives and /var/log/journal
+    if let Some(apt_dir) = &env.linux_apt_archives
+        && apt_dir.is_dir()
+    {
+        let bytes = dir_or_file_size(apt_dir);
+        if bytes > 0 {
+            let path_b64 = encode_path(apt_dir);
+            out.push(DomainCleanerItem {
+                id: "sys:linux:apt-archives".to_owned(),
+                domain: DomainKind::SystemWide,
+                group: "System-Wide Caches (Elevated)".to_owned(),
+                label: "APT Package Cache (/var/cache/apt/archives)".to_owned(),
+                detail: "Downloaded .deb packages cached by APT.".to_owned(),
+                path: apt_dir.display().to_string(),
+                path_b64,
+                bytes,
+                safety: SafetyLevel::Safe,
+                action: DomainActionKind::ElevatedDelete,
+                requires_elevation: true,
+                blocked_by_running_app: None,
+                metadata: None,
+            });
+        }
+    }
+    if let Some(journal_dir) = &env.linux_journal_dir
+        && journal_dir.is_dir()
+    {
+        let bytes = dir_or_file_size(journal_dir);
+        if bytes > 0 {
+            let path_b64 = encode_path(journal_dir);
+            out.push(DomainCleanerItem {
+                id: "sys:linux:journald".to_owned(),
+                domain: DomainKind::SystemWide,
+                group: "System-Wide Caches (Elevated)".to_owned(),
+                label: "systemd Journal Logs (vacuum older than 7 days)".to_owned(),
+                detail: "Runs journalctl --vacuum-time=7d to trim archived system logs.".to_owned(),
+                path: journal_dir.display().to_string(),
+                path_b64,
+                bytes,
+                safety: SafetyLevel::Safe,
+                action: DomainActionKind::ElevatedJournalVacuum,
+                requires_elevation: true,
+                blocked_by_running_app: None,
+                metadata: None,
+            });
+        }
+    }
+}
+
+/// Inspect the 100-byte SQLite header to measure reclaimable freelist bytes
+/// without opening a write lock on the database.
+pub fn sqlite_freelist_bytes(path: &Path) -> Option<u64> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 100];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..16] != b"SQLite format 3\0" {
+        return None;
+    }
+    let raw_page_size = u16::from_be_bytes([header[16], header[17]]);
+    let page_size: u64 = if raw_page_size == 1 {
+        65_536
+    } else {
+        u64::from(raw_page_size)
+    };
+    let freelist_pages = u32::from_be_bytes([header[36], header[37], header[38], header[39]]);
+    Some(page_size.saturating_mul(u64::from(freelist_pages)))
+}
+
+/// Strict allowlist for opt-in elevated system-wide cleanup targets.
+pub fn is_allowed_system_wide_path(path: &Path) -> bool {
+    let normalized = path.to_string_lossy();
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(rel) = path.strip_prefix("/Library/Caches") {
+            let mut comps = rel.components();
+            if let Some(std::path::Component::Normal(first)) = comps.next() {
+                let name = first.to_string_lossy();
+                if !is_apple_system_name(&name) && comps.next().is_none() {
+                    return true;
+                }
+            }
+        }
+        if let Ok(rel) = path.strip_prefix("/private/var/folders") {
+            let parts: Vec<_> = rel.components().collect();
+            if parts.len() == 3 && matches!(parts[2], std::path::Component::Normal(c) if c == "C") {
+                return true;
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let lower = normalized.replace('/', "\\").to_ascii_lowercase();
+        if lower.ends_with("\\windows\\temp")
+            || lower.ends_with("\\windows\\softwaredistribution\\download")
+        {
+            return true;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if normalized == "/var/cache/apt/archives" || normalized == "/var/log/journal" {
+            return true;
+        }
+    }
+
+    let _ = normalized;
+    false
+}
+
+fn is_apple_system_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("com.apple.")
+        || lower == "apple"
+        || lower.starts_with("apple ")
+        || lower == "crashreporter"
+        || lower == "cloudkit"
+}
+
+pub fn execute_domain_clean(
+    selections: &[DomainCleanSelection],
+    permanent: bool,
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<DomainCleanResult> {
+    let env = DomainEnvironment::current();
+    execute_domain_clean_in(&env, selections, permanent, data_dir, user_protected)
+}
+
+pub fn execute_domain_clean_in(
+    env: &DomainEnvironment,
+    selections: &[DomainCleanSelection],
+    permanent: bool,
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<DomainCleanResult> {
+    let running_browsers = detect_running_browsers(&env.running_processes);
+    let mut cleaned = 0usize;
+    let mut failed = 0usize;
+    let mut bytes_reclaimed = 0u64;
+    let mut errors = Vec::new();
+    let mut elevated_paths: Vec<PathBuf> = Vec::new();
+    let mut run_journal_vacuum = false;
+    let scope_roots = vec![env.home_dir.clone()];
+
+    for sel in selections {
+        let path = match decode_path(&sel.path_b64) {
+            Ok(p) => p,
+            Err(err) => {
+                failed += 1;
+                errors.push(CleanupFailure {
+                    path: sel.path_b64.clone(),
+                    message: err.to_string(),
+                });
+                continue;
+            }
+        };
+
+        if sel.domain == DomainKind::Browser
+            && let Some(browser) = &sel.browser_name
+            && running_browsers.contains(browser)
+        {
+            failed += 1;
+            errors.push(CleanupFailure {
+                path: path.display().to_string(),
+                message: format!("Quit {browser} before cleaning or compacting its profile."),
+            });
+            continue;
+        }
+
+        match sel.action {
+            DomainActionKind::DeletePath => {
+                if let Err(err) = validate_path_for_cleanup_with_protected(
+                    &path,
+                    &scope_roots,
+                    data_dir,
+                    user_protected,
+                ) {
+                    failed += 1;
+                    errors.push(CleanupFailure {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+                let size_before = dir_or_file_size(&path);
+                let remove_res = if permanent {
+                    if path.is_dir() {
+                        std::fs::remove_dir_all(&path)
+                    } else {
+                        std::fs::remove_file(&path)
+                    }
+                    .map_err(|e| e.to_string())
+                } else {
+                    trash::delete(&path).map_err(|e| e.to_string())
+                };
+                match remove_res {
+                    Ok(()) => {
+                        cleaned += 1;
+                        bytes_reclaimed = bytes_reclaimed.saturating_add(size_before);
+                    }
+                    Err(msg) => {
+                        failed += 1;
+                        errors.push(CleanupFailure {
+                            path: path.display().to_string(),
+                            message: msg,
+                        });
+                    }
+                }
+            }
+            DomainActionKind::SqliteVacuum => {
+                if let Err(err) = validate_path_for_cleanup_with_protected(
+                    &path,
+                    &scope_roots,
+                    data_dir,
+                    user_protected,
+                ) {
+                    failed += 1;
+                    errors.push(CleanupFailure {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+                match vacuum_sqlite_database(&path) {
+                    Ok(saved) => {
+                        cleaned += 1;
+                        bytes_reclaimed = bytes_reclaimed.saturating_add(saved);
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        errors.push(CleanupFailure {
+                            path: path.display().to_string(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            DomainActionKind::ElevatedDelete => {
+                if !is_allowed_system_wide_path(&path) {
+                    failed += 1;
+                    errors.push(CleanupFailure {
+                        path: path.display().to_string(),
+                        message: "path is outside the allowed system-wide cleanup list".to_owned(),
+                    });
+                    continue;
+                }
+                elevated_paths.push(path);
+            }
+            DomainActionKind::ElevatedJournalVacuum => {
+                if !is_allowed_system_wide_path(&path) {
+                    failed += 1;
+                    errors.push(CleanupFailure {
+                        path: path.display().to_string(),
+                        message: "journald vacuum target rejected".to_owned(),
+                    });
+                    continue;
+                }
+                run_journal_vacuum = true;
+            }
+        }
+    }
+
+    if !elevated_paths.is_empty() || run_journal_vacuum {
+        let before_total: u64 = elevated_paths.iter().map(|p| dir_or_file_size(p)).sum();
+        match run_elevated_system_cleanup(&elevated_paths, run_journal_vacuum) {
+            Ok(()) => {
+                let after_total: u64 = elevated_paths.iter().map(|p| dir_or_file_size(p)).sum();
+                cleaned += elevated_paths.len() + usize::from(run_journal_vacuum);
+                bytes_reclaimed =
+                    bytes_reclaimed.saturating_add(before_total.saturating_sub(after_total));
+            }
+            Err(err) => {
+                failed += elevated_paths.len() + usize::from(run_journal_vacuum);
+                errors.push(CleanupFailure {
+                    path: "system-wide cleanup".to_owned(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    Ok(DomainCleanResult {
+        cleaned,
+        failed,
+        bytes_reclaimed,
+        errors,
+        finished_at: crate::now_rfc3339(),
+    })
+}
+
+pub fn vacuum_sqlite_database(path: &Path) -> Result<u64> {
+    let before = std::fs::metadata(path)?.len();
+    let output = std::process::Command::new("sqlite3")
+        .arg(path)
+        .arg("VACUUM;")
+        .output()
+        .map_err(|err| Error::internal(format!("sqlite3 is required for VACUUM: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(Error::internal(if stderr.is_empty() {
+            "sqlite3 VACUUM failed".to_owned()
+        } else {
+            stderr
+        }));
+    }
+    let after = std::fs::metadata(path)?.len();
+    Ok(before.saturating_sub(after))
+}
+
+fn run_elevated_system_cleanup(paths: &[PathBuf], journal_vacuum: bool) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = journal_vacuum;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut commands = Vec::new();
+        for path in paths {
+            let quoted = shell_single_quote(&path.display().to_string());
+            commands.push(format!(
+                "rm -rf -- {quoted}/* 2>/dev/null || rm -rf -- {quoted}"
+            ));
+        }
+        let script = commands.join(" ; ");
+        let apple_escaped = script.replace('\\', "\\\\").replace('"', "\\\"");
+        let output = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                &format!("do shell script \"{apple_escaped}\" with administrator privileges"),
+            ])
+            .output()
+            .map_err(|err| Error::internal(format!("cannot elevate system cleanup: {err}")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(Error::internal(if stderr.is_empty() {
+                "administrator authorization canceled".to_owned()
+            } else {
+                stderr
+            }));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut commands = Vec::new();
+        for path in paths {
+            if path == Path::new("/var/cache/apt/archives") {
+                commands.push("rm -f /var/cache/apt/archives/*.deb".to_owned());
+            }
+        }
+        if journal_vacuum {
+            commands.push("journalctl --vacuum-time=7d".to_owned());
+        }
+        if commands.is_empty() {
+            return Ok(());
+        }
+        let joined = commands.join(" && ");
+        let output = std::process::Command::new("pkexec")
+            .args(["sh", "-c", &joined])
+            .output()
+            .map_err(|err| Error::internal(format!("pkexec unavailable: {err}")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(Error::internal(if stderr.is_empty() {
+                "elevated cleanup failed or canceled".to_owned()
+            } else {
+                stderr
+            }));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = journal_vacuum;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut statements = Vec::new();
+        for path in paths {
+            let escaped = path.display().to_string().replace('\'', "''");
+            statements.push(format!(
+                "Get-ChildItem -LiteralPath '{escaped}' -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+            ));
+        }
+        let script = statements.join("; ");
+        let ps = format!(
+            "Start-Process powershell -Verb RunAs -Wait -ArgumentList @('-NoProfile','-NonInteractive','-Command',\"{}\")",
+            script.replace('"', "`\"")
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .output()
+            .map_err(|err| Error::internal(format!("elevated cleanup failed: {err}")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(Error::internal(if stderr.is_empty() {
+                "elevated cleanup canceled".to_owned()
+            } else {
+                stderr
+            }));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn shell_single_quote(input: &str) -> String {
+    format!("'{}'", input.replace('\'', "'\\''"))
+}
+
+fn dir_or_file_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let child = entry.path();
+            if let Ok(m) = std::fs::symlink_metadata(&child) {
+                if m.is_dir() {
+                    stack.push(child);
+                } else {
+                    total = total.saturating_add(m.len());
+                }
+            }
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("dustbunny-domain-{label}-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scans_browser_profiles_running_guard_messaging_and_ios_backups() {
+        let home = temp_dir("home");
+        let chrome_default = home.join("Library/Application Support/Google/Chrome/Default");
+        fs::create_dir_all(chrome_default.join("Cache")).unwrap();
+        fs::write(chrome_default.join("Cache/entry"), vec![1u8; 8192]).unwrap();
+        fs::write(chrome_default.join("Cookies"), vec![2u8; 4096]).unwrap();
+
+        // Fake SQLite header with page size 4096 and 12 freelist pages = 49152 bytes.
+        let mut fake_sqlite = vec![0u8; 100];
+        fake_sqlite[0..16].copy_from_slice(b"SQLite format 3\0");
+        fake_sqlite[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        fake_sqlite[36..40].copy_from_slice(&12u32.to_be_bytes());
+        fs::write(chrome_default.join("History"), &fake_sqlite).unwrap();
+
+        let mail_dl = home.join("Library/Mail Downloads");
+        fs::create_dir_all(&mail_dl).unwrap();
+        fs::write(mail_dl.join("invoice.pdf"), vec![3u8; 16_384]).unwrap();
+
+        let ios_backup = home.join("Library/Application Support/MobileSync/Backup/00008130-TEST");
+        fs::create_dir_all(&ios_backup).unwrap();
+        fs::write(ios_backup.join("Manifest.db"), vec![4u8; 32_768]).unwrap();
+        let plist_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Device Name</key><string>Wael's iPhone</string>
+  <key>Product Name</key><string>iPhone 16 Pro</string>
+  <key>Product Version</key><string>18.2</string>
+</dict></plist>"#;
+        fs::write(ios_backup.join("Info.plist"), plist_xml).unwrap();
+
+        let mut procs = HashSet::new();
+        procs.insert("google chrome".to_owned());
+
+        let env = DomainEnvironment {
+            home_dir: home.clone(),
+            system_library_caches: None,
+            private_var_folders: None,
+            windows_root: None,
+            linux_apt_archives: None,
+            linux_journal_dir: None,
+            running_processes: procs,
+        };
+
+        let scan = scan_domain_cleaners_in(&env, false);
+        assert!(scan.running_browsers.contains(&"Google Chrome".to_owned()));
+        let chrome_cache = scan
+            .items
+            .iter()
+            .find(|i| i.domain == DomainKind::Browser && i.label == "HTTP Cache")
+            .expect("chrome cache detected");
+        assert_eq!(
+            chrome_cache.blocked_by_running_app.as_deref(),
+            Some("Google Chrome")
+        );
+
+        let vacuum = scan
+            .items
+            .iter()
+            .find(|i| i.action == DomainActionKind::SqliteVacuum)
+            .expect("sqlite vacuum candidate");
+        assert_eq!(vacuum.bytes, 4096 * 12);
+
+        assert!(
+            scan.items
+                .iter()
+                .any(|i| i.domain == DomainKind::Messaging && i.group == "Apple Mail")
+        );
+
+        let backup = scan
+            .items
+            .iter()
+            .find(|i| i.domain == DomainKind::IosBackup)
+            .expect("iOS backup detected");
+        assert_eq!(backup.label, "Wael's iPhone");
+        assert!(backup.detail.contains("iOS 18.2"));
+
+        // Running-browser guard must block execution while Chrome is running.
+        let data_dir = temp_dir("data");
+        let exec = execute_domain_clean_in(
+            &env,
+            &[DomainCleanSelection {
+                path_b64: chrome_cache.path_b64.clone(),
+                action: DomainActionKind::DeletePath,
+                domain: DomainKind::Browser,
+                browser_name: Some("Google Chrome".to_owned()),
+            }],
+            true,
+            &data_dir,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(exec.cleaned, 0);
+        assert_eq!(exec.failed, 1);
+        assert!(chrome_default.join("Cache/entry").exists());
+
+        let _ = fs::remove_dir_all(home);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn system_wide_allowlist_blocks_apple_and_root_paths() {
+        assert!(!is_allowed_system_wide_path(Path::new("/")));
+        assert!(!is_allowed_system_wide_path(Path::new("/Library/Caches")));
+        assert!(!is_allowed_system_wide_path(Path::new(
+            "/Library/Caches/com.apple.Safari"
+        )));
+        assert!(!is_allowed_system_wide_path(Path::new("/System/Library")));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(is_allowed_system_wide_path(Path::new(
+                "/Library/Caches/com.adobe.acc"
+            )));
+            assert!(is_allowed_system_wide_path(Path::new(
+                "/private/var/folders/ab/cd1234/C"
+            )));
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Local application settings, shared by the GUI and CLI.
 
-use crate::duplicates::DuplicateKeepRule;
+use crate::automation::{HygieneRule, ScheduledScanConfig};
+use crate::duplicates::{DuplicateKeepRule, SimilarMediaOptions};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -60,6 +61,7 @@ pub struct Settings {
     pub cleanup_old_download_days: u32,
     pub duplicate_keep_rule: DuplicateKeepRule,
     pub similar_media_enabled: bool,
+    pub similar_media_options: SimilarMediaOptions,
     pub index_enabled: bool,
     pub index_auto_sync: bool,
     pub index_roots: Vec<String>,
@@ -75,6 +77,8 @@ pub struct Settings {
     pub low_disk_threshold_pct: u8,
     pub low_disk_threshold_gb: u32,
     pub maintenance_reminder_days: u32,
+    pub scheduled_scan: ScheduledScanConfig,
+    pub hygiene_rules: Vec<HygieneRule>,
 }
 
 impl Default for Settings {
@@ -99,6 +103,7 @@ impl Default for Settings {
             cleanup_old_download_days: 30,
             duplicate_keep_rule: DuplicateKeepRule::Oldest,
             similar_media_enabled: false,
+            similar_media_options: SimilarMediaOptions::default(),
             index_enabled: false,
             index_auto_sync: true,
             index_roots: Vec::new(),
@@ -114,6 +119,8 @@ impl Default for Settings {
             low_disk_threshold_pct: 10,
             low_disk_threshold_gb: 15,
             maintenance_reminder_days: 0,
+            scheduled_scan: ScheduledScanConfig::default(),
+            hygiene_rules: Vec::new(),
         }
     }
 }
@@ -186,6 +193,13 @@ impl Settings {
         if let Some(chord) = &self.global_search_shortcut {
             self.global_search_shortcut = normalize_shortcut_chord(chord).ok();
         }
+        self.similar_media_options.threshold_pct =
+            self.similar_media_options.clamped_threshold_pct();
+        self.scheduled_scan.sanitize();
+        for rule in &mut self.hygiene_rules {
+            rule.sanitize();
+        }
+        self.hygiene_rules.retain(|rule| !rule.folder.is_empty());
     }
 
     pub fn to_scan_options(&self) -> crate::scan::ScanOptions {

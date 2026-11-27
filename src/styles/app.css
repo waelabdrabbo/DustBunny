@@ -8805,3 +8805,202 @@ button.chip:hover svg {
   color: var(--muted);
   font-size: var(--fs-micro);
 }
+
+.pro-cleanup-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.pro-cleanup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.pro-cleanup-toolbar-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+}
+
+.pro-cleanup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+}
+
+.pro-cleanup-groups,
+.trash-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trash-browser {
+  margin-block-end: var(--space-3);
+}
+
+.pro-cleanup-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.pro-cleanup-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pro-cleanup-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+}
+
+.pro-cleanup-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.pro-cleanup-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.pro-cleanup-row:hover {
+  background: var(--row-hover);
+}
+
+.pro-cleanup-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.pro-cleanup-row.is-blocked {
+  opacity: 0.65;
+}
+
+.pro-cleanup-row-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.pro-cleanup-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-size: var(--fs-body);
+}
+
+.pro-cleanup-row-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+}
+
+.pro-cleanup-row-path {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pro-automation-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.pro-automation-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.pro-rule-builder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+
+.pro-rule-folder-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.pro-rule-params {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-2-5);
+}
+
+.pro-rule-builder-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pro-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
+.pro-rule-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding-block-start: var(--space-2);
+}
+
+.pro-rule-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-meta);
+}
+
+.cleanup-similar-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  inline-size: 100%;
+  padding-block-start: var(--space-1);
+}
