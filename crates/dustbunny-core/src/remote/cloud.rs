@@ -34,12 +34,17 @@ where
         ),
         _ => return Err(Error::internal("cloud scan has no cloud target")),
     };
-    let _ = provider;
     let display = remote_root(prepared)?;
     let bin = rclone::detect().ok_or_else(|| {
         Error::Remote("rclone is not installed or is not on PATH; install it and try again".into())
     })?;
-    let args = rclone::scan_args(&remote, &path);
+    let about_bin = bin.clone();
+    let about_remote = remote.clone();
+    let about_handle = thread::Builder::new()
+        .name("dustbunny-rclone-about".to_owned())
+        .spawn(move || rclone::about(&about_bin, &about_remote))
+        .ok();
+    let args = rclone::scan_args_for(&remote, &path, provider.as_deref());
     let mut command = rclone::command(&bin);
     command
         .args(&args)
@@ -181,6 +186,34 @@ where
 
     if let Some(err) = parse_error {
         return Err(err);
+    }
+    if let Some(quota) = about_handle.and_then(|handle| handle.join().ok().flatten()) {
+        let total = quota.total.unwrap_or_else(|| {
+            quota
+                .used
+                .unwrap_or(0)
+                .saturating_add(quota.free.unwrap_or(0))
+        });
+        let used = quota
+            .used
+            .unwrap_or_else(|| total.saturating_sub(quota.free.unwrap_or(0)));
+        let available = quota.free.unwrap_or_else(|| total.saturating_sub(used));
+        if total > 0 || used > 0 {
+            let fs = provider
+                .as_deref()
+                .map(rclone::provider_name)
+                .unwrap_or("rclone")
+                .to_owned();
+            state.volume = Some(crate::volumes::VolumeSnapshot {
+                volume_id: format!("cloud:{remote}"),
+                name: remote.clone(),
+                mount: rclone::target(&remote, ""),
+                file_system: fs,
+                total_bytes: total,
+                available_bytes: available,
+                used_bytes: used,
+            });
+        }
     }
     if canceled || prepared.is_canceled() {
         state.progress.errors = state.issue_count;

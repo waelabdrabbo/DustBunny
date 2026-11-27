@@ -181,6 +181,7 @@ fn view_for(
         enable_blocked_reason,
         managed,
         apply_enables: tweak.apply_enables,
+        targets: tweak.technical_targets(),
     }
 }
 

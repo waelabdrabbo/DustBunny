@@ -483,6 +483,16 @@ where
     let (job_tx, job_rx): (Sender<Job>, Receiver<Job>) = bounded(capacity);
     let (result_tx, result_rx): (Sender<WorkerResult>, Receiver<WorkerResult>) = bounded(capacity);
 
+    let mut visited_dirs: HashSet<DirIdentity> = HashSet::new();
+    if prepared.options.follow_symlinks {
+        for root in &prepared.roots {
+            if let Ok(meta) = fs::metadata(&root.path)
+                && let Some(id) = dir_identity(&root.path, Some(&meta))
+            {
+                visited_dirs.insert(id);
+            }
+        }
+    }
     let worker_context = WorkerContext {
         cancel: Arc::clone(&prepared.cancel),
         globs: Arc::clone(&globs),
@@ -490,6 +500,8 @@ where
         app_key: app_data.as_ref().map(|path| path_key(path)),
         include_hidden: prepared.options.include_hidden,
         cross_filesystems: prepared.options.cross_filesystems,
+        follow_symlinks: prepared.options.follow_symlinks,
+        visited_dirs: Arc::new(Mutex::new(visited_dirs)),
     };
 
     let mut worker_handles = Vec::with_capacity(workers);
@@ -940,6 +952,30 @@ fn current_progress(prepared: &PreparedScan, accumulator: &ScanAccumulator) -> S
     progress
 }
 
+#[cfg(unix)]
+type DirIdentity = (u64, u64);
+
+#[cfg(not(unix))]
+type DirIdentity = Vec<u8>;
+
+fn dir_identity(path: &Path, metadata: Option<&fs::Metadata>) -> Option<DirIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Some(meta) = metadata {
+            return Some((meta.dev(), meta.ino()));
+        }
+        let meta = fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        let canonical = fs::canonicalize(path).ok()?;
+        Some(path_key(&canonical))
+    }
+}
+
 #[derive(Clone)]
 struct WorkerContext {
     cancel: Arc<AtomicBool>,
@@ -948,6 +984,8 @@ struct WorkerContext {
     app_key: Option<Vec<u8>>,
     include_hidden: bool,
     cross_filesystems: bool,
+    follow_symlinks: bool,
+    visited_dirs: Arc<Mutex<HashSet<DirIdentity>>>,
 }
 
 /// Hand queued directories to the workers without blocking the coordinator:
@@ -1083,7 +1121,10 @@ fn read_directory(
     buffer: &mut Vec<u8>,
 ) {
     #[cfg(target_os = "macos")]
-    if !job.may_contain_mount && read_directory_bulk(job, context, listing, buffer) {
+    if !job.may_contain_mount
+        && !context.follow_symlinks
+        && read_directory_bulk(job, context, listing, buffer)
+    {
         return;
     }
     let _ = buffer;
@@ -1222,14 +1263,18 @@ fn admit(
         listing.excluded_entries += 1;
         return;
     }
+    let mut kind = meta.kind;
     let mut flags = meta.flags;
     let mut allocated = meta.allocated;
     let mut size = meta.size;
+    let mut mtime = meta.mtime;
+    let mut identity = meta.identity.map(|id| (id.device, id.inode));
+    let mut nlink = meta.nlink;
     let mut child_path = None;
     let mut child_device = 0;
     let mut child_may_contain_app_data = false;
     let mut child_may_contain_mount = false;
-    match meta.kind {
+    match kind {
         EntryKind::Directory => {
             let device_changed = crosses_device(job.device, meta.device);
             let is_mount = job.may_contain_mount && context.mounts.contains(candidate.key());
@@ -1244,6 +1289,16 @@ fn admit(
                         is_dir_denied: false,
                     });
                 }
+                return;
+            }
+            if context.follow_symlinks
+                && let Some(id) = dir_identity(candidate.path(), None)
+                && !context
+                    .visited_dirs
+                    .lock()
+                    .map(|mut visited| visited.insert(id))
+                    .unwrap_or(true)
+            {
                 return;
             }
             if job.may_contain_app_data {
@@ -1261,6 +1316,64 @@ fn admit(
         EntryKind::Symlink => {
             flags |= FLAG_SYMLINK;
             allocated = 0;
+            if context.follow_symlinks
+                && let Ok(target_fs) = fs::metadata(candidate.path())
+            {
+                let target = EntryMeta::from_metadata(&candidate.name, &target_fs);
+                match target.kind {
+                    EntryKind::Directory => {
+                        let target_dir_id = dir_identity(candidate.path(), Some(&target_fs));
+                        let unseen = match target_dir_id {
+                            Some(id) => context
+                                .visited_dirs
+                                .lock()
+                                .map(|mut visited| visited.insert(id))
+                                .unwrap_or(false),
+                            None => false,
+                        };
+                        if unseen {
+                            let device_changed = crosses_device(job.device, target.device);
+                            let is_mount =
+                                job.may_contain_mount && context.mounts.contains(candidate.key());
+                            if !skips_mount(is_mount, device_changed, context.cross_filesystems) {
+                                kind = EntryKind::Directory;
+                                if job.may_contain_app_data {
+                                    child_may_contain_app_data = dir_may_contain_app_data(
+                                        candidate.key(),
+                                        context.app_key.as_deref(),
+                                    );
+                                }
+                                if job.may_contain_mount {
+                                    child_may_contain_mount =
+                                        dir_may_contain_mount(candidate.key(), &context.mounts);
+                                }
+                                child_path = Some(candidate.take_path());
+                                child_device = target.device;
+                                size = 0;
+                                allocated = 0;
+                                mtime = target.mtime;
+                                identity = target.identity.map(|id| (id.device, id.inode));
+                                nlink = target.nlink;
+                            }
+                        }
+                    }
+                    EntryKind::File => {
+                        kind = EntryKind::File;
+                        flags |= target.flags;
+                        size = target.size;
+                        allocated = if target.placeholder {
+                            flags |= FLAG_PLACEHOLDER;
+                            0
+                        } else {
+                            target.allocated
+                        };
+                        mtime = target.mtime;
+                        identity = target.identity.map(|id| (id.device, id.inode));
+                        nlink = target.nlink;
+                    }
+                    EntryKind::Symlink | EntryKind::Other => {}
+                }
+            }
         }
         EntryKind::Other => {
             flags |= FLAG_SPECIAL;
@@ -1279,13 +1392,13 @@ fn admit(
     }
     listing.entries.push(WorkerEntry {
         name: candidate.name,
-        kind: meta.kind,
+        kind,
         flags,
         size,
         allocated,
-        mtime: meta.mtime,
-        identity: meta.identity.map(|id| (id.device, id.inode)),
-        nlink: meta.nlink,
+        mtime,
+        identity,
+        nlink,
         child_path,
         child_device,
         child_may_contain_app_data,
@@ -1377,6 +1490,8 @@ mod tests {
                 app_key: None,
                 include_hidden,
                 cross_filesystems: false,
+                follow_symlinks: false,
+                visited_dirs: Arc::new(Mutex::new(HashSet::new())),
             };
             let job = Job {
                 node_id: 0,
@@ -1556,5 +1671,29 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follow_symlinks_traverses_target_and_breaks_cycles() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("follow-symlinks");
+        let external = temp_root("follow-symlinks-target");
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("linked.bin"), vec![1u8; 4096]).unwrap();
+        symlink(&external, root.join("ext-link")).unwrap();
+        symlink(&root, external.join("back-to-root")).unwrap();
+
+        let mut req = ScanRequest::new(vec![root.clone()]);
+        req.options.follow_symlinks = true;
+        let prepared = prepare_scan(req).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.files, 1);
+        assert!(outcome.progress.logical >= 4096 && outcome.progress.logical < 8192);
+        assert!(outcome.progress.allocated >= 4096);
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(external);
     }
 }

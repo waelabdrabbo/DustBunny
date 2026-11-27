@@ -34,6 +34,7 @@ import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
   BroomIcon,
+  CameraIcon,
   DotsThreeIcon,
   DownloadSimpleIcon,
   FileIcon,
@@ -71,6 +72,7 @@ import { useScanActions } from "@/lib/scan-actions";
 import { useScanViews } from "@/lib/scan-view";
 import { useAppStore } from "@/lib/store";
 import { usePresence } from "@/lib/usePresence";
+import { useRevealLabel } from "@/lib/useNativeLabels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
@@ -200,6 +202,7 @@ export default function ScanPage() {
     if (drop) setChartDrop({ ...drop, token: Date.now() });
   }, []);
   const [searchParams, setSearchParams] = useSearchParams();
+  const revealLabel = useRevealLabel();
   const setActiveScanId = useAppStore((state) => state.setActiveScanId);
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     const stored = Number(localStorage.getItem("dustbunny.inspectorWidth"));
@@ -1309,6 +1312,65 @@ export default function ScanPage() {
                 { value: "types", label: t("extensions.typesTab") },
               ]}
             />
+            {layout.data && focusDisplay && focusDisplay.children.length > 0 ? (
+              <IconButton
+                type="button"
+                label={t("chart.exportPng")}
+                onClick={() => {
+                  const stage = document.querySelector(".chart-stage");
+                  const source = stage?.querySelector("canvas");
+                  if (!source) return;
+                  const out = document.createElement("canvas");
+                  out.width = source.width;
+                  out.height = source.height;
+                  const ctx = out.getContext("2d");
+                  if (!ctx) return;
+                  const bg =
+                    getComputedStyle(document.documentElement)
+                      .getPropertyValue("--surface")
+                      .trim() || (theme === "light" ? "#ffffff" : "#15181e");
+                  ctx.fillStyle = bg;
+                  ctx.fillRect(0, 0, out.width, out.height);
+                  ctx.drawImage(source, 0, 0);
+                  const dataUrl = out.toDataURL("image/png");
+                  const stem = (focusDisplay.name || "dustbunny")
+                    .replace(/[^\w.-]+/g, "-")
+                    .replace(/^-|-$/g, "");
+                  void (async () => {
+                    try {
+                      const destPath = await api.pickSaveFile(
+                        t("chart.exportPng"),
+                        `${stem || "dustbunny"}-${chart}.png`,
+                        "png",
+                      );
+                      if (!destPath) return;
+                      const written = await api.exportChartPng(
+                        destPath,
+                        dataUrl,
+                      );
+                      toast({
+                        title: t("chart.exportPngSuccess"),
+                        message: formatBytes(written, locale),
+                        tone: "success",
+                        action: {
+                          label: revealLabel,
+                          onClick: () =>
+                            void api.revealPath(destPath).catch(() => {}),
+                        },
+                      });
+                    } catch (err) {
+                      toast({
+                        title: t("errors.generic"),
+                        message: errorMessage(err),
+                        tone: "danger",
+                      });
+                    }
+                  })();
+                }}
+              >
+                <CameraIcon size={15} />
+              </IconButton>
+            ) : null}
           </div>
         </div>
 

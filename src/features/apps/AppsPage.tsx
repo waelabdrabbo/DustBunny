@@ -18,6 +18,7 @@ import {
   LaptopIcon,
   MagnifyingGlassIcon,
   PackageIcon,
+  PowerIcon,
   SortAscendingIcon,
   TrashIcon,
   WarningIcon,
@@ -370,6 +371,12 @@ function AppReviewDialog({
 
   const executeMutation = useMutation({
     mutationFn: () => api.appsExecute(plan!.token, deleteMode, true),
+    onMutate: () => {
+      void api.setBusy?.(true)?.catch(() => {});
+    },
+    onSettled: () => {
+      void api.setBusy?.(false)?.catch(() => {});
+    },
     onSuccess: (result) => {
       const uninstall = request?.mode !== "reset";
       const message = t(
@@ -397,6 +404,31 @@ function AppReviewDialog({
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      setPlan(null);
+      onClose();
+    },
+    onError: (error) => setExecuteError(errorMessage(error)),
+  });
+
+  const caskMutation = useMutation({
+    mutationFn: () => api.appsUninstallCask(request!.app.id),
+    onMutate: () => {
+      setExecuteError(null);
+      void api.setBusy?.(true)?.catch(() => {});
+    },
+    onSettled: () => {
+      void api.setBusy?.(false)?.catch(() => {});
+    },
+    onSuccess: () => {
+      toast({
+        title: t("apps.uninstalled", { name: request?.app.name ?? "" }),
+        message: request?.app.cask_name
+          ? `brew uninstall --cask ${request.app.cask_name}`
+          : undefined,
+        tone: "success",
+      });
+      if (request) onCompleted(request.app.id);
+      void queryClient.invalidateQueries({ queryKey: ["apps"] });
       setPlan(null);
       onClose();
     },
@@ -567,9 +599,22 @@ function AppReviewDialog({
                 {t("common.cancel")}
               </Button>
             </Dialog.Close>
+            {shownRequest?.mode === "uninstall" &&
+            app.source === "homebrew_cask" &&
+            app.cask_name ? (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={running || executeMutation.isPending}
+                loading={caskMutation.isPending}
+                onClick={() => caskMutation.mutate()}
+              >
+                {t("apps.uninstallCask")}
+              </Button>
+            ) : null}
             <Button
               variant={deleteMode === "permanent" ? "danger" : "primary"}
-              disabled={!canConfirm}
+              disabled={!canConfirm || caskMutation.isPending}
               loading={executeMutation.isPending}
               onClick={() => void requestExecute()}
             >
@@ -595,7 +640,9 @@ function AppsContent() {
   const [selectedByApp, setSelectedByApp] = useState<
     Record<string, Set<string>>
   >({});
+  const [batchIds, setBatchIds] = useState<Set<string>>(() => new Set());
   const [review, setReview] = useState<AppReviewRequest | null>(null);
+  const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const listRef = useRef<HTMLDivElement>(null);
   const forceNextFetch = useRef(false);
   const revealLabel = useRevealLabel();
@@ -626,10 +673,126 @@ function AppsContent() {
   });
 
   const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+  const hasLastUsedData = useMemo(
+    () => apps.some((app) => Boolean(app.last_used && app.last_used > 0)),
+    [apps],
+  );
   const anySizing = useMemo(
     () => apps.some((app) => Boolean(app.sizes_pending)),
     [apps],
   );
+
+  const quitMutation = useMutation({
+    mutationFn: (app: InstalledAppRecord) => api.appsQuit(app.id),
+    onSuccess: (updated, app) => {
+      queryClient.setQueryData<InstalledAppRecord[]>(["apps"], (current) =>
+        current?.map((entry) => (entry.id === updated.id ? updated : entry)),
+      );
+      if (updated.running) {
+        toast({
+          title: t("apps.quit"),
+          message: t("apps.quitStillRunning", { name: app.name }),
+          tone: "neutral",
+        });
+      } else {
+        toast({
+          title: t("apps.quitSuccess", { name: app.name }),
+          tone: "success",
+        });
+      }
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const batchApps = useMemo(
+    () =>
+      apps.filter(
+        (app) => batchIds.has(app.id) && !app.running && !app.protected,
+      ),
+    [apps, batchIds],
+  );
+  const batchTotalBytes = useMemo(
+    () => batchApps.reduce((sum, app) => sum + app.total_bytes, 0),
+    [batchApps],
+  );
+
+  const batchMutation = useMutation({
+    mutationFn: async (targets: InstalledAppRecord[]) => {
+      let removed = 0;
+      let bytes = 0;
+      let failed = 0;
+      for (const app of targets) {
+        const selection = selectedByApp[app.id] ?? EMPTY_SELECTION;
+        const paths = pathsForMode(app, selection, "uninstall");
+        const plan = await api.appsPlan(app.id, "uninstall", paths);
+        const result = await api.appsExecute(
+          plan.token,
+          defaultDeleteMode,
+          true,
+        );
+        removed += result.removed;
+        bytes += result.bytes;
+        failed += result.failed;
+      }
+      return { count: targets.length, removed, bytes, failed };
+    },
+    onMutate: () => {
+      void api.setBusy?.(true)?.catch(() => {});
+    },
+    onSettled: () => {
+      void api.setBusy?.(false)?.catch(() => {});
+    },
+    onSuccess: (summary) => {
+      forceNextFetch.current = true;
+      setBatchIds(new Set());
+      toast({
+        title: t("apps.batchDoneTitle", {
+          count: formatCount(summary.count, locale),
+        }),
+        message: t(
+          defaultDeleteMode === "permanent"
+            ? "apps.resultPermanent"
+            : "apps.resultTrash",
+          {
+            count: formatCount(summary.removed, locale),
+            size: formatBytes(summary.bytes, locale),
+          },
+        ),
+        tone: summary.failed > 0 ? "neutral" : "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["apps"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    },
+    onError: (error) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const requestBatchUninstall = async () => {
+    if (batchApps.length === 0 || batchMutation.isPending) return;
+    const confirmed = await confirmDestructive({
+      title: t("apps.batchConfirmTitle", {
+        count: formatCount(batchApps.length, locale),
+      }),
+      message: t("apps.batchConfirmBody", {
+        count: formatCount(batchApps.length, locale),
+        size: formatBytes(batchTotalBytes, locale),
+      }),
+      okLabel: t("apps.batchUninstall"),
+      cancelLabel: t("common.cancel"),
+      tone: defaultDeleteMode === "permanent" ? "danger" : undefined,
+    });
+    if (confirmed) batchMutation.mutate(batchApps);
+  };
 
   useEffect(() => {
     if (!appsQuery.data) return;
@@ -917,7 +1080,11 @@ function AppsContent() {
           <div className="apps-list-empty">
             <EmptyState
               icon={MagnifyingGlassIcon}
-              title={t("apps.noMatches")}
+              title={
+                filter === "unused" && !hasLastUsedData && !normalizedQuery
+                  ? t("apps.unusedUnavailable")
+                  : t("apps.noMatches")
+              }
               action={{
                 label: t("apps.clearFilters"),
                 onClick: () => {
@@ -974,6 +1141,23 @@ function AppsContent() {
                   >
                     <div className={cn("apps-item", expanded && "is-open")}>
                       <div className="apps-row">
+                        <label className="apps-row-check">
+                          <Checkbox
+                            checked={batchIds.has(app.id)}
+                            disabled={blocked}
+                            aria-label={t("apps.selectForBatch", {
+                              name: app.name,
+                            })}
+                            onChange={() =>
+                              setBatchIds((current) => {
+                                const next = new Set(current);
+                                if (next.has(app.id)) next.delete(app.id);
+                                else next.add(app.id);
+                                return next;
+                              })
+                            }
+                          />
+                        </label>
                         <button
                           type="button"
                           className="apps-row-main"
@@ -1065,6 +1249,16 @@ function AppsContent() {
                           />
                         </button>
                         <div className="apps-row-actions">
+                          {app.running ? (
+                            <IconButton
+                              size="sm"
+                              disabled={quitMutation.isPending}
+                              onClick={() => quitMutation.mutate(app)}
+                              label={t("apps.quit")}
+                            >
+                              <PowerIcon />
+                            </IconButton>
+                          ) : null}
                           <IconButton
                             size="sm"
                             disabled={blocked}
@@ -1158,15 +1352,25 @@ function AppsContent() {
           className="apps-footer"
           density="compact"
           label={
-            expandedApp
-              ? t("apps.footerSelected", {
-                  count: formatCount(selectedArtifacts.length, locale),
+            batchApps.length > 0
+              ? t("apps.batchSelected", {
+                  count: formatCount(batchApps.length, locale),
                 })
-              : undefined
+              : expandedApp
+                ? t("apps.footerSelected", {
+                    count: formatCount(selectedArtifacts.length, locale),
+                  })
+                : undefined
           }
-          value={expandedApp ? formatBytes(selectedBytes, locale) : undefined}
+          value={
+            batchApps.length > 0
+              ? formatBytes(batchTotalBytes, locale)
+              : expandedApp
+                ? formatBytes(selectedBytes, locale)
+                : undefined
+          }
           hint={
-            !expandedApp ? (
+            batchApps.length > 0 ? undefined : !expandedApp ? (
               t("apps.footerIdle")
             ) : selectedArtifacts.length === 0 ? (
               t("apps.footerHint")
@@ -1174,7 +1378,30 @@ function AppsContent() {
               <span dir="auto">{expandedApp.name}</span>
             )
           }
-        />
+        >
+          {batchApps.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={batchMutation.isPending}
+                onClick={() => setBatchIds(new Set())}
+              >
+                {t("common.clear")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                loading={batchMutation.isPending}
+                onClick={() => void requestBatchUninstall()}
+              >
+                {t("apps.batchUninstall")}
+              </Button>
+            </>
+          ) : null}
+        </SelectionBar>
       </section>
 
       <AppReviewDialog

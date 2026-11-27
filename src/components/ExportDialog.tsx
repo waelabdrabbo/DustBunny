@@ -18,7 +18,8 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   scanId: string;
-  target: "scan" | "cleanup";
+  target: "scan" | "cleanup" | "comparison";
+  comparisonPair?: { baseId: string; targetId: string };
   focusId?: number | null;
   defaultStem?: string;
   locale: string;
@@ -35,6 +36,7 @@ export default function ExportDialog({
   onOpenChange,
   scanId,
   target,
+  comparisonPair,
   focusId = null,
   defaultStem = "dustbunny-report",
   locale,
@@ -59,6 +61,14 @@ export default function ExportDialog({
       if (!destPath) return null;
       if (target === "cleanup") {
         return api.cleanupExport(scanId, destPath, format);
+      }
+      if (target === "comparison" && comparisonPair) {
+        return api.comparisonExport(
+          comparisonPair.baseId,
+          comparisonPair.targetId,
+          destPath,
+          format,
+        );
       }
       return api.scanExport(scanId, destPath, {
         format,
@@ -99,7 +109,9 @@ export default function ExportDialog({
         description={
           target === "cleanup"
             ? t("export.cleanupSubtitle")
-            : t("export.scanSubtitle")
+            : target === "comparison"
+              ? t("export.comparisonSubtitle")
+              : t("export.scanSubtitle")
         }
         className="export-dialog"
       >

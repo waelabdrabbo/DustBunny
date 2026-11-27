@@ -2,6 +2,7 @@ pub mod apps;
 pub mod clean;
 pub mod completions;
 pub mod coverage;
+pub mod debloat;
 pub mod diff;
 pub mod export;
 pub mod history;

@@ -328,6 +328,48 @@ pub enum Operation {
     Windows(WindowsOperation),
 }
 
+impl Operation {
+    pub fn technical_targets(&self) -> Vec<String> {
+        match self {
+            Self::MacOs(mac) => match mac {
+                MacOperation::Launchd(op) => {
+                    let domain = match op.domain {
+                        LaunchdDomain::Gui => "gui",
+                        LaunchdDomain::System => "system",
+                        LaunchdDomain::Auto => "auto",
+                    };
+                    vec![format!("launchd ({domain}): {}", op.label)]
+                }
+                MacOperation::Defaults(op) => {
+                    vec![format!("defaults: {} {}", op.domain, op.key)]
+                }
+                MacOperation::SpotlightIndex => {
+                    vec!["mdutil: Spotlight indexing (/)".to_owned()]
+                }
+            },
+            Self::Windows(win) => match win {
+                WindowsOperation::Registry { values } => values
+                    .iter()
+                    .map(|value| format!("{}\\{} [{}]", value.hive.short(), value.key, value.name))
+                    .collect(),
+                WindowsOperation::Appx(op) => vec![format!("Appx: {}", op.package)],
+                WindowsOperation::Service(op) => vec![format!("Service: {}", op.service)],
+                WindowsOperation::ScheduledTask(op) => {
+                    vec![format!("Task: {}{}", op.path, op.name)]
+                }
+                WindowsOperation::Startup(op) => {
+                    vec![format!(
+                        "Startup: {}\\{} [{}]",
+                        op.hive.short(),
+                        op.key,
+                        op.value_name
+                    )]
+                }
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tweak {
     pub id: String,
@@ -357,6 +399,10 @@ impl Tweak {
 
     pub fn applied_enabled(&self) -> bool {
         self.apply_enables
+    }
+
+    pub fn technical_targets(&self) -> Vec<String> {
+        self.operation.technical_targets()
     }
 
     pub fn default_enabled(&self) -> bool {
@@ -727,6 +773,18 @@ pub struct TweakView {
     pub managed: bool,
     #[serde(default)]
     pub apply_enables: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
+}
+
+pub const DEBLOAT_PROFILE_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DebloatProfile {
+    pub version: u32,
+    pub platform: TargetPlatform,
+    pub exported_at: String,
+    pub selection: Vec<ChangeRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

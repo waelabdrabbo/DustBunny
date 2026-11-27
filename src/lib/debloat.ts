@@ -103,6 +103,26 @@ export function filterTweaks(
   return tweaks.filter((tweak) => matchesTweak(tweak, query, category));
 }
 
+export function localizedTweakCopy(t: TFunction, tweak: DebloatTweak) {
+  const base = `debloat.catalog.${tweak.id}`;
+  return {
+    name: t(`${base}.name`, { defaultValue: tweak.name }),
+    summary: t(`${base}.summary`, { defaultValue: tweak.summary }),
+    description: t(`${base}.description`, { defaultValue: tweak.description }),
+    benefit: t(`${base}.benefit`, { defaultValue: tweak.benefit }),
+    side_effect: t(`${base}.side_effect`, { defaultValue: tweak.side_effect }),
+  };
+}
+
+export function isPostureEligible(tweak: DebloatTweak): boolean {
+  return (
+    tweak.available &&
+    tweak.risk !== "high" &&
+    !tweak.consent_required &&
+    !tweak.apply_enables
+  );
+}
+
 export function isTweakApplied(tweak: DebloatTweak): boolean {
   return tweak.apply_enables ? tweak.enabled === true : tweak.enabled === false;
 }

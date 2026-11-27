@@ -3211,6 +3211,15 @@ input[type="radio"]:active:not(:disabled) {
   flex: 0 0 auto;
 }
 
+.inspector-filter {
+  padding-inline: var(--space-3);
+  padding-block-end: var(--space-2);
+}
+
+.inspector-filter .search-field {
+  inline-size: 100%;
+}
+
 .child-list {
   position: relative;
   z-index: 0;
@@ -6531,13 +6540,19 @@ button.chip:hover svg {
 
 .apps-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .apps-row:hover {
   background: var(--row-hover);
+}
+
+.apps-row-check {
+  display: grid;
+  place-items: center;
+  padding-inline-start: var(--space-4);
 }
 
 .apps-row-main {
@@ -6548,7 +6563,7 @@ button.chip:hover svg {
   inline-size: 100%;
   min-inline-size: 0;
   padding-block: var(--space-2-5);
-  padding-inline: var(--space-4) var(--space-3);
+  padding-inline: var(--space-3);
   border: 0;
   background: transparent;
   color: inherit;
@@ -6662,7 +6677,9 @@ button.chip:hover svg {
 .apps-row-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-1-5);
+  min-inline-size: calc(28px * 3 + var(--space-1-5) * 2 + var(--space-4));
   padding-inline-end: var(--space-4);
 }
 
@@ -6877,11 +6894,13 @@ button.chip:hover svg {
 
 @media (max-width: 980px) {
   .apps-row {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
   .apps-row-actions {
+    grid-column: 1 / -1;
     justify-content: flex-start;
+    min-inline-size: 0;
     padding-block-end: var(--space-2-5);
     padding-inline-start: var(--space-4);
   }
@@ -8113,6 +8132,19 @@ button.chip:hover svg {
   padding: var(--space-2-5) var(--space-4);
 }
 
+.runtimes-filters button {
+  font-size: var(--fs-meta);
+  padding: var(--space-1) var(--space-2-5);
+}
+
+.runtimes-panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
 .runtimes-section-head {
   position: sticky;
   inset-block-start: 0;
@@ -8186,11 +8218,19 @@ button.chip:hover svg {
   gap: var(--space-1) var(--space-3);
   min-inline-size: 0;
   padding-block: var(--space-2-5);
-  padding-inline: 0 var(--space-4);
+  padding-inline: 0;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: start;
+}
+
+.runtimes-group-action {
+  display: grid;
+  flex: 0 0 28px;
+  place-items: center;
+  inline-size: 28px;
+  margin-inline-end: var(--space-4);
 }
 
 .runtimes-group-main:focus-visible {
@@ -8286,12 +8326,12 @@ button.chip:hover svg {
 }
 
 .runtimes-group-items .runtimes-row {
-  gap: calc(var(--space-3) + 10px);
   margin-inline: var(--subrow-inset);
   border-radius: var(--radius-sm);
 }
 
 .runtimes-group-items .runtimes-row-check {
+  margin-inline-end: calc(var(--space-3) + 10px);
   padding-block-start: calc(
     var(--space-2) +
       (var(--fs-meta) * 1.35 + var(--space-1) + var(--fs-micro) * 1.45 - 16px) /
@@ -8301,7 +8341,11 @@ button.chip:hover svg {
 }
 
 .runtimes-group-items .runtimes-row-main {
-  padding-inline-end: var(--subrow-pad);
+  padding-inline-end: 0;
+}
+
+.runtimes-group-items .runtimes-row-action {
+  margin-inline-end: var(--subrow-pad);
 }
 
 .runtimes-group-items .runtimes-row-size {
@@ -8401,7 +8445,6 @@ button.chip:hover svg {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -8413,6 +8456,7 @@ button.chip:hover svg {
   display: grid;
   flex: 0 0 auto;
   place-items: center;
+  margin-inline-end: var(--space-2);
   padding-block-start: var(--space-2);
   padding-inline-start: var(--space-4);
 }
@@ -8424,11 +8468,20 @@ button.chip:hover svg {
   gap: var(--space-3);
   min-inline-size: 0;
   padding-block: var(--space-2);
-  padding-inline: 0 var(--space-4);
+  padding-inline: 0;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: start;
+}
+
+.runtimes-row-action {
+  display: grid;
+  flex: 0 0 28px;
+  place-items: center;
+  align-self: center;
+  inline-size: 28px;
+  margin-inline: var(--space-2) var(--space-4);
 }
 
 .runtimes-row-main:focus-visible {

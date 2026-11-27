@@ -7,10 +7,12 @@ import {
   CaretRightIcon,
   CheckIcon,
   ClockCounterClockwiseIcon,
+  DownloadSimpleIcon,
   LaptopIcon,
   LockKeyIcon,
   MagnifyingGlassIcon,
   ShieldCheckIcon,
+  UploadSimpleIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -29,9 +31,12 @@ import {
   categoryLabelKey,
   debloatOverviewQuery,
   filterTweaks,
+  isPostureEligible,
+  isTweakApplied,
   matchesStatus,
   pendingCount,
   presetSelection,
+  restartKey,
   sameSelection,
   selectionRequests,
   toggleTweak,
@@ -125,9 +130,14 @@ export default function DebloatPage() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [dryRunBusy, setDryRunBusy] = useState(false);
+  const [dryRunResult, setDryRunResult] = useState<DebloatHistoryRecord | null>(
+    null,
+  );
   const [planBusy, setPlanBusy] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DebloatProgressEvent | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const desktop = isTauri();
   const overviewQuery = useQuery({
@@ -210,7 +220,8 @@ export default function DebloatPage() {
       ? (presetSelections.get(hoveredPreset.id) ??
         presetSelection(hoveredPreset, tweaks))
       : selection;
-    const totalAvailable = tweaks.filter((item) => item.available).length;
+    const eligibleTweaks = tweaks.filter(isPostureEligible);
+    const totalAvailable = eligibleTweaks.length;
     const byCategory = categories.map((cat) => {
       const catTweaks = tweaks.filter(
         (item) => item.category === cat.id && item.available,
@@ -218,9 +229,7 @@ export default function DebloatPage() {
       let current = 0;
       let projected = 0;
       for (const item of catTweaks) {
-        const applied = item.apply_enables
-          ? item.enabled === true
-          : item.enabled === false;
+        const applied = isTweakApplied(item);
         const target = previewSelection[item.id];
         const nextApplied =
           target !== undefined
@@ -239,14 +248,20 @@ export default function DebloatPage() {
         projected,
       };
     });
-    const currentHardened = byCategory.reduce(
-      (sum, entry) => sum + entry.current,
-      0,
-    );
-    const projectedHardened = byCategory.reduce(
-      (sum, entry) => sum + entry.projected,
-      0,
-    );
+    let currentHardened = 0;
+    let projectedHardened = 0;
+    for (const item of eligibleTweaks) {
+      const applied = isTweakApplied(item);
+      const target = previewSelection[item.id];
+      const nextApplied =
+        target !== undefined
+          ? item.apply_enables
+            ? target === true
+            : target === false
+          : applied;
+      if (applied) currentHardened += 1;
+      if (nextApplied) projectedHardened += 1;
+    }
     const currentPct =
       totalAvailable > 0
         ? Math.round((currentHardened / totalAvailable) * 100)
@@ -349,6 +364,7 @@ export default function DebloatPage() {
     if (pending === 0) return;
     setPlanBusy(true);
     setApplyError(null);
+    setDryRunResult(null);
     try {
       const next = await api.debloatPlan(selectionRequests(selection));
       setPlan(next);
@@ -362,6 +378,20 @@ export default function DebloatPage() {
       });
     } finally {
       setPlanBusy(false);
+    }
+  };
+
+  const runDryRun = async () => {
+    if (!plan || dryRunBusy || busy) return;
+    setDryRunBusy(true);
+    setApplyError(null);
+    try {
+      const record = await api.debloatApply(plan.token, consent, true);
+      setDryRunResult(record);
+    } catch (error) {
+      setApplyError(errorMessage(error));
+    } finally {
+      setDryRunBusy(false);
     }
   };
 
@@ -405,6 +435,18 @@ export default function DebloatPage() {
             ? "neutral"
             : "success";
       const counts = recordCounts(record);
+      const summary = t("debloat.applySummary", {
+        changed: counts.changed,
+        failed: counts.failed,
+      });
+      const restartNote =
+        record.requires_restart !== "none"
+          ? ` · ${t(restartKey[record.requires_restart])}`
+          : "";
+      const canRelaunchShell =
+        counts.changed > 0 &&
+        record.requires_restart !== "none" &&
+        (record.platform === "windows" || record.platform === "macos");
       toast({
         title:
           record.status === "failed"
@@ -412,11 +454,25 @@ export default function DebloatPage() {
             : record.status === "partial"
               ? t("debloat.applyPartial")
               : t("debloat.applyComplete"),
-        message: t("debloat.applySummary", {
-          changed: counts.changed,
-          failed: counts.failed,
-        }),
+        message: `${summary}${restartNote}`,
         tone,
+        action: canRelaunchShell
+          ? {
+              label: t(
+                record.platform === "windows"
+                  ? "debloat.relaunchExplorer"
+                  : "debloat.relaunchFinderDock",
+              ),
+              onClick: () =>
+                void api.debloatRelaunchShell().catch((err: unknown) =>
+                  toast({
+                    title: t("errors.generic"),
+                    message: errorMessage(err),
+                    tone: "danger",
+                  }),
+                ),
+            }
+          : undefined,
       });
     } catch (error) {
       setApplyError(errorMessage(error));
@@ -430,7 +486,70 @@ export default function DebloatPage() {
     setReviewOpen(false);
     setPlan(null);
     setApplyError(null);
+    setDryRunResult(null);
     setConsent(false);
+  };
+
+  const exportProfile = async () => {
+    const reqs =
+      pending > 0
+        ? selectionRequests(selection)
+        : tweaks
+            .filter((item) => item.available && isTweakApplied(item))
+            .map((item) => ({
+              id: item.id,
+              enabled: Boolean(item.apply_enables),
+            }));
+    if (reqs.length === 0) return;
+    try {
+      const destPath = await api.pickSaveFile(
+        t("debloat.exportProfile"),
+        "dustbunny-debloat-profile.json",
+        "json",
+      );
+      if (!destPath) return;
+      const count = await api.debloatExportProfile(destPath, reqs);
+      toast({
+        title: t("debloat.exportProfileDone"),
+        message: t("debloat.profileCount", {
+          count: formatCount(count, locale),
+        }),
+        tone: "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    }
+  };
+
+  const importProfileFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const requests = await api.debloatImportProfile(text);
+      const next: DebloatSelection = {};
+      for (const req of requests) {
+        const tweak = tweaksById.get(req.id);
+        if (!tweak || !tweak.available || tweak.enabled === null) continue;
+        if (tweak.enabled !== req.enabled) next[req.id] = req.enabled;
+      }
+      setSelection(next);
+      toast({
+        title: t("debloat.importProfileDone"),
+        message: t("debloat.profileCount", {
+          count: formatCount(Object.keys(next).length, locale),
+        }),
+        tone: "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    }
   };
 
   const restoreAll = async () => {
@@ -572,6 +691,37 @@ export default function DebloatPage() {
         >
           <ArrowCounterClockwiseIcon />
         </IconButton>
+      ) : null}
+      {data.os.supported ? (
+        <>
+          <IconButton
+            type="button"
+            label={t("debloat.exportProfile")}
+            disabled={busy}
+            onClick={() => void exportProfile()}
+          >
+            <DownloadSimpleIcon size={15} />
+          </IconButton>
+          <IconButton
+            type="button"
+            label={t("debloat.importProfile")}
+            disabled={busy}
+            onClick={() => importInputRef.current?.click()}
+          >
+            <UploadSimpleIcon size={15} />
+          </IconButton>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importProfileFile(file);
+            }}
+          />
+        </>
       ) : null}
       <IconButton
         type="button"
@@ -1233,9 +1383,12 @@ export default function DebloatPage() {
         plan={plan}
         consent={consent}
         busy={busy}
+        dryRunBusy={dryRunBusy}
+        dryRunResult={dryRunResult}
         error={applyError}
         onConsentChange={setConsent}
         onClose={closeReview}
+        onDryRun={() => void runDryRun()}
         onApply={() => void applyPlan()}
       />
     </Page>

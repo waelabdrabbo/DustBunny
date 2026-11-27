@@ -95,6 +95,8 @@ pub struct InstalledAppRecord {
     pub publisher: Option<String>,
     pub install_path: String,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cask_name: Option<String>,
     pub last_used: Option<i64>,
     pub bundle_bytes: u64,
     pub data_bytes: u64,
@@ -117,9 +119,17 @@ pub struct AppSizeCache {
     entries: HashMap<String, CachedPathSize>,
 }
 
+const APP_SIZE_CACHE_TTL_SECS: i64 = 24 * 60 * 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CachedPathSize {
     mtime_secs: i64,
+    #[serde(default)]
+    child_mtime_secs: i64,
+    #[serde(default)]
+    child_count: u32,
+    #[serde(default)]
+    cached_at_secs: i64,
     allocated: u64,
 }
 
@@ -140,27 +150,56 @@ impl AppSizeCache {
             std::fs::create_dir_all(parent)?;
         }
         let encoded = serde_json::to_vec(self)?;
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, encoded)?;
-        std::fs::rename(&temp, &path)?;
-        Ok(())
+        let temp = path.with_file_name(format!(".size-cache.{}.tmp", uuid::Uuid::now_v7()));
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(&encoded)?;
+            let _ = file.sync_all();
+        }
+        match std::fs::rename(&temp, &path) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                #[cfg(windows)]
+                if path.exists()
+                    && std::fs::remove_file(&path).is_ok()
+                    && std::fs::rename(&temp, &path).is_ok()
+                {
+                    return Ok(());
+                }
+                let _ = std::fs::remove_file(&temp);
+                Err(err.into())
+            }
+        }
     }
 
     pub fn get(&self, path: &Path) -> Option<u64> {
-        let mtime_secs = path_mtime_secs(path)?;
+        let (mtime_secs, child_mtime_secs, child_count) = path_fingerprint(path)?;
         let key = path.to_string_lossy();
         let entry = self.entries.get(key.as_ref())?;
-        (entry.mtime_secs == mtime_secs).then_some(entry.allocated)
+        let now = now_unix_secs();
+        if entry.cached_at_secs > 0
+            && now.saturating_sub(entry.cached_at_secs) > APP_SIZE_CACHE_TTL_SECS
+        {
+            return None;
+        }
+        (entry.mtime_secs == mtime_secs
+            && entry.child_mtime_secs == child_mtime_secs
+            && entry.child_count == child_count)
+            .then_some(entry.allocated)
     }
 
     pub fn insert(&mut self, path: &Path, allocated: u64) {
-        let Some(mtime_secs) = path_mtime_secs(path) else {
+        let Some((mtime_secs, child_mtime_secs, child_count)) = path_fingerprint(path) else {
             return;
         };
         self.entries.insert(
             path.to_string_lossy().into_owned(),
             CachedPathSize {
                 mtime_secs,
+                child_mtime_secs,
+                child_count,
+                cached_at_secs: now_unix_secs(),
                 allocated,
             },
         );
@@ -171,9 +210,39 @@ impl AppSizeCache {
     }
 }
 
-fn path_mtime_secs(path: &Path) -> Option<i64> {
-    let modified = std::fs::symlink_metadata(path).ok()?.modified().ok()?;
-    let duration = modified
+fn now_unix_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn path_fingerprint(path: &Path) -> Option<(i64, i64, u32)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let mtime = system_time_secs(meta.modified().ok()?);
+    if !meta.is_dir() {
+        return Some((mtime, 0, 0));
+    }
+    let mut max_child_mtime = mtime;
+    let mut count = 0u32;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten().take(256) {
+            count = count.saturating_add(1);
+            if let Ok(cmeta) = entry.metadata()
+                && let Ok(cm) = cmeta.modified()
+            {
+                let secs = system_time_secs(cm);
+                if secs > max_child_mtime {
+                    max_child_mtime = secs;
+                }
+            }
+        }
+    }
+    Some((mtime, max_child_mtime, count))
+}
+
+fn system_time_secs(modified: std::time::SystemTime) -> i64 {
+    modified
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs() as i64)
@@ -182,8 +251,8 @@ fn path_mtime_secs(path: &Path) -> Option<i64> {
                 .duration_since(modified)
                 .ok()
                 .map(|d| -(d.as_secs() as i64))
-        })?;
-    Some(duration)
+        })
+        .unwrap_or(0)
 }
 
 pub struct FastAppsResult {
@@ -375,7 +444,7 @@ impl RunningApps {
         }
     }
 
-    fn discover() -> Self {
+    pub(crate) fn discover() -> Self {
         use sysinfo::{ProcessRefreshKind, RefreshKind, UpdateKind};
         let system = sysinfo::System::new_with_specifics(
             RefreshKind::nothing()
@@ -644,14 +713,229 @@ pub fn execute_app_action(
         total_allocated: plan.total_allocated,
         warnings: plan.warnings.clone(),
     };
+    bootout_launch_agents(plan);
+    let pref_domains = preference_domains(&plan.items);
     let result = match mode {
         DeleteMode::Trash => trash_paths(&cleanup_plan),
         DeleteMode::Permanent => delete_paths_permanently(&cleanup_plan),
     };
+    if !pref_domains.is_empty() {
+        flush_cfprefsd(&pref_domains);
+    }
     if let Err(err) = append_action_journal(data_dir, plan, mode, &result) {
         tracing::warn!(?err, "cannot write app action journal entry");
     }
     Ok(result)
+}
+
+pub fn preference_domains(items: &[AppPlanItem]) -> Vec<String> {
+    let mut domains = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_path = |path: &Path| {
+        if let Some(name) = path.file_name().and_then(OsStr::to_str)
+            && let Some(stem) = name.strip_suffix(".plist")
+            && !stem.is_empty()
+            && seen.insert(stem.to_owned())
+        {
+            domains.push(stem.to_owned());
+        }
+    };
+    for item in items {
+        if item.kind != AppArtifactKind::Preferences {
+            continue;
+        }
+        if !item.members.is_empty() {
+            for encoded in &item.members {
+                if let Some(path) = decode_path(encoded) {
+                    push_path(&path);
+                }
+            }
+        } else {
+            push_path(&plan_item_path(item));
+        }
+    }
+    domains
+}
+
+fn bootout_launch_agents(plan: &AppActionPlan) {
+    #[cfg(target_os = "macos")]
+    {
+        let uid = current_uid();
+        let target_domain = format!("gui/{uid}");
+        for item in &plan.items {
+            if item.kind != AppArtifactKind::LaunchAgent {
+                continue;
+            }
+            let path = plan_item_path(item);
+            if path.extension().and_then(OsStr::to_str) != Some("plist") {
+                continue;
+            }
+            let _ = std::process::Command::new("/bin/launchctl")
+                .args(["bootout", &target_domain])
+                .arg(&path)
+                .status();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = plan;
+    }
+}
+
+fn flush_cfprefsd(domains: &[String]) {
+    #[cfg(target_os = "macos")]
+    {
+        for domain in domains {
+            if domain.is_empty() || domain.starts_with('-') {
+                continue;
+            }
+            let _ = std::process::Command::new("/usr/bin/defaults")
+                .args(["delete", domain])
+                .status();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = domains;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+/// Ask a running app to quit gracefully, then re-check whether it exited.
+pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
+    if !app.running {
+        return Ok(true);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let escaped_id = app.id.replace('\\', "\\\\").replace('"', "\\\"");
+        let by_id = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                &format!("tell application id \"{escaped_id}\" to quit"),
+            ])
+            .status();
+        if !by_id.is_ok_and(|status| status.success()) {
+            let escaped_name = app.name.replace('\\', "\\\\").replace('"', "\\\"");
+            let _ = std::process::Command::new("/usr/bin/osascript")
+                .args([
+                    "-e",
+                    &format!("tell application \"{escaped_name}\" to quit"),
+                ])
+                .status();
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let exe_name = Path::new(&app.install_path)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or(&app.name);
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", exe_name])
+            .status();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("pkill")
+            .args(["-TERM", "-f", &app.install_path])
+            .status();
+    }
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if !RunningApps::discover().is_running(&app.install_path) {
+            return Ok(true);
+        }
+    }
+    Ok(!RunningApps::discover().is_running(&app.install_path))
+}
+
+pub fn is_valid_cask_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('-')
+        && token.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'-' | b'_' | b'@' | b'.' | b'+')
+        })
+}
+
+pub fn discover_homebrew_casks_in(caskroom_roots: &[PathBuf]) -> HashMap<String, String> {
+    let mut by_app_name = HashMap::new();
+    for root in caskroom_roots {
+        let Ok(casks) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for cask_entry in casks.flatten() {
+            let cask_path = cask_entry.path();
+            if !cask_path.is_dir() {
+                continue;
+            }
+            let Some(cask_token) = cask_entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if cask_token.starts_with('.') || !is_valid_cask_token(&cask_token) {
+                continue;
+            }
+            let Ok(versions) = std::fs::read_dir(&cask_path) else {
+                continue;
+            };
+            for ver_entry in versions.flatten() {
+                let ver_path = ver_entry.path();
+                if !ver_path.is_dir() {
+                    continue;
+                }
+                if ver_entry.file_name().to_str() == Some(".metadata") {
+                    continue;
+                }
+                if let Ok(items) = std::fs::read_dir(&ver_path) {
+                    for item in items.flatten() {
+                        let name = item.file_name();
+                        if let Some(name_str) = name.to_str()
+                            && name_str.ends_with(".app")
+                        {
+                            by_app_name
+                                .entry(name_str.to_ascii_lowercase())
+                                .or_insert_with(|| cask_token.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    by_app_name
+}
+
+pub fn uninstall_homebrew_cask(cask: &str) -> Result<String> {
+    if !is_valid_cask_token(cask) {
+        return Err(Error::safety(format!(
+            "invalid Homebrew cask token: {cask}"
+        )));
+    }
+    let brew = [
+        PathBuf::from("/opt/homebrew/bin/brew"),
+        PathBuf::from("/usr/local/bin/brew"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .unwrap_or_else(|| PathBuf::from("brew"));
+    let output = std::process::Command::new(brew)
+        .args(["uninstall", "--cask", cask])
+        .output()
+        .map_err(|err| Error::internal(format!("cannot run brew: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(Error::internal(if stderr.is_empty() {
+            format!("brew uninstall --cask {cask} failed")
+        } else {
+            stderr
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 fn check_app_action(app: &InstalledAppRecord) -> Result<()> {
@@ -878,6 +1162,10 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
     let launch_agents = library
         .map(|library| directory_names(&library.join("LaunchAgents")))
         .unwrap_or_default();
+    let homebrew_casks = discover_homebrew_casks_in(&[
+        PathBuf::from("/opt/homebrew/Caskroom"),
+        PathBuf::from("/usr/local/Caskroom"),
+    ]);
     let mut records = Vec::with_capacity(bundles.len());
     for (bundle, found) in bundles.iter().zip(companions) {
         let mut artifacts = Vec::new();
@@ -917,13 +1205,25 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
                 }
             }
         }
+        let cask_name = bundle
+            .path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|name| homebrew_casks.get(&name.to_ascii_lowercase()))
+            .cloned();
+        let source = if cask_name.is_some() {
+            "homebrew_cask".to_owned()
+        } else {
+            "app_bundle".to_owned()
+        };
         records.push(InstalledAppRecord {
             id: bundle.id.clone(),
             name: bundle.name.clone(),
             version: bundle.version.clone(),
             publisher: None,
             install_path: bundle.path.display().to_string(),
-            source: "app_bundle".to_owned(),
+            source,
+            cask_name,
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -1601,6 +1901,7 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
             publisher: entry.publisher.clone(),
             install_path: entry.install_path.clone(),
             source: entry.source.clone(),
+            cask_name: None,
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -1649,6 +1950,7 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
                 publisher: None,
                 install_path: package.display().to_string(),
                 source: "msix".to_owned(),
+                cask_name: None,
                 last_used: None,
                 bundle_bytes: 0,
                 data_bytes: 0,
@@ -1797,6 +2099,7 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             publisher: None,
             install_path,
             source: app.source,
+            cask_name: None,
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -3971,5 +4274,52 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
         assert!(!second.records[0].sizes_pending);
         assert!(second.pending_paths.is_empty());
         assert_eq!(second.records[0].total_bytes, first.records[0].total_bytes);
+    }
+
+    #[test]
+    fn size_cache_invalidates_when_child_entry_changes() {
+        let dir = TempDir::new("cache-nested");
+        let root = dir.join(&["Support"]);
+        std::fs::create_dir_all(&root).unwrap();
+        write_file(&root.join("a.bin"), 4096);
+
+        let mut cache = AppSizeCache::default();
+        cache.insert(&root, 4096);
+        assert_eq!(cache.get(&root), Some(4096));
+
+        write_file(&root.join("b.bin"), 8192);
+        assert_eq!(cache.get(&root), None);
+    }
+
+    #[test]
+    fn discovers_homebrew_casks_and_extracts_preference_domains() {
+        let dir = TempDir::new("brew-cask");
+        let cask_app = dir.join(&[
+            "Caskroom",
+            "visual-studio-code",
+            "1.99.0",
+            "Visual Studio Code.app",
+        ]);
+        std::fs::create_dir_all(&cask_app).unwrap();
+        let casks = discover_homebrew_casks_in(&[dir.join(&["Caskroom"])]);
+        assert_eq!(
+            casks.get("visual studio code.app").map(String::as_str),
+            Some("visual-studio-code")
+        );
+        assert!(is_valid_cask_token("visual-studio-code"));
+        assert!(!is_valid_cask_token("-bad"));
+        assert!(!is_valid_cask_token("bad;rm"));
+
+        let pref_path = "/Users/me/Library/Preferences/com.acme.app.plist";
+        let domains = preference_domains(&[AppPlanItem {
+            path: pref_path.to_owned(),
+            path_b64: encode_path(Path::new(pref_path)),
+            kind: AppArtifactKind::Preferences,
+            safety: SafetyLevel::Review,
+            allocated: 128,
+            members: Vec::new(),
+            unmeasured: false,
+        }]);
+        assert_eq!(domains, vec!["com.acme.app".to_owned()]);
     }
 }

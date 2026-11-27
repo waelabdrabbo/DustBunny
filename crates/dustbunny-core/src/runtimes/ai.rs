@@ -3,10 +3,11 @@
 use super::{
     OLLAMA_RM_TIMEOUT, ProbeOutput, RuntimeEnvironment, RuntimeGroup, RuntimeItem, RuntimeItemKind,
     RuntimeKind, RuntimeOp, RuntimePlanStep, RuntimeStatus, RuntimeStepResult, Tool, child_dirs,
-    display, file_name, mtime_secs, step_from_cleanup, trash_validated,
+    display, file_name, mtime_secs, remove_validated, step_from_cleanup,
 };
 use crate::cleanup::SafetyLevel;
 use crate::error::{Error, Result};
+use crate::settings::DeleteMode;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -184,17 +185,81 @@ fn refcounts(models: &[OllamaModel]) -> HashMap<&str, usize> {
     counts
 }
 
+pub(crate) fn parse_ollama_ps(stdout: &str) -> HashSet<String> {
+    let mut running = HashSet::new();
+    for line in stdout.lines().skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(name) = trimmed.split_whitespace().next() {
+            running.insert(name.to_owned());
+        }
+    }
+    running
+}
+
+fn find_orphaned_ollama_blobs(
+    models_dir: &Path,
+    referenced_digests: &HashSet<&str>,
+) -> (Vec<PathBuf>, u64) {
+    let blobs_dir = models_dir.join("blobs");
+    let Ok(entries) = std::fs::read_dir(&blobs_dir) else {
+        return (Vec::new(), 0);
+    };
+    let referenced_files: HashSet<String> = referenced_digests
+        .iter()
+        .filter_map(|digest| blob_file_name(digest))
+        .collect();
+    let mut paths = Vec::new();
+    let mut total_bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_partial = name.starts_with("sha256-") && name.contains("-partial");
+        let is_orphan_blob = name.starts_with("sha256-")
+            && name.len() == 71
+            && name[7..].bytes().all(|b| b.is_ascii_hexdigit())
+            && !referenced_files.contains(&name);
+        if is_partial || is_orphan_blob {
+            total_bytes = total_bytes
+                .saturating_add(crate::platform::sized_meta(&meta, &blobs_dir).allocated);
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    (paths, total_bytes)
+}
+
 pub(crate) fn probe_ollama(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     let Some(models_dir) = environment.ollama_models.as_deref() else {
         return output;
     };
     let models = read_ollama_models(models_dir);
-    if models.is_empty() {
+    let counts = refcounts(&models);
+    let referenced: HashSet<&str> = counts.keys().copied().collect();
+    let (orphan_paths, orphan_bytes) = find_orphaned_ollama_blobs(models_dir, &referenced);
+    if models.is_empty() && orphan_paths.is_empty() {
         return output;
     }
+    let running_models = if environment.tools.get(Tool::Ollama).is_some() {
+        environment
+            .run(Tool::Ollama, &["ps"], std::time::Duration::from_secs(5))
+            .and_then(|res| res.ok())
+            .filter(|res| res.success)
+            .map(|res| parse_ollama_ps(&res.stdout))
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
     let sizes = blob_sizes(models_dir, &models);
-    let counts = refcounts(&models);
     let mut items = Vec::new();
     let mut ops = Vec::new();
     for model in &models {
@@ -219,6 +284,7 @@ pub(crate) fn probe_ollama(environment: &RuntimeEnvironment) -> ProbeOutput {
         );
         item.shared_bytes = shared;
         item.path = Some(display(models_dir));
+        item.in_use = running_models.contains(&model.name);
         if environment.tools.get(Tool::Ollama).is_some() {
             item.command = Some(vec![
                 "ollama".to_owned(),
@@ -236,9 +302,39 @@ pub(crate) fn probe_ollama(environment: &RuntimeEnvironment) -> ProbeOutput {
             },
         ));
     }
+    if !orphan_paths.is_empty() {
+        let id = "ollama:orphaned_blobs".to_owned();
+        let blobs_dir = models_dir.join("blobs");
+        items.push(RuntimeItem {
+            id: id.clone(),
+            runtime: RuntimeKind::Ollama,
+            kind: RuntimeItemKind::OrphanedBlobs,
+            name: "orphaned_blobs".to_owned(),
+            detail: None,
+            bytes: orphan_bytes,
+            measuring: false,
+            shared_bytes: 0,
+            count: Some(orphan_paths.len() as u64),
+            mtime: mtime_secs(&blobs_dir),
+            safety: SafetyLevel::Safe,
+            default_selected: true,
+            command: None,
+            path: Some(display(&blobs_dir)),
+            requires_daemon: false,
+            in_use: false,
+        });
+        ops.push((
+            id,
+            RuntimeOp::TrashPaths {
+                root: models_dir.to_path_buf(),
+                paths: orphan_paths,
+            },
+        ));
+    }
     let total_bytes = sizes
         .values()
-        .fold(0u64, |total, size| total.saturating_add(*size));
+        .fold(0u64, |total, size| total.saturating_add(*size))
+        .saturating_add(orphan_bytes);
     output.push_group(
         RuntimeGroup {
             runtime: RuntimeKind::Ollama,
@@ -278,6 +374,7 @@ pub(crate) fn ollama_offline_paths(models_dir: &Path, name: &str, manifest: &Pat
 /// `ollama rm` and fails loudly rather than silently falling back to trashing
 /// files the user did not review. When `ollama` is absent (offline mode), the
 /// manifest and every refcount==1 blob shown during review move to the Trash.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn remove_ollama_model(
     environment: &RuntimeEnvironment,
     step: &RuntimePlanStep,
@@ -285,6 +382,8 @@ pub(crate) fn remove_ollama_model(
     name: &str,
     manifest: &Path,
     token: &str,
+    mode: DeleteMode,
+    confirmed: bool,
     data_dir: &Path,
 ) -> Result<RuntimeStepResult> {
     if !valid_ollama_name(name) {
@@ -324,12 +423,14 @@ pub(crate) fn remove_ollama_model(
                             crate::platform::sized_meta(&metadata, &blobs).allocated,
                         )
                     });
+                let combined = output.combined();
                 return Ok(RuntimeStepResult {
                     id: step.id.clone(),
                     ok: true,
                     bytes: unique_bytes.saturating_sub(remaining),
                     trashed: false,
                     message: None,
+                    output: (!combined.is_empty()).then_some(combined),
                 });
             }
             Ok(output) => {
@@ -342,6 +443,7 @@ pub(crate) fn remove_ollama_model(
                     message: Some(format!(
                         "ollama rm {name} failed ({detail}); no files were trashed automatically."
                     )),
+                    output: (!detail.is_empty()).then_some(detail),
                 });
             }
             Err(err) => {
@@ -353,21 +455,24 @@ pub(crate) fn remove_ollama_model(
                     message: Some(format!(
                         "ollama rm {name} failed ({err}); no files were trashed automatically."
                     )),
+                    output: None,
                 });
             }
         }
     }
     let mut paths = vec![model.manifest.clone()];
     paths.extend(unique);
-    let result = trash_validated(
+    let result = remove_validated(
         environment,
         RuntimeKind::Ollama,
         models_dir,
         &paths,
         token,
+        mode,
+        confirmed,
         data_dir,
     )?;
-    Ok(step_from_cleanup(step, &result, true))
+    Ok(step_from_cleanup(step, &result, mode == DeleteMode::Trash))
 }
 
 /// LM Studio's configured download folder, when its settings name one.
@@ -410,8 +515,7 @@ pub(crate) fn quantization(file: &str) -> Option<String> {
 pub(crate) fn probe_lmstudio(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     for root in &environment.lmstudio_models {
-        let mut items = Vec::new();
-        let mut ops = Vec::new();
+        let mut candidates = Vec::new();
         for publisher in child_dirs(root) {
             for model in child_dirs(&publisher) {
                 let files: Vec<String> = std::fs::read_dir(&model)
@@ -432,29 +536,38 @@ pub(crate) fn probe_lmstudio(environment: &RuntimeEnvironment) -> ProbeOutput {
                             .any(|file| file.ends_with(".safetensors"))
                             .then(|| "MLX".to_owned())
                     });
-                let measured = environment.measure(&model);
-                if measured == Some(0) {
-                    continue;
-                }
                 let name = format!("{}/{}", file_name(&publisher), file_name(&model));
-                let id = format!("lmstudio:{}:{name}", display(root));
-                items.push(model_item(
-                    id.clone(),
-                    RuntimeKind::LmStudio,
-                    name,
-                    detail,
-                    measured.unwrap_or(0),
-                    measured.is_none(),
-                    &model,
-                ));
-                ops.push((
-                    id,
-                    RuntimeOp::TrashPaths {
-                        root: root.clone(),
-                        paths: vec![model],
-                    },
-                ));
+                candidates.push((model, name, detail));
             }
+        }
+        let paths: Vec<PathBuf> = candidates
+            .iter()
+            .map(|(model, _, _)| model.clone())
+            .collect();
+        let measured = environment.measure_many(&paths);
+        let mut items = Vec::new();
+        let mut ops = Vec::new();
+        for ((model, name, detail), size) in candidates.into_iter().zip(measured) {
+            if size == Some(0) {
+                continue;
+            }
+            let id = format!("lmstudio:{}:{name}", display(root));
+            items.push(model_item(
+                id.clone(),
+                RuntimeKind::LmStudio,
+                name,
+                detail,
+                size.unwrap_or(0),
+                size.is_none(),
+                &model,
+            ));
+            ops.push((
+                id,
+                RuntimeOp::TrashPaths {
+                    root: root.clone(),
+                    paths: vec![model],
+                },
+            ));
         }
         if items.is_empty() {
             continue;
@@ -492,15 +605,23 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
     let Some(hub) = environment.hf_hub.as_deref() else {
         return output;
     };
-    let mut items = Vec::new();
-    let mut ops = Vec::new();
+    let mut candidates = Vec::new();
     for repo in child_dirs(hub) {
         let Some((kind, name)) = decode_hf_repo(&file_name(&repo)) else {
             continue;
         };
         let blobs = repo.join("blobs");
-        let measured = environment.measure(&blobs);
-        if measured == Some(0) || (measured.is_none() && !blobs.is_dir()) {
+        candidates.push((repo, kind, name, blobs));
+    }
+    let blob_paths: Vec<PathBuf> = candidates
+        .iter()
+        .map(|(_, _, _, blobs)| blobs.clone())
+        .collect();
+    let measured = environment.measure_many(&blob_paths);
+    let mut items = Vec::new();
+    let mut ops = Vec::new();
+    for ((repo, kind, name, blobs), size) in candidates.into_iter().zip(measured) {
+        if size == Some(0) || (size.is_none() && !blobs.is_dir()) {
             continue;
         }
         let revisions = child_dirs(&repo.join("snapshots")).len();
@@ -510,8 +631,8 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
             RuntimeKind::HuggingFace,
             name,
             None,
-            measured.unwrap_or(0),
-            measured.is_none(),
+            size.unwrap_or(0),
+            size.is_none(),
             &repo,
         );
         item.kind = kind;
@@ -545,7 +666,7 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
 pub(crate) fn probe_comfyui(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     for root in &environment.comfyui_models {
-        let mut found: BTreeMap<PathBuf, (String, u64)> = BTreeMap::new();
+        let mut found: BTreeMap<PathBuf, String> = BTreeMap::new();
         let mut seen = HashSet::new();
         for category in child_dirs(root) {
             let label = file_name(&category);
@@ -576,20 +697,19 @@ pub(crate) fn probe_comfyui(environment: &RuntimeEnvironment) -> ProbeOutput {
                     if !seen.insert(crate::paths::path_key(&path)) {
                         continue;
                     }
-                    let Ok(metadata) = entry.metadata() else {
-                        continue;
-                    };
-                    let size = crate::platform::sized_meta(&metadata, &path).allocated;
-                    found.insert(path, (label.clone(), size));
+                    found.insert(path, label.clone());
                 }
             }
         }
         if found.is_empty() {
             continue;
         }
+        let entries: Vec<(PathBuf, String)> = found.into_iter().collect();
+        let paths: Vec<PathBuf> = entries.iter().map(|(path, _)| path.clone()).collect();
+        let measured = environment.measure_many(&paths);
         let mut items = Vec::new();
         let mut ops = Vec::new();
-        for (path, (category, bytes)) in found {
+        for ((path, category), size) in entries.into_iter().zip(measured) {
             let relative = path
                 .strip_prefix(root)
                 .map(display)
@@ -600,8 +720,8 @@ pub(crate) fn probe_comfyui(environment: &RuntimeEnvironment) -> ProbeOutput {
                 RuntimeKind::ComfyUi,
                 file_name(&path),
                 Some(category),
-                bytes,
-                false,
+                size.unwrap_or(0),
+                size.is_none(),
                 &path,
             ));
             ops.push((
@@ -881,5 +1001,47 @@ mod tests {
             .expect("comfy");
         assert_eq!(comfy.items.len(), 1);
         assert_eq!(comfy.items[0].detail.as_deref(), Some("checkpoints"));
+    }
+
+    #[test]
+    fn ollama_ps_marks_loaded_model_in_use_and_detects_partial_and_orphaned_blobs() {
+        let dir = TempDir::new("ollama-ps");
+        let models = dir.path().join(".ollama/models");
+        let d1 = digest('a');
+        write_manifest(
+            &models,
+            &["registry.ollama.ai", "library", "llama3", "8b"],
+            &[d1],
+        );
+        write_file(&models.join("blobs").join("sha256-1234-partial"), 16 * 1024);
+        let orphan_blob = format!("sha256-{}", "f".repeat(64));
+        write_file(&models.join("blobs").join(&orphan_blob), 32 * 1024);
+
+        let runner = ScriptedRunner::new(vec![(
+            "ollama|ps",
+            Ok(crate::runtimes::CommandOutput {
+                success: true,
+                code: 0,
+                stdout: "NAME       ID         SIZE   PROCESSOR\nllama3:8b  1234567890 4.7 GB 100% GPU\n"
+                    .to_owned(),
+                stderr: String::new(),
+            }),
+        )]);
+        let mut env = RuntimeEnvironment::for_test(PlatformKind::Macos, dir.path(), runner);
+        env.tools
+            .paths
+            .insert(Tool::Ollama, PathBuf::from("ollama"));
+
+        let result = probe(&env);
+        let model = result.item("ollama:llama3:8b").expect("model item");
+        assert!(model.in_use);
+
+        let orphans = result
+            .item("ollama:orphaned_blobs")
+            .expect("orphaned blobs");
+        assert_eq!(orphans.kind, RuntimeItemKind::OrphanedBlobs);
+        assert_eq!(orphans.count, Some(2));
+        assert!(orphans.default_selected);
+        assert!(orphans.bytes >= 48 * 1024);
     }
 }

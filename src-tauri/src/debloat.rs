@@ -356,6 +356,90 @@ pub async fn debloat_restore_all(
     .await
 }
 
+#[tauri::command]
+pub async fn debloat_relaunch_shell() -> ApiResult<bool> {
+    off_thread("debloat relaunch shell", move || {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("/usr/bin/killall")
+                .args(["Finder", "Dock"])
+                .status();
+            Ok(true)
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "explorer.exe"])
+                .status();
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", "explorer.exe"])
+                .spawn();
+            Ok(true)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            Ok(false)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn debloat_export_profile(
+    app: AppHandle,
+    dest_path: String,
+    selection: Vec<ChangeRequest>,
+) -> ApiResult<usize> {
+    let root = data_root(&app);
+    off_thread("debloat export profile", move || {
+        let Some(executor) = debloat::current_executor(&root) else {
+            return Err(ApiError {
+                code: "unsupported".to_owned(),
+                message: "This system is not supported.".to_owned(),
+            });
+        };
+        let profile = debloat::DebloatProfile {
+            version: debloat::DEBLOAT_PROFILE_VERSION,
+            platform: executor.platform(),
+            exported_at: dustbunny_core::now_rfc3339(),
+            selection,
+        };
+        let encoded =
+            serde_json::to_vec_pretty(&profile).map_err(|err| ApiError::from(err.to_string()))?;
+        std::fs::write(&dest_path, encoded)
+            .map_err(|err| ApiError::from(dustbunny_core::Error::Io(err)))?;
+        Ok(profile.selection.len())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn debloat_import_profile(
+    app: AppHandle,
+    contents: String,
+) -> ApiResult<Vec<ChangeRequest>> {
+    let root = data_root(&app);
+    off_thread("debloat import profile", move || {
+        let Some(executor) = debloat::current_executor(&root) else {
+            return Err(ApiError {
+                code: "unsupported".to_owned(),
+                message: "This system is not supported.".to_owned(),
+            });
+        };
+        let profile: debloat::DebloatProfile = serde_json::from_str(&contents)
+            .map_err(|err| ApiError::from(format!("invalid debloat profile: {err}")))?;
+        if profile.platform != executor.platform() {
+            return Err(ApiError::from(format!(
+                "profile targets {:?}, but this host is {:?}",
+                profile.platform,
+                executor.platform()
+            )));
+        }
+        Ok(profile.selection)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

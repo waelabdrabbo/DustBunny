@@ -126,6 +126,7 @@ function carryToTray(source: HTMLElement, tray: HTMLElement) {
 function inspectorTree(
   client: QueryClient,
   options: {
+    scanId?: string;
     metric?: ChartMetric;
     hiddenSpace?: { bytes: number; onOpen: () => void } | null;
     readOnly?: boolean;
@@ -135,6 +136,7 @@ function inspectorTree(
   } = {},
 ) {
   const {
+    scanId = "scan-1",
     metric = "allocated",
     hiddenSpace = null,
     readOnly = false,
@@ -146,7 +148,7 @@ function inspectorTree(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <Inspector
-          scanId="scan-1"
+          scanId={scanId}
           focus={node}
           metric={metric}
           hiddenSpace={hiddenSpace}
@@ -439,7 +441,7 @@ describe("Inspector", () => {
 
     await waitFor(() =>
       expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
-        { node_id: 7, category: "large_files", safety: "review" },
+        { node_id: 7, category: "manual", safety: "review" },
       ]),
     );
     await waitFor(() =>
@@ -495,8 +497,8 @@ describe("Inspector", () => {
 
     await waitFor(() =>
       expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
-        { node_id: 7, category: "large_files", safety: "review" },
-        { node_id: 8, category: "large_files", safety: "review" },
+        { node_id: 7, category: "manual", safety: "review" },
+        { node_id: 8, category: "manual", safety: "review" },
       ]),
     );
   });
@@ -646,7 +648,7 @@ describe("Inspector", () => {
     expect(tray).toHaveTextContent("Drag items here to move them to Trash");
   });
 
-  it("shows only the opened folder's queued rows", async () => {
+  it("keeps queued rows across folder navigations within the same scan", async () => {
     const { client, view } = renderInspector();
 
     const source = await screen.findByRole("button", {
@@ -658,6 +660,14 @@ describe("Inspector", () => {
 
     view.rerender(
       inspectorTree(client, { focus: { ...focus, id: 2, name: "elsewhere" } }),
+    );
+
+    expect(document.querySelector(".inspector-tray")).toHaveTextContent(
+      "1 item",
+    );
+
+    view.rerender(
+      inspectorTree(client, { scanId: "scan-2", focus: { ...focus, id: 2 } }),
     );
 
     expect(document.querySelector(".inspector-tray")).toHaveTextContent(

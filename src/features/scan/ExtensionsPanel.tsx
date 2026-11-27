@@ -346,7 +346,7 @@ export default function ExtensionsPanel({
         scanId,
         items.map((item) => ({
           node_id: item.id,
-          category: "large_files" as const,
+          category: "manual" as const,
           safety: "review" as const,
         })),
       );

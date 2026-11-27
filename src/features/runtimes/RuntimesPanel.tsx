@@ -6,6 +6,7 @@ import {
   CheckCircleIcon,
   CircleIcon,
   CubeIcon,
+  FolderOpenIcon,
   SortAscendingIcon,
   TerminalIcon,
   WarningIcon,
@@ -14,16 +15,20 @@ import {
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { api, onRuntimesProgress } from "@/lib/api";
+import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
+import { useRevealLabel } from "@/lib/useNativeLabels";
 import type {
+  DeleteMode,
   RuntimeGroup,
   RuntimeItem,
   RuntimeKind,
   RuntimePlan,
   RuntimePlanStep,
+  SafetyLevel,
 } from "@/lib/types";
 import Button from "@/components/Button";
 import SelectionBar from "@/components/SelectionBar";
@@ -31,9 +36,12 @@ import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
+import SearchField from "@/components/SearchField";
+import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
+import Toolbar from "@/components/Toolbar";
 import RuntimeMark from "./RuntimeMark";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
@@ -41,6 +49,7 @@ import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Skeleton from "@/components/Skeleton";
 import {
+  DeleteModeField,
   ReviewError,
   ReviewLedger,
   ReviewPath,
@@ -108,11 +117,15 @@ function SafetyTag({ item }: { item: Pick<RuntimeItem, "safety"> }) {
 function RuntimeRow({
   item,
   checked,
+  revealLabel,
   onToggle,
+  onReveal,
 }: {
   item: RuntimeItem;
   checked: boolean;
+  revealLabel: string;
   onToggle: (id: string) => void;
+  onReveal: (path: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -185,6 +198,17 @@ function RuntimeRow({
           )}
         </span>
       </button>
+      <span className="runtimes-row-action">
+        {item.path ? (
+          <IconButton
+            size="sm"
+            label={revealLabel}
+            onClick={() => onReveal(item.path!)}
+          >
+            <FolderOpenIcon size={14} />
+          </IconButton>
+        ) : null}
+      </span>
     </li>
   );
 }
@@ -252,15 +276,19 @@ function GroupHead({
   controlsId,
   open,
   selected,
+  revealLabel,
   onToggleOpen,
   onToggleItems,
+  onReveal,
 }: {
   group: RuntimeGroup;
   controlsId: string;
   open: boolean;
   selected: Set<string>;
+  revealLabel: string;
   onToggleOpen: () => void;
   onToggleItems: (on: boolean) => void;
+  onReveal: (path: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -338,6 +366,17 @@ function GroupHead({
         />
       </label>
       {toggle}
+      <span className="runtimes-group-action">
+        {group.location ? (
+          <IconButton
+            size="sm"
+            label={revealLabel}
+            onClick={() => onReveal(group.location!)}
+          >
+            <FolderOpenIcon size={14} />
+          </IconButton>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -398,13 +437,16 @@ function RuntimeReviewDialog({
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
+  const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<RuntimePlan | null>(null);
   const shownIds = useHeldValue(Boolean(itemIds), itemIds);
   const shownPlan = useHeldValue(Boolean(itemIds), plan);
   const [planError, setPlanError] = useState<string | null>(null);
   const [executeErrors, setExecuteErrors] = useState<string[]>([]);
+  const [stepOutputs, setStepOutputs] = useState<Record<string, string>>({});
   const [steps, setSteps] = useState<Record<string, StepState>>({});
+  const [deleteMode, setDeleteMode] = useState<DeleteMode>(defaultDeleteMode);
   const lastRequest = useRef<string[] | null>(null);
 
   const planMutation = useMutation({
@@ -413,7 +455,9 @@ function RuntimeReviewDialog({
       setPlan(null);
       setPlanError(null);
       setExecuteErrors([]);
+      setStepOutputs({});
       setSteps({});
+      setDeleteMode(defaultDeleteMode);
     },
     onSuccess: (next) => setPlan(next),
     onError: (error) => setPlanError(errorMessage(error)),
@@ -425,6 +469,10 @@ function RuntimeReviewDialog({
     lastRequest.current = itemIds;
     requestPlan(itemIds);
   }, [itemIds, requestPlan]);
+
+  const hasFileSteps = Boolean(
+    shownPlan?.steps.some((step) => step.paths.length > 0),
+  );
 
   const executeMutation = useMutation({
     mutationFn: async (current: RuntimePlan) => {
@@ -444,12 +492,22 @@ function RuntimeReviewDialog({
         }));
       });
       try {
-        return await api.runtimesExecute(current.token);
+        const usePermanent =
+          deleteMode === "permanent" &&
+          current.steps.some((step) => step.paths.length > 0);
+        return usePermanent
+          ? await api.runtimesExecute(current.token, "permanent", true)
+          : await api.runtimesExecute(current.token);
       } finally {
         unlisten();
       }
     },
     onSuccess: (result) => {
+      const outputs: Record<string, string> = {};
+      for (const step of result.steps) {
+        if (step.output) outputs[step.id] = step.output;
+      }
+      setStepOutputs(outputs);
       const message = t("runtimes.resultMessage", {
         count: result.removed,
         size: formatBytes(result.bytes, locale),
@@ -465,10 +523,10 @@ function RuntimeReviewDialog({
       void queryClient.invalidateQueries({ queryKey: runtimesQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      if (result.failed === 0) {
+      if (result.failed === 0 && Object.keys(outputs).length === 0) {
         setPlan(null);
         onClose();
-      } else {
+      } else if (result.failed > 0) {
         const failures = result.steps
           .filter((step) => !step.ok)
           .map((step) => step.message)
@@ -478,6 +536,29 @@ function RuntimeReviewDialog({
     },
     onError: (error) => setExecuteErrors([errorMessage(error)]),
   });
+
+  const requestExecute = async () => {
+    if (!plan || running) return;
+    if (hasFileSteps && deleteMode === "permanent") {
+      const returnFocusTarget =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const confirmed = await confirmDestructive({
+        title: t("cleanup.confirmPermanentTitle"),
+        message: t("cleanup.confirmPermanentBody", {
+          count: plan.steps.length,
+          size: formatBytes(plan.total_bytes, locale),
+        }),
+        okLabel: t("cleanup.deletePermanently"),
+        cancelLabel: t("common.cancel"),
+        tone: "danger",
+        returnFocus: returnFocusTarget,
+      });
+      if (!confirmed) return;
+    }
+    executeMutation.mutate(plan);
+  };
 
   const running = executeMutation.isPending;
   const finished = executeMutation.isSuccess;
@@ -573,15 +654,28 @@ function RuntimeReviewDialog({
                         ) : (
                           <span className="runtimes-review-action">
                             <span>
-                              {t("runtimes.willTrash", {
-                                count: step.paths.length,
-                              })}
+                              {t(
+                                deleteMode === "permanent"
+                                  ? "runtimes.willDelete"
+                                  : "runtimes.willTrash",
+                                {
+                                  count: step.paths.length,
+                                },
+                              )}
                             </span>
                             {step.paths.map((path) => (
                               <ReviewPath key={path} path={path} />
                             ))}
                           </span>
                         )}
+                        {stepOutputs[step.id] ? (
+                          <details className="runtimes-step-log">
+                            <summary>{t("runtimes.stepOutputLabel")}</summary>
+                            <pre dir="ltr">
+                              <code>{stepOutputs[step.id]}</code>
+                            </pre>
+                          </details>
+                        ) : null}
                       </div>
                       <span className="runtimes-row-size">
                         {formatBytes(step.bytes, locale)}
@@ -592,6 +686,12 @@ function RuntimeReviewDialog({
                 {shownPlan.warnings.map((warning) => (
                   <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
+                {hasFileSteps && !finished ? (
+                  <DeleteModeField
+                    value={deleteMode}
+                    onChange={setDeleteMode}
+                  />
+                ) : null}
               </>
             ) : (
               <InlineLoading label={t("runtimes.planProgress")} />
@@ -612,10 +712,14 @@ function RuntimeReviewDialog({
             </Dialog.Close>
             {!finished ? (
               <Button
-                variant="primary"
+                variant={
+                  hasFileSteps && deleteMode === "permanent"
+                    ? "danger"
+                    : "primary"
+                }
                 disabled={!plan || plan.steps.length === 0 || running}
                 loading={running}
-                onClick={() => plan && executeMutation.mutate(plan)}
+                onClick={() => void requestExecute()}
               >
                 {t("runtimes.execute", {
                   size: formatBytes(shownPlan?.total_bytes ?? 0, locale),
@@ -665,8 +769,25 @@ export default function RuntimesPanel() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<ModelSort>("size");
+  const [search, setSearch] = useState("");
+  const [safetyFilter, setSafetyFilter] = useState<"all" | SafetyLevel>("all");
+  const [categoryFilter, setCategoryFilter] = useState<
+    "all" | "ai" | "containers" | "sdks"
+  >("all");
   const [review, setReview] = useState<string[] | null>(null);
   const seen = useRef<Set<string>>(new Set());
+  const autoExpanded = useRef<Set<string>>(new Set());
+  const revealLabel = useRevealLabel();
+
+  const revealLocation = (path: string) => {
+    void api.revealPath(path).catch((error: unknown) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
+  };
 
   const groups = useMemo(() => query.data ?? [], [query.data]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
@@ -684,7 +805,25 @@ export default function RuntimesPanel() {
         next.size === current.size && [...next].every((id) => current.has(id));
       return unchanged ? current : next;
     });
-  }, [items]);
+    const toOpen: string[] = [];
+    for (const group of groups) {
+      const key = groupKey(group);
+      if (
+        !autoExpanded.current.has(key) &&
+        group.items.some((item) => item.default_selected)
+      ) {
+        autoExpanded.current.add(key);
+        toOpen.push(key);
+      }
+    }
+    if (toOpen.length > 0) {
+      setExpanded((current) => {
+        const next = new Set(current);
+        for (const key of toOpen) next.add(key);
+        return next;
+      });
+    }
+  }, [groups, items]);
 
   const toggle = (id: string) =>
     setSelected((current) => {
@@ -731,15 +870,56 @@ export default function RuntimesPanel() {
     (total, item) => total + item.bytes,
     0,
   );
+  const normalizedSearch = search.trim().toLowerCase();
+  const filterGroup = (group: RuntimeGroup): RuntimeGroup | null => {
+    const runtimeLabel = t(`runtimes.runtime.${group.runtime}`).toLowerCase();
+    const matchesGroupMeta =
+      !normalizedSearch ||
+      runtimeLabel.includes(normalizedSearch) ||
+      (group.location?.toLowerCase().includes(normalizedSearch) ?? false);
+    const filteredItems = sortModels(
+      group.items.filter((item) => {
+        if (safetyFilter !== "all" && item.safety !== safetyFilter) {
+          return false;
+        }
+        if (!normalizedSearch || matchesGroupMeta) return true;
+        const title = itemTitle(item, t).toLowerCase();
+        return (
+          title.includes(normalizedSearch) ||
+          item.name.toLowerCase().includes(normalizedSearch) ||
+          (item.detail?.toLowerCase().includes(normalizedSearch) ?? false) ||
+          (item.path?.toLowerCase().includes(normalizedSearch) ?? false)
+        );
+      }),
+      sort,
+    );
+    if (
+      (normalizedSearch || safetyFilter !== "all") &&
+      filteredItems.length === 0 &&
+      !(matchesGroupMeta && safetyFilter === "all" && group.items.length === 0)
+    ) {
+      return null;
+    }
+    return { ...group, items: filteredItems };
+  };
   const inGroups = (kinds: RuntimeKind[]) =>
-    groups.filter((group) => kinds.includes(group.runtime));
-  const aiGroups = inGroups(aiRuntimes).map((group) => ({
-    ...group,
-    items: sortModels(group.items, sort),
-  }));
+    groups
+      .filter((group) => kinds.includes(group.runtime))
+      .map(filterGroup)
+      .filter((group): group is RuntimeGroup => Boolean(group));
+  const aiGroups =
+    categoryFilter === "all" || categoryFilter === "ai"
+      ? inGroups(aiRuntimes)
+      : [];
   const aiItems = aiGroups.flatMap((group) => group.items);
-  const containerGroups = inGroups(containerRuntimes);
-  const sdkGroups = inGroups(sdkRuntimes);
+  const containerGroups =
+    categoryFilter === "all" || categoryFilter === "containers"
+      ? inGroups(containerRuntimes)
+      : [];
+  const sdkGroups =
+    categoryFilter === "all" || categoryFilter === "sdks"
+      ? inGroups(sdkRuntimes)
+      : [];
   const measuring = items.some((item) => item.measuring);
   const selectedMeasuring = selectedItems.some((item) => item.measuring);
   const refreshing = refresh.isPending || awaitingRefresh;
@@ -839,8 +1019,10 @@ export default function RuntimesPanel() {
             controlsId={controlsId}
             open={open}
             selected={selected}
+            revealLabel={revealLabel}
             onToggleOpen={() => toggleGroup(key)}
             onToggleItems={(on) => setMany(ids, on)}
+            onReveal={revealLocation}
           />
           <GroupStatus group={group} />
           {group.items.length === 0 && note ? (
@@ -857,7 +1039,9 @@ export default function RuntimesPanel() {
                     key={item.id}
                     item={item}
                     checked={selected.has(item.id)}
+                    revealLabel={revealLabel}
                     onToggle={toggle}
+                    onReveal={revealLocation}
                   />
                 ))}
               </ul>
@@ -874,26 +1058,47 @@ export default function RuntimesPanel() {
     content: React.ReactNode;
   }[] = [];
 
+  const sortSelect = (
+    <Select
+      className="compact"
+      icon={SortAscendingIcon}
+      aria-label={t("apps.sortLabel")}
+      value={sort}
+      onValueChange={(value) => setSort(value as ModelSort)}
+      options={[
+        { value: "size", label: t("runtimes.sortSize") },
+        { value: "recent", label: t("runtimes.sortRecent") },
+      ]}
+    />
+  );
+
+  const availableCategories = (
+    [
+      {
+        value: "ai",
+        label: t("runtimes.sectionAi"),
+        present: groups.some((group) => aiRuntimes.includes(group.runtime)),
+      },
+      {
+        value: "containers",
+        label: t("runtimes.sectionContainers"),
+        present: groups.some((group) =>
+          containerRuntimes.includes(group.runtime),
+        ),
+      },
+      {
+        value: "sdks",
+        label: t("runtimes.sectionSdks"),
+        present: groups.some((group) => sdkRuntimes.includes(group.runtime)),
+      },
+    ] as const
+  ).filter((entry) => entry.present);
+
   if (aiGroups.length > 0) {
     sections.push({
       id: "runtimes-ai",
       title: t("runtimes.sectionAi"),
-      actions: (
-        <>
-          <Select
-            className="compact"
-            icon={SortAscendingIcon}
-            aria-label={t("apps.sortLabel")}
-            value={sort}
-            onValueChange={(value) => setSort(value as ModelSort)}
-            options={[
-              { value: "size", label: t("runtimes.sortSize") },
-              { value: "recent", label: t("runtimes.sortRecent") },
-            ]}
-          />
-          {bulkControl(t("runtimes.sectionAi"), aiItems)}
-        </>
-      ),
+      actions: bulkControl(t("runtimes.sectionAi"), aiItems),
       content: groupBlocks(aiGroups, () => t("runtimes.nothingStored")),
     });
   }
@@ -924,41 +1129,82 @@ export default function RuntimesPanel() {
     });
   }
 
-  const [lead, ...rest] = sections;
-  if (!lead) return null;
-
   return (
     <div className="runtimes-view">
       <section className="runtimes-panel" aria-label={t("runtimes.title")}>
-        <SectionHead
-          className="runtimes-panel-head"
-          id={lead.id}
-          title={lead.title}
-          actions={
-            <>
-              {lead.actions}
-              {panelControls}
-            </>
-          }
-        />
+        <Toolbar className="runtimes-panel-head">
+          <SearchField
+            containerClassName="cleanup-search"
+            value={search}
+            onChange={setSearch}
+            label={t("runtimes.searchLabel")}
+            placeholder={t("runtimes.searchPlaceholder")}
+            clearLabel={t("common.clear")}
+          />
+          {availableCategories.length > 1 ? (
+            <SegmentedControl
+              className="runtimes-filters"
+              label={t("runtimes.categoryFilterLabel")}
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              options={[
+                { value: "all", label: t("runtimes.categoryAll") },
+                ...availableCategories.map(({ value, label }) => ({
+                  value,
+                  label,
+                })),
+              ]}
+            />
+          ) : null}
+          <div className="runtimes-panel-controls">
+            <Select
+              className="compact"
+              aria-label={t("runtimes.safetyFilterLabel")}
+              value={safetyFilter}
+              onValueChange={(value) =>
+                setSafetyFilter(value as "all" | SafetyLevel)
+              }
+              options={[
+                { value: "all", label: t("runtimes.safetyAll") },
+                { value: "safe", label: t("cleanup.safetySafe") },
+                { value: "review", label: t("cleanup.safetyReview") },
+                { value: "risky", label: t("cleanup.safetyRisky") },
+              ]}
+            />
+            {sortSelect}
+            {panelControls}
+          </div>
+        </Toolbar>
         <div className="runtimes-scroll">
-          <section className="runtimes-section" aria-labelledby={lead.id}>
-            {lead.content}
-          </section>
-          {rest.map((section) => (
-            <section
-              className="runtimes-section"
-              aria-labelledby={section.id}
-              key={section.id}
-            >
-              <SectionHead
-                id={section.id}
-                title={section.title}
-                actions={section.actions}
-              />
-              {section.content}
-            </section>
-          ))}
+          {sections.length > 0 ? (
+            sections.map((section) => (
+              <section
+                className="runtimes-section"
+                aria-labelledby={section.id}
+                key={section.id}
+              >
+                <SectionHead
+                  id={section.id}
+                  title={section.title}
+                  actions={section.actions}
+                />
+                {section.content}
+              </section>
+            ))
+          ) : (
+            <EmptyState
+              icon={CubeIcon}
+              title={t("runtimes.noMatches")}
+              action={{
+                label: t("apps.clearFilters"),
+                onClick: () => {
+                  setSearch("");
+                  setSafetyFilter("all");
+                  setCategoryFilter("all");
+                },
+              }}
+            />
+          )}
         </div>
 
         <SelectionBar

@@ -203,7 +203,7 @@ pub(crate) fn probe_xcode(environment: &RuntimeEnvironment) -> ProbeOutput {
         if size == Some(0) {
             continue;
         }
-        items.push(folder_item(
+        let mut item = folder_item(
             &id,
             kind,
             name,
@@ -211,7 +211,15 @@ pub(crate) fn probe_xcode(environment: &RuntimeEnvironment) -> ProbeOutput {
             size.unwrap_or(0),
             size.is_none(),
             safety,
-        ));
+        );
+        if (kind == RuntimeItemKind::DerivedData && environment.xcode_running)
+            || (kind == RuntimeItemKind::SimulatorCaches
+                && (environment.xcode_running || environment.simulator_running))
+        {
+            item.in_use = true;
+            item.default_selected = false;
+        }
+        items.push(item);
         ops.push((
             id,
             RuntimeOp::TrashPaths {

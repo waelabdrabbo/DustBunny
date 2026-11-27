@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
-import { ClockIcon, GitDiffIcon } from "@phosphor-icons/react";
+import { ClockIcon, ExportIcon, GitDiffIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -9,6 +9,8 @@ import { locationKey } from "@/lib/history";
 import CompareDetail from "@/features/history/CompareDetail";
 import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
+import ExportDialog from "@/components/ExportDialog";
+import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import LoadingState from "@/components/LoadingState";
 import SizeFigure from "@/components/SizeFigure";
@@ -47,6 +49,7 @@ export default function HistoryPanel({
   const defaultRun =
     currentIndex >= 0 ? (runs[currentIndex + 1] ?? others[0]) : others[0];
   const [picked, setPicked] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
   const selectedRun =
     others.find((run) => run.id === picked) ?? defaultRun ?? null;
 
@@ -136,6 +139,14 @@ export default function HistoryPanel({
                 {comparison.data?.exact_tree_diff ? (
                   <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
                 ) : null}
+                {comparison.data ? (
+                  <IconButton
+                    label={t("export.menuAction")}
+                    onClick={() => setExportOpen(true)}
+                  >
+                    <ExportIcon size={15} />
+                  </IconButton>
+                ) : null}
               </header>
               {comparison.isLoading ? (
                 <LoadingState rows={3} label={t("common.loading")} />
@@ -143,7 +154,21 @@ export default function HistoryPanel({
               {comparison.isError ? (
                 <p className="form-error">{errorMessage(comparison.error)}</p>
               ) : comparison.data ? (
-                <CompareDetail data={comparison.data} locale={locale} />
+                <>
+                  <CompareDetail data={comparison.data} locale={locale} />
+                  <ExportDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    scanId={currentId}
+                    target="comparison"
+                    comparisonPair={{
+                      baseId: ordered.baseline.id,
+                      targetId: ordered.target.id,
+                    }}
+                    defaultStem="dustbunny-comparison"
+                    locale={locale}
+                  />
+                </>
               ) : null}
             </>
           ) : null}

@@ -547,11 +547,14 @@ export type CleanupCategory =
   | "ai_tools"
   | "app_leftovers"
   | "system_data"
+  | "installers"
   | "old_downloads"
   | "old_files"
   | "duplicates"
+  | "structural"
   | "large_files"
-  | "trash";
+  | "trash"
+  | "manual";
 
 export type SafetyLevel = "safe" | "review" | "risky";
 
@@ -778,6 +781,7 @@ export interface InstalledAppRecord {
   publisher: string | null;
   install_path: string;
   source: string;
+  cask_name?: string | null;
   /** Unix seconds, when the platform records it. */
   last_used: number | null;
   bundle_bytes: number;
@@ -1068,6 +1072,7 @@ export interface DebloatTweak {
   enable_blocked_reason: string | null;
   managed: boolean;
   apply_enables?: boolean;
+  targets?: string[];
 }
 
 export interface DebloatCategory {
@@ -1232,7 +1237,8 @@ export type RuntimeItemKind =
   | "derived_data"
   | "device_support"
   | "archives"
-  | "package_cache";
+  | "package_cache"
+  | "orphaned_blobs";
 
 export interface RuntimeItem {
   id: string;
@@ -1294,6 +1300,7 @@ export interface RuntimeStepResult {
   bytes: number;
   trashed: boolean;
   message: string | null;
+  output?: string | null;
 }
 
 export interface RuntimeExecuteResult {

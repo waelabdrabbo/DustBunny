@@ -65,17 +65,13 @@ impl FileType {
 /// Longer than any extension below; anything longer is not classified.
 const MAX_EXTENSION: usize = 12;
 
-/// Classify an entry name by its extension, ignoring case.
-pub fn classify(name: &[u8]) -> FileType {
-    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
-        return FileType::Other;
-    };
-    let extension = &name[dot + 1..];
-    if extension.is_empty() || extension.len() > MAX_EXTENSION {
+/// Classify a lowercase (or mixed-case) extension without a leading dot.
+pub fn classify_extension(extension: &str) -> FileType {
+    if extension.is_empty() || extension.len() > MAX_EXTENSION || !extension.is_ascii() {
         return FileType::Other;
     }
     let mut lowered = [0u8; MAX_EXTENSION];
-    for (slot, byte) in lowered.iter_mut().zip(extension) {
+    for (slot, byte) in lowered.iter_mut().zip(extension.bytes()) {
         *slot = byte.to_ascii_lowercase();
     }
     let Ok(extension) = std::str::from_utf8(&lowered[..extension.len()]) else {
@@ -103,9 +99,20 @@ pub fn classify(name: &[u8]) -> FileType {
             FileType::Code
         }
         "exe" | "dll" | "so" | "dylib" | "a" | "lib" | "o" | "obj" | "bin" | "wasm" | "jar"
-        | "class" | "appx" | "msi" | "apk" => FileType::Binary,
+        | "class" | "appx" | "msi" | "apk" | "app" | "rlib" | "node" => FileType::Binary,
         _ => FileType::Other,
     }
+}
+
+/// Classify an entry name by its extension, ignoring case.
+pub fn classify(name: &[u8]) -> FileType {
+    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+        return FileType::Other;
+    };
+    let Ok(extension) = std::str::from_utf8(&name[dot + 1..]) else {
+        return FileType::Other;
+    };
+    classify_extension(extension)
 }
 
 const MAX_EXTRACTED_EXTENSION: usize = 16;

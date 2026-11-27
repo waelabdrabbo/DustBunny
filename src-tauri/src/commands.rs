@@ -11,24 +11,26 @@ use dustbunny_core::Error;
 use dustbunny_core::apps::{
     AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
     discover_apps_fast, execute_app_action, finish_pending_sizes, list_apps, list_apps_with,
-    measure_single_app, plan_app_action, refresh_app_status,
+    measure_single_app, plan_app_action, quit_app, refresh_app_status, uninstall_homebrew_cask,
 };
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
     CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
-    clear_summary, collect_duplicate_candidates_for_env, delete_paths_permanently, find_duplicates,
-    plan_from_nodes_with_protected, read_journal_page, read_summary,
-    scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
+    apply_structural_clutter, clear_summary, collect_duplicate_candidates_for_env,
+    delete_paths_permanently, find_duplicates, plan_from_nodes_with_protected, read_journal_page,
+    read_summary, scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
     validate_path_for_cleanup_with_protected, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
 use dustbunny_core::duplicates::{
     DuplicateCandidates, DuplicateKeepRule, DuplicateScanResult, apply_keep_rule,
-    collect_candidates_for_env, scan_groups_from_candidates, thumbnail_data_url,
+    collect_candidates_for_env, scan_groups_from_candidates, structural_clutter,
+    thumbnail_data_url,
 };
 use dustbunny_core::export::{
-    ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_scan_tree,
+    ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_comparison,
+    export_scan_tree,
 };
 use dustbunny_core::filetypes::{
     ExtSubtreeTotals, ExtensionBreakdown, ExtensionFilesPage, compute_ext_subtree_totals,
@@ -1489,11 +1491,8 @@ fn start_scan(
     let prepared = match request.source {
         Some(StartSource::Ssh(connection)) => {
             let (auth, key_path, secret) = connection.checked()?;
-            let probe = ssh::probe(&connection.probe_request());
-            let resolved_root = match probe {
-                SshProbe::Ok { resolved_root, .. } => resolved_root,
-                other => return Err(ssh_probe_error(other)),
-            };
+            let (resolved_root, session) =
+                ssh::connect_for_scan(&connection.probe_request()).map_err(ssh_probe_error)?;
             let origin = ScanOrigin::Ssh {
                 host: connection.host.clone(),
                 port: connection.port,
@@ -1518,6 +1517,7 @@ fn start_scan(
                 key_path,
                 secret,
             );
+            target.set_preconnected(session);
             Arc::new(prepare_remote_scan(
                 origin,
                 RemoteSpec::Ssh(target),
@@ -2133,6 +2133,54 @@ pub struct HistoryComparisonResponse {
     pub target_available: bool,
 }
 
+fn compute_history_comparison(
+    state: &AppState,
+    base_id: &str,
+    target_id: &str,
+) -> ApiResult<HistoryComparisonResponse> {
+    let base = state.store.load_meta(base_id)?;
+    let target = state.store.load_meta(target_id)?;
+    let base_view = state.get_loaded(base_id);
+    let target_view = state.get_loaded(target_id);
+    let base_disk = if base_view.is_none() && state.store.keeps_tree(base_id) {
+        state.store.load(base_id).ok().map(|snap| snap.tree)
+    } else {
+        None
+    };
+    let target_disk = if target_view.is_none() && state.store.keeps_tree(target_id) {
+        state.store.load(target_id).ok().map(|snap| snap.tree)
+    } else {
+        None
+    };
+
+    let comparison = match (&base_view, &base_disk, &target_view, &target_disk) {
+        (Some(bv), _, Some(tv), _) => match (bv.tree.read(), tv.tree.read()) {
+            (Ok(bt), Ok(tt)) => {
+                dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, &tt)
+            }
+            _ => dustbunny_core::diff::compare_history(&base, &target),
+        },
+        (Some(bv), _, None, Some(tt)) => match bv.tree.read() {
+            Ok(bt) => dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, tt),
+            _ => dustbunny_core::diff::compare_history(&base, &target),
+        },
+        (None, Some(bt), Some(tv), _) => match tv.tree.read() {
+            Ok(tt) => dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, &tt),
+            _ => dustbunny_core::diff::compare_history(&base, &target),
+        },
+        (None, Some(bt), None, Some(tt)) => {
+            dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, tt)
+        }
+        _ => dustbunny_core::diff::compare_history(&base, &target),
+    };
+
+    Ok(HistoryComparisonResponse {
+        comparison,
+        base_available: base_view.is_some() || base_disk.is_some(),
+        target_available: target_view.is_some() || target_disk.is_some(),
+    })
+}
+
 #[tauri::command]
 pub async fn history_compare(
     app: AppHandle,
@@ -2141,47 +2189,44 @@ pub async fn history_compare(
 ) -> ApiResult<HistoryComparisonResponse> {
     off_thread("history compare", move || {
         let state = app.state::<AppState>();
-        let base = state.store.load_meta(&base_id)?;
-        let target = state.store.load_meta(&target_id)?;
-        let base_view = state.get_loaded(&base_id);
-        let target_view = state.get_loaded(&target_id);
-        let base_disk = if base_view.is_none() && state.store.keeps_tree(&base_id) {
-            state.store.load(&base_id).ok().map(|snap| snap.tree)
-        } else {
-            None
-        };
-        let target_disk = if target_view.is_none() && state.store.keeps_tree(&target_id) {
-            state.store.load(&target_id).ok().map(|snap| snap.tree)
-        } else {
-            None
-        };
+        compute_history_comparison(&state, &base_id, &target_id)
+    })
+    .await
+}
 
-        let comparison = match (&base_view, &base_disk, &target_view, &target_disk) {
-            (Some(bv), _, Some(tv), _) => match (bv.tree.read(), tv.tree.read()) {
-                (Ok(bt), Ok(tt)) => {
-                    dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, &tt)
-                }
-                _ => dustbunny_core::diff::compare_history(&base, &target),
-            },
-            (Some(bv), _, None, Some(tt)) => match bv.tree.read() {
-                Ok(bt) => dustbunny_core::diff::compare_history_with_trees(&base, &bt, &target, tt),
-                _ => dustbunny_core::diff::compare_history(&base, &target),
-            },
-            (None, Some(bt), Some(tv), _) => match tv.tree.read() {
-                Ok(tt) => dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, &tt),
-                _ => dustbunny_core::diff::compare_history(&base, &target),
-            },
-            (None, Some(bt), None, Some(tt)) => {
-                dustbunny_core::diff::compare_history_with_trees(&base, bt, &target, tt)
-            }
-            _ => dustbunny_core::diff::compare_history(&base, &target),
-        };
+#[tauri::command]
+pub async fn comparison_export(
+    app: AppHandle,
+    base_id: String,
+    target_id: String,
+    dest_path: String,
+    format: ExportFormat,
+) -> ApiResult<ExportStats> {
+    off_thread("comparison export", move || {
+        let state = app.state::<AppState>();
+        let response = compute_history_comparison(&state, &base_id, &target_id)?;
+        let file =
+            std::fs::File::create(&dest_path).map_err(|err| ApiError::from(Error::Io(err)))?;
+        export_comparison(&response.comparison, format, file, &dest_path).map_err(ApiError::from)
+    })
+    .await
+}
 
-        Ok(HistoryComparisonResponse {
-            comparison,
-            base_available: base_view.is_some() || base_disk.is_some(),
-            target_available: target_view.is_some() || target_disk.is_some(),
-        })
+#[tauri::command]
+pub async fn export_chart_png(dest_path: String, png_base64: String) -> ApiResult<u64> {
+    off_thread("export chart png", move || {
+        use base64::Engine;
+        let payload = png_base64
+            .strip_prefix("data:image/png;base64,")
+            .unwrap_or(&png_base64);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|err| ApiError::from(format!("invalid PNG payload: {err}")))?;
+        if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+            return Err(ApiError::from("invalid PNG image header".to_owned()));
+        }
+        std::fs::write(&dest_path, &bytes).map_err(|err| ApiError::from(Error::Io(err)))?;
+        Ok(bytes.len() as u64)
     })
     .await
 }
@@ -2286,8 +2331,12 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
                 .tree
                 .read()
                 .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            let mut scan =
+                scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds);
+            let clutter = structural_clutter(&tree);
+            apply_structural_clutter(&tree, &mut scan, clutter, &environment);
             (
-                scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds),
+                scan,
                 collect_duplicate_candidates_for_env(&tree, options.min_bytes, &environment),
             )
         };
@@ -2551,6 +2600,79 @@ pub async fn cleanup_journal(
             offset.unwrap_or(0),
             limit.unwrap_or(30),
         ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_journal_export(
+    app: AppHandle,
+    dest_path: String,
+    format: ExportFormat,
+) -> ApiResult<ExportStats> {
+    off_thread("cleanup journal export", move || {
+        use std::io::Write;
+        let state = app.state::<AppState>();
+        let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
+        let entries = match std::fs::File::open(path) {
+            Ok(file) => read_journal_page(std::io::BufReader::new(file), 0, usize::MAX).entries,
+            Err(_) => Vec::new(),
+        };
+        let mut out = Vec::new();
+        match format {
+            ExportFormat::Json => {
+                serde_json::to_writer_pretty(&mut out, &entries)
+                    .map_err(|err| ApiError::from(err.to_string()))?;
+                let _ = writeln!(out);
+            }
+            ExportFormat::Csv => {
+                let _ = writeln!(out, "at,mode,category,removed,failed,bytes,paths");
+                for entry in &entries {
+                    let paths = entry
+                        .items
+                        .iter()
+                        .map(|item| item.path.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                        .replace('"', "\"\"");
+                    let category = entry.category.as_deref().unwrap_or("");
+                    let _ = writeln!(
+                        out,
+                        "\"{}\",\"{}\",\"{}\",{},{},{},\"{}\"",
+                        entry.at.replace('"', "\"\""),
+                        entry.mode.replace('"', "\"\""),
+                        category.replace('"', "\"\""),
+                        entry.removed,
+                        entry.failed,
+                        entry.bytes,
+                        paths
+                    );
+                }
+            }
+            ExportFormat::Markdown => {
+                let _ = writeln!(out, "# DustBunny Cleanup History\n");
+                let _ = writeln!(out, "| When | Mode | Category | Removed | Bytes |");
+                let _ = writeln!(out, "| --- | --- | --- | ---: | ---: |");
+                for entry in &entries {
+                    let _ = writeln!(
+                        out,
+                        "| {} | {} | {} | {} | {} |",
+                        entry.at,
+                        entry.mode,
+                        entry.category.as_deref().unwrap_or("—"),
+                        entry.removed,
+                        entry.bytes
+                    );
+                }
+            }
+        }
+        std::fs::write(&dest_path, &out).map_err(|err| ApiError::from(Error::Io(err)))?;
+        Ok(ExportStats {
+            rows: entries.len(),
+            bytes_written: out.len() as u64,
+            format,
+            path: dest_path,
+        })
     })
     .await
 }
@@ -2966,6 +3088,63 @@ fn restore_app_plan(state: &AppState, plan: &Arc<AppActionPlan>) {
     if let Ok(mut slot) = state.app_plans.lock() {
         slot.insert(plan.token.clone(), Arc::clone(plan));
     }
+}
+
+#[tauri::command]
+pub async fn apps_quit(app: AppHandle, app_id: String) -> ApiResult<InstalledAppRecord> {
+    off_thread("apps quit", move || {
+        let state = app.state::<AppState>();
+        let mut record = match state.find_cached_app(&app_id) {
+            Some(cached) => cached,
+            None => list_apps()
+                .into_iter()
+                .find(|record| record.id == app_id)
+                .ok_or_else(|| ApiError::from(format!("application {app_id} not found")))?,
+        };
+        refresh_app_status(&mut record);
+        if record.running {
+            let _ = quit_app(&record)?;
+            refresh_app_status(&mut record);
+        }
+        state.invalidate_apps_cache();
+        Ok(record)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_uninstall_cask(app: AppHandle, app_id: String) -> ApiResult<String> {
+    off_thread("apps uninstall cask", move || {
+        let state = app.state::<AppState>();
+        let mut record = match state.find_cached_app(&app_id) {
+            Some(cached) => cached,
+            None => list_apps()
+                .into_iter()
+                .find(|record| record.id == app_id)
+                .ok_or_else(|| ApiError::from(format!("application {app_id} not found")))?,
+        };
+        refresh_app_status(&mut record);
+        if record.protected {
+            return Err(ApiError::from(format!(
+                "{} is a protected system application",
+                record.name
+            )));
+        }
+        if record.running {
+            return Err(ApiError::from(format!(
+                "{} is running; quit it before uninstalling",
+                record.name
+            )));
+        }
+        let cask = record.cask_name.as_deref().ok_or_else(|| {
+            ApiError::from(format!("{} is not managed by Homebrew Cask", record.name))
+        })?;
+        let output = uninstall_homebrew_cask(cask)?;
+        state.invalidate_cleanup_caches();
+        state.invalidate_apps_cache();
+        Ok(output)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -4617,6 +4796,8 @@ pub async fn runtimes_plan(app: AppHandle, item_ids: Vec<String>) -> ApiResult<R
 pub async fn runtimes_execute(
     app: AppHandle,
     plan_token: String,
+    mode: Option<DeleteMode>,
+    confirmed: Option<bool>,
 ) -> ApiResult<RuntimeExecuteResult> {
     off_thread("runtimes execute", move || {
         let state = app.state::<AppState>();
@@ -4634,9 +4815,13 @@ pub async fn runtimes_execute(
         // groups that describe what is about to be removed.
         state.runtime_generation.fetch_add(1, Ordering::AcqRel);
         let measured_roots = plan.measured_roots();
-        let result = dustbunny_core::runtimes::execute(
+        let delete_mode = mode.unwrap_or(DeleteMode::Trash);
+        let is_confirmed = confirmed.unwrap_or(delete_mode == DeleteMode::Trash);
+        let result = dustbunny_core::runtimes::execute_with_mode(
             &environment,
             &plan,
+            delete_mode,
+            is_confirmed,
             &state.store.paths.root,
             &mut |event| {
                 let _ = progress_app.emit("runtimes-progress", event);

@@ -30,7 +30,13 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatPercent, percentOf } from "@/lib/format";
-import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
+import type {
+  ChartMetric,
+  DeleteMode,
+  LayoutNode,
+  NodeRow,
+  SortKey,
+} from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath, copyPaths } from "@/lib/clipboard";
 import { registerCommand } from "@/lib/commands";
@@ -51,6 +57,7 @@ import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
 import Button from "@/components/Button";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
 import TextButton from "@/components/TextButton";
@@ -112,8 +119,8 @@ const CARRY_INTENT = 8;
 type Carry = { rows: NodeRow[] };
 
 type Queue = {
-  /** The scan and folder the rows belong to. */
-  scope: string;
+  /** The scan the collected rows belong to, persisted across folders. */
+  scanId: string;
   rows: NodeRow[];
 };
 
@@ -190,20 +197,29 @@ export default function Inspector({
         ? "size"
         : "allocated"
       : effectiveSort;
+  const [filterText, setFilterText] = useState("");
+  const trimmedFilter = filterText.trim();
   const [limit, setLimit] = useState(120);
   useEffect(() => {
     localStorage.setItem("dustbunny.childSort", sort);
   }, [sort]);
   const sliced = Boolean(
-    pageSlice && (pageSlice.offset > 0 || effectiveSort === "size"),
+    pageSlice &&
+    !trimmedFilter &&
+    (pageSlice.offset > 0 || effectiveSort === "size"),
   );
   const queryNodeId = pageSlice ? pageSlice.nodeId : focus.id;
   const queryOffset = sliced ? pageSlice!.offset : 0;
   const queryLimit = sliced ? pageSlice!.limit : limit;
   const scope = `${scanId}:${queryNodeId}`;
-  const [queue, setQueue] = useState<Queue>({ scope: "", rows: EMPTY_QUEUE });
-  /** Queuing is per folder, so another folder never inherits these rows. */
-  const queued = queue.scope === scope ? queue.rows : EMPTY_QUEUE;
+  useEffect(() => {
+    setFilterText("");
+  }, [scope]);
+  const [queue, setQueue] = useState<Queue>({ scanId: "", rows: EMPTY_QUEUE });
+  const queued = queue.scanId === scanId ? queue.rows : EMPTY_QUEUE;
+  const [trayModeOverride, setTrayModeOverride] = useState<DeleteMode | null>(
+    null,
+  );
   const [carry, setCarry] = useState<Carry | null>(null);
   const [overTray, setOverTray] = useState(false);
   const press = useRef<Press | null>(null);
@@ -223,9 +239,25 @@ export default function Inspector({
       sortParam,
       queryOffset,
       queryLimit,
+      trimmedFilter,
     ],
     queryFn: () =>
-      api.scanChildren(scanId, queryNodeId, sortParam, queryOffset, queryLimit),
+      trimmedFilter
+        ? api.scanChildren(
+            scanId,
+            queryNodeId,
+            sortParam,
+            queryOffset,
+            queryLimit,
+            trimmedFilter,
+          )
+        : api.scanChildren(
+            scanId,
+            queryNodeId,
+            sortParam,
+            queryOffset,
+            queryLimit,
+          ),
     staleTime: 3_000,
   });
   const total =
@@ -409,16 +441,16 @@ export default function Inspector({
   const queueRows = useCallback(
     (ids: number[]) => {
       setQueue((current) => {
-        const existing = current.scope === scope ? current.rows : EMPTY_QUEUE;
+        const existing = current.scanId === scanId ? current.rows : EMPTY_QUEUE;
         const additions = ids
           .map((id) => rowsById.get(id))
           .filter((row): row is NodeRow => Boolean(row))
           .filter((row) => !existing.some((item) => item.id === row.id));
         if (additions.length === 0) return current;
-        return { scope, rows: [...existing, ...additions] };
+        return { scanId, rows: [...existing, ...additions] };
       });
     },
-    [rowsById, scope],
+    [rowsById, scanId],
   );
 
   const setRowActions = useScanActions((state) => state.setRows);
@@ -525,11 +557,11 @@ export default function Inspector({
       is_dir: chartDrop.is_dir,
     };
     setQueue((current) => {
-      const existing = current.scope === scope ? current.rows : EMPTY_QUEUE;
+      const existing = current.scanId === scanId ? current.rows : EMPTY_QUEUE;
       if (existing.some((item) => item.id === staged.id)) return current;
-      return { scope, rows: [...existing, staged] };
+      return { scanId, rows: [...existing, staged] };
     });
-  }, [chartDrop, rowsById, scope]);
+  }, [chartDrop, rowsById, scanId]);
 
   const grabRow = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
@@ -622,23 +654,30 @@ export default function Inspector({
   }, [queueRows, releaseLandsOnTray]);
 
   const deleteMode = useAppStore((state) => state.deleteMode);
-  const permanentDelete = deleteMode === "permanent";
+  const trayMode: DeleteMode = trayModeOverride ?? deleteMode;
 
   const trash = useMutation({
-    mutationFn: async (rows: NodeRow[]) => {
+    mutationFn: async ({
+      rows,
+      mode,
+    }: {
+      rows: NodeRow[];
+      mode: DeleteMode;
+    }) => {
       const plan = await api.cleanupPreview(
         scanId,
         rows.map((row) => ({
           node_id: row.id,
-          category: "large_files" as const,
+          category: "manual" as const,
           safety: "review" as const,
         })),
       );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, deleteMode, true);
+      return api.cleanupExecute(plan.token, mode, true);
     },
-    onSuccess: (result, rows) => {
+    onSuccess: (result, { rows, mode }) => {
       const first = rows[0];
+      const permanent = mode === "permanent";
       if (result.failed > 0) {
         toast({
           title: t("errors.generic"),
@@ -647,21 +686,19 @@ export default function Inspector({
         });
       } else {
         toast({
-          title: t(permanentDelete ? "inspector.deleted" : "inspector.trashed"),
+          title: t(permanent ? "inspector.deleted" : "inspector.trashed"),
           message:
             rows.length === 1
               ? (first?.name ?? "")
               : t(
-                  permanentDelete
-                    ? "inspector.deletedMany"
-                    : "inspector.trashedMany",
+                  permanent ? "inspector.deletedMany" : "inspector.trashedMany",
                   { count: rows.length },
                 ),
           tone: "success",
         });
       }
       setQueue((current) => ({
-        scope,
+        scanId,
         rows: current.rows.filter(
           (item) => !rows.some((row) => row.id === item.id),
         ),
@@ -686,20 +723,20 @@ export default function Inspector({
   const trashPending = trash.isPending;
 
   const requestTrash = useCallback(
-    async (rows: NodeRow[]) => {
+    async (rows: NodeRow[], modeOverride?: DeleteMode) => {
       if (trashPending || rows.length === 0) return;
+      const mode = modeOverride ?? deleteMode;
+      const permanent = mode === "permanent";
       const returnFocus =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
       const only = rows.length === 1 ? rows[0] : null;
       const confirmed = await confirmDestructive({
-        title: t(
-          permanentDelete ? "inspector.deleteTitle" : "inspector.trashTitle",
-        ),
+        title: t(permanent ? "inspector.deleteTitle" : "inspector.trashTitle"),
         message: only
           ? t(
-              permanentDelete
+              permanent
                 ? only.is_dir
                   ? "inspector.deleteFolderBody"
                   : "inspector.deleteBody"
@@ -712,7 +749,7 @@ export default function Inspector({
               },
             )
           : t(
-              permanentDelete
+              permanent
                 ? "inspector.deleteManyBody"
                 : "inspector.trashManyBody",
               {
@@ -723,14 +760,14 @@ export default function Inspector({
                 ),
               },
             ),
-        okLabel: t(permanentDelete ? "inspector.delete" : "inspector.trash"),
+        okLabel: t(permanent ? "inspector.delete" : "inspector.trash"),
         cancelLabel: t("common.cancel"),
-        tone: permanentDelete ? "danger" : undefined,
+        tone: permanent ? "danger" : undefined,
         returnFocus,
       });
-      if (confirmed) trashMutate(rows);
+      if (confirmed) trashMutate({ rows, mode });
     },
-    [locale, metric, permanentDelete, t, trashMutate, trashPending],
+    [deleteMode, locale, metric, t, trashMutate, trashPending],
   );
 
   useEffect(() => {
@@ -788,6 +825,16 @@ export default function Inspector({
             ]}
           />
         </div>
+      </div>
+
+      <div className="inspector-filter">
+        <SearchField
+          value={filterText}
+          onChange={setFilterText}
+          label={t("inspector.filterLabel")}
+          placeholder={t("inspector.filterPlaceholder")}
+          clearLabel={t("common.clear")}
+        />
       </div>
 
       <div
@@ -1018,9 +1065,24 @@ export default function Inspector({
                       <span>{formatBytes(queuedBytes, locale)}</span>
                     </div>
                     <div className="inspector-tray-actions">
+                      <Select
+                        className="compact"
+                        value={trayMode}
+                        onValueChange={(value) =>
+                          setTrayModeOverride(value as DeleteMode)
+                        }
+                        aria-label={t("inspector.collectorMode")}
+                        options={[
+                          { value: "trash", label: t("cleanup.modeTrash") },
+                          {
+                            value: "permanent",
+                            label: t("cleanup.modePermanent"),
+                          },
+                        ]}
+                      />
                       <TextButton
                         type="button"
-                        onClick={() => setQueue({ scope, rows: EMPTY_QUEUE })}
+                        onClick={() => setQueue({ scanId, rows: EMPTY_QUEUE })}
                         disabled={trash.isPending}
                       >
                         {t("common.clear")}
@@ -1029,9 +1091,13 @@ export default function Inspector({
                         size="sm"
                         variant="danger"
                         loading={trash.isPending}
-                        onClick={() => void requestTrash(queued)}
+                        onClick={() => void requestTrash(queued, trayMode)}
                       >
-                        {t("inspector.trash")}
+                        {t(
+                          trayMode === "permanent"
+                            ? "inspector.delete"
+                            : "inspector.trash",
+                        )}
                       </Button>
                     </div>
                   </>

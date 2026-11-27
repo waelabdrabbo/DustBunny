@@ -33,6 +33,7 @@ pub(crate) struct RemoteRun {
     pub issues: Vec<CoverageIssue>,
     pub issue_count: u64,
     pub mount_aliases: u64,
+    pub volume: Option<crate::volumes::VolumeSnapshot>,
     pub started: Instant,
     pub last_emit: Instant,
 }
@@ -49,6 +50,7 @@ impl RemoteRun {
             issues: Vec::new(),
             issue_count: 0,
             mount_aliases: 0,
+            volume: None,
             started: now,
             last_emit: now,
         }
@@ -138,10 +140,18 @@ impl RemoteRun {
             self.progress.dirs_errored,
         );
         let confidence = compute_confidence(completeness, canceled, self.progress.dirs_visited);
+        let (volumes, volume_used_bytes, volume_coverage) = match self.volume.take() {
+            Some(volume) => {
+                let used = volume.used_bytes;
+                let cov = (used > 0).then(|| (allocated as f64 / used as f64).min(1.0));
+                (vec![volume], used, cov)
+            }
+            None => (Vec::new(), 0, None),
+        };
         let coverage = CoverageReport {
             format: crate::SNAPSHOT_FORMAT_VERSION,
             scope: prepared.scope.clone(),
-            volumes: Vec::new(),
+            volumes,
             counts: CoverageCounts {
                 dirs_visited: self.progress.dirs_visited,
                 dirs_denied: self.progress.dirs_denied,
@@ -158,8 +168,8 @@ impl RemoteRun {
             },
             bytes: CoverageBytes { logical, allocated },
             scope_completeness: completeness,
-            volume_coverage: None,
-            volume_used_bytes: 0,
+            volume_coverage,
+            volume_used_bytes,
             hidden: Vec::new(),
             space: VolumeSpaceDetails::default(),
             confidence,

@@ -374,6 +374,34 @@ pub fn target(remote: &str, path: &str) -> String {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudQuota {
+    pub total: Option<u64>,
+    pub used: Option<u64>,
+    pub free: Option<u64>,
+    pub trashed: Option<u64>,
+}
+
+pub fn supports_fast_list(provider: Option<&str>) -> bool {
+    matches!(
+        provider.map(|value| value.to_ascii_lowercase()).as_deref(),
+        Some(
+            "drive"
+                | "s3"
+                | "b2"
+                | "gcs"
+                | "google cloud storage"
+                | "azureblob"
+                | "swift"
+                | "dropbox"
+                | "onedrive"
+                | "box"
+                | "pcloud"
+                | "mega"
+        )
+    )
+}
+
 pub fn scan_args(remote: &str, path: &str) -> Vec<String> {
     vec![
         "lsjson".to_owned(),
@@ -381,6 +409,54 @@ pub fn scan_args(remote: &str, path: &str) -> Vec<String> {
         "--recursive".to_owned(),
         "--no-mimetype".to_owned(),
     ]
+}
+
+pub fn scan_args_for(remote: &str, path: &str, provider: Option<&str>) -> Vec<String> {
+    let mut args = scan_args(remote, path);
+    if supports_fast_list(provider) {
+        args.push("--fast-list".to_owned());
+    }
+    args
+}
+
+pub fn about(bin: &Path, remote: &str) -> Option<CloudQuota> {
+    let output = command(bin)
+        .arg("about")
+        .arg(target(remote, ""))
+        .arg("--json")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_about_json(&output.stdout)
+}
+
+pub fn parse_about_json(bytes: &[u8]) -> Option<CloudQuota> {
+    #[derive(Deserialize)]
+    struct RawAbout {
+        #[serde(default)]
+        total: Option<i64>,
+        #[serde(default)]
+        used: Option<i64>,
+        #[serde(default)]
+        free: Option<i64>,
+        #[serde(default)]
+        trashed: Option<i64>,
+    }
+    let raw: RawAbout = serde_json::from_slice(bytes).ok()?;
+    let to_u64 = |value: Option<i64>| value.and_then(|v| (v >= 0).then_some(v as u64));
+    let quota = CloudQuota {
+        total: to_u64(raw.total),
+        used: to_u64(raw.used),
+        free: to_u64(raw.free),
+        trashed: to_u64(raw.trashed),
+    };
+    if quota.total.is_none() && quota.used.is_none() && quota.free.is_none() {
+        None
+    } else {
+        Some(quota)
+    }
 }
 
 pub fn connect_args(remote: &str, provider: &str) -> Option<Vec<String>> {
@@ -651,5 +727,32 @@ mod tests {
             scan_args("gdrive", "Media"),
             vec!["lsjson", "gdrive:Media", "--recursive", "--no-mimetype"]
         );
+        assert_eq!(
+            scan_args_for("gdrive", "Media", Some("drive")),
+            vec![
+                "lsjson",
+                "gdrive:Media",
+                "--recursive",
+                "--no-mimetype",
+                "--fast-list"
+            ]
+        );
+        assert_eq!(
+            scan_args_for("nas", "Media", Some("sftp")),
+            vec!["lsjson", "nas:Media", "--recursive", "--no-mimetype"]
+        );
+    }
+
+    #[test]
+    fn parses_about_quota_json() {
+        let quota = parse_about_json(
+            br#"{"total":107374182400,"used":42949672960,"free":64424509440,"trashed":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(quota.total, Some(107_374_182_400));
+        assert_eq!(quota.used, Some(42_949_672_960));
+        assert_eq!(quota.free, Some(64_424_509_440));
+        assert_eq!(quota.trashed, Some(1024));
+        assert!(parse_about_json(b"{}").is_none());
     }
 }

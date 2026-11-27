@@ -9,11 +9,14 @@ export const cleanupDefinitionKey: Record<CleanupCategory, string> = {
   ai_tools: "defAiTools",
   app_leftovers: "defAppLeftovers",
   system_data: "defSystemData",
+  installers: "defInstallers",
   old_downloads: "defDownloads",
   old_files: "defOldFiles",
   duplicates: "defDuplicates",
+  structural: "defStructural",
   large_files: "defLargeFiles",
   trash: "defTrash",
+  manual: "defManual",
 };
 
 /** Translation key for a cleanup category's display name. */
@@ -25,9 +28,12 @@ export const cleanupCategoryKey: Record<CleanupCategory, string> = {
   ai_tools: "catAiTools",
   app_leftovers: "catAppLeftovers",
   system_data: "catSystemData",
+  installers: "catInstallers",
   old_downloads: "catOldDownloads",
   old_files: "catOldFiles",
   duplicates: "catDuplicates",
+  structural: "catStructural",
   large_files: "catLargeFiles",
   trash: "catTrash",
+  manual: "catManual",
 };

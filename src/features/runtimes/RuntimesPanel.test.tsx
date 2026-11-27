@@ -484,7 +484,7 @@ describe("RuntimesPanel", () => {
     );
   });
 
-  it("keeps the section title and refresh in the panel header above the list", async () => {
+  it("keeps the toolbar and refresh in the panel header above the scrollable sections", async () => {
     apiMock.runtimesProbe.mockResolvedValue([
       {
         runtime: "xcode",
@@ -504,14 +504,17 @@ describe("RuntimesPanel", () => {
         ],
       },
     ]);
-    renderPanel();
+    const { container } = renderPanel();
     const heading = await screen.findByRole("heading", {
       name: "SDKs and package caches",
     });
-    const header = heading.closest("header")!;
-    expect(
-      within(header).getByRole("button", { name: "Refresh" }),
-    ).toBeTruthy();
+    const head = container.querySelector(".runtimes-panel-head") as HTMLElement;
+    const scroller = container.querySelector(".runtimes-scroll") as HTMLElement;
+    expect(head).not.toBeNull();
+    expect(scroller).not.toBeNull();
+    expect(scroller.contains(head)).toBe(false);
+    expect(within(head).getByRole("button", { name: "Refresh" })).toBeTruthy();
+    expect(scroller.contains(heading)).toBe(true);
     const list = screen.getByRole("region", {
       name: "SDKs and package caches",
     });

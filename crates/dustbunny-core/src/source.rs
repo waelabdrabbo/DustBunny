@@ -103,7 +103,7 @@ impl fmt::Debug for SshSecret {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SshConnect {
     pub host: String,
     pub port: u16,
@@ -112,6 +112,21 @@ pub struct SshConnect {
     pub auth: SshAuthKind,
     pub key_path: Option<String>,
     secret: Arc<Mutex<Option<SshSecret>>>,
+    preconnected: Arc<Mutex<Option<Box<dyn std::any::Any + Send>>>>,
+}
+
+impl fmt::Debug for SshConnect {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SshConnect")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("root", &self.root)
+            .field("auth", &self.auth)
+            .field("key_path", &self.key_path)
+            .finish()
+    }
 }
 
 impl SshConnect {
@@ -132,7 +147,19 @@ impl SshConnect {
             auth,
             key_path,
             secret: Arc::new(Mutex::new(secret)),
+            preconnected: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn set_preconnected<T: Send + 'static>(&self, session: T) {
+        if let Ok(mut slot) = self.preconnected.lock() {
+            *slot = Some(Box::new(session));
+        }
+    }
+
+    pub fn take_preconnected<T: Send + 'static>(&self) -> Option<T> {
+        let boxed = self.preconnected.lock().ok()?.take()?;
+        boxed.downcast::<T>().ok().map(|value| *value)
     }
 
     pub fn take_secret(&self) -> Option<SshSecret> {

@@ -138,32 +138,19 @@ impl Filters {
         if self.types.is_empty() {
             return true;
         }
+        let classified = crate::filetypes::classify_extension(extension);
         self.types.iter().any(|wanted| match wanted.as_str() {
             "file" => kind == EntryKind::File,
             "dir" | "folder" => kind == EntryKind::Directory,
             "symlink" => kind == EntryKind::Symlink,
-            "image" => extension_in(
-                extension,
-                &[
-                    "jpg", "jpeg", "png", "gif", "webp", "heic", "tiff", "bmp", "svg",
-                ],
-            ),
-            "video" => extension_in(extension, &["mp4", "mov", "mkv", "avi", "webm", "m4v"]),
-            "audio" => extension_in(
-                extension,
-                &["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"],
-            ),
-            "archive" => extension_in(
-                extension,
-                &["zip", "tar", "gz", "7z", "rar", "bz2", "xz", "zst"],
-            ),
-            "code" => extension_in(
-                extension,
-                &[
-                    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "cc", "cpp", "h",
-                    "hpp", "rb", "php", "swift", "kt", "cs", "sh", "toml", "json", "yaml", "yml",
-                ],
-            ),
+            "image" => classified == crate::filetypes::FileType::Image,
+            "video" => classified == crate::filetypes::FileType::Video,
+            "audio" => classified == crate::filetypes::FileType::Audio,
+            "document" | "doc" => classified == crate::filetypes::FileType::Document,
+            "archive" => classified == crate::filetypes::FileType::Archive,
+            "code" => classified == crate::filetypes::FileType::Code,
+            "binary" => classified == crate::filetypes::FileType::Binary,
+            "other" => classified == crate::filetypes::FileType::Other,
             "text" => extension_in(
                 extension,
                 &[

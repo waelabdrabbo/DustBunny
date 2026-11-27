@@ -32,11 +32,14 @@ pub enum CleanupCategory {
     AiTools,
     AppLeftovers,
     SystemData,
+    Installers,
     OldDownloads,
     OldFiles,
     Duplicates,
+    Structural,
     LargeFiles,
     Trash,
+    Manual,
 }
 
 impl CleanupCategory {
@@ -49,11 +52,14 @@ impl CleanupCategory {
             Self::AiTools => "ai_tools",
             Self::AppLeftovers => "app_leftovers",
             Self::SystemData => "system_data",
+            Self::Installers => "installers",
             Self::OldDownloads => "old_downloads",
             Self::OldFiles => "old_files",
             Self::Duplicates => "duplicates",
+            Self::Structural => "structural",
             Self::LargeFiles => "large_files",
             Self::Trash => "trash",
+            Self::Manual => "manual",
         }
     }
 }
@@ -528,6 +534,9 @@ impl<'a> Accumulator<'a> {
         safety: SafetyLevel,
         reason: &'static str,
     ) {
+        if self.environment.is_category_excluded(category.as_str()) {
+            return;
+        }
         let path = self.tree.path(id);
         if self.environment.is_excluded(&path) {
             return;
@@ -1041,12 +1050,31 @@ fn category_label(category: CleanupCategory) -> &'static str {
         CleanupCategory::AiTools => "AI tools",
         CleanupCategory::AppLeftovers => "Uninstalled app leftovers",
         CleanupCategory::SystemData => "System data",
+        CleanupCategory::Installers => "Installers & disk images",
         CleanupCategory::OldDownloads => "Old downloads",
         CleanupCategory::OldFiles => "Old files",
         CleanupCategory::Duplicates => "Duplicate files",
+        CleanupCategory::Structural => "Empty folders & broken links",
         CleanupCategory::LargeFiles => "Large files",
         CleanupCategory::Trash => "Trash",
+        CleanupCategory::Manual => "Explorer",
     }
+}
+
+const INSTALLER_MIN_BYTES: u64 = 1024 * 1024;
+
+fn has_installer_name(name: &[u8]) -> bool {
+    let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+        return false;
+    };
+    let ext = &name[dot + 1..];
+    ext.eq_ignore_ascii_case(b"dmg")
+        || ext.eq_ignore_ascii_case(b"pkg")
+        || ext.eq_ignore_ascii_case(b"iso")
+        || ext.eq_ignore_ascii_case(b"msi")
+        || ext.eq_ignore_ascii_case(b"deb")
+        || ext.eq_ignore_ascii_case(b"rpm")
+        || ext.eq_ignore_ascii_case(b"appimage")
 }
 
 pub(crate) fn classify_existing(
@@ -1104,6 +1132,13 @@ fn classify_existing_with_thresholds(
             ));
         }
     } else {
+        if allocated >= INSTALLER_MIN_BYTES && has_installer_name(name) {
+            return Some((
+                CleanupCategory::Installers,
+                SafetyLevel::Review,
+                "Disk images and installers can usually be removed once installed.",
+            ));
+        }
         if in_downloads && allocated > 0 && age_seconds > thresholds.old_download_seconds {
             return Some((
                 CleanupCategory::OldDownloads,
@@ -1209,6 +1244,79 @@ pub fn apply_duplicates(scan: &mut CleanupScan, duplicates: DuplicateScan) {
         scan.duplicates_truncated = true;
     }
     scan.items.extend(items);
+    scan.categories = summarize_categories(&scan.items);
+}
+
+pub fn apply_structural_clutter(
+    tree: &Tree,
+    scan: &mut CleanupScan,
+    clutter: crate::duplicates::StructuralClutter,
+    environment: &CleanupEnvironment,
+) {
+    if environment.is_category_excluded(CleanupCategory::Structural.as_str()) {
+        return;
+    }
+    if clutter.empty_dirs.is_empty() && clutter.broken_symlinks.is_empty() {
+        return;
+    }
+    let existing: HashSet<NodeId> = scan.items.iter().map(|item| item.node_id).collect();
+    let mut additions = Vec::new();
+    for (id, safety, reason) in clutter
+        .broken_symlinks
+        .into_iter()
+        .map(|id| {
+            (
+                id,
+                SafetyLevel::Safe,
+                "Broken symbolic link whose target no longer exists.",
+            )
+        })
+        .chain(
+            clutter
+                .empty_dirs
+                .into_iter()
+                .map(|id| (id, SafetyLevel::Review, "Empty folder containing no files.")),
+        )
+    {
+        if existing.contains(&id) {
+            continue;
+        }
+        let Some(node) = tree.nodes.get(id as usize) else {
+            continue;
+        };
+        if node.dead {
+            continue;
+        }
+        let path = tree.path(id);
+        if environment.is_excluded(&path) {
+            continue;
+        }
+        additions.push(CleanupItem {
+            node_id: id,
+            scan_id: scan.scan_id.clone(),
+            category: CleanupCategory::Structural,
+            safety,
+            name: tree.name(id),
+            path_b64: crate::store::encode_path(&path),
+            path: path.display().to_string(),
+            size: node.size,
+            allocated: node.allocated,
+            mtime: node.mtime,
+            is_dir: node.kind == EntryKind::Directory,
+            file_type: cleanup_file_type(tree.name_bytes(id), node.kind),
+            reason: reason.to_owned(),
+            duplicate: None,
+        });
+    }
+    if additions.is_empty() {
+        return;
+    }
+    let room = MAX_MERGED_CLEANUP_ITEMS.saturating_sub(scan.items.len());
+    if additions.len() > room {
+        additions.truncate(room);
+        scan.truncated = true;
+    }
+    scan.items.extend(additions);
     scan.categories = summarize_categories(&scan.items);
 }
 
@@ -1333,7 +1441,27 @@ pub fn validate_path_for_cleanup_with_protected(
         )));
     }
     for protected in user_protected {
-        if protected.as_os_str().is_empty() {
+        let text = protected.to_string_lossy();
+        let trimmed = text.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("category:")
+            || trimmed.starts_with("CATEGORY:")
+        {
+            continue;
+        }
+        if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
+            if let Ok(glob) = globset::Glob::new(trimmed) {
+                let matcher = glob.compile_matcher();
+                let matches_name = resolved
+                    .file_name()
+                    .is_some_and(|name| matcher.is_match(Path::new(name)));
+                if matcher.is_match(&resolved) || matches_name {
+                    return Err(Error::safety(format!(
+                        "{} is protected by your ignore list",
+                        path.display()
+                    )));
+                }
+            }
             continue;
         }
         let protected_norm = canonicalize_best_effort(protected);
@@ -2528,13 +2656,13 @@ mod tests {
     fn duplicates_replace_old_file_entries() {
         let root = temp_root("dupes-old");
         fs::create_dir_all(&root).unwrap();
-        for name in ["one.iso", "two.iso", "three.iso"] {
+        for name in ["one.bin", "two.bin", "three.bin"] {
             write_sparse(&root.join(name), 11 * 1024 * 1024);
         }
 
         let mut tree = Tree::new();
         let scan_root = tree.add_scan_root(&root, 0, 0, 1_700_000_000);
-        for name in ["one.iso", "two.iso", "three.iso"] {
+        for name in ["one.bin", "two.bin", "three.bin"] {
             insert_file(&mut tree, scan_root, name, 11 * 1024 * 1024, 1_600_000_000);
         }
 
@@ -3004,5 +3132,52 @@ mod tests {
                 .sum();
             assert!(batch.len() == 1 || bytes <= TRASH_BATCH_BYTES);
         }
+    }
+
+    #[test]
+    fn classifies_installers_and_honors_glob_and_category_ignore_rules() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let mut fixture = Fixture::new();
+        fixture.file(fixture.root, "Xcode.dmg", 4 * 1024 * 1024, now);
+        fixture.file(fixture.root, "Setup.msi", 2 * 1024 * 1024, now);
+        fixture.dir(fixture.root, "empty-dir");
+
+        let mut scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
+        assert_eq!(
+            item(&scan, "Xcode.dmg").map(|entry| entry.category),
+            Some(CleanupCategory::Installers)
+        );
+        assert_eq!(
+            item(&scan, "Setup.msi").map(|entry| entry.category),
+            Some(CleanupCategory::Installers)
+        );
+
+        let clutter = crate::duplicates::structural_clutter(&fixture.tree);
+        apply_structural_clutter(&fixture.tree, &mut scan, clutter, &structural());
+        assert_eq!(
+            item(&scan, "empty-dir").map(|entry| entry.category),
+            Some(CleanupCategory::Structural)
+        );
+
+        let env_glob = CleanupEnvironment::for_profile(
+            crate::cleanup_env::PlatformProfile::empty(crate::cleanup_env::PlatformKind::current()),
+            crate::cleanup_env::InstalledApps::default(),
+            vec![PathBuf::from("*.msi")],
+        );
+        let glob_scan = scan_tree_for_cleanup(&fixture.tree, "scan", &env_glob);
+        assert!(item(&glob_scan, "Xcode.dmg").is_some());
+        assert!(item(&glob_scan, "Setup.msi").is_none());
+
+        let env_cat = CleanupEnvironment::for_profile(
+            crate::cleanup_env::PlatformProfile::empty(crate::cleanup_env::PlatformKind::current()),
+            crate::cleanup_env::InstalledApps::default(),
+            vec![PathBuf::from("category:installers")],
+        );
+        let cat_scan = scan_tree_for_cleanup(&fixture.tree, "scan", &env_cat);
+        assert!(item(&cat_scan, "Xcode.dmg").is_none());
+        assert!(item(&cat_scan, "Setup.msi").is_none());
     }
 }

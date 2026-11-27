@@ -85,12 +85,59 @@ pub enum SshProbe {
     },
 }
 
+pub struct PreparedSshSession {
+    runtime: Runtime,
+    connected: Connected,
+    resolved_root: String,
+}
+
+pub fn connect_for_scan(
+    request: &SshRequest,
+) -> std::result::Result<(String, PreparedSshSession), SshProbe> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| SshProbe::Unreachable {
+            message: format!("cannot start the SSH runtime: {err}"),
+        })?;
+    let resolved_req = apply_ssh_config(request);
+    match runtime.block_on(connect(&resolved_req)) {
+        Ok(connected) => {
+            let resolved_root = match runtime.block_on(resolve_root(&connected.sftp, &resolved_req))
+            {
+                Ok(path) => path,
+                Err(err) => {
+                    let _ = runtime.block_on(connected.session.disconnect(
+                        russh::Disconnect::ByApplication,
+                        "",
+                        "en",
+                    ));
+                    return Err(SshProbe::AuthFailed {
+                        message: err.to_string(),
+                    });
+                }
+            };
+            Ok((
+                resolved_root.clone(),
+                PreparedSshSession {
+                    runtime,
+                    connected,
+                    resolved_root,
+                },
+            ))
+        }
+        Err(failure) => Err(failure.into_probe(&resolved_req)),
+    }
+}
+
 pub fn probe(request: &SshRequest) -> SshProbe {
-    with_runtime(|runtime| runtime.block_on(probe_async(request)))
+    let resolved = apply_ssh_config(request);
+    with_runtime(|runtime| runtime.block_on(probe_async(&resolved)))
 }
 
 pub fn list_dirs(request: &SshRequest, path: &str) -> Result<Vec<SshDir>> {
-    with_runtime(|runtime| runtime.block_on(list_dirs_async(request, path)))
+    let resolved = apply_ssh_config(request);
+    with_runtime(|runtime| runtime.block_on(list_dirs_async(&resolved, path)))
 }
 
 pub fn trust_host(host: &str, port: u16, public_key: &str) -> Result<()> {
@@ -471,6 +518,23 @@ pub(crate) fn run<F>(prepared: &PreparedScan, on_progress: F) -> Result<ScanOutc
 where
     F: FnMut(&ScanProgress),
 {
+    let preconnected = match &prepared.remote {
+        Some(RemoteSpec::Ssh(ssh)) => ssh.take_preconnected::<PreparedSshSession>(),
+        _ => None,
+    };
+    if let Some(session) = preconnected {
+        let PreparedSshSession {
+            runtime,
+            connected,
+            resolved_root,
+        } = session;
+        return runtime.block_on(run_with_connected(
+            prepared,
+            connected,
+            resolved_root,
+            on_progress,
+        ));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -478,7 +542,7 @@ where
     runtime.block_on(run_async(prepared, on_progress))
 }
 
-async fn run_async<F>(prepared: &PreparedScan, mut on_progress: F) -> Result<ScanOutcome>
+async fn run_async<F>(prepared: &PreparedScan, on_progress: F) -> Result<ScanOutcome>
 where
     F: FnMut(&ScanProgress),
 {
@@ -486,11 +550,23 @@ where
         Some(RemoteSpec::Ssh(ssh)) => ssh,
         _ => return Err(Error::internal("SSH scan has no SSH target")),
     };
-    let request = request_from(ssh);
+    let request = apply_ssh_config(&request_from(ssh));
     let connected = connect(&request).await.map_err(Failure::into_error)?;
     let root = resolve_root(&connected.sftp, &request)
         .await
         .map_err(|err| Error::Ssh(err.to_string()))?;
+    run_with_connected(prepared, connected, root, on_progress).await
+}
+
+async fn run_with_connected<F>(
+    prepared: &PreparedScan,
+    connected: Connected,
+    root: String,
+    mut on_progress: F,
+) -> Result<ScanOutcome>
+where
+    F: FnMut(&ScanProgress),
+{
     let root_display = remote_root(prepared)?;
     let globs = build_globs(&prepared.options.exclude_patterns)?;
     let root_id = prepared
@@ -863,6 +939,146 @@ impl ClientHandler for Client {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SshConfigMatch {
+    pub hostname: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub identity_file: Option<String>,
+}
+
+fn ssh_pattern_matches(pattern: &str, host: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let h: Vec<char> = host.chars().collect();
+    let (mut pi, mut hi) = (0usize, 0usize);
+    let (mut star_pi, mut star_hi) = (None, 0usize);
+    while hi < h.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi].eq_ignore_ascii_case(&h[hi])) {
+            pi += 1;
+            hi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_hi = hi;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_hi += 1;
+            hi = star_hi;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn host_line_matches(patterns: &str, host: &str) -> bool {
+    let mut matched = false;
+    for token in patterns.split_whitespace() {
+        if let Some(neg) = token.strip_prefix('!') {
+            if ssh_pattern_matches(neg, host) {
+                return false;
+            }
+        } else if ssh_pattern_matches(token, host) {
+            matched = true;
+        }
+    }
+    matched
+}
+
+fn expand_tilde(path: &str, home: Option<&std::path::Path>) -> String {
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = home
+    {
+        return home.join(rest).display().to_string();
+    }
+    path.to_owned()
+}
+
+pub fn parse_ssh_config(
+    host_alias: &str,
+    config_text: &str,
+    home: Option<&std::path::Path>,
+) -> SshConfigMatch {
+    let mut result = SshConfigMatch::default();
+    let mut active = true;
+    for raw_line in config_text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut split = line.splitn(2, |c: char| c.is_whitespace() || c == '=');
+        let key = split.next().unwrap_or("").trim();
+        let value = split
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('=')
+            .trim()
+            .trim_matches('"');
+        if key.is_empty() || value.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("Host") {
+            active = host_line_matches(value, host_alias);
+            continue;
+        }
+        if key.eq_ignore_ascii_case("Match") {
+            active = false;
+            continue;
+        }
+        if !active {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("HostName") && result.hostname.is_none() {
+            result.hostname = Some(value.to_owned());
+        } else if key.eq_ignore_ascii_case("User") && result.user.is_none() {
+            result.user = Some(value.to_owned());
+        } else if key.eq_ignore_ascii_case("Port") && result.port.is_none() {
+            result.port = value.parse::<u16>().ok().filter(|port| *port > 0);
+        } else if key.eq_ignore_ascii_case("IdentityFile") && result.identity_file.is_none() {
+            result.identity_file = Some(expand_tilde(value, home));
+        }
+    }
+    result
+}
+
+fn apply_ssh_config(request: &SshRequest) -> SshRequest {
+    let mut resolved = request.clone();
+    let Some(home) = directories::BaseDirs::new().map(|base| base.home_dir().to_path_buf()) else {
+        return resolved;
+    };
+    let config_path = home.join(".ssh").join("config");
+    let Ok(text) = std::fs::read_to_string(&config_path) else {
+        return resolved;
+    };
+    let cfg = parse_ssh_config(&request.host, &text, Some(&home));
+    if let Some(hostname) = cfg.hostname {
+        resolved.host = hostname;
+    }
+    if resolved.user.trim().is_empty()
+        && let Some(user) = cfg.user
+    {
+        resolved.user = user;
+    }
+    if resolved.port == 22
+        && let Some(port) = cfg.port
+    {
+        resolved.port = port;
+    }
+    if resolved
+        .key_path
+        .as_deref()
+        .is_none_or(|path| path.trim().is_empty())
+        && let Some(identity) = cfg.identity_file
+    {
+        resolved.key_path = Some(identity);
+    }
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -879,5 +1095,35 @@ mod tests {
             display_for("ssh://me@host:22/srv", "/srv", "/srv"),
             "ssh://me@host:22/srv"
         );
+    }
+
+    #[test]
+    fn parses_ssh_config_aliases_and_identity_file() {
+        let config = r#"
+# Example config
+Host prod-* !prod-staging
+    HostName 10.0.0.42
+    User deploy
+    Port 2222
+    IdentityFile ~/.ssh/id_prod
+
+Host *
+    User fallback
+    Port 2200
+"#;
+        let home = std::path::Path::new("/Users/tester");
+        let matched = parse_ssh_config("prod-web", config, Some(home));
+        assert_eq!(matched.hostname.as_deref(), Some("10.0.0.42"));
+        assert_eq!(matched.user.as_deref(), Some("deploy"));
+        assert_eq!(matched.port, Some(2222));
+        assert_eq!(
+            matched.identity_file.as_deref(),
+            Some("/Users/tester/.ssh/id_prod")
+        );
+
+        let negated = parse_ssh_config("prod-staging", config, Some(home));
+        assert_eq!(negated.hostname, None);
+        assert_eq!(negated.user.as_deref(), Some("fallback"));
+        assert_eq!(negated.port, Some(2200));
     }
 }

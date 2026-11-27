@@ -6,6 +6,7 @@
 //! used to recognize apps and system caches.
 
 use crate::paths::path_key;
+use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,40 @@ pub struct CleanupEnvironment {
     pub profile: PlatformProfile,
     pub installed: InstalledApps,
     pub excluded: Vec<PathBuf>,
+    excluded_globs: GlobSet,
+    excluded_categories: HashSet<String>,
+}
+
+fn compile_ignore_rules(raw: Vec<PathBuf>) -> (Vec<PathBuf>, GlobSet, HashSet<String>) {
+    let mut paths = Vec::new();
+    let mut globs = GlobSetBuilder::new();
+    let mut categories = HashSet::new();
+    for entry in raw {
+        let text = entry.to_string_lossy();
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(cat) = trimmed
+            .strip_prefix("category:")
+            .or_else(|| trimmed.strip_prefix("CATEGORY:"))
+        {
+            let slug = cat.trim().to_ascii_lowercase();
+            if !slug.is_empty() {
+                categories.insert(slug);
+            }
+            continue;
+        }
+        if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
+            if let Ok(glob) = Glob::new(trimmed) {
+                globs.add(glob);
+            }
+            continue;
+        }
+        paths.push(entry);
+    }
+    let glob_set = globs.build().unwrap_or_else(|_| GlobSet::empty());
+    (paths, glob_set, categories)
 }
 
 impl CleanupEnvironment {
@@ -109,10 +144,13 @@ impl CleanupEnvironment {
         let kind = PlatformKind::current();
         let profile = PlatformProfile::standard(kind, &known);
         let installed = InstalledApps::discover(kind, &known);
+        let (excluded, excluded_globs, excluded_categories) = compile_ignore_rules(excluded);
         Self {
             profile,
             installed,
             excluded,
+            excluded_globs,
+            excluded_categories,
         }
     }
 
@@ -122,6 +160,8 @@ impl CleanupEnvironment {
             profile: PlatformProfile::empty(PlatformKind::current()),
             installed: InstalledApps::default(),
             excluded: Vec::new(),
+            excluded_globs: GlobSet::empty(),
+            excluded_categories: HashSet::new(),
         }
     }
 
@@ -130,17 +170,40 @@ impl CleanupEnvironment {
         installed: InstalledApps,
         excluded: Vec<PathBuf>,
     ) -> Self {
+        let (excluded, excluded_globs, excluded_categories) = compile_ignore_rules(excluded);
         Self {
             profile,
             installed,
             excluded,
+            excluded_globs,
+            excluded_categories,
         }
     }
 
     pub fn is_excluded(&self, path: &Path) -> bool {
-        self.excluded
+        if self
+            .excluded
             .iter()
             .any(|excluded| path_is_under(path, excluded))
+        {
+            return true;
+        }
+        if !self.excluded_globs.is_empty() {
+            if self.excluded_globs.is_match(path) {
+                return true;
+            }
+            if let Some(name) = path.file_name()
+                && self.excluded_globs.is_match(Path::new(name))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn is_category_excluded(&self, category: &str) -> bool {
+        self.excluded_categories
+            .contains(&category.to_ascii_lowercase())
     }
 
     pub fn has_installed_catalog(&self) -> bool {

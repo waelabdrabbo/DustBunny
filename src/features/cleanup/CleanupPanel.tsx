@@ -102,10 +102,12 @@ const categoryOrder: CleanupCategory[] = [
   "ai_tools",
   "app_leftovers",
   "system_data",
+  "installers",
   "temp",
   "old_downloads",
   "old_files",
   "duplicates",
+  "structural",
   "large_files",
   "trash",
 ];

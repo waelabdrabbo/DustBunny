@@ -25,6 +25,7 @@ use crate::cleanup_env::{KnownDirs, PlatformKind};
 use crate::debloat::runner::CommandOutput;
 use crate::error::{Error, Result};
 use crate::paths::OsBytes;
+use crate::settings::DeleteMode;
 use runner::{SharedTimedRunner, system_timed_runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -89,6 +90,7 @@ pub enum RuntimeItemKind {
     DeviceSupport,
     Archives,
     PackageCache,
+    OrphanedBlobs,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -423,6 +425,8 @@ pub struct RuntimeEnvironment {
     pub(crate) tools: ToolPaths,
     pub runner: SharedTimedRunner,
     pub trasher: Trasher,
+    pub xcode_running: bool,
+    pub simulator_running: bool,
     sizes: Option<SharedSizeCache>,
     size_mode: SizeMode,
 }
@@ -489,6 +493,7 @@ impl RuntimeEnvironment {
             .unwrap_or_default();
         let uv_cache_dir = env_path("UV_CACHE_DIR");
         let tools = ToolPaths::discover(platform, home.as_deref());
+        let (xcode_running, simulator_running) = detect_active_xcode_processes(platform);
         Self {
             platform,
             home,
@@ -504,6 +509,8 @@ impl RuntimeEnvironment {
             tools,
             runner: system_timed_runner(),
             trasher: crate::cleanup::trash_paths,
+            xcode_running,
+            simulator_running,
             sizes: None,
             size_mode: SizeMode::Refresh,
         }
@@ -543,6 +550,8 @@ impl RuntimeEnvironment {
             tools: ToolPaths::default(),
             runner,
             trasher: crate::cleanup::delete_paths_permanently,
+            xcode_running: false,
+            simulator_running: false,
             sizes: None,
             size_mode: SizeMode::Refresh,
         }
@@ -781,6 +790,12 @@ pub fn plan(
                 item.name
             ));
         }
+        if item.in_use {
+            warnings.push(format!(
+                "{} is currently in use; close or unload it before cleaning.",
+                item.name
+            ));
+        }
         steps.push(RuntimePlanStep {
             id: item.id.clone(),
             runtime: item.runtime,
@@ -856,6 +871,8 @@ pub struct RuntimeStepResult {
     pub bytes: u64,
     pub trashed: bool,
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -877,10 +894,31 @@ pub fn execute(
     data_dir: &Path,
     on_progress: &mut dyn FnMut(RuntimeProgress),
 ) -> Result<RuntimeExecuteResult> {
+    execute_with_mode(
+        environment,
+        plan,
+        DeleteMode::Trash,
+        true,
+        data_dir,
+        on_progress,
+    )
+}
+
+pub fn execute_with_mode(
+    environment: &RuntimeEnvironment,
+    plan: &RuntimePlan,
+    mode: DeleteMode,
+    confirmed: bool,
+    data_dir: &Path,
+    on_progress: &mut dyn FnMut(RuntimeProgress),
+) -> Result<RuntimeExecuteResult> {
     if plan.is_expired() {
         return Err(Error::safety(
             "the runtime cleanup plan expired; review again",
         ));
+    }
+    if mode == DeleteMode::Permanent && !confirmed {
+        return Err(Error::safety("permanent deletion was not confirmed"));
     }
     let total = plan.steps.len();
     let mut results = Vec::with_capacity(total);
@@ -893,7 +931,15 @@ pub fn execute(
             phase: RuntimeStepPhase::Started,
             ok: None,
         });
-        let outcome = run_op(environment, step, op, &plan.token, data_dir);
+        let outcome = run_op(
+            environment,
+            step,
+            op,
+            &plan.token,
+            mode,
+            confirmed,
+            data_dir,
+        );
         let result = match outcome {
             Ok(result) => result,
             Err(err) => RuntimeStepResult {
@@ -902,6 +948,7 @@ pub fn execute(
                 bytes: 0,
                 trashed: false,
                 message: Some(err.to_string()),
+                output: None,
             },
         };
         on_progress(RuntimeProgress {
@@ -939,12 +986,23 @@ fn run_op(
     step: &RuntimePlanStep,
     op: &RuntimeOp,
     token: &str,
+    mode: DeleteMode,
+    confirmed: bool,
     data_dir: &Path,
 ) -> Result<RuntimeStepResult> {
     match op {
         RuntimeOp::TrashPaths { root, paths } => {
-            let result = trash_validated(environment, step.runtime, root, paths, token, data_dir)?;
-            Ok(step_from_cleanup(step, &result, true))
+            let result = remove_validated(
+                environment,
+                step.runtime,
+                root,
+                paths,
+                token,
+                mode,
+                confirmed,
+                data_dir,
+            )?;
+            Ok(step_from_cleanup(step, &result, mode == DeleteMode::Trash))
         }
         RuntimeOp::OllamaRemove {
             models_dir,
@@ -957,6 +1015,8 @@ fn run_op(
             name,
             manifest,
             token,
+            mode,
+            confirmed,
             data_dir,
         ),
         RuntimeOp::Command {
@@ -981,19 +1041,26 @@ pub(crate) fn step_from_cleanup(
             .errors
             .first()
             .map(|failure| format!("{}: {}", failure.path, failure.message)),
+        output: None,
     }
 }
 
 /// Validate every path against its store root, measure it, and move it to the
-/// Trash.
-pub(crate) fn trash_validated(
+/// Trash or delete it permanently when confirmed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn remove_validated(
     environment: &RuntimeEnvironment,
     runtime: RuntimeKind,
     root: &Path,
     paths: &[PathBuf],
     token: &str,
+    mode: DeleteMode,
+    confirmed: bool,
     data_dir: &Path,
 ) -> Result<CleanupResult> {
+    if mode == DeleteMode::Permanent && !confirmed {
+        return Err(Error::safety("permanent deletion was not confirmed"));
+    }
     let root = std::fs::canonicalize(root)?;
     let roots = [root];
     let mut items = Vec::with_capacity(paths.len());
@@ -1020,7 +1087,31 @@ pub(crate) fn trash_validated(
         total_allocated,
         warnings: Vec::new(),
     };
-    Ok((environment.trasher)(&plan))
+    match mode {
+        DeleteMode::Trash => Ok((environment.trasher)(&plan)),
+        DeleteMode::Permanent => Ok(crate::cleanup::delete_paths_permanently(&plan)),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn trash_validated(
+    environment: &RuntimeEnvironment,
+    runtime: RuntimeKind,
+    root: &Path,
+    paths: &[PathBuf],
+    token: &str,
+    data_dir: &Path,
+) -> Result<CleanupResult> {
+    remove_validated(
+        environment,
+        runtime,
+        root,
+        paths,
+        token,
+        DeleteMode::Trash,
+        true,
+        data_dir,
+    )
 }
 
 fn run_command_op(
@@ -1046,13 +1137,16 @@ fn run_command_op(
     let output = environment
         .runner
         .run(&program, &op.args(), EXECUTE_TIMEOUT)?;
+    let combined = output.combined();
+    let step_output = (!combined.is_empty()).then_some(combined);
     if !output.success {
         return Ok(RuntimeStepResult {
             id: step.id.clone(),
             ok: false,
             bytes: 0,
             trashed: false,
-            message: Some(output.combined()),
+            message: step_output.clone(),
+            output: step_output,
         });
     }
     let bytes = match (op, before) {
@@ -1071,7 +1165,19 @@ fn run_command_op(
         bytes,
         trashed: false,
         message: None,
+        output: step_output,
     })
+}
+
+fn detect_active_xcode_processes(platform: PlatformKind) -> (bool, bool) {
+    if platform != PlatformKind::Macos {
+        return (false, false);
+    }
+    let running = crate::apps::RunningApps::discover();
+    let xcode = running.is_running("/Applications/Xcode.app");
+    let simulator =
+        running.is_running("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app");
+    (xcode, simulator)
 }
 
 /// Append one journal session per delete mode so Trash-mode bytes never read

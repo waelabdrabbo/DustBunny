@@ -1,15 +1,26 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatCount, formatRelative } from "@/lib/format";
-import type { CleanupJournalEntry } from "@/lib/types";
+import { cleanupCategoryKey } from "@/lib/cleanupLabels";
+import { useAppStore } from "@/lib/store";
+import { useRevealLabel } from "@/lib/useNativeLabels";
+import type {
+  CleanupCategory,
+  CleanupJournalEntry,
+  ExportFormat,
+} from "@/lib/types";
 import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
+import SearchField from "@/components/SearchField";
+import Select from "@/components/Select";
 import Tag, { type TagTone } from "@/components/Tag";
+import Toolbar from "@/components/Toolbar";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
@@ -36,9 +47,23 @@ function modeLabelKey(mode: string): string {
   return "cleanup.journalModeUnknown";
 }
 
+function entryCategoryKey(category: string | null | undefined): string | null {
+  if (!category) return null;
+  if (category === "app_uninstall") return "cleanup.historyCatAppUninstall";
+  if (category === "app_reset") return "cleanup.historyCatAppReset";
+  if (category in cleanupCategoryKey) {
+    return `cleanup.${cleanupCategoryKey[category as CleanupCategory]}`;
+  }
+  return null;
+}
+
 export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
   const { t } = useTranslation();
+  const toast = useAppStore((state) => state.toast);
+  const revealLabel = useRevealLabel();
   const [limit, setLimit] = useState(25);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
   const [expanded, toggle] = useToggleSet<number>();
 
   const activity = useQuery({
@@ -53,7 +78,68 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
     enabled: open,
   });
 
-  const entries: CleanupJournalEntry[] = journal.data?.entries ?? [];
+  const exportJournal = useMutation({
+    mutationFn: async (format: ExportFormat) => {
+      const ext = format === "json" ? "json" : "csv";
+      const destPath = await api.pickSaveFile(
+        t("cleanup.historyTitle"),
+        `dustbunny-cleanup-history.${ext}`,
+        ext,
+      );
+      if (!destPath) return null;
+      return api.cleanupJournalExport(destPath, format);
+    },
+    onSuccess: (stats) => {
+      if (!stats) return;
+      toast({
+        title: t("export.successTitle"),
+        message: t("export.successBody", {
+          rows: formatCount(stats.rows, locale),
+          size: formatBytes(stats.bytes_written, locale),
+        }),
+        tone: "success",
+        action: {
+          label: revealLabel,
+          onClick: () => void api.revealPath(stats.path).catch(() => {}),
+        },
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
+  const entries: CleanupJournalEntry[] = useMemo(
+    () => journal.data?.entries ?? [],
+    [journal.data],
+  );
+  const trimmedQuery = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    return entries.filter((entry) => {
+      if (filter !== "all") {
+        if (filter.startsWith("mode:")) {
+          if (entry.mode !== filter.slice(5)) return false;
+        } else if (filter.startsWith("cat:")) {
+          const wanted = filter.slice(4);
+          const matchesEntry = entry.category === wanted;
+          const matchesItem = entry.items.some(
+            (item) => item.category === wanted,
+          );
+          if (!matchesEntry && !matchesItem) return false;
+        }
+      }
+      if (!trimmedQuery) return true;
+      if (entry.mode.toLowerCase().includes(trimmedQuery)) return true;
+      if (entry.category?.toLowerCase().includes(trimmedQuery)) return true;
+      return entry.items.some((item) =>
+        item.path.toLowerCase().includes(trimmedQuery),
+      );
+    });
+  }, [entries, filter, trimmedQuery]);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -84,6 +170,51 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
             />
           ) : null}
 
+          {entries.length > 0 ? (
+            <Toolbar>
+              <SearchField
+                value={query}
+                onChange={setQuery}
+                label={t("cleanup.historySearchLabel")}
+                placeholder={t("cleanup.historySearchPlaceholder")}
+                clearLabel={t("common.clear")}
+              />
+              <Select
+                className="compact"
+                value={filter}
+                onValueChange={setFilter}
+                aria-label={t("cleanup.historyFilterLabel")}
+                options={[
+                  { value: "all", label: t("cleanup.historyFilterAll") },
+                  {
+                    value: "mode:trash",
+                    label: t("cleanup.journalModeTrash"),
+                  },
+                  {
+                    value: "mode:permanent",
+                    label: t("cleanup.journalModePermanent"),
+                  },
+                  {
+                    value: "mode:trash_empty",
+                    label: t("cleanup.journalModeTrashEmpty"),
+                  },
+                  {
+                    value: "cat:app_uninstall",
+                    label: t("cleanup.historyCatAppUninstall"),
+                  },
+                  {
+                    value: "cat:app_reset",
+                    label: t("cleanup.historyCatAppReset"),
+                  },
+                  {
+                    value: "cat:manual",
+                    label: t("cleanup.catManual"),
+                  },
+                ]}
+              />
+            </Toolbar>
+          ) : null}
+
           {journal.isLoading ? (
             <InlineLoading label={t("common.loading")} />
           ) : entries.length === 0 ? (
@@ -92,49 +223,58 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
               title={t("cleanup.historyEmptyTitle")}
               body={t("cleanup.historyEmptyBody")}
             />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={ClockCounterClockwiseIcon}
+              title={t("cleanup.historyNoMatches")}
+            />
           ) : (
             <ul className="disclosure-list cleanup-history-list">
-              {entries.map((entry, index) => (
-                <DisclosureItem
-                  key={`${entry.at}-${index}`}
-                  open={expanded.has(index)}
-                  onToggle={() => toggle(index)}
-                  summary={
-                    <>
-                      <Tag tone={modeTone[entry.mode] ?? "quiet"}>
-                        {t(modeLabelKey(entry.mode))}
-                      </Tag>
-                      <span className="disclosure-time">
-                        {formatRelative(entry.at, locale)}
-                      </span>
-                      <span className="disclosure-meta">
-                        {t("cleanup.historySessionCounts", {
-                          removed: formatCount(entry.removed, locale),
-                          size: formatBytes(entry.bytes, locale),
-                        })}
-                        {entry.failed > 0
-                          ? ` · ${t("cleanup.historyFailed", { count: entry.failed })}`
-                          : ""}
-                      </span>
-                    </>
-                  }
-                >
-                  {entry.items.length > 0 ? (
-                    <ul className="cleanup-history-items">
-                      {entry.items.slice(0, 50).map((item, itemIndex) => (
-                        <li key={`${item.path}-${itemIndex}`}>
-                          <span className="cleanup-history-path" dir="ltr">
-                            {item.path}
-                          </span>
-                          <span className="cleanup-history-bytes">
-                            {formatBytes(item.allocated, locale)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </DisclosureItem>
-              ))}
+              {filtered.map((entry, index) => {
+                const catKey = entryCategoryKey(entry.category);
+                return (
+                  <DisclosureItem
+                    key={`${entry.at}-${index}`}
+                    open={expanded.has(index)}
+                    onToggle={() => toggle(index)}
+                    summary={
+                      <>
+                        <Tag tone={modeTone[entry.mode] ?? "quiet"}>
+                          {t(modeLabelKey(entry.mode))}
+                        </Tag>
+                        {catKey ? <Tag tone="quiet">{t(catKey)}</Tag> : null}
+                        <span className="disclosure-time">
+                          {formatRelative(entry.at, locale)}
+                        </span>
+                        <span className="disclosure-meta">
+                          {t("cleanup.historySessionCounts", {
+                            removed: formatCount(entry.removed, locale),
+                            size: formatBytes(entry.bytes, locale),
+                          })}
+                          {entry.failed > 0
+                            ? ` · ${t("cleanup.historyFailed", { count: entry.failed })}`
+                            : ""}
+                        </span>
+                      </>
+                    }
+                  >
+                    {entry.items.length > 0 ? (
+                      <ul className="cleanup-history-items">
+                        {entry.items.slice(0, 50).map((item, itemIndex) => (
+                          <li key={`${item.path}-${itemIndex}`}>
+                            <span className="cleanup-history-path" dir="ltr">
+                              {item.path}
+                            </span>
+                            <span className="cleanup-history-bytes">
+                              {formatBytes(item.allocated, locale)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </DisclosureItem>
+                );
+              })}
             </ul>
           )}
 
@@ -152,6 +292,28 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
           ) : null}
         </div>
         <DialogActions>
+          {entries.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={exportJournal.isPending}
+                onClick={() => exportJournal.mutate("csv")}
+              >
+                {t("cleanup.historyExportCsv")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={exportJournal.isPending}
+                onClick={() => exportJournal.mutate("json")}
+              >
+                {t("cleanup.historyExportJson")}
+              </Button>
+            </>
+          ) : null}
           <Button
             type="button"
             variant="ghost"

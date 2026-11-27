@@ -1,9 +1,14 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { WarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { localizedState, restartKey, riskKey } from "@/lib/debloat";
+import {
+  localizedState,
+  localizedTweakCopy,
+  restartKey,
+  riskKey,
+} from "@/lib/debloat";
 import { useHeldValue } from "@/lib/useHeldValue";
-import type { DebloatPlan } from "@/lib/types";
+import type { DebloatHistoryRecord, DebloatPlan } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import Tag, { type TagTone } from "@/components/Tag";
@@ -20,9 +25,12 @@ interface Props {
   plan: DebloatPlan | null;
   consent: boolean;
   busy: boolean;
+  dryRunBusy?: boolean;
+  dryRunResult?: DebloatHistoryRecord | null;
   error: string | null;
   onConsentChange: (value: boolean) => void;
   onClose: () => void;
+  onDryRun?: () => void;
   onApply: () => void;
 }
 
@@ -31,9 +39,12 @@ export default function DebloatReviewDialog({
   plan,
   consent,
   busy,
+  dryRunBusy = false,
+  dryRunResult = null,
   error,
   onConsentChange,
   onClose,
+  onDryRun,
   onApply,
 }: Props) {
   const { t } = useTranslation();
@@ -45,7 +56,7 @@ export default function DebloatReviewDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (!next && !busy) onClose();
+        if (!next && !busy && !dryRunBusy) onClose();
       }}
     >
       <DialogShell
@@ -108,28 +119,53 @@ export default function DebloatReviewDialog({
                 className="debloat-review-list"
                 aria-label={t("debloat.reviewListLabel")}
               >
-                {shownPlan.changes.map((change) => (
-                  <li key={change.tweak.id} className="debloat-review-item">
-                    <div className="debloat-review-item-head">
-                      <strong>{change.tweak.name}</strong>
-                      {change.tweak.risk !== "low" ? (
-                        <Tag tone={riskTone[change.tweak.risk] ?? "neutral"}>
-                          {t(riskKey[change.tweak.risk])}
-                        </Tag>
+                {shownPlan.changes.map((change) => {
+                  const copy = localizedTweakCopy(t, change.tweak);
+                  return (
+                    <li key={change.tweak.id} className="debloat-review-item">
+                      <div className="debloat-review-item-head">
+                        <strong>{copy.name}</strong>
+                        {change.tweak.risk !== "low" ? (
+                          <Tag tone={riskTone[change.tweak.risk] ?? "neutral"}>
+                            {t(riskKey[change.tweak.risk])}
+                          </Tag>
+                        ) : null}
+                      </div>
+                      <p className="debloat-review-change">
+                        <span>{localizedState(t, change.before_label)}</span>
+                        <span aria-hidden="true">→</span>
+                        <span>{localizedState(t, change.after_label)}</span>
+                      </p>
+                      <p className="debloat-review-side">{copy.side_effect}</p>
+                      {change.tweak.targets &&
+                      change.tweak.targets.length > 0 ? (
+                        <ul className="debloat-target-list">
+                          {change.tweak.targets.map((target) => (
+                            <li key={target}>
+                              <code dir="ltr">{target}</code>
+                            </li>
+                          ))}
+                        </ul>
                       ) : null}
-                    </div>
-                    <p className="debloat-review-change">
-                      <span>{localizedState(t, change.before_label)}</span>
-                      <span aria-hidden="true">→</span>
-                      <span>{localizedState(t, change.after_label)}</span>
-                    </p>
-                    <p className="debloat-review-side">
-                      {change.tweak.side_effect}
-                    </p>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
+
+            {dryRunResult ? (
+              <div className="debloat-dry-run-result" role="status">
+                <strong>{t("debloat.dryRunSummaryTitle")}</strong>
+                <ul>
+                  {dryRunResult.items.map((item) => (
+                    <li key={item.tweak_id}>
+                      <span>{item.name}</span>
+                      <code dir="ltr">{item.message || item.status}</code>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {shownPlan.skipped.length > 0 ? (
               <details className="debloat-review-skipped">
@@ -175,15 +211,26 @@ export default function DebloatReviewDialog({
           <Button
             type="button"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || dryRunBusy}
             onClick={onClose}
           >
             {t("common.cancel")}
           </Button>
+          {onDryRun && shownPlan && shownPlan.changes.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy || dryRunBusy}
+              loading={dryRunBusy}
+              onClick={onDryRun}
+            >
+              {t("debloat.dryRunAction")}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="primary"
-            disabled={!canApply || busy}
+            disabled={!canApply || busy || dryRunBusy}
             loading={busy}
             onClick={onApply}
           >

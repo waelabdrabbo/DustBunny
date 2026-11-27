@@ -7,7 +7,12 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
-import { isTweakApplied, restartKey, riskKey } from "@/lib/debloat";
+import {
+  isTweakApplied,
+  localizedTweakCopy,
+  restartKey,
+  riskKey,
+} from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
 import IconButton from "@/components/IconButton";
@@ -45,6 +50,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
   onExpand,
 }: Props) {
   const { t } = useTranslation();
+  const copy = localizedTweakCopy(t, tweak);
   const unavailable = !tweak.available || tweak.enabled === null;
   const enableBlocked = tweak.apply_enables
     ? tweak.enabled === true && !tweak.can_disable
@@ -87,7 +93,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
         <span className="debloat-switch-slot">
           <Switch
             checked={desired}
-            aria-label={t("debloat.toggleLabel", { name: tweak.name })}
+            aria-label={t("debloat.toggleLabel", { name: copy.name })}
             disabled={switchDisabled}
             onCheckedChange={onToggle}
           />
@@ -97,7 +103,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
         <div className="debloat-tweak-surface" onClick={onBodyClick}>
           <div className="debloat-tweak-head">
             <div className="debloat-tweak-title">
-              <strong>{tweak.name}</strong>
+              <strong>{copy.name}</strong>
               {pending ? (
                 <Tag tone="neutral" className="debloat-pending-tag">
                   {t("debloat.pending")}
@@ -144,21 +150,33 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               </IconButton>
             </div>
           </div>
-          <p className="debloat-tweak-summary">{tweak.summary}</p>
+          <p className="debloat-tweak-summary">{copy.summary}</p>
         </div>
         <Collapse open={expanded} className="debloat-collapse">
           <div className="debloat-details" id={detailsId}>
-            <p>{tweak.description}</p>
+            <p>{copy.description}</p>
             <dl className="debloat-detail-grid">
               <div>
                 <dt>{t("debloat.benefit")}</dt>
-                <dd>{tweak.benefit}</dd>
+                <dd>{copy.benefit}</dd>
               </div>
               <div>
                 <dt>{t("debloat.sideEffect")}</dt>
-                <dd>{tweak.side_effect}</dd>
+                <dd>{copy.side_effect}</dd>
               </div>
             </dl>
+            {tweak.targets && tweak.targets.length > 0 ? (
+              <div className="debloat-targets">
+                <span className="field-label">{t("debloat.targetsLabel")}</span>
+                <ul className="debloat-target-list">
+                  {tweak.targets.map((target) => (
+                    <li key={target}>
+                      <code dir="ltr">{target}</code>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {detailFacts ? (
               <p className="debloat-tweak-facts">{detailFacts}</p>
             ) : null}

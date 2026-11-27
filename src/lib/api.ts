@@ -175,6 +175,20 @@ export const api = {
       destPath,
       format,
     }),
+  comparisonExport: (
+    baseId: string,
+    targetId: string,
+    destPath: string,
+    format: import("./types").ExportFormat,
+  ) =>
+    invoke<import("./types").ExportStats>("comparison_export", {
+      baseId,
+      targetId,
+      destPath,
+      format,
+    }),
+  exportChartPng: (destPath: string, pngBase64: string) =>
+    invoke<number>("export_chart_png", { destPath, pngBase64 }),
   searchScan: (scanId: string, query: string, limit = 100) =>
     invoke<import("./types").SearchResponse>("search_scan", {
       scanId,
@@ -202,6 +216,14 @@ export const api = {
     invoke<import("./types").CleanupJournalPage>("cleanup_journal", {
       offset,
       limit,
+    }),
+  cleanupJournalExport: (
+    destPath: string,
+    format: import("./types").ExportFormat,
+  ) =>
+    invoke<import("./types").ExportStats>("cleanup_journal_export", {
+      destPath,
+      format,
     }),
   cleanupIgnoreAdd: (path: string) =>
     invoke<Settings>("cleanup_ignore_add", { path }),
@@ -276,13 +298,23 @@ export const api = {
       mode,
       confirmed,
     }),
+  appsQuit: (appId: string) =>
+    invoke<import("./types").InstalledAppRecord>("apps_quit", { appId }),
+  appsUninstallCask: (appId: string) =>
+    invoke<string>("apps_uninstall_cask", { appId }),
   runtimesProbe: (force = false) =>
     invoke<import("./types").RuntimeGroup[]>("runtimes_probe", { force }),
   runtimesPlan: (itemIds: string[]) =>
     invoke<import("./types").RuntimePlan>("runtimes_plan", { itemIds }),
-  runtimesExecute: (planToken: string) =>
+  runtimesExecute: (
+    planToken: string,
+    mode?: import("./types").DeleteMode,
+    confirmed?: boolean,
+  ) =>
     invoke<import("./types").RuntimeExecuteResult>("runtimes_execute", {
       planToken,
+      ...(mode !== undefined ? { mode } : {}),
+      ...(confirmed !== undefined ? { confirmed } : {}),
     }),
   coverage: (scanId: string) =>
     invoke<CoverageReport>("coverage_get", { scanId }),
@@ -370,6 +402,15 @@ export const api = {
   debloatRestoreAll: (consent: boolean, dryRun = false) =>
     invoke<import("./types").DebloatHistoryRecord>("debloat_restore_all", {
       request: { consent, dry_run: dryRun },
+    }),
+  debloatRelaunchShell: () => invoke<boolean>("debloat_relaunch_shell"),
+  debloatExportProfile: (
+    destPath: string,
+    selection: import("./types").DebloatChangeRequest[],
+  ) => invoke<number>("debloat_export_profile", { destPath, selection }),
+  debloatImportProfile: (contents: string) =>
+    invoke<import("./types").DebloatChangeRequest[]>("debloat_import_profile", {
+      contents,
     }),
 };
 
