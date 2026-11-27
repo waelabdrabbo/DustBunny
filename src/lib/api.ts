@@ -302,6 +302,56 @@ export const api = {
     invoke<import("./types").InstalledAppRecord>("apps_quit", { appId }),
   appsUninstallCask: (appId: string) =>
     invoke<string>("apps_uninstall_cask", { appId }),
+  appsOrphanedLeftovers: () =>
+    invoke<import("./types").OrphanedLeftoverGroup[]>(
+      "apps_orphaned_leftovers",
+    ),
+  appsCleanOrphanedLeftovers: (
+    paths: string[],
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").CleanupResult>("apps_clean_orphaned_leftovers", {
+      paths,
+      mode,
+      confirmed,
+    }),
+  appsExtensionsList: () =>
+    invoke<import("./types").SystemExtensionItem[]>("apps_extensions_list"),
+  appsExtensionToggle: (id: string, enabled: boolean) =>
+    invoke<void>("apps_extension_toggle", { id, enabled }),
+  appsExtensionRemove: (
+    path: string,
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").CleanupResult>("apps_extension_remove", {
+      path,
+      mode,
+      confirmed,
+    }),
+  appsSpaceToolsInspect: (appId: string) =>
+    invoke<import("./types").AppSpaceToolsReport>("apps_space_tools_inspect", {
+      appId,
+    }),
+  appsThinBinaries: (appId: string, keepArch: string, confirmed: boolean) =>
+    invoke<import("./types").SpaceToolResult>("apps_thin_binaries", {
+      appId,
+      keepArch,
+      confirmed,
+    }),
+  appsStripLocalizations: (
+    appId: string,
+    keepCodes: string[],
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").SpaceToolResult>("apps_strip_localizations", {
+      appId,
+      keepCodes,
+      mode,
+      confirmed,
+    }),
   runtimesProbe: (force = false) =>
     invoke<import("./types").RuntimeGroup[]>("runtimes_probe", { force }),
   runtimesPlan: (itemIds: string[]) =>
@@ -549,6 +599,15 @@ export function onAppsUpdated(
 ): Promise<() => void> {
   return listenEvent<import("./types").InstalledAppRecord[]>(
     "apps-updated",
+    handler,
+  );
+}
+
+export function onSmartDeleteApp(
+  handler: (event: import("./types").SmartDeleteEvent) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").SmartDeleteEvent>(
+    "smart-delete-app",
     handler,
   );
 }

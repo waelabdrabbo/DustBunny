@@ -3148,6 +3148,152 @@ pub async fn apps_uninstall_cask(app: AppHandle, app_id: String) -> ApiResult<St
 }
 
 #[tauri::command]
+pub async fn apps_orphaned_leftovers()
+-> ApiResult<Vec<dustbunny_core::macos_extensions::OrphanedLeftoverGroup>> {
+    off_thread("apps orphaned leftovers", || {
+        let env = dustbunny_core::apps::AppEnvironment::discover();
+        Ok(dustbunny_core::macos_extensions::discover_orphaned_leftovers(&env))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_clean_orphaned_leftovers(
+    app: AppHandle,
+    paths: Vec<String>,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("apps clean orphaned leftovers", move || {
+        let state = app.state::<AppState>();
+        let env = dustbunny_core::apps::AppEnvironment::discover();
+        let result = dustbunny_core::macos_extensions::clean_orphaned_leftovers(
+            &env,
+            &paths,
+            mode,
+            confirmed,
+            &state.store.paths.root,
+        )?;
+        state.invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_extensions_list()
+-> ApiResult<Vec<dustbunny_core::macos_extensions::SystemExtensionItem>> {
+    off_thread("apps extensions list", || {
+        Ok(dustbunny_core::macos_extensions::list_system_extensions())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_extension_toggle(id: String, enabled: bool) -> ApiResult<()> {
+    off_thread("apps extension toggle", move || {
+        dustbunny_core::macos_extensions::toggle_system_extension(&id, enabled)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_extension_remove(
+    app: AppHandle,
+    path: String,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("apps extension remove", move || {
+        let state = app.state::<AppState>();
+        let result = dustbunny_core::macos_extensions::remove_system_extension(
+            &path,
+            mode,
+            confirmed,
+            &state.store.paths.root,
+        )?;
+        state.invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_space_tools_inspect(
+    app: AppHandle,
+    app_id: String,
+) -> ApiResult<dustbunny_core::apps::AppSpaceToolsReport> {
+    off_thread("apps space tools inspect", move || {
+        let state = app.state::<AppState>();
+        let record = match state.find_cached_app(&app_id) {
+            Some(cached) => cached,
+            None => list_apps()
+                .into_iter()
+                .find(|record| record.id == app_id)
+                .ok_or_else(|| ApiError::from(format!("application {app_id} not found")))?,
+        };
+        Ok(dustbunny_core::apps::inspect_app_space_tools(&record)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_thin_binaries(
+    app: AppHandle,
+    app_id: String,
+    keep_arch: String,
+    confirmed: bool,
+) -> ApiResult<dustbunny_core::apps::SpaceToolResult> {
+    off_thread("apps thin binaries", move || {
+        let state = app.state::<AppState>();
+        let mut record = match state.find_cached_app(&app_id) {
+            Some(cached) => cached,
+            None => list_apps()
+                .into_iter()
+                .find(|record| record.id == app_id)
+                .ok_or_else(|| ApiError::from(format!("application {app_id} not found")))?,
+        };
+        refresh_app_status(&mut record);
+        let result = dustbunny_core::apps::thin_app_binaries(&record, &keep_arch, confirmed)?;
+        state.invalidate_apps_cache();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps_strip_localizations(
+    app: AppHandle,
+    app_id: String,
+    keep_codes: Vec<String>,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<dustbunny_core::apps::SpaceToolResult> {
+    off_thread("apps strip localizations", move || {
+        let state = app.state::<AppState>();
+        let mut record = match state.find_cached_app(&app_id) {
+            Some(cached) => cached,
+            None => list_apps()
+                .into_iter()
+                .find(|record| record.id == app_id)
+                .ok_or_else(|| ApiError::from(format!("application {app_id} not found")))?,
+        };
+        refresh_app_status(&mut record);
+        let result = dustbunny_core::apps::strip_app_localizations(
+            &record,
+            &keep_codes,
+            mode,
+            confirmed,
+            &state.store.paths.root,
+        )?;
+        state.invalidate_apps_cache();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn apps_execute(
     app: AppHandle,
     plan_token: String,

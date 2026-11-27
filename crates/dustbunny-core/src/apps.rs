@@ -9,7 +9,7 @@
 //! left unselected for review; a display name is never matched as a substring.
 
 use crate::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
+    CleanupCategory, CleanupFailure, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
     delete_paths_permanently, trash_paths, validate_app_uninstall_path,
 };
 use crate::cleanup_env::{KnownDirs, PlatformKind, path_is_under};
@@ -313,6 +313,8 @@ pub struct AppEnvironment {
     home: Option<PathBuf>,
     app_roots: Vec<PathBuf>,
     library: Option<PathBuf>,
+    system_library: Option<PathBuf>,
+    receipts_dir: Option<PathBuf>,
     user_cache: Option<PathBuf>,
     user_temp: Option<PathBuf>,
     desktop_dirs: Vec<PathBuf>,
@@ -338,6 +340,8 @@ impl Default for AppEnvironment {
             home: None,
             app_roots: Vec::new(),
             library: None,
+            system_library: None,
+            receipts_dir: None,
             user_cache: None,
             user_temp: None,
             desktop_dirs: Vec::new(),
@@ -387,6 +391,11 @@ impl AppEnvironment {
         environment
     }
 
+    /// User `~/Library` path when configured (macOS).
+    pub fn user_library(&self) -> Option<&Path> {
+        self.library.as_deref()
+    }
+
     /// Every root a companion artifact of this profile can live under. Bundle
     /// paths are validated against their own parent instead.
     fn cleanup_roots(&self) -> Vec<PathBuf> {
@@ -407,8 +416,31 @@ impl AppEnvironment {
                         "LaunchAgents",
                         "HTTPStorages",
                         "WebKit",
+                        "Audio/Plug-Ins",
+                        "PreferencePanes",
+                        "QuickLook",
+                        "Internet Plug-Ins",
+                        "Screen Savers",
+                        "Services",
                     ] {
                         roots.push(library.join(relative));
+                    }
+                }
+                if let Some(sys_lib) = self.system_library.as_deref() {
+                    for relative in [
+                        "Application Support",
+                        "Caches",
+                        "Preferences",
+                        "LaunchAgents",
+                        "LaunchDaemons",
+                        "PrivilegedHelperTools",
+                        "Frameworks",
+                        "Audio/Plug-Ins",
+                        "PreferencePanes",
+                        "QuickLook",
+                        "Internet Plug-Ins",
+                    ] {
+                        roots.push(sys_lib.join(relative));
                     }
                 }
                 if let Some(user_cache) = self.user_cache.as_deref() {
@@ -746,10 +778,39 @@ pub fn execute_app_action(
     };
     bootout_launch_agents(plan);
     let pref_domains = preference_domains(&plan.items);
-    let result = match mode {
-        DeleteMode::Trash => trash_paths(&cleanup_plan),
-        DeleteMode::Permanent => delete_paths_permanently(&cleanup_plan),
+    let (user_items, elevated_items): (Vec<CleanupPlanItem>, Vec<CleanupPlanItem>) = cleanup_plan
+        .items
+        .into_iter()
+        .partition(|item| !requires_macos_elevation(Path::new(&item.path)));
+    let user_plan = CleanupPlan {
+        token: cleanup_plan.token.clone(),
+        scan_id: cleanup_plan.scan_id,
+        items: user_items,
+        total_allocated: cleanup_plan.total_allocated,
+        warnings: cleanup_plan.warnings,
     };
+    let mut result = if user_plan.items.is_empty() {
+        CleanupResult {
+            token: user_plan.token.clone(),
+            removed: 0,
+            failed: 0,
+            bytes: 0,
+            errors: Vec::new(),
+            finished_at: crate::now_rfc3339(),
+        }
+    } else {
+        match mode {
+            DeleteMode::Trash => trash_paths(&user_plan),
+            DeleteMode::Permanent => delete_paths_permanently(&user_plan),
+        }
+    };
+    if !elevated_items.is_empty() {
+        let elevated_result = remove_macos_elevated_items(&user_plan.token, &elevated_items);
+        result.removed += elevated_result.removed;
+        result.failed += elevated_result.failed;
+        result.bytes = result.bytes.saturating_add(elevated_result.bytes);
+        result.errors.extend(elevated_result.errors);
+    }
     if !pref_domains.is_empty() {
         flush_cfprefsd(&pref_domains);
     }
@@ -1266,6 +1327,8 @@ fn discover_macos_host(environment: &mut AppEnvironment, known: &KnownDirs) {
         environment.app_roots.push(home.join("Applications"));
         environment.library = Some(home.join("Library"));
     }
+    environment.system_library = Some(PathBuf::from("/Library"));
+    environment.receipts_dir = Some(PathBuf::from("/var/db/receipts"));
     environment.user_cache = darwin_user_dir(DarwinUserDir::Cache);
     environment.user_temp = darwin_user_dir(DarwinUserDir::Temp);
 }
@@ -1392,6 +1455,29 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             }
             collect_companions(&path, directory, &owners, &mut companions);
         }
+    }
+    if let Some(sys_lib) = environment.system_library.as_deref() {
+        for directory in MAC_SYSTEM_COMPANION_DIRS {
+            let mut path = sys_lib.to_path_buf();
+            for part in directory.relative {
+                path.push(part);
+            }
+            let before_lens: Vec<usize> = companions.iter().map(Vec::len).collect();
+            collect_companions(&path, directory, &owners, &mut companions);
+            if matches!(
+                directory.relative,
+                ["Frameworks"] | ["PrivilegedHelperTools"] | ["LaunchDaemons"]
+            ) {
+                for (items, prev) in companions.iter_mut().zip(before_lens) {
+                    for artifact in &mut items[prev..] {
+                        artifact.default_selected = false;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(receipts_dir) = environment.receipts_dir.as_deref() {
+        collect_receipt_bom_artifacts(receipts_dir, &bundles, &mut companions);
     }
     if let Some(user_cache) = environment.user_cache.as_deref() {
         collect_companions(user_cache, &MAC_USER_CACHE_DIR, &owners, &mut companions);
@@ -1565,7 +1651,762 @@ const MAC_COMPANION_DIRS: &[MacCompanionDir] = &[
         kind: AppArtifactKind::Logs,
         names: true,
     },
+    MacCompanionDir {
+        relative: &["Audio", "Plug-Ins"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["PreferencePanes"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["QuickLook"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Internet Plug-Ins"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Screen Savers"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Services"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
 ];
+
+const MAC_SYSTEM_COMPANION_DIRS: &[MacCompanionDir] = &[
+    MacCompanionDir {
+        relative: &["Application Support"],
+        kind: AppArtifactKind::Support,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Caches"],
+        kind: AppArtifactKind::Cache,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Preferences"],
+        kind: AppArtifactKind::Preferences,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["LaunchAgents"],
+        kind: AppArtifactKind::LaunchAgent,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["LaunchDaemons"],
+        kind: AppArtifactKind::LaunchAgent,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["PrivilegedHelperTools"],
+        kind: AppArtifactKind::Other,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Frameworks"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Audio", "Plug-Ins"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["PreferencePanes"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["QuickLook"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Internet Plug-Ins"],
+        kind: AppArtifactKind::Other,
+        names: true,
+    },
+];
+
+fn requires_macos_elevation(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && crate::cleanup::is_allowed_macos_system_library_subpath(path)
+        && std::fs::metadata(path)
+            .ok()
+            .and_then(|_| path.parent().map(|parent| !is_dir_writable(parent)))
+            .unwrap_or(true)
+}
+
+#[cfg(unix)]
+fn is_dir_writable(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(cstr) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(cstr.as_ptr(), libc::W_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn is_dir_writable(_dir: &Path) -> bool {
+    true
+}
+
+fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> CleanupResult {
+    #[cfg(target_os = "macos")]
+    {
+        let mut commands = Vec::new();
+        for item in items {
+            let path = Path::new(&item.path);
+            if !crate::cleanup::is_allowed_macos_system_library_subpath(path) {
+                continue;
+            }
+            let quoted = shell_single_quote(&item.path);
+            if item.path.starts_with("/Library/LaunchDaemons/") && item.path.ends_with(".plist") {
+                commands.push(format!(
+                    "/bin/launchctl bootout system {quoted} 2>/dev/null || true"
+                ));
+            }
+            commands.push(format!("/bin/rm -rf -- {quoted}"));
+        }
+        if commands.is_empty() {
+            return CleanupResult {
+                token: token.to_owned(),
+                removed: 0,
+                failed: 0,
+                bytes: 0,
+                errors: Vec::new(),
+                finished_at: crate::now_rfc3339(),
+            };
+        }
+        let script = commands.join(" && ");
+        let apple_script = format!(
+            "do shell script \"{}\" with administrator privileges",
+            script.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let status = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &apple_script])
+            .output();
+        match status {
+            Ok(out) if out.status.success() => CleanupResult {
+                token: token.to_owned(),
+                removed: items.len(),
+                failed: 0,
+                bytes: items
+                    .iter()
+                    .fold(0u64, |s, i| s.saturating_add(i.allocated)),
+                errors: Vec::new(),
+                finished_at: crate::now_rfc3339(),
+            },
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                let message = if err.is_empty() {
+                    "Administrator removal of system Library files failed".to_owned()
+                } else {
+                    err
+                };
+                CleanupResult {
+                    token: token.to_owned(),
+                    removed: 0,
+                    failed: items.len(),
+                    bytes: 0,
+                    errors: vec![CleanupFailure {
+                        path: "/Library".to_owned(),
+                        message,
+                    }],
+                    finished_at: crate::now_rfc3339(),
+                }
+            }
+            Err(err) => CleanupResult {
+                token: token.to_owned(),
+                removed: 0,
+                failed: items.len(),
+                bytes: 0,
+                errors: vec![CleanupFailure {
+                    path: "/Library".to_owned(),
+                    message: err.to_string(),
+                }],
+                finished_at: crate::now_rfc3339(),
+            },
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = items;
+        CleanupResult {
+            token: token.to_owned(),
+            removed: 0,
+            failed: 0,
+            bytes: 0,
+            errors: Vec::new(),
+            finished_at: crate::now_rfc3339(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Parse `lsbom -f -l -s` output against `install_prefix`, returning top-level
+/// candidate file/folder paths belonging to a `.pkg` installation while
+/// skipping protected system roots.
+pub fn parse_lsbom_paths(output: &str, install_prefix: &Path) -> Vec<PathBuf> {
+    let mut resolved = Vec::new();
+    let mut seen = HashSet::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "." {
+            continue;
+        }
+        let rel = trimmed
+            .strip_prefix("./")
+            .unwrap_or(trimmed)
+            .trim_start_matches('/');
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+        let full = install_prefix.join(rel);
+        let top = collapse_receipt_path(&full);
+        if let Some(candidate) = top
+            && seen.insert(candidate.clone())
+        {
+            resolved.push(candidate);
+        }
+    }
+    resolved.sort();
+    resolved
+}
+
+fn collapse_receipt_path(path: &Path) -> Option<PathBuf> {
+    let text = path.to_string_lossy();
+    if text.starts_with("/System/")
+        || text.starts_with("/usr/bin/")
+        || text.starts_with("/usr/lib/")
+        || text.starts_with("/bin/")
+        || text.starts_with("/sbin/")
+    {
+        return None;
+    }
+    if let Some(rest) = text.strip_prefix("/Library/") {
+        let mut parts = rest.split('/');
+        let category = parts.next()?;
+        let item = parts.next()?;
+        if category == "Audio" && item == "Plug-Ins" {
+            let sub = parts.next()?;
+            let plugin = parts.next()?;
+            return Some(PathBuf::from(format!(
+                "/Library/Audio/Plug-Ins/{sub}/{plugin}"
+            )));
+        }
+        let candidate = PathBuf::from(format!("/Library/{category}/{item}"));
+        if crate::cleanup::is_allowed_macos_system_library_subpath(&candidate) {
+            return Some(candidate);
+        }
+        return None;
+    }
+    None
+}
+
+fn collect_receipt_bom_artifacts(
+    receipts_dir: &Path,
+    bundles: &[MacBundle],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let Ok(entries) = std::fs::read_dir(receipts_dir) else {
+        return;
+    };
+    let bom_files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(OsStr::to_str) != Some("bom") {
+                return None;
+            }
+            let stem = path.file_stem().and_then(OsStr::to_str)?.to_owned();
+            if stem.to_ascii_lowercase().starts_with("com.apple.") {
+                return None;
+            }
+            Some((stem, path))
+        })
+        .collect();
+    if bom_files.is_empty() {
+        return;
+    }
+    for (index, bundle) in bundles.iter().enumerate() {
+        let id_lower = bundle.id.to_ascii_lowercase();
+        if id_lower.is_empty() || id_lower.starts_with("com.apple.") {
+            continue;
+        }
+        for (stem, bom_path) in &bom_files {
+            let stem_lower = stem.to_ascii_lowercase();
+            let matches = stem_lower == id_lower
+                || stem_lower
+                    .strip_prefix(&id_lower)
+                    .is_some_and(|rest| rest.starts_with('.'));
+            if !matches {
+                continue;
+            }
+            let prefix = receipt_install_prefix(&bom_path.with_extension("plist"))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            #[cfg(target_os = "macos")]
+            let Ok(output) = std::process::Command::new("/usr/bin/lsbom")
+                .args(["-f", "-l", "-s"])
+                .arg(bom_path)
+                .output()
+            else {
+                continue;
+            };
+            #[cfg(not(target_os = "macos"))]
+            let output: std::process::Output = continue;
+            if !output.status.success() {
+                continue;
+            }
+            let paths = parse_lsbom_paths(&String::from_utf8_lossy(&output.stdout), &prefix);
+            for path in paths {
+                if !path.exists() {
+                    continue;
+                }
+                let kind = if path.starts_with("/Library/LaunchDaemons")
+                    || path.starts_with("/Library/LaunchAgents")
+                {
+                    AppArtifactKind::LaunchAgent
+                } else if path.starts_with("/Library/Caches") {
+                    AppArtifactKind::Cache
+                } else if path.starts_with("/Library/Preferences") {
+                    AppArtifactKind::Preferences
+                } else if path.starts_with("/Library/Application Support") {
+                    AppArtifactKind::Support
+                } else {
+                    AppArtifactKind::Other
+                };
+                push_artifact(&mut companions[index], path, kind, Vec::new());
+                if let Some(last) = companions[index].last_mut() {
+                    last.default_selected = false;
+                }
+            }
+        }
+    }
+}
+
+fn receipt_install_prefix(plist_path: &Path) -> Option<PathBuf> {
+    let value = plist::Value::from_file(plist_path).ok()?;
+    let dict = value.as_dictionary()?;
+    let prefix = dict.get("InstallPrefixPath")?.as_string()?.trim();
+    if prefix.is_empty() || prefix == "." {
+        Some(PathBuf::from("/"))
+    } else if prefix.starts_with('/') {
+        Some(PathBuf::from(prefix))
+    } else {
+        Some(PathBuf::from("/").join(prefix))
+    }
+}
+
+/// Discover companion artifacts left behind for an app bundle that was just
+/// dropped into `~/.Trash` (Smart Delete).
+pub fn find_companions_for_trashed_app(
+    environment: &AppEnvironment,
+    bundle_id: &str,
+    app_name: &str,
+    trashed_path: &Path,
+) -> Vec<AppArtifact> {
+    let bundle = MacBundle {
+        id: bundle_id.to_owned(),
+        name: app_name.to_owned(),
+        version: None,
+        path: trashed_path.to_path_buf(),
+    };
+    let owners = vec![MacOwner::new(&bundle)];
+    let mut companions = vec![Vec::new()];
+    if let Some(library) = environment.library.as_deref() {
+        for directory in MAC_COMPANION_DIRS {
+            let mut path = library.to_path_buf();
+            for part in directory.relative {
+                path.push(part);
+            }
+            collect_companions(&path, directory, &owners, &mut companions);
+        }
+        for container in directory_names(&library.join("Group Containers")) {
+            if bundle_id_in_name(&container, bundle_id) {
+                push_artifact(
+                    &mut companions[0],
+                    library.join("Group Containers").join(container),
+                    AppArtifactKind::Container,
+                    Vec::new(),
+                );
+            }
+        }
+        for agent in directory_names(&library.join("LaunchAgents")) {
+            let stem = agent.strip_suffix(".plist").unwrap_or(&agent);
+            if stem == bundle_id || stem.starts_with(bundle_id) {
+                push_artifact(
+                    &mut companions[0],
+                    library.join("LaunchAgents").join(agent),
+                    AppArtifactKind::LaunchAgent,
+                    Vec::new(),
+                );
+            }
+        }
+    }
+    let mut found = companions.pop().unwrap_or_default();
+    for artifact in &mut found {
+        artifact.allocated = allocated_size(Path::new(&artifact.path));
+    }
+    found.sort_by_key(|a| std::cmp::Reverse(a.allocated));
+    found
+}
+
+/// Inspect a macOS `.app` bundle for optional space-saving tools: Universal
+/// Binary Mach-O architecture thinning and unused `.lproj` localization dirs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AppSpaceToolsReport {
+    pub app_id: String,
+    pub app_name: String,
+    pub host_arch: String,
+    pub universal_binaries: usize,
+    pub universal_reclaimable_bytes: u64,
+    pub code_signature_warning: String,
+    pub localizations: Vec<AppLocalizationItem>,
+    pub localizations_reclaimable_bytes: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppLocalizationItem {
+    pub code: String,
+    pub path: String,
+    pub bytes: u64,
+    pub protected: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SpaceToolResult {
+    pub processed: usize,
+    pub failed: usize,
+    pub bytes_reclaimed: u64,
+    pub errors: Vec<String>,
+}
+
+const FAT_MAGIC_BE: u32 = 0xCAFE_BABE;
+const FAT_MAGIC_64_BE: u32 = 0xCAFE_BABF;
+const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+const CPU_TYPE_ARM64: u32 = 0x0100_000C;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UniversalSliceInfo {
+    pub arches: Vec<&'static str>,
+    pub reclaimable_bytes: u64,
+}
+
+/// Inspect a Mach-O fat binary header without invoking external processes.
+/// Returns `Some` when the file contains both `arm64` and `x86_64` slices.
+pub fn inspect_macho_universal(path: &Path, keep_arch: &str) -> Option<UniversalSliceInfo> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 4096];
+    let n = file.read(&mut header).ok()?;
+    if n < 8 {
+        return None;
+    }
+    let magic = u32::from_be_bytes(header[0..4].try_into().ok()?);
+    let (entry_size, is_64) = match magic {
+        FAT_MAGIC_BE => (20usize, false),
+        FAT_MAGIC_64_BE => (32usize, true),
+        _ => return None,
+    };
+    let count = u32::from_be_bytes(header[4..8].try_into().ok()?) as usize;
+    if !(2..=8).contains(&count) || 8 + count * entry_size > n {
+        return None;
+    }
+    let mut arches = Vec::with_capacity(count);
+    let mut keep_size = 0u64;
+    let mut total_slices = 0u64;
+    for i in 0..count {
+        let base = 8 + i * entry_size;
+        let cpu_type = u32::from_be_bytes(header[base..base + 4].try_into().ok()?);
+        let slice_size = if is_64 {
+            u64::from_be_bytes(header[base + 16..base + 24].try_into().ok()?)
+        } else {
+            u64::from(u32::from_be_bytes(
+                header[base + 12..base + 16].try_into().ok()?,
+            ))
+        };
+        let label = match cpu_type {
+            CPU_TYPE_ARM64 => "arm64",
+            CPU_TYPE_X86_64 => "x86_64",
+            _ => continue,
+        };
+        arches.push(label);
+        total_slices = total_slices.saturating_add(slice_size);
+        if label == keep_arch {
+            keep_size = slice_size;
+        }
+    }
+    if !arches.contains(&"arm64") || !arches.contains(&"x86_64") || keep_size == 0 {
+        return None;
+    }
+    Some(UniversalSliceInfo {
+        arches,
+        reclaimable_bytes: total_slices.saturating_sub(keep_size),
+    })
+}
+
+pub fn host_macos_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    }
+}
+
+fn find_universal_binaries_in_bundle(app_path: &Path, keep_arch: &str) -> Vec<(PathBuf, u64)> {
+    let contents = app_path.join("Contents");
+    if !contents.is_dir() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![contents];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !meta.is_file() || meta.len() < 4096 {
+                continue;
+            }
+            if let Some(info) = inspect_macho_universal(&path, keep_arch) {
+                out.push((path, info.reclaimable_bytes));
+            }
+        }
+    }
+    out
+}
+
+pub fn discover_bundle_localizations(app_path: &Path) -> Vec<AppLocalizationItem> {
+    let resources = app_path.join("Contents").join("Resources");
+    let Ok(entries) = std::fs::read_dir(&resources) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        let Some(code) = name.strip_suffix(".lproj") else {
+            continue;
+        };
+        let lower = code.to_ascii_lowercase();
+        let protected = matches!(lower.as_str(), "base" | "en" | "english");
+        items.push(AppLocalizationItem {
+            code: code.to_owned(),
+            path: path.display().to_string(),
+            bytes: allocated_size(&path),
+            protected,
+        });
+    }
+    items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.code.cmp(&b.code)));
+    items
+}
+
+pub fn inspect_app_space_tools(app: &InstalledAppRecord) -> Result<AppSpaceToolsReport> {
+    let app_path = Path::new(&app.install_path);
+    if !app_path.is_dir() {
+        return Err(Error::NotFound(format!(
+            "application bundle not found: {}",
+            app.install_path
+        )));
+    }
+    let keep_arch = host_macos_arch();
+    let universal = find_universal_binaries_in_bundle(app_path, keep_arch);
+    let universal_reclaimable_bytes = universal
+        .iter()
+        .fold(0u64, |acc, (_, bytes)| acc.saturating_add(*bytes));
+    let localizations = discover_bundle_localizations(app_path);
+    let localizations_reclaimable_bytes = localizations
+        .iter()
+        .filter(|loc| !loc.protected)
+        .fold(0u64, |acc, loc| acc.saturating_add(loc.bytes));
+    Ok(AppSpaceToolsReport {
+        app_id: app.id.clone(),
+        app_name: app.name.clone(),
+        host_arch: keep_arch.to_owned(),
+        universal_binaries: universal.len(),
+        universal_reclaimable_bytes,
+        code_signature_warning: "Thinning Universal Binaries modifies the app executable and invalidates its original code signature. Mac App Store and notarized apps with hardened runtime may refuse to launch afterward.".to_owned(),
+        localizations,
+        localizations_reclaimable_bytes,
+    })
+}
+
+pub fn thin_app_binaries(
+    app: &InstalledAppRecord,
+    keep_arch: &str,
+    confirmed: bool,
+) -> Result<SpaceToolResult> {
+    check_app_action(app)?;
+    if !confirmed {
+        return Err(Error::safety(
+            "Universal Binary thinning requires explicit code-signature confirmation",
+        ));
+    }
+    if !matches!(keep_arch, "arm64" | "x86_64") {
+        return Err(Error::safety(format!(
+            "unsupported architecture: {keep_arch}"
+        )));
+    }
+    let app_path = Path::new(&app.install_path);
+    let targets = find_universal_binaries_in_bundle(app_path, keep_arch);
+    let mut processed = 0usize;
+    let mut failed = 0usize;
+    let mut bytes_reclaimed = 0u64;
+    let mut errors = Vec::new();
+    for (bin_path, _) in targets {
+        let before = allocated_size(&bin_path);
+        let temp = bin_path.with_file_name(format!(
+            ".{}.thin.{}",
+            bin_path
+                .file_name()
+                .and_then(OsStr::to_str)
+                .unwrap_or("bin"),
+            uuid::Uuid::now_v7()
+        ));
+        let status = std::process::Command::new("/usr/bin/lipo")
+            .arg(&bin_path)
+            .args(["-thin", keep_arch, "-output"])
+            .arg(&temp)
+            .output();
+        match status {
+            Ok(out) if out.status.success() => {
+                if let Ok(meta) = std::fs::metadata(&bin_path) {
+                    let _ = std::fs::set_permissions(&temp, meta.permissions());
+                }
+                match std::fs::rename(&temp, &bin_path) {
+                    Ok(()) => {
+                        let after = allocated_size(&bin_path);
+                        processed += 1;
+                        bytes_reclaimed =
+                            bytes_reclaimed.saturating_add(before.saturating_sub(after));
+                    }
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&temp);
+                        failed += 1;
+                        errors.push(format!("{}: {err}", bin_path.display()));
+                    }
+                }
+            }
+            Ok(out) => {
+                let _ = std::fs::remove_file(&temp);
+                failed += 1;
+                let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                errors.push(format!("{}: {msg}", bin_path.display()));
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&temp);
+                failed += 1;
+                errors.push(format!("{}: {err}", bin_path.display()));
+            }
+        }
+    }
+    Ok(SpaceToolResult {
+        processed,
+        failed,
+        bytes_reclaimed,
+        errors,
+    })
+}
+
+pub fn strip_app_localizations(
+    app: &InstalledAppRecord,
+    keep_codes: &[String],
+    mode: DeleteMode,
+    confirmed: bool,
+    data_dir: &Path,
+) -> Result<SpaceToolResult> {
+    check_app_action(app)?;
+    if !confirmed {
+        return Err(Error::safety(
+            "Localization stripping requires explicit confirmation",
+        ));
+    }
+    let app_path = Path::new(&app.install_path);
+    let resources = app_path.join("Contents").join("Resources");
+    let keep_lower: HashSet<String> = keep_codes
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .chain(["base".to_owned(), "en".to_owned(), "english".to_owned()])
+        .collect();
+    let localizations = discover_bundle_localizations(app_path);
+    let mut plan_items = Vec::new();
+    for loc in localizations {
+        if loc.protected || keep_lower.contains(&loc.code.to_ascii_lowercase()) {
+            continue;
+        }
+        let path = PathBuf::from(&loc.path);
+        validate_app_uninstall_path(&path, std::slice::from_ref(&resources), data_dir)?;
+        plan_items.push(CleanupPlanItem {
+            node_id: 0,
+            path: loc.path,
+            path_b64: encode_path(&path),
+            category: CleanupCategory::AppLeftovers,
+            safety: SafetyLevel::Review,
+            allocated: loc.bytes,
+            is_dir: true,
+        });
+    }
+    let plan = CleanupPlan {
+        token: uuid::Uuid::now_v7().to_string(),
+        scan_id: String::new(),
+        total_allocated: plan_items
+            .iter()
+            .fold(0u64, |acc, item| acc.saturating_add(item.allocated)),
+        items: plan_items,
+        warnings: Vec::new(),
+    };
+    let result = match mode {
+        DeleteMode::Trash => trash_paths(&plan),
+        DeleteMode::Permanent => delete_paths_permanently(&plan),
+    };
+    Ok(SpaceToolResult {
+        processed: result.removed,
+        failed: result.failed,
+        bytes_reclaimed: result.bytes,
+        errors: result
+            .errors
+            .into_iter()
+            .map(|err| format!("{}: {}", err.path, err.message))
+            .collect(),
+    })
+}
 
 const MAC_USER_CACHE_DIR: MacCompanionDir = MacCompanionDir {
     relative: &[],
@@ -3272,6 +4113,13 @@ fn snap_install_path(name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
+/// Read `(CFBundleIdentifier, display name)` from a macOS `.app` or plugin
+/// bundle's `Info.plist`.
+pub fn read_bundle_identity(path: &Path) -> Option<(String, String)> {
+    let bundle = read_bundle(path)?;
+    Some((bundle.id, bundle.name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4753,5 +5601,95 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
         assert!(remnants.contains(&r"HKCU\Software\Acme Corp\Acme Editor".to_owned()));
         assert!(remnants.contains(&r"HKLM\Software\Acme Corp\Acme Editor".to_owned()));
         assert!(remnants.contains(&r"HKCU\Software\Acme Editor".to_owned()));
+    }
+
+    #[test]
+    fn parses_lsbom_paths_and_collapses_system_library_targets() {
+        let bom = "\
+./Library/Application Support/Acme/data.db\n\
+./Library/Application Support/Acme/sub/cache.bin\n\
+./Library/LaunchDaemons/com.acme.daemon.plist\n\
+./Library/Audio/Plug-Ins/Components/AcmeSynth.component/Contents/Info.plist\n\
+./System/Library/Extensions/Bad.kext\n\
+./usr/bin/forbidden\n";
+        let paths = parse_lsbom_paths(bom, Path::new("/"));
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/Library/Application Support/Acme"),
+                PathBuf::from("/Library/Audio/Plug-Ins/Components/AcmeSynth.component"),
+                PathBuf::from("/Library/LaunchDaemons/com.acme.daemon.plist"),
+            ]
+        );
+    }
+
+    #[test]
+    fn inspects_macho_universal_and_strips_unused_localizations() {
+        let dir = TempDir::new("space-tools");
+        let app = dir.join(&["Acme.app"]);
+        let bin = app.join("Contents/MacOS/Acme");
+        let resources = app.join("Contents/Resources");
+        write_dir(bin.parent().unwrap());
+        write_file(&resources.join("Base.lproj/Main.nib"), 4096);
+        write_file(&resources.join("en.lproj/Localizable.strings"), 4096);
+        write_file(&resources.join("fr.lproj/Localizable.strings"), 8192);
+        write_file(&resources.join("de.lproj/Localizable.strings"), 8192);
+
+        let mut fat = vec![0u8; 4096];
+        fat[0..4].copy_from_slice(&FAT_MAGIC_BE.to_be_bytes());
+        fat[4..8].copy_from_slice(&2u32.to_be_bytes());
+        fat[8..12].copy_from_slice(&CPU_TYPE_X86_64.to_be_bytes());
+        fat[20..24].copy_from_slice(&12_000_000u32.to_be_bytes());
+        fat[28..32].copy_from_slice(&CPU_TYPE_ARM64.to_be_bytes());
+        fat[40..44].copy_from_slice(&10_000_000u32.to_be_bytes());
+        std::fs::write(&bin, &fat).unwrap();
+
+        let info = inspect_macho_universal(&bin, "arm64").expect("universal");
+        assert_eq!(info.arches, vec!["x86_64", "arm64"]);
+        assert_eq!(info.reclaimable_bytes, 12_000_000);
+
+        let locs = discover_bundle_localizations(&app);
+        assert_eq!(locs.len(), 4);
+        assert!(locs.iter().find(|l| l.code == "Base").unwrap().protected);
+        assert!(locs.iter().find(|l| l.code == "en").unwrap().protected);
+        assert!(!locs.iter().find(|l| l.code == "fr").unwrap().protected);
+
+        let record = InstalledAppRecord {
+            id: "com.acme.app".to_owned(),
+            name: "Acme".to_owned(),
+            version: None,
+            publisher: None,
+            install_path: app.display().to_string(),
+            source: "app_bundle".to_owned(),
+            cask_name: None,
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            registry_key: None,
+            last_used: None,
+            bundle_bytes: 0,
+            data_bytes: 0,
+            review_bytes: 0,
+            total_bytes: 0,
+            running: false,
+            protected: false,
+            sizes_pending: false,
+            icon_hint: None,
+            artifacts: Vec::new(),
+        };
+        let data_dir = dir.join(&["data"]);
+        write_dir(&data_dir);
+        let stripped = strip_app_localizations(
+            &record,
+            &["fr".to_owned()],
+            DeleteMode::Permanent,
+            true,
+            &data_dir,
+        )
+        .unwrap();
+        assert_eq!(stripped.processed, 1);
+        assert!(resources.join("Base.lproj").exists());
+        assert!(resources.join("en.lproj").exists());
+        assert!(resources.join("fr.lproj").exists());
+        assert!(!resources.join("de.lproj").exists());
     }
 }

@@ -65,6 +65,11 @@ import Tag from "@/components/Tag";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
+import {
+  AppSpaceToolsDialog,
+  OrphanedLeftoversView,
+  SystemExtensionsView,
+} from "./AppMaintenanceViews";
 import InlineLoading from "@/components/InlineLoading";
 import {
   DeleteModeField,
@@ -642,6 +647,10 @@ function AppsContent() {
   >({});
   const [batchIds, setBatchIds] = useState<Set<string>>(() => new Set());
   const [review, setReview] = useState<AppReviewRequest | null>(null);
+  const [spaceToolsApp, setSpaceToolsApp] = useState<InstalledAppRecord | null>(
+    null,
+  );
+  const platform = useAppStore((state) => state.platform);
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const listRef = useRef<HTMLDivElement>(null);
   const forceNextFetch = useRef(false);
@@ -1333,10 +1342,24 @@ function AppsContent() {
                           {app.artifacts.some(
                             (artifact) => artifact.kind === "bundle",
                           ) ? (
-                            <p className="apps-drawer-note">
-                              <InfoIcon size={12} aria-hidden="true" />{" "}
-                              {t("apps.bundleLocked")}
-                            </p>
+                            <div className="apps-drawer-footer">
+                              <p className="apps-drawer-note">
+                                <InfoIcon size={12} aria-hidden="true" />{" "}
+                                {t("apps.bundleLocked")}
+                              </p>
+                              {platform === "macos" &&
+                              !app.protected &&
+                              !app.running ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setSpaceToolsApp(app)}
+                                >
+                                  {t("apps.spaceTools")}
+                                </Button>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
                       </Collapse>
@@ -1409,24 +1432,70 @@ function AppsContent() {
         onClose={() => setReview(null)}
         onCompleted={handleCompleted}
       />
+      <AppSpaceToolsDialog
+        app={spaceToolsApp}
+        onClose={() => setSpaceToolsApp(null)}
+      />
     </div>
   );
+}
+
+type AppsViewMode = "apps" | "leftovers" | "extensions";
+
+function readInitialAppsView(): AppsViewMode {
+  if (typeof window === "undefined") return "apps";
+  const hash = window.location.hash;
+  if (hash.includes("view=leftovers")) return "leftovers";
+  if (hash.includes("view=extensions")) return "extensions";
+  return "apps";
 }
 
 export default function AppsPage() {
   const { t } = useTranslation();
   const desktop = isTauri();
+  const platform = useAppStore((state) => state.platform);
+  const [view, setView] = useState<AppsViewMode>(readInitialAppsView);
+
+  useEffect(() => {
+    const onHash = () => setView(readInitialAppsView());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
   return (
     <Page
       className="apps-page"
       mode="fill"
       header={
-        <PageHeader title={t("apps.title")} subtitle={t("apps.subtitle")} />
+        <PageHeader
+          title={t("apps.title")}
+          subtitle={t("apps.subtitle")}
+          actions={
+            desktop && platform === "macos" ? (
+              <SegmentedControl
+                label={t("apps.title")}
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: "apps", label: t("apps.viewApps") },
+                  { value: "leftovers", label: t("apps.viewLeftovers") },
+                  { value: "extensions", label: t("apps.viewExtensions") },
+                ]}
+              />
+            ) : undefined
+          }
+        />
       }
       footer={desktop ? <PageFooter note={t("apps.safetyShort")} /> : undefined}
     >
       {desktop ? (
-        <AppsContent />
+        view === "leftovers" ? (
+          <OrphanedLeftoversView />
+        ) : view === "extensions" ? (
+          <SystemExtensionsView />
+        ) : (
+          <AppsContent />
+        )
       ) : (
         <div className="apps-view">
           <EmptyState

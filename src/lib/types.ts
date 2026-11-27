@@ -815,6 +815,78 @@ export interface AppActionPlan {
   warnings: string[];
 }
 
+export interface OrphanedLeftoverItem {
+  path: string;
+  path_b64: string;
+  location: string;
+  allocated: number;
+}
+
+export interface OrphanedLeftoverGroup {
+  id: string;
+  name: string;
+  total_bytes: number;
+  items: OrphanedLeftoverItem[];
+}
+
+export type SystemExtensionKind =
+  | "login_item"
+  | "launch_agent"
+  | "launch_daemon"
+  | "safari_extension"
+  | "quick_look_extension"
+  | "finder_extension"
+  | "spotlight_extension"
+  | "audio_plugin"
+  | "preference_pane"
+  | "app_extension";
+
+export interface SystemExtensionItem {
+  id: string;
+  name: string;
+  kind: SystemExtensionKind;
+  scope: string;
+  enabled: boolean;
+  toggleable: boolean;
+  removable: boolean;
+  path?: string | null;
+  detail?: string | null;
+  bundle_id?: string | null;
+}
+
+export interface AppLocalizationItem {
+  code: string;
+  path: string;
+  bytes: number;
+  protected: boolean;
+}
+
+export interface AppSpaceToolsReport {
+  app_id: string;
+  app_name: string;
+  host_arch: string;
+  universal_binaries: number;
+  universal_reclaimable_bytes: number;
+  code_signature_warning: string;
+  localizations: AppLocalizationItem[];
+  localizations_reclaimable_bytes: number;
+}
+
+export interface SpaceToolResult {
+  processed: number;
+  failed: number;
+  bytes_reclaimed: number;
+  errors: string[];
+}
+
+export interface SmartDeleteEvent {
+  app_id: string;
+  app_name: string;
+  trashed_path: string;
+  artifact_count: number;
+  total_bytes: number;
+}
+
 export interface HistoryEntry extends SnapshotMeta {
   /** True while this run is loaded in memory and can be opened directly. */
   available: boolean;

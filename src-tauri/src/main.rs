@@ -13,6 +13,7 @@ mod open;
 mod quick_look;
 mod shell_integration;
 mod state;
+mod trash_watch;
 mod tray;
 mod volumes;
 mod window_chrome;
@@ -106,6 +107,7 @@ fn main() {
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
             index_live::start_on_launch(app.handle().clone());
+            trash_watch::start(app.handle().clone());
             if let Some(chord) = app.state::<AppState>().settings().global_search_shortcut {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -213,6 +215,14 @@ fn main() {
             commands::apps_execute,
             commands::apps_quit,
             commands::apps_uninstall_cask,
+            commands::apps_orphaned_leftovers,
+            commands::apps_clean_orphaned_leftovers,
+            commands::apps_extensions_list,
+            commands::apps_extension_toggle,
+            commands::apps_extension_remove,
+            commands::apps_space_tools_inspect,
+            commands::apps_thin_binaries,
+            commands::apps_strip_localizations,
             commands::runtimes_probe,
             commands::runtimes_plan,
             commands::runtimes_execute,

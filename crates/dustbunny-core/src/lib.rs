@@ -19,6 +19,7 @@ pub mod error;
 pub mod export;
 pub mod filetypes;
 pub mod index;
+pub mod macos_extensions;
 pub mod paths;
 pub mod platform;
 pub mod remote;

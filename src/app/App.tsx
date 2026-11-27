@@ -23,6 +23,7 @@ import {
   onScanLiveChanged,
   onScanProgress,
   onScanSaving,
+  onSmartDeleteApp,
   onTrayAction,
   onVolumesChanged,
 } from "@/lib/api";
@@ -495,6 +496,25 @@ export default function App() {
       onAppsUpdated((apps) => {
         if (disposed) return;
         queryClient.setQueryData(["apps"], apps);
+      }),
+      onSmartDeleteApp((event) => {
+        if (disposed) return;
+        void queryClient.invalidateQueries({
+          queryKey: ["appsOrphanedLeftovers"],
+        });
+        toast({
+          title: tRef.current("apps.smartDeleteTitle", {
+            name: event.app_name,
+          }),
+          message: tRef.current("apps.smartDeleteBody", {
+            count: event.artifact_count,
+          }),
+          tone: "neutral",
+          action: {
+            label: tRef.current("apps.smartDeleteReview"),
+            onClick: () => navigate("/apps?view=leftovers"),
+          },
+        });
       }),
       onRuntimesUpdated((groups) => {
         if (disposed) return;

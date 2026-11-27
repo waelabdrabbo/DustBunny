@@ -1480,6 +1480,42 @@ pub fn is_allowed_windows_app_subpath(path: &Path) -> bool {
     false
 }
 
+pub fn is_allowed_macos_system_library_subpath(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_end_matches('/');
+    let Some(rest) = trimmed.strip_prefix("/Library/") else {
+        return false;
+    };
+    const ALLOWED_DIRS: &[&str] = &[
+        "Application Support/",
+        "Caches/",
+        "Preferences/",
+        "LaunchAgents/",
+        "LaunchDaemons/",
+        "PrivilegedHelperTools/",
+        "Frameworks/",
+        "Audio/Plug-Ins/",
+        "PreferencePanes/",
+        "QuickLook/",
+        "Internet Plug-Ins/",
+        "Spotlight/",
+    ];
+    for base in ALLOWED_DIRS {
+        if let Some(after) = rest.strip_prefix(base) {
+            let first = after.split('/').next().unwrap_or("");
+            if first.is_empty() || first == "." || first == ".." {
+                return false;
+            }
+            let lower = first.to_ascii_lowercase();
+            if lower.starts_with("com.apple.") || lower == "apple" || lower == "crashreporter" {
+                return false;
+            }
+            return true;
+        }
+    }
+    false
+}
+
 fn validate_path_for_cleanup_inner(
     path: &Path,
     scan_roots: &[PathBuf],
@@ -1541,7 +1577,10 @@ fn validate_path_for_cleanup_inner(
         if (is_root && resolved == Path::new("/"))
             || (!is_root && path_is_under(&resolved, protected))
         {
-            if allow_windows_app_subpath && is_allowed_windows_app_subpath(&resolved) {
+            if allow_windows_app_subpath
+                && (is_allowed_windows_app_subpath(&resolved)
+                    || is_allowed_macos_system_library_subpath(&resolved))
+            {
                 continue;
             }
             return Err(Error::safety(format!(
@@ -3276,6 +3315,34 @@ mod tests {
         )));
         assert!(!is_allowed_windows_app_subpath(Path::new(
             r"C:\ProgramData"
+        )));
+    }
+
+    #[test]
+    fn macos_system_library_carveout_allows_third_party_companions_and_blocks_apple() {
+        assert!(is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/Application Support/Acme"
+        )));
+        assert!(is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/LaunchDaemons/com.acme.helper.plist"
+        )));
+        assert!(is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/Audio/Plug-Ins/Components/AcmeSynth.component"
+        )));
+        assert!(!is_allowed_macos_system_library_subpath(Path::new(
+            "/Library"
+        )));
+        assert!(!is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/Application Support"
+        )));
+        assert!(!is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/LaunchDaemons/com.apple.foo.plist"
+        )));
+        assert!(!is_allowed_macos_system_library_subpath(Path::new(
+            "/Library/Application Support/Apple/Foo"
+        )));
+        assert!(!is_allowed_macos_system_library_subpath(Path::new(
+            "/System/Library/LaunchDaemons/foo.plist"
         )));
     }
 }
