@@ -750,6 +750,7 @@ export type AppArtifactKind =
   | "logs"
   | "saved_state"
   | "launch_agent"
+  | "user_data"
   | "other";
 
 export type AppActionMode = "uninstall" | "reset";
@@ -763,6 +764,10 @@ export interface AppArtifact {
   default_selected: boolean;
   /** Other applications that also keep data in this path. */
   shared_with: string[];
+  /** Base64 paths a grouped row stands for; `path` is then a pattern. */
+  members?: string[];
+  /** The folder could not be read, so `allocated` is not its size. */
+  unmeasured?: boolean;
 }
 
 export interface InstalledAppRecord {
@@ -777,6 +782,8 @@ export interface InstalledAppRecord {
   last_used: number | null;
   bundle_bytes: number;
   data_bytes: number;
+  /** Matches left unselected for review; outside the total. */
+  review_bytes: number;
   total_bytes: number;
   running: boolean;
   protected: boolean;
@@ -790,6 +797,9 @@ export interface AppPlanItem {
   kind: AppArtifactKind;
   safety: SafetyLevel;
   allocated: number;
+  members?: string[];
+  /** The folder could not be read, so `allocated` is not its size. */
+  unmeasured?: boolean;
 }
 
 export interface AppActionPlan {

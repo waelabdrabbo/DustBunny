@@ -3,8 +3,10 @@
 //!
 //! Discovery is driven by [`AppEnvironment`], so the platform root tables and
 //! catalogs can be exercised with synthetic macOS, Windows, and Linux profiles.
-//! Companion paths match an exact bundle id, package id, or installer-derived
-//! folder name; a display name is never matched as a substring.
+//! Companion paths match a bundle id on component boundaries, a package id, or
+//! an installer-derived folder name and are selected by default. On macOS a
+//! looser bundle-id prefix or a leading display-name match is also listed, but
+//! left unselected for review; a display name is never matched as a substring.
 
 use crate::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
@@ -30,6 +32,7 @@ pub enum AppArtifactKind {
     Logs,
     SavedState,
     LaunchAgent,
+    UserData,
     Other,
 }
 
@@ -44,6 +47,7 @@ impl AppArtifactKind {
             Self::Logs => "logs",
             Self::SavedState => "saved_state",
             Self::LaunchAgent => "launch_agent",
+            Self::UserData => "user_data",
             Self::Other => "other",
         }
     }
@@ -74,6 +78,13 @@ pub struct AppArtifact {
     pub safety: SafetyLevel,
     pub default_selected: bool,
     pub shared_with: Vec<String>,
+    /// Base64 paths of the files a grouped artifact stands for; `path` is
+    /// then a display pattern such as `…/DiagnosticReports/App-*`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// The folder could not be read, so `allocated` is not its size.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmeasured: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,6 +98,8 @@ pub struct InstalledAppRecord {
     pub last_used: Option<i64>,
     pub bundle_bytes: u64,
     pub data_bytes: u64,
+    #[serde(default)]
+    pub review_bytes: u64,
     pub total_bytes: u64,
     pub running: bool,
     pub protected: bool,
@@ -185,6 +198,10 @@ pub struct AppPlanItem {
     pub kind: AppArtifactKind,
     pub safety: SafetyLevel,
     pub allocated: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmeasured: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -218,6 +235,8 @@ pub struct AppEnvironment {
     home: Option<PathBuf>,
     app_roots: Vec<PathBuf>,
     library: Option<PathBuf>,
+    user_cache: Option<PathBuf>,
+    user_temp: Option<PathBuf>,
     desktop_dirs: Vec<PathBuf>,
     flatpak_app_dirs: Vec<PathBuf>,
     snap_dir: Option<PathBuf>,
@@ -239,6 +258,8 @@ impl Default for AppEnvironment {
             home: None,
             app_roots: Vec::new(),
             library: None,
+            user_cache: None,
+            user_temp: None,
             desktop_dirs: Vec::new(),
             flatpak_app_dirs: Vec::new(),
             snap_dir: None,
@@ -293,8 +314,10 @@ impl AppEnvironment {
                 if let Some(library) = self.library.as_deref() {
                     for relative in [
                         "Application Support",
+                        "Application Scripts",
                         "Caches",
                         "Containers",
+                        "Cookies",
                         "Group Containers",
                         "Preferences",
                         "Saved Application State",
@@ -305,6 +328,13 @@ impl AppEnvironment {
                     ] {
                         roots.push(library.join(relative));
                     }
+                }
+                if let Some(user_cache) = self.user_cache.as_deref() {
+                    roots.push(user_cache.to_path_buf());
+                    roots.extend(code_sign_clones(user_cache));
+                }
+                if let Some(user_temp) = self.user_temp.as_deref() {
+                    roots.push(user_temp.to_path_buf());
                 }
             }
             PlatformKind::Linux => {
@@ -417,16 +447,19 @@ pub fn finish_pending_sizes(
         return;
     }
     let measured = measure_paths(pending_paths);
-    let mut by_path: HashMap<String, u64> = HashMap::with_capacity(pending_paths.len());
+    let mut by_path: HashMap<String, Option<u64>> = HashMap::with_capacity(pending_paths.len());
     for (path, allocated) in pending_paths.iter().zip(measured) {
-        cache.insert(path, allocated);
+        if let Some(allocated) = allocated {
+            cache.insert(path, allocated);
+        }
         by_path.insert(path.display().to_string(), allocated);
     }
     for record in records.iter_mut() {
         let mut updated = false;
         for artifact in &mut record.artifacts {
             if let Some(&allocated) = by_path.get(&artifact.path) {
-                artifact.allocated = allocated;
+                artifact.allocated = allocated.unwrap_or(0);
+                artifact.unmeasured = allocated.is_none();
                 updated = true;
             }
         }
@@ -456,7 +489,7 @@ pub fn measure_single_app(record: &mut InstalledAppRecord, cache: &mut AppSizeCa
     let pending: Vec<PathBuf> = record
         .artifacts
         .iter()
-        .filter(|artifact| artifact.allocated == 0)
+        .filter(|artifact| artifact.allocated == 0 && artifact.members.is_empty())
         .map(|artifact| PathBuf::from(&artifact.path))
         .collect();
     if pending.is_empty() {
@@ -465,11 +498,14 @@ pub fn measure_single_app(record: &mut InstalledAppRecord, cache: &mut AppSizeCa
     }
     let measured = measure_paths(&pending);
     for (path, allocated) in pending.iter().zip(measured) {
-        cache.insert(path, allocated);
+        if let Some(allocated) = allocated {
+            cache.insert(path, allocated);
+        }
         let display = path.display().to_string();
         for artifact in &mut record.artifacts {
             if artifact.path == display {
-                artifact.allocated = allocated;
+                artifact.allocated = allocated.unwrap_or(0);
+                artifact.unmeasured = allocated.is_none();
             }
         }
     }
@@ -530,6 +566,8 @@ pub fn plan_app_action(
             kind: artifact.kind,
             safety: artifact.safety,
             allocated: artifact.allocated,
+            members: artifact.members.clone(),
+            unmeasured: artifact.unmeasured,
         });
     }
     let total_allocated = items
@@ -563,6 +601,28 @@ pub fn execute_app_action(
     let roots = action_roots(environment, plan);
     let mut items = Vec::with_capacity(plan.items.len());
     for item in &plan.items {
+        if !item.members.is_empty() {
+            for encoded in &item.members {
+                let Some(path) = decode_path(encoded) else {
+                    return Err(Error::safety("a grouped selection has an unreadable path"));
+                };
+                if !path.exists() {
+                    continue;
+                }
+                validate_path_for_cleanup(&path, &roots, data_dir)?;
+                let metadata = std::fs::symlink_metadata(&path).ok();
+                items.push(CleanupPlanItem {
+                    node_id: 0,
+                    path: path.display().to_string(),
+                    path_b64: encoded.clone(),
+                    category: CleanupCategory::AppLeftovers,
+                    safety: item.safety,
+                    allocated: allocated_size(&path),
+                    is_dir: metadata.is_none_or(|metadata| metadata.is_dir()),
+                });
+            }
+            continue;
+        }
         let path = plan_item_path(item);
         validate_path_for_cleanup(&path, &roots, data_dir)?;
         items.push(CleanupPlanItem {
@@ -612,11 +672,18 @@ fn check_app_action(app: &InstalledAppRecord) -> Result<()> {
 
 fn action_roots(environment: &AppEnvironment, plan: &AppActionPlan) -> Vec<PathBuf> {
     let mut roots = environment.cleanup_roots();
+    let user_data_parents = [environment.home.as_deref(), environment.library.as_deref()];
     for item in &plan.items {
-        if item.kind != AppArtifactKind::Bundle {
+        let path = plan_item_path(item);
+        let Some(parent) = path.parent() else {
             continue;
-        }
-        if let Some(parent) = plan_item_path(item).parent() {
+        };
+        let allowed = match item.kind {
+            AppArtifactKind::Bundle => true,
+            AppArtifactKind::UserData => user_data_parents.contains(&Some(parent)),
+            _ => false,
+        };
+        if allowed {
             roots.push(parent.to_path_buf());
         }
     }
@@ -677,6 +744,41 @@ fn discover_macos_host(environment: &mut AppEnvironment, known: &KnownDirs) {
         environment.app_roots.push(home.join("Applications"));
         environment.library = Some(home.join("Library"));
     }
+    environment.user_cache = darwin_user_dir(DarwinUserDir::Cache);
+    environment.user_temp = darwin_user_dir(DarwinUserDir::Temp);
+}
+
+/// The folder beside the per-user cache where macOS keeps the copies it
+/// makes of an app while checking its signature.
+fn code_sign_clones(user_cache: &Path) -> Option<PathBuf> {
+    Some(user_cache.parent()?.join("X"))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum DarwinUserDir {
+    Cache,
+    Temp,
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_user_dir(which: DarwinUserDir) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let name = match which {
+        DarwinUserDir::Cache => libc::_CS_DARWIN_USER_CACHE_DIR,
+        DarwinUserDir::Temp => libc::_CS_DARWIN_USER_TEMP_DIR,
+    };
+    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+    let length = unsafe { libc::confstr(name, buffer.as_mut_ptr().cast(), buffer.len()) };
+    if length == 0 || length > buffer.len() {
+        return None;
+    }
+    buffer.truncate(length - 1);
+    std::fs::canonicalize(PathBuf::from(std::ffi::OsString::from_vec(buffer))).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn darwin_user_dir(_which: DarwinUserDir) -> Option<PathBuf> {
+    None
 }
 
 fn discover_linux_host(environment: &mut AppEnvironment, known: &KnownDirs) {
@@ -736,7 +838,40 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         .iter()
         .map(|bundle| (bundle.id.clone(), bundle.name.clone()))
         .collect();
+    let owners: Vec<MacOwner> = bundles.iter().map(MacOwner::new).collect();
+    let mut companions: Vec<Vec<AppArtifact>> = vec![Vec::new(); bundles.len()];
     let library = environment.library.as_deref();
+    if let Some(library) = library {
+        for directory in MAC_COMPANION_DIRS {
+            let mut path = library.to_path_buf();
+            for part in directory.relative {
+                path.push(part);
+            }
+            collect_companions(&path, directory, &owners, &mut companions);
+        }
+    }
+    if let Some(user_cache) = environment.user_cache.as_deref() {
+        collect_companions(user_cache, &MAC_USER_CACHE_DIR, &owners, &mut companions);
+        if let Some(clones) = code_sign_clones(user_cache) {
+            collect_companions(&clones, &MAC_USER_CACHE_DIR, &owners, &mut companions);
+        }
+    }
+    if let Some(user_temp) = environment.user_temp.as_deref() {
+        collect_temp_files(user_temp, &owners, &bundles, &mut companions);
+    }
+    if let Some(library) = library {
+        collect_crash_reports(
+            &library.join("Logs").join("DiagnosticReports"),
+            &owners,
+            &mut companions,
+        );
+    }
+    if let Some(home) = environment.home.as_deref() {
+        collect_user_data(home, true, &owners, &mut companions);
+    }
+    if let Some(library) = library {
+        collect_user_data(library, false, &owners, &mut companions);
+    }
     let group_containers = library
         .map(|library| directory_names(&library.join("Group Containers")))
         .unwrap_or_default();
@@ -744,82 +879,16 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         .map(|library| directory_names(&library.join("LaunchAgents")))
         .unwrap_or_default();
     let mut records = Vec::with_capacity(bundles.len());
-    for bundle in &bundles {
+    for (bundle, found) in bundles.iter().zip(companions) {
         let mut artifacts = Vec::new();
         push_artifact(
             &mut artifacts,
-            bundle.path.clone(),
+            install_folder(bundle, environment, &bundles).unwrap_or_else(|| bundle.path.clone()),
             AppArtifactKind::Bundle,
             Vec::new(),
         );
+        artifacts.extend(found);
         if let Some(library) = library {
-            let join = |parts: &[&str]| {
-                let mut path = library.to_path_buf();
-                for part in parts {
-                    path.push(part);
-                }
-                path
-            };
-            let push_existing = |artifacts: &mut Vec<AppArtifact>,
-                                 parts: &[&str],
-                                 kind: AppArtifactKind,
-                                 shared_with: Vec<String>| {
-                let path = join(parts);
-                if path.exists() {
-                    push_artifact(artifacts, path, kind, shared_with);
-                }
-            };
-            push_existing(
-                &mut artifacts,
-                &["Application Support", &bundle.id],
-                AppArtifactKind::Support,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["Caches", &bundle.id],
-                AppArtifactKind::Cache,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["Containers", &bundle.id],
-                AppArtifactKind::Container,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["Preferences", &format!("{}.plist", bundle.id)],
-                AppArtifactKind::Preferences,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &[
-                    "Saved Application State",
-                    &format!("{}.savedState", bundle.id),
-                ],
-                AppArtifactKind::SavedState,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["Logs", &bundle.name],
-                AppArtifactKind::Logs,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["HTTPStorages", &bundle.id],
-                AppArtifactKind::Cache,
-                Vec::new(),
-            );
-            push_existing(
-                &mut artifacts,
-                &["WebKit", &bundle.id],
-                AppArtifactKind::Cache,
-                Vec::new(),
-            );
             for container in &group_containers {
                 if !bundle_id_in_name(container, &bundle.id) {
                     continue;
@@ -829,9 +898,9 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
                     .filter(|(id, _)| id != &bundle.id && bundle_id_in_name(container, id))
                     .map(|(_, name)| name.clone())
                     .collect();
-                push_existing(
+                push_artifact(
                     &mut artifacts,
-                    &["Group Containers", container],
+                    library.join("Group Containers").join(container),
                     AppArtifactKind::Container,
                     shared_with,
                 );
@@ -839,9 +908,9 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             for agent in &launch_agents {
                 let stem = agent.strip_suffix(".plist").unwrap_or(agent);
                 if stem == bundle.id || stem.starts_with(&bundle.id) {
-                    push_existing(
+                    push_artifact(
                         &mut artifacts,
-                        &["LaunchAgents", agent],
+                        library.join("LaunchAgents").join(agent),
                         AppArtifactKind::LaunchAgent,
                         Vec::new(),
                     );
@@ -858,6 +927,7 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
+            review_bytes: 0,
             total_bytes: 0,
             running: false,
             protected: false,
@@ -867,6 +937,633 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         });
     }
     records
+}
+
+/// A Library folder searched for an app's companions. `names` also matches
+/// entries named after the app and looks one level into vendor folders.
+struct MacCompanionDir {
+    relative: &'static [&'static str],
+    kind: AppArtifactKind,
+    names: bool,
+}
+
+const MAC_COMPANION_DIRS: &[MacCompanionDir] = &[
+    MacCompanionDir {
+        relative: &["Application Support"],
+        kind: AppArtifactKind::Support,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Application Scripts"],
+        kind: AppArtifactKind::Support,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Caches"],
+        kind: AppArtifactKind::Cache,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["HTTPStorages"],
+        kind: AppArtifactKind::Cache,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["WebKit"],
+        kind: AppArtifactKind::Cache,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Cookies"],
+        kind: AppArtifactKind::Cache,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Containers"],
+        kind: AppArtifactKind::Container,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Preferences"],
+        kind: AppArtifactKind::Preferences,
+        names: true,
+    },
+    MacCompanionDir {
+        relative: &["Preferences", "ByHost"],
+        kind: AppArtifactKind::Preferences,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Saved Application State"],
+        kind: AppArtifactKind::SavedState,
+        names: false,
+    },
+    MacCompanionDir {
+        relative: &["Logs"],
+        kind: AppArtifactKind::Logs,
+        names: true,
+    },
+];
+
+const MAC_USER_CACHE_DIR: MacCompanionDir = MacCompanionDir {
+    relative: &[],
+    kind: AppArtifactKind::Cache,
+    names: false,
+};
+
+const COMPANION_SUFFIXES: &[&str] = &[".plist", ".savedstate", ".binarycookies"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CompanionMatch {
+    Name,
+    IdPrefix,
+    ExactName,
+    Id,
+}
+
+/// Lowercased identity of one installed bundle, compared against Library
+/// entry names.
+struct MacOwner {
+    id: String,
+    name: String,
+    major: Option<String>,
+    compact: String,
+    short: Option<String>,
+    vendor: Option<String>,
+    keywords: Vec<String>,
+}
+
+const GENERIC_ID_WORDS: &[&str] = &[
+    "app",
+    "apps",
+    "application",
+    "beta",
+    "browser",
+    "client",
+    "community",
+    "desktop",
+    "editor",
+    "free",
+    "helper",
+    "launcher",
+    "lite",
+    "mac",
+    "macos",
+    "main",
+    "nightly",
+    "osx",
+    "player",
+    "plus",
+    "preview",
+    "release",
+    "stable",
+    "studio",
+    "viewer",
+];
+
+impl MacOwner {
+    fn new(bundle: &MacBundle) -> Self {
+        let id = bundle.id.to_lowercase();
+        let parts: Vec<&str> = id.split('.').collect();
+        let vendor = (parts.len() >= 3 && parts[1].len() >= 3).then(|| parts[1].to_owned());
+        let name = bundle.name.trim().to_lowercase();
+        let compact = compact_label(&name);
+        let major = bundle
+            .version
+            .as_deref()
+            .and_then(leading_digits)
+            .map(str::to_owned);
+        let mut keywords = Vec::new();
+        if compact.len() >= 4 {
+            keywords.push(compact.clone());
+        }
+        if let Some(first) = name.split_whitespace().next()
+            && first.len() >= 4
+            && parts.iter().skip(2).any(|part| part == &first)
+        {
+            keywords.push(first.to_owned());
+        }
+        if parts.len() >= 3
+            && let Some(last) = parts.last()
+            && last.len() >= 4
+            && last.chars().all(|c| c.is_ascii_alphanumeric())
+            && !GENERIC_ID_WORDS.contains(last)
+        {
+            keywords.push((*last).to_owned());
+        }
+        keywords.sort();
+        keywords.dedup();
+        let short = vendor.as_deref().and_then(|vendor| {
+            let rest = name.strip_prefix(vendor)?.strip_prefix(' ')?;
+            let short = compact_label(rest);
+            (short.len() >= 4).then_some(short)
+        });
+        Self {
+            name,
+            major,
+            compact,
+            short,
+            vendor,
+            keywords,
+            id,
+        }
+    }
+
+    /// How an entry name refers to this app, with the length of the matched
+    /// identity so a more specific owner wins.
+    fn matches(
+        &self,
+        entry: &str,
+        names: bool,
+        vendor_folder: Option<&str>,
+    ) -> Option<(CompanionMatch, usize)> {
+        let lower = entry.to_lowercase();
+        let stem = COMPANION_SUFFIXES
+            .iter()
+            .find_map(|suffix| lower.strip_suffix(suffix))
+            .unwrap_or(&lower);
+        let keys = [Some(stem), stem.rsplit_once('+').map(|(_, id)| id)];
+        let keys = keys.iter().flatten();
+        if keys.clone().any(|key| bundle_id_in_name(key, &self.id)) {
+            return Some((CompanionMatch::Id, self.id.len()));
+        }
+        if self.id.matches('.').count() >= 2
+            && keys.clone().any(|key| {
+                key.strip_prefix(self.id.as_str())
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(char::is_alphanumeric)
+            })
+        {
+            return Some((CompanionMatch::IdPrefix, self.id.len()));
+        }
+        if names && self.name.chars().count() >= 3 && self.names(stem) {
+            return Some((self.name_class(stem, &self.compact), self.name.len()));
+        }
+        if names
+            && vendor_folder.is_some()
+            && vendor_folder == self.vendor.as_deref()
+            && let Some(short) = &self.short
+            && compact_label(stem)
+                .strip_prefix(short.as_str())
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphabetic()))
+        {
+            return Some((self.name_class(stem, short), self.name.len()));
+        }
+        let components: Vec<&str> = stem.split('.').collect();
+        if components.len() >= 3
+            && let Some(keyword) = self
+                .keywords
+                .iter()
+                .find(|keyword| keyword.as_str() == components[1])
+        {
+            return Some((CompanionMatch::Name, keyword.len()));
+        }
+        None
+    }
+
+    /// Whether a name match is certain: the label is the app's name alone, or
+    /// its name followed by the installed major version, as `App 30 Settings`
+    /// for App 30.6 or `App2025.2.1` for App 2025.2. Another version, or a
+    /// name followed by other words, stays a possible match.
+    fn name_class(&self, label: &str, base: &str) -> CompanionMatch {
+        let compact = compact_label(label);
+        let Some(rest) = compact.strip_prefix(base) else {
+            return CompanionMatch::Name;
+        };
+        if base.len() < 4 {
+            return CompanionMatch::Name;
+        }
+        if rest.is_empty() {
+            return CompanionMatch::ExactName;
+        }
+        let versioned = !base.contains(|c: char| c.is_ascii_digit())
+            && rest.starts_with(|c: char| c.is_ascii_digit())
+            && self.major.is_some()
+            && label
+                .find(|c: char| c.is_ascii_digit())
+                .and_then(|at| leading_digits(&label[at..]))
+                == self.major.as_deref();
+        if versioned {
+            CompanionMatch::ExactName
+        } else {
+            CompanionMatch::Name
+        }
+    }
+
+    /// An entry named after the app, as `Vendor App 30 Settings` or with
+    /// the spaces dropped, as `VendorApp2025.2`, but never `VendorAppKit`.
+    fn names(&self, label: &str) -> bool {
+        if label == self.name
+            || label
+                .strip_prefix(self.name.as_str())
+                .is_some_and(|rest| rest.starts_with(' '))
+        {
+            return true;
+        }
+        self.compact.len() >= 4
+            && compact_label(label)
+                .strip_prefix(self.compact.as_str())
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphabetic()))
+    }
+}
+
+fn leading_digits(text: &str) -> Option<&str> {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    (end > 0).then(|| &text[..end])
+}
+
+fn compact_label(label: &str) -> String {
+    label.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Folders under `~/Library` that macOS owns, never offered as an app's data.
+const MAC_SYSTEM_LIBRARY: &[&str] = &[
+    "accounts",
+    "application scripts",
+    "application support",
+    "assistants",
+    "audio",
+    "autosave information",
+    "caches",
+    "calendars",
+    "cloudstorage",
+    "colorpickers",
+    "colors",
+    "compositions",
+    "containers",
+    "cookies",
+    "daemon containers",
+    "developer",
+    "dictionaries",
+    "favorites",
+    "fonts",
+    "frameworks",
+    "group containers",
+    "httpstorages",
+    "input methods",
+    "internet plug-ins",
+    "keyboard layouts",
+    "keychains",
+    "launchagents",
+    "logs",
+    "mail",
+    "messages",
+    "metadata",
+    "mobile documents",
+    "photos",
+    "preferencepanes",
+    "preferences",
+    "printers",
+    "safari",
+    "saved application state",
+    "screen savers",
+    "services",
+    "shortcuts",
+    "sounds",
+    "spelling",
+    "suggestions",
+    "webkit",
+];
+
+/// Data an app keeps outside the Library conventions, such as `~/.android`
+/// or `~/Library/Android`. It is matched on the app's own words and always
+/// left unselected, since toolchains and SDKs there are often shared.
+fn collect_user_data(
+    directory: &Path,
+    dotted: bool,
+    owners: &[MacOwner],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let mut entries = directory_names(directory);
+    entries.sort();
+    for entry in entries {
+        let lower = entry.to_lowercase();
+        let key = if dotted {
+            match lower.strip_prefix('.') {
+                Some(key) => key,
+                None => continue,
+            }
+        } else {
+            if lower.starts_with('.') || MAC_SYSTEM_LIBRARY.contains(&lower.as_str()) {
+                continue;
+            }
+            lower.as_str()
+        };
+        let path = directory.join(&entry);
+        if !dotted && !path.is_dir() {
+            continue;
+        }
+        for (index, owner) in owners.iter().enumerate() {
+            if owner.keywords.iter().any(|keyword| keyword == key) {
+                push_artifact(
+                    &mut companions[index],
+                    path.clone(),
+                    AppArtifactKind::UserData,
+                    Vec::new(),
+                );
+            }
+        }
+    }
+}
+
+fn collect_companions(
+    directory: &Path,
+    profile: &MacCompanionDir,
+    owners: &[MacOwner],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let mut entries = directory_names(directory);
+    entries.sort();
+    for entry in entries {
+        let path = directory.join(&entry);
+        if profile.names && path.is_dir() {
+            let lower = entry.to_lowercase();
+            let is_vendor = owners
+                .iter()
+                .any(|owner| owner.vendor.as_deref() == Some(lower.as_str()));
+            let is_own_folder = owners.iter().any(|owner| {
+                owner.vendor.as_deref() == Some(lower.as_str()) && owner.name == lower
+            });
+            if is_vendor && !is_own_folder {
+                let nested = MacCompanionDir {
+                    relative: &[],
+                    kind: profile.kind,
+                    names: true,
+                };
+                for child in directory_names(&path) {
+                    if owners
+                        .iter()
+                        .any(|owner| owner.vendor.as_deref() == Some(child.to_lowercase().as_str()))
+                    {
+                        continue;
+                    }
+                    attach_companion(&path, &child, &nested, Some(&lower), owners, companions);
+                }
+                continue;
+            }
+        }
+        attach_companion(directory, &entry, profile, None, owners, companions);
+    }
+}
+
+fn attach_companion(
+    directory: &Path,
+    entry: &str,
+    profile: &MacCompanionDir,
+    vendor_folder: Option<&str>,
+    owners: &[MacOwner],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let found = best_owners(owners, |owner| {
+        owner.matches(entry, profile.names, vendor_folder)
+    });
+    let Some(&(_, best)) = found.first() else {
+        return;
+    };
+    let path = directory.join(entry);
+    let sole_owner = found.len() == 1;
+    for (index, _) in found {
+        let selected = match best.0 {
+            CompanionMatch::Id => true,
+            CompanionMatch::ExactName => sole_owner,
+            CompanionMatch::IdPrefix | CompanionMatch::Name => false,
+        };
+        push_artifact(
+            &mut companions[index],
+            path.clone(),
+            profile.kind,
+            Vec::new(),
+        );
+        if !selected && let Some(artifact) = companions[index].last_mut() {
+            artifact.default_selected = false;
+        }
+    }
+}
+
+/// Every owner tied for the strongest match, strongest first.
+fn best_owners(
+    owners: &[MacOwner],
+    rank: impl Fn(&MacOwner) -> Option<(CompanionMatch, usize)>,
+) -> Vec<(usize, (CompanionMatch, usize))> {
+    let found: Vec<(usize, (CompanionMatch, usize))> = owners
+        .iter()
+        .enumerate()
+        .filter_map(|(index, owner)| Some((index, rank(owner)?)))
+        .collect();
+    let Some(best) = found.iter().map(|(_, rank)| *rank).max() else {
+        return Vec::new();
+    };
+    found
+        .into_iter()
+        .filter(|(_, rank)| *rank == best)
+        .collect()
+}
+
+/// One artifact standing for several files; a single file stays a plain
+/// artifact so its row shows the real path.
+fn push_group(
+    artifacts: &mut Vec<AppArtifact>,
+    pattern: PathBuf,
+    kind: AppArtifactKind,
+    mut members: Vec<PathBuf>,
+    selected: bool,
+) {
+    members.sort();
+    let path = if members.len() == 1 {
+        members[0].clone()
+    } else {
+        pattern
+    };
+    push_artifact(artifacts, path, kind, Vec::new());
+    let Some(artifact) = artifacts.last_mut() else {
+        return;
+    };
+    artifact.default_selected &= selected;
+    if members.len() > 1 {
+        let sizes: Vec<Option<u64>> = members.iter().map(|member| readable_size(member)).collect();
+        artifact.unmeasured = sizes.iter().any(Option::is_none);
+        artifact.allocated = sizes
+            .iter()
+            .fold(0u64, |total, size| total.saturating_add(size.unwrap_or(0)));
+        artifact.members = members.iter().map(|member| encode_path(member)).collect();
+    }
+}
+
+const CRASH_EXTENSIONS: &[&str] = &[".ips", ".crash", ".diag", ".spin", ".hang"];
+
+/// The process a diagnostic report names, from `Process-2026-11-21-004445.ips`
+/// or `Process-2026-11-21-004445.0002.ips`.
+fn crash_process(file: &str) -> Option<&str> {
+    let stem = CRASH_EXTENSIONS
+        .iter()
+        .find_map(|extension| file.strip_suffix(extension))?;
+    let bytes = stem.as_bytes();
+    let is_stamp = |at: usize| {
+        let rest = &bytes[at..];
+        rest.len() >= 10
+            && rest.iter().take(10).enumerate().all(|(index, byte)| {
+                if index == 4 || index == 7 {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit()
+                }
+            })
+    };
+    (1..bytes.len())
+        .rev()
+        .find(|&index| bytes[index] == b'-' && is_stamp(index + 1))
+        .map(|index| &stem[..index])
+}
+
+/// Crash reports, grouped per process, for each app whose name the process
+/// carries, such as `App Helper (Renderer)` for `App`.
+fn collect_crash_reports(
+    directory: &Path,
+    owners: &[MacOwner],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let mut groups: std::collections::BTreeMap<(usize, String), Vec<PathBuf>> =
+        std::collections::BTreeMap::new();
+    for file in directory_names(directory) {
+        let Some(process) = crash_process(&file) else {
+            continue;
+        };
+        let lower = process.to_lowercase();
+        let found = best_owners(owners, |owner| {
+            (owner.name.chars().count() >= 3 && owner.names(&lower))
+                .then_some((CompanionMatch::Name, owner.name.len()))
+        });
+        for (index, _) in found {
+            groups
+                .entry((index, process.to_owned()))
+                .or_default()
+                .push(directory.join(&file));
+        }
+    }
+    for ((index, process), members) in groups {
+        push_group(
+            &mut companions[index],
+            directory.join(format!("{process}-*")),
+            AppArtifactKind::Logs,
+            members,
+            true,
+        );
+    }
+}
+
+/// Temporary files an app left in the per-user temp folder, named after its
+/// bundle id, grouped into one row per app.
+fn collect_temp_files(
+    directory: &Path,
+    owners: &[MacOwner],
+    bundles: &[MacBundle],
+    companions: &mut [Vec<AppArtifact>],
+) {
+    let mut groups: Vec<(Vec<PathBuf>, bool)> = vec![(Vec::new(), true); owners.len()];
+    for entry in directory_names(directory) {
+        let found = best_owners(owners, |owner| owner.matches(&entry, false, None));
+        for (index, (rank, _)) in found {
+            groups[index].0.push(directory.join(&entry));
+            groups[index].1 &= rank == CompanionMatch::Id;
+        }
+    }
+    for (index, (members, selected)) in groups.into_iter().enumerate() {
+        if members.is_empty() {
+            continue;
+        }
+        push_group(
+            &mut companions[index],
+            directory.join(format!("{}.*", bundles[index].id)),
+            AppArtifactKind::Cache,
+            members,
+            selected,
+        );
+    }
+}
+
+/// The folder an installer wrapped the bundle in, such as
+/// `/Applications/Vendor App 2026/Vendor App.app`: directly inside an
+/// application root, named after the app, and holding no other app.
+fn install_folder(
+    bundle: &MacBundle,
+    environment: &AppEnvironment,
+    bundles: &[MacBundle],
+) -> Option<PathBuf> {
+    let parent = bundle.path.parent()?;
+    let root = parent.parent()?;
+    if !environment
+        .app_roots
+        .iter()
+        .any(|candidate| candidate == root)
+    {
+        return None;
+    }
+    let folder = parent.file_name()?.to_str()?.to_lowercase();
+    if folder == "utilities" {
+        return None;
+    }
+    let stem = bundle.path.file_stem()?.to_str()?.to_lowercase();
+    let named = [bundle.name.trim().to_lowercase(), stem]
+        .iter()
+        .filter(|label| label.chars().count() >= 3)
+        .any(|label| {
+            folder == *label
+                || folder
+                    .strip_prefix(label.as_str())
+                    .is_some_and(|rest| rest.starts_with(' '))
+        });
+    if !named {
+        return None;
+    }
+    if bundles
+        .iter()
+        .any(|other| other.path != bundle.path && path_is_under(&other.path, parent))
+    {
+        return None;
+    }
+    Some(parent.to_path_buf())
 }
 
 fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
@@ -907,6 +1604,7 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
+            review_bytes: 0,
             total_bytes: 0,
             running: false,
             protected: false,
@@ -954,6 +1652,7 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
                 last_used: None,
                 bundle_bytes: 0,
                 data_bytes: 0,
+                review_bytes: 0,
                 total_bytes: 0,
                 running: false,
                 protected: false,
@@ -1101,6 +1800,7 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
+            review_bytes: 0,
             total_bytes: 0,
             running: false,
             protected: false,
@@ -1120,13 +1820,19 @@ fn recompute_totals(record: &mut InstalledAppRecord) {
         .fold(0u64, |total, artifact| {
             total.saturating_add(artifact.allocated)
         });
-    record.data_bytes = record
-        .artifacts
-        .iter()
-        .filter(|artifact| artifact.kind != AppArtifactKind::Bundle)
-        .fold(0u64, |total, artifact| {
-            total.saturating_add(artifact.allocated)
-        });
+    let data = |selected: bool| {
+        record
+            .artifacts
+            .iter()
+            .filter(|artifact| {
+                artifact.kind != AppArtifactKind::Bundle && artifact.default_selected == selected
+            })
+            .fold(0u64, |total, artifact| {
+                total.saturating_add(artifact.allocated)
+            })
+    };
+    record.data_bytes = data(true);
+    record.review_bytes = data(false);
     record.total_bytes = record.bundle_bytes.saturating_add(record.data_bytes);
 }
 
@@ -1162,8 +1868,12 @@ fn finalize_fast(
         let meta = spotlight.get(&record.install_path).copied();
         let mut any_pending = false;
         for artifact in &mut record.artifacts {
+            if !artifact.members.is_empty() {
+                continue;
+            }
             let path = Path::new(&artifact.path);
             if artifact.kind == AppArtifactKind::Bundle
+                && artifact.path == record.install_path
                 && let Some(size) = meta.and_then(|entry| entry.physical_size)
             {
                 artifact.allocated = size;
@@ -1245,11 +1955,13 @@ fn push_artifact(
         safety,
         default_selected,
         shared_with,
+        members: Vec::new(),
+        unmeasured: false,
     });
 }
 
 fn artifact_safety(kind: AppArtifactKind, shared_with: &[String]) -> (SafetyLevel, bool) {
-    if kind == AppArtifactKind::Other {
+    if matches!(kind, AppArtifactKind::Other | AppArtifactKind::UserData) {
         return (SafetyLevel::Review, false);
     }
     if kind == AppArtifactKind::Container && !shared_with.is_empty() {
@@ -1275,12 +1987,22 @@ fn decode_path(encoded: &str) -> Option<PathBuf> {
     Some(OsBytes::from(bytes).into_path_buf())
 }
 
-pub(crate) fn measure_paths(paths: &[PathBuf]) -> Vec<u64> {
+fn measure_paths(paths: &[PathBuf]) -> Vec<Option<u64>> {
     let workers = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(4)
         .clamp(1, 8);
-    map_bounded(paths, workers, |path| allocated_size(path))
+    map_bounded(paths, workers, |path| readable_size(path))
+}
+
+/// The allocated size of a path, or `None` when it is a folder macOS will
+/// not list, such as a privacy-protected one without Full Disk Access.
+fn readable_size(path: &Path) -> Option<u64> {
+    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir());
+    if is_dir && std::fs::read_dir(path).is_err() {
+        return None;
+    }
+    Some(allocated_size(path))
 }
 
 fn map_bounded<T, R>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R>
@@ -2286,6 +3008,459 @@ mod tests {
     }
 
     #[test]
+    fn mac_companions_reach_helpers_vendor_folders_and_the_install_folder() {
+        let dir = TempDir::new("mac-wide");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let applications = root.join("Applications");
+        let wrapper = applications.join("Vector Pro 2026");
+        write_app(&wrapper, "Vector Pro", "com.acme.vector");
+        write_file(&wrapper.join("Plug-ins").join("brush.aip"), 4096);
+        write_app(&applications, "Vector Lite", "com.acme.vectorlite");
+        write_app(&applications.join("Suite"), "Draw", "com.acme.draw");
+        write_app(&applications.join("Suite"), "Paint", "com.acme.paint");
+
+        let library = root.join("Library");
+        let caches = library.join("Caches");
+        write_dir(&caches.join("com.acme.vector"));
+        write_dir(&caches.join("com.acme.vector.helper"));
+        write_dir(&caches.join("com.acme.VectorDiagnostics"));
+        write_dir(&caches.join("com.acme.vectorlite"));
+        write_file(
+            &library
+                .join("HTTPStorages")
+                .join("com.acme.vector.binarycookies"),
+            64,
+        );
+        write_file(
+            &library
+                .join("Preferences")
+                .join("ByHost")
+                .join("com.acme.vector.0A1B2C.plist"),
+            64,
+        );
+        write_dir(&library.join("Preferences").join("Vector Pro 30 Settings"));
+        write_dir(
+            &library
+                .join("Application Support")
+                .join("Acme")
+                .join("Vector Pro 30"),
+        );
+        write_dir(
+            &library
+                .join("Application Support")
+                .join("Vector Professional"),
+        );
+        write_dir(&library.join("Logs").join("Acme").join("Vector Pro"));
+        write_dir(
+            &library
+                .join("Application Support")
+                .join("Acme")
+                .join("Vector Pro 1"),
+        );
+        write_dir(&library.join("Caches").join("Vector Pro Extras"));
+        let user_cache = root.join("C");
+        write_dir(&user_cache.join("com.acme.vector"));
+        write_dir(&user_cache.join("com.apple.WebKit.GPU+com.acme.vector"));
+
+        let environment = AppEnvironment {
+            user_cache: Some(user_cache.clone()),
+            ..mac_environment(&root)
+        };
+        let records = list_apps_with(&environment);
+        let vector = find(&records, "com.acme.vector");
+        let lite = find(&records, "com.acme.vectorlite");
+        let selection = |path: &Path| {
+            let display = path.display().to_string();
+            vector
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.path == display)
+                .map(|artifact| artifact.default_selected)
+        };
+
+        let bundles: Vec<&AppArtifact> = vector
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == AppArtifactKind::Bundle)
+            .collect();
+        assert_eq!(bundles.len(), 1);
+        assert_eq!(bundles[0].path, wrapper.display().to_string());
+        assert!(vector.bundle_bytes >= 4096);
+        for draw in ["com.acme.draw", "com.acme.paint"] {
+            assert!(
+                find(&records, draw)
+                    .artifacts
+                    .iter()
+                    .any(|artifact| artifact.path.ends_with(".app"))
+            );
+        }
+
+        for selected in [
+            caches.join("com.acme.vector"),
+            caches.join("com.acme.vector.helper"),
+            library
+                .join("HTTPStorages")
+                .join("com.acme.vector.binarycookies"),
+            library
+                .join("Preferences")
+                .join("ByHost")
+                .join("com.acme.vector.0A1B2C.plist"),
+            user_cache.join("com.acme.vector"),
+            user_cache.join("com.apple.WebKit.GPU+com.acme.vector"),
+            library.join("Logs").join("Acme").join("Vector Pro"),
+            library
+                .join("Application Support")
+                .join("Acme")
+                .join("Vector Pro 1"),
+        ] {
+            assert_eq!(selection(&selected), Some(true), "{}", selected.display());
+        }
+        for review in [
+            caches.join("com.acme.VectorDiagnostics"),
+            library.join("Preferences").join("Vector Pro 30 Settings"),
+            library
+                .join("Application Support")
+                .join("Acme")
+                .join("Vector Pro 30"),
+            library.join("Caches").join("Vector Pro Extras"),
+        ] {
+            assert_eq!(selection(&review), Some(false), "{}", review.display());
+        }
+        for absent in [
+            caches.join("com.acme.vectorlite"),
+            library.join("Application Support").join("Acme"),
+            library
+                .join("Application Support")
+                .join("Vector Professional"),
+        ] {
+            assert_eq!(selection(&absent), None, "{}", absent.display());
+        }
+        assert!(lite.artifacts.iter().any(|artifact| {
+            artifact.path.ends_with("Caches/com.acme.vectorlite") && artifact.default_selected
+        }));
+
+        let plan = plan_app_action(vector, AppActionMode::Uninstall, &select_all(vector)).unwrap();
+        let data = TempDir::new("data-wide");
+        let result = execute_app_action(
+            &environment,
+            vector,
+            &plan,
+            DeleteMode::Permanent,
+            true,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(result.failed, 0, "{:?}", result.errors);
+        assert!(!wrapper.exists());
+        assert!(!user_cache.join("com.acme.vector").exists());
+        assert!(library.join("Application Support").join("Acme").exists());
+        assert!(applications.join("Vector Lite.app").exists());
+
+        let reset = plan_app_action(vector, AppActionMode::Reset, &select_all(vector)).unwrap();
+        assert!(
+            reset
+                .items
+                .iter()
+                .all(|item| item.kind != AppArtifactKind::Bundle)
+        );
+    }
+
+    #[test]
+    fn mac_user_data_and_spaceless_names_stay_out_of_the_total() {
+        let dir = TempDir::new("mac-user-data");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let applications = root.join("Applications");
+        write_app(&applications, "Droid Studio", "com.acme.droid.studio");
+        write_app(&applications, "Droid Kit", "com.other.droidkit");
+        let home = root.join("home");
+        let library = home.join("Library");
+        write_file(&home.join(".droid").join("avd").join("pixel.img"), 8192);
+        write_dir(&home.join(".droidstudio"));
+        write_dir(&home.join(".studio"));
+        write_file(&library.join("Droid").join("sdk").join("platform"), 8192);
+        write_dir(&library.join("Logs").join("Droid"));
+        write_dir(
+            &library
+                .join("Caches")
+                .join("Acme")
+                .join("DroidStudio2025.2.1"),
+        );
+        write_dir(&library.join("Caches").join("Acme").join("DroidStudioKit"));
+        write_file(
+            &library.join("Preferences").join("com.droid.Emulator.plist"),
+            64,
+        );
+        write_dir(&library.join("Caches").join("com.acme.droid.studio"));
+
+        let environment = AppEnvironment {
+            home: Some(home.clone()),
+            library: Some(library.clone()),
+            ..mac_environment(&root)
+        };
+        let records = list_apps_with(&environment);
+        let studio = find(&records, "com.acme.droid.studio");
+        let state = |path: &Path| {
+            let display = path.display().to_string();
+            studio
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.path == display)
+                .map(|artifact| (artifact.kind, artifact.default_selected))
+        };
+        assert_eq!(
+            state(&home.join(".droid")),
+            Some((AppArtifactKind::UserData, false))
+        );
+        assert_eq!(
+            state(&home.join(".droidstudio")),
+            Some((AppArtifactKind::UserData, false))
+        );
+        assert_eq!(
+            state(&library.join("Droid")),
+            Some((AppArtifactKind::UserData, false))
+        );
+        assert_eq!(
+            state(
+                &library
+                    .join("Caches")
+                    .join("Acme")
+                    .join("DroidStudio2025.2.1")
+            ),
+            Some((AppArtifactKind::Cache, false))
+        );
+        assert_eq!(
+            state(&library.join("Preferences").join("com.droid.Emulator.plist")),
+            Some((AppArtifactKind::Preferences, false))
+        );
+        for absent in [
+            home.join(".studio"),
+            library.join("Logs"),
+            library.join("Caches").join("Acme").join("DroidStudioKit"),
+        ] {
+            assert_eq!(state(&absent), None, "{}", absent.display());
+        }
+        assert!(
+            !find(&records, "com.other.droidkit")
+                .artifacts
+                .iter()
+                .any(|artifact| artifact.kind == AppArtifactKind::UserData)
+        );
+
+        assert!(studio.review_bytes >= 16384);
+        assert_eq!(studio.total_bytes, studio.bundle_bytes + studio.data_bytes);
+        assert!(studio.data_bytes < studio.review_bytes);
+
+        let plan = plan_app_action(studio, AppActionMode::Uninstall, &select_all(studio)).unwrap();
+        let roots = action_roots(&environment, &plan);
+        assert!(roots.contains(&home));
+        assert!(roots.contains(&library));
+        let data = TempDir::new("data-user-data");
+        let result = execute_app_action(
+            &environment,
+            studio,
+            &plan,
+            DeleteMode::Permanent,
+            true,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(result.failed, 0, "{:?}", result.errors);
+        assert!(!home.join(".droid").exists());
+        assert!(!library.join("Droid").exists());
+        assert!(home.join(".studio").exists());
+    }
+
+    #[test]
+    fn crash_reports_name_their_process() {
+        assert_eq!(
+            crash_process("Google Chrome-2026-11-21-004445.ips"),
+            Some("Google Chrome")
+        );
+        assert_eq!(
+            crash_process("Google Chrome Helper (Renderer)-2026-11-21-004445.0002.ips"),
+            Some("Google Chrome Helper (Renderer)")
+        );
+        assert_eq!(
+            crash_process("Web-Kit-2026-01-02-030405.crash"),
+            Some("Web-Kit")
+        );
+        assert_eq!(crash_process("Google Chrome.ips"), None);
+        assert_eq!(crash_process("notes-2026-11-21.txt"), None);
+    }
+
+    #[test]
+    fn mac_groups_crash_reports_and_temp_files_and_reads_vendor_folders() {
+        let dir = TempDir::new("mac-groups");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let applications = root.join("Applications");
+        write_app(&applications, "Acme Browser", "com.acme.Browser");
+        write_app(
+            &applications,
+            "Acme Browser Canary",
+            "com.acme.Browser.canary",
+        );
+        let library = root.join("Library");
+        let reports = library.join("Logs").join("DiagnosticReports");
+        for file in [
+            "Acme Browser-2026-11-20-101010.ips",
+            "Acme Browser-2026-11-21-101010.0002.ips",
+            "Acme Browser Helper (GPU)-2026-11-21-101010.ips",
+            "Acme Browser Helper (GPU)-2026-11-22-101010.ips",
+            "Acme Browser Canary-2026-11-22-101010.ips",
+            "Acme Browserkit-2026-11-22-101010.ips",
+        ] {
+            write_file(&reports.join(file), 512);
+        }
+        let support = library.join("Application Support").join("Acme");
+        write_file(
+            &support.join("Browser").join("Default").join("History"),
+            4096,
+        );
+        write_dir(&support.join("Browser Canary"));
+        write_dir(&support.join("Browser-headless"));
+        let user_cache = root.join("C");
+        write_dir(&user_cache);
+        let clones = root.join("X");
+        write_file(
+            &clones
+                .join("com.acme.Browser.code_sign_clone")
+                .join("Browser.app"),
+            4096,
+        );
+        let temp = root.join("T");
+        for entry in [
+            "com.acme.Browser.a1",
+            "com.acme.Browser.b2",
+            "com.other.thing",
+        ] {
+            write_dir(&temp.join(entry));
+        }
+
+        let environment = AppEnvironment {
+            user_cache: Some(user_cache),
+            user_temp: Some(temp.clone()),
+            ..mac_environment(&root)
+        };
+        let records = list_apps_with(&environment);
+        let browser = find(&records, "com.acme.Browser");
+        let canary = find(&records, "com.acme.Browser.canary");
+        let artifact = |path: &Path| {
+            let display = path.display().to_string();
+            browser
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.path == display)
+        };
+
+        let own = artifact(&reports.join("Acme Browser-*")).expect("own reports");
+        assert_eq!(own.members.len(), 2);
+        assert!(own.default_selected);
+        assert_eq!(
+            own.allocated,
+            own.members.len() as u64
+                * allocated_size(&reports.join("Acme Browser-2026-11-20-101010.ips"))
+        );
+        assert_eq!(
+            artifact(&reports.join("Acme Browser Helper (GPU)-*")).map(|a| a.members.len()),
+            Some(2)
+        );
+        assert!(
+            browser
+                .artifacts
+                .iter()
+                .all(|a| !a.path.contains("Canary") && !a.path.contains("Browserkit"))
+        );
+        assert!(canary.artifacts.iter().any(|a| {
+            a.path
+                .ends_with("Acme Browser Canary-2026-11-22-101010.ips")
+        }));
+
+        let profile = artifact(&support.join("Browser")).expect("vendor profile");
+        assert!(profile.default_selected);
+        assert!(artifact(&support.join("Browser-headless")).is_none());
+        assert!(
+            canary
+                .artifacts
+                .iter()
+                .any(|a| a.path.ends_with("Acme/Browser Canary"))
+        );
+
+        let clone = artifact(&clones.join("com.acme.Browser.code_sign_clone")).expect("clone");
+        assert!(clone.default_selected);
+        let temp_group = artifact(&temp.join("com.acme.Browser.*")).expect("temp group");
+        assert_eq!(temp_group.members.len(), 2);
+        assert!(temp_group.default_selected);
+
+        let selected: Vec<String> = browser
+            .artifacts
+            .iter()
+            .filter(|a| a.default_selected)
+            .map(|a| a.path_b64.clone())
+            .collect();
+        let plan = plan_app_action(browser, AppActionMode::Uninstall, &selected).unwrap();
+        let data = TempDir::new("data-groups");
+        let result = execute_app_action(
+            &environment,
+            browser,
+            &plan,
+            DeleteMode::Permanent,
+            true,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(result.failed, 0, "{:?}", result.errors);
+        assert!(!reports.join("Acme Browser-2026-11-20-101010.ips").exists());
+        assert!(!temp.join("com.acme.Browser.a1").exists());
+        assert!(temp.join("com.other.thing").exists());
+        assert!(!clones.join("com.acme.Browser.code_sign_clone").exists());
+        assert!(
+            reports
+                .join("Acme Browser Canary-2026-11-22-101010.ips")
+                .exists()
+        );
+        assert!(!support.join("Browser").exists());
+        assert!(support.join("Browser Canary").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_folders_are_unmeasured_and_not_cached() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("mac-unreadable");
+        let applications = dir.join(&["Applications"]);
+        write_app(&applications, "Locked", "com.acme.locked");
+        let locked = dir.join(&["Library", "Caches", "com.acme.locked"]);
+        write_file(&locked.join("blob"), 4096);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&locked).is_ok();
+
+        let environment = mac_environment(dir.path());
+        let mut cache = AppSizeCache::default();
+        let mut fast = discover_apps_fast_with(&environment, &cache, false);
+        finish_pending_sizes(&mut fast.records, &fast.pending_paths, &mut cache);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return;
+        }
+
+        let app = find(&fast.records, "com.acme.locked");
+        let artifact = app
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.path == locked.display().to_string())
+            .expect("locked cache");
+        assert!(artifact.unmeasured);
+        assert_eq!(artifact.allocated, 0);
+        assert!(cache.get(&locked).is_none());
+        assert!(
+            app.artifacts
+                .iter()
+                .filter(|artifact| artifact.kind == AppArtifactKind::Bundle)
+                .all(|artifact| !artifact.unmeasured)
+        );
+    }
+
+    #[test]
     fn execute_validates_against_data_roots_and_bundle_parents() {
         let dir = TempDir::new("mac-execute");
         let applications = dir.join(&["Applications"]);
@@ -2314,6 +3489,8 @@ mod tests {
                 kind: AppArtifactKind::Other,
                 safety: SafetyLevel::Review,
                 allocated: 128,
+                members: Vec::new(),
+                unmeasured: false,
             }],
             total_allocated: 128,
             warnings: Vec::new(),

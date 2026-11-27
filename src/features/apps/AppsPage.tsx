@@ -101,6 +101,7 @@ const artifactKindOrder: AppArtifactKind[] = [
   "logs",
   "saved_state",
   "launch_agent",
+  "user_data",
   "other",
 ];
 
@@ -113,6 +114,7 @@ const artifactKindKey: Record<AppArtifactKind, string> = {
   logs: "apps.kindLogs",
   saved_state: "apps.kindSavedState",
   launch_agent: "apps.kindLaunchAgent",
+  user_data: "apps.kindUserData",
   other: "apps.kindOther",
 };
 
@@ -245,6 +247,10 @@ function ArtifactRow({
 }) {
   const { t } = useTranslation();
   const name = shortName(artifact.path);
+  const grouped = (artifact.members?.length ?? 0) > 0;
+  const location = grouped
+    ? artifact.path.slice(0, artifact.path.lastIndexOf("/"))
+    : artifact.path;
   return (
     <div
       className={cn(
@@ -275,6 +281,9 @@ function ArtifactRow({
         <span className="apps-artifact-marks">
           {artifact.safety === "risky" ? (
             <Tag tone="danger">{t("apps.safetyRisky")}</Tag>
+          ) : !artifact.default_selected &&
+            artifact.shared_with.length === 0 ? (
+            <Tag tone="quiet">{t("apps.possibleMatch")}</Tag>
           ) : null}
           {artifact.shared_with.length > 0 ? (
             <Tag tone="warning" className="apps-shared-tag">
@@ -283,20 +292,27 @@ function ArtifactRow({
               })}
             </Tag>
           ) : null}
+          {grouped ? (
+            <Tag tone="quiet">
+              {t("apps.groupCount", { count: artifact.members?.length })}
+            </Tag>
+          ) : null}
         </span>
       </div>
       <span className="apps-artifact-size">
-        {formatBytes(artifact.allocated, locale)}
+        {artifact.unmeasured
+          ? t("apps.notMeasured")
+          : formatBytes(artifact.allocated, locale)}
       </span>
       <span className="apps-artifact-actions">
         <IconButton
           size="sm"
           label={`${revealLabel} — ${name}`}
-          onClick={() => onReveal(artifact.path)}
+          onClick={() => onReveal(location)}
         >
           <FolderOpenIcon />
         </IconButton>
-        {showQuickLook ? (
+        {showQuickLook && !grouped ? (
           <IconButton
             size="sm"
             label={`${t("common.quickLook")} — ${name}`}
@@ -513,10 +529,19 @@ function AppReviewDialog({
                       path={<ReviewPath path={item.path} />}
                       tag={
                         <span className="apps-review-item-kind">
-                          {t(artifactKindKey[item.kind])}
+                          {item.members?.length
+                            ? `${t(artifactKindKey[item.kind])} · ${t(
+                                "apps.groupCount",
+                                { count: item.members.length },
+                              )}`
+                            : t(artifactKindKey[item.kind])}
                         </span>
                       }
-                      size={formatBytes(item.allocated, locale)}
+                      size={
+                        item.unmeasured
+                          ? t("apps.notMeasured")
+                          : formatBytes(item.allocated, locale)
+                      }
                     />
                   ))}
                 </ReviewList>
@@ -1015,10 +1040,22 @@ function AppsContent() {
                             <span className="apps-row-split">
                               {sizePendingOnly
                                 ? t("apps.measuring")
-                                : t("apps.footprintSplit", {
-                                    app: formatBytes(app.bundle_bytes, locale),
-                                    data: formatBytes(app.data_bytes, locale),
-                                  })}
+                                : t(
+                                    app.review_bytes > 0
+                                      ? "apps.footprintSplitReview"
+                                      : "apps.footprintSplit",
+                                    {
+                                      app: formatBytes(
+                                        app.bundle_bytes,
+                                        locale,
+                                      ),
+                                      data: formatBytes(app.data_bytes, locale),
+                                      review: formatBytes(
+                                        app.review_bytes,
+                                        locale,
+                                      ),
+                                    },
+                                  )}
                             </span>
                           </span>
                           <DisclosureChevron

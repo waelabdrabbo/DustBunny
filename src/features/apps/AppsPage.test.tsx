@@ -77,6 +77,7 @@ function installedApps(): InstalledAppRecord[] {
       last_used: NOW - 5 * DAY,
       bundle_bytes: 2_000_000_000,
       data_bytes: 1_000_000_000,
+      review_bytes: 0,
       total_bytes: 3_000_000_000,
       running: false,
       protected: false,
@@ -120,6 +121,7 @@ function installedApps(): InstalledAppRecord[] {
       last_used: NOW - 10 * DAY,
       bundle_bytes: 700_000_000,
       data_bytes: 100_000_000,
+      review_bytes: 0,
       total_bytes: 800_000_000,
       running: true,
       protected: false,
@@ -148,6 +150,7 @@ function installedApps(): InstalledAppRecord[] {
       last_used: NOW - 400 * DAY,
       bundle_bytes: 200_000_000,
       data_bytes: 0,
+      review_bytes: 0,
       total_bytes: 200_000_000,
       running: false,
       protected: true,
@@ -170,6 +173,7 @@ function installedApps(): InstalledAppRecord[] {
       last_used: NOW - 200 * DAY,
       bundle_bytes: 50_000_000,
       data_bytes: 550_000_000,
+      review_bytes: 2_000_000,
       total_bytes: 600_000_000,
       running: false,
       protected: false,
@@ -187,11 +191,26 @@ function installedApps(): InstalledAppRecord[] {
           allocated: 550_000_000,
         }),
         artifact({
+          kind: "support",
+          path: "/Users/me/Library/Application Support/Locked",
+          path_b64: "support-locked",
+          allocated: 0,
+          default_selected: false,
+          unmeasured: true,
+        }),
+        artifact({
           kind: "logs",
           path: "/Users/me/Library/Logs/MailMate.log",
           path_b64: "logs-mailmate",
           allocated: 2_000_000,
           default_selected: false,
+        }),
+        artifact({
+          kind: "logs",
+          path: "/Users/me/Library/Logs/DiagnosticReports/MailMate-*",
+          path_b64: "crashes-mailmate",
+          allocated: 300_000,
+          members: ["crash-a", "crash-b", "crash-c"],
         }),
       ],
     },
@@ -205,6 +224,7 @@ function installedApps(): InstalledAppRecord[] {
       last_used: NOW - DAY,
       bundle_bytes: 40_000_000,
       data_bytes: 10_000_000,
+      review_bytes: 0,
       total_bytes: 50_000_000,
       running: false,
       protected: false,
@@ -349,6 +369,7 @@ describe("AppsPage", () => {
             ...entry,
             bundle_bytes: 0,
             data_bytes: 0,
+            review_bytes: 0,
             total_bytes: 0,
             sizes_pending: true,
           }
@@ -522,6 +543,61 @@ describe("AppsPage", () => {
 
     await user.click(shared);
     expect(shared).toBeChecked();
+    expect(within(photo).queryByText("Possible match")).not.toBeInTheDocument();
+  });
+
+  it("marks a loosely matched artifact as a possible match", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("MailMate");
+
+    await user.click(rowMain(MAILMATE_ID));
+
+    const mailmate = row(MAILMATE_ID);
+    expect(within(mailmate).getByText(/to review$/)).toBeInTheDocument();
+    const logs = within(mailmate).getByRole("checkbox", {
+      name: "Select MailMate.log",
+    });
+    expect(logs).not.toBeChecked();
+    const logsRow = logs.closest(".apps-artifact-row") as HTMLElement;
+    expect(within(logsRow).getByText("Possible match")).toBeInTheDocument();
+    const support = within(mailmate).getByRole("checkbox", {
+      name: "Select MailMate",
+    });
+    const supportRow = support.closest(".apps-artifact-row") as HTMLElement;
+    expect(
+      within(supportRow).queryByText("Possible match"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a grouped row with its file count and reveals its folder", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("MailMate");
+
+    await user.click(rowMain(MAILMATE_ID));
+
+    const crashes = within(row(MAILMATE_ID)).getByRole("checkbox", {
+      name: "Select MailMate-*",
+    });
+    expect(crashes).toBeChecked();
+    const crashRow = crashes.closest(".apps-artifact-row") as HTMLElement;
+    expect(within(crashRow).getByText("3 files")).toBeInTheDocument();
+    const locked = within(row(MAILMATE_ID))
+      .getByRole("checkbox", { name: "Select Locked" })
+      .closest(".apps-artifact-row") as HTMLElement;
+    expect(within(locked).getByText("Not measured")).toBeInTheDocument();
+    expect(
+      within(crashRow).queryByRole("button", { name: /Quick Look/ }),
+    ).not.toBeInTheDocument();
+
+    const [reveal] = within(crashRow).getAllByRole("button", {
+      name: /MailMate-\*/,
+    });
+    await user.click(reveal!);
+    expect(apiMock.revealPath).toHaveBeenCalledWith(
+      "/Users/me/Library/Logs/DiagnosticReports",
+    );
   });
 
   it("toggles an artifact from anywhere on its row except its actions", async () => {
