@@ -5,7 +5,7 @@
 //! data directory, and the baseline is written atomically before any system
 //! modification starts.
 
-use super::types::{BaselineEntry, BaselineMap, HistoryRecord};
+use super::types::{BaselineEntry, BaselineMap, DesiredEntry, DesiredMap, HistoryRecord};
 use crate::{Error, Result};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub struct DebloatStore {
     pub root: PathBuf,
     pub baseline_file: PathBuf,
+    pub desired_file: PathBuf,
     pub history_file: PathBuf,
 }
 
@@ -23,9 +24,58 @@ impl DebloatStore {
         fs::create_dir_all(&root)?;
         Ok(Self {
             baseline_file: root.join("baseline.json"),
+            desired_file: root.join("desired.json"),
             history_file: root.join("history.jsonl"),
             root,
         })
+    }
+
+    pub fn load_desired(&self) -> Result<DesiredMap> {
+        if !self.desired_file.is_file() {
+            return Ok(DesiredMap::new());
+        }
+        let bytes = fs::read(&self.desired_file)?;
+        if bytes.is_empty() {
+            return Ok(DesiredMap::new());
+        }
+        serde_json::from_slice(&bytes).or_else(|err| {
+            tracing::warn!(
+                ?err,
+                "could not read debloat desired state; treating as empty"
+            );
+            Ok(DesiredMap::new())
+        })
+    }
+
+    pub fn save_desired(&self, desired: &DesiredMap) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(desired)?;
+        write_atomic(&self.desired_file, &bytes)
+    }
+
+    pub fn set_desired(&self, entries: Vec<DesiredEntry>) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut desired = self.load_desired()?;
+        for entry in entries {
+            desired.insert(entry.tweak_id.clone(), entry);
+        }
+        self.save_desired(&desired)
+    }
+
+    pub fn remove_desired(&self, tweak_ids: &[String]) -> Result<()> {
+        if tweak_ids.is_empty() {
+            return Ok(());
+        }
+        let mut desired = self.load_desired()?;
+        let mut changed = false;
+        for id in tweak_ids {
+            changed |= desired.remove(id).is_some();
+        }
+        if changed {
+            self.save_desired(&desired)?;
+        }
+        Ok(())
     }
 
     pub fn load_baseline(&self) -> Result<BaselineMap> {

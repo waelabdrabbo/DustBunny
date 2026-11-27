@@ -5,8 +5,10 @@
 //! Labels that only work with System Integrity Protection disabled are
 //! deliberately omitted: DustBunny never asks anyone to turn SIP off.
 
-use super::catalog::{category, defaults, finalize, launchd, spotlight_index, tweak};
-use super::types::{Catalog, PresetTier, Restart, Risk, TargetPlatform};
+use super::catalog::{
+    category, defaults, defaults_typed, finalize, launchd, spotlight_index, tweak,
+};
+use super::types::{Catalog, DefaultsValue, PresetTier, Restart, Risk, TargetPlatform};
 
 pub fn catalog() -> Catalog {
     let mut tweaks = vec![
@@ -1303,7 +1305,243 @@ pub fn catalog() -> Catalog {
             Restart::LogOut,
             launchd("com.apple.nowplayingtouchui")
         ),
+        // Curated macOS UX and developer tweaks (opt-in)
+        tweak!(
+            "mac.ux.finder-path-bar",
+            "ux_developer",
+            "Finder path bar",
+            "Shows the full folder path bar at the bottom of every Finder window.",
+            "Displays the clickable breadcrumb path at the bottom of Finder windows so you can jump straight to parent directories.",
+            "Instant folder context in Finder.",
+            "Adds a thin path bar at the bottom of Finder windows.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.finder",
+                "ShowPathbar",
+                DefaultsValue::Bool(true),
+                Some("Finder")
+            )
+        ),
+        tweak!(
+            "mac.ux.finder-extensions",
+            "ux_developer",
+            "Show all filename extensions",
+            "Always displays file extensions in Finder.",
+            "Reveals every filename extension across Finder and open/save sheets so disguised or ambiguous file types are immediately obvious.",
+            "Clear file types and safer file handling.",
+            "File extensions appear on all filenames in Finder.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "NSGlobalDomain",
+                "AppleShowAllExtensions",
+                DefaultsValue::Bool(true),
+                Some("Finder")
+            )
+        ),
+        tweak!(
+            "mac.ux.finder-hidden-files",
+            "ux_developer",
+            "Show hidden dotfiles in Finder",
+            "Shows dotfiles and hidden folders in Finder by default.",
+            "Makes hidden configuration files such as `.env` and `.gitignore` visible in Finder without pressing Cmd-Shift-Dot each time.",
+            "Faster access to dotfiles and developer directories.",
+            "Hidden system files and `.DS_Store` entries become visible in Finder.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.finder",
+                "AppleShowAllFiles",
+                DefaultsValue::Bool(true),
+                Some("Finder")
+            )
+        ),
+        tweak!(
+            "mac.ux.ds-store-network",
+            "ux_developer",
+            "Avoid .DS_Store on network shares",
+            "Stops Finder from writing `.DS_Store` metadata files to network volumes.",
+            "Prevents Finder from leaving `.DS_Store` clutter on SMB, NFS, and AFP network drives shared with Windows or Linux teammates.",
+            "Cleaner shared network folders.",
+            "Finder will not store custom icon positions on network volumes.",
+            Risk::Low,
+            None,
+            Restart::LogOut,
+            defaults_typed(
+                "com.apple.desktopservices",
+                "DSDontWriteNetworkStores",
+                DefaultsValue::Bool(true),
+                None
+            )
+        ),
+        tweak!(
+            "mac.ux.ds-store-usb",
+            "ux_developer",
+            "Avoid .DS_Store on USB drives",
+            "Stops Finder from writing `.DS_Store` metadata files to removable USB volumes.",
+            "Keeps FAT32/exFAT flash drives and SD cards free of Finder metadata clutter when moved between devices.",
+            "Cleaner removable drives.",
+            "Finder will not persist custom folder view layouts on USB drives.",
+            Risk::Low,
+            None,
+            Restart::LogOut,
+            defaults_typed(
+                "com.apple.desktopservices",
+                "DSDontWriteUSBStores",
+                DefaultsValue::Bool(true),
+                None
+            )
+        ),
+        tweak!(
+            "mac.ux.dock-autohide-delay",
+            "ux_developer",
+            "Instant Dock auto-hide response",
+            "Removes the pause before a hidden Dock slides onto screen.",
+            "Sets `com.apple.dock autohide-delay` to `0.0` seconds so hovering at the screen edge brings up the Dock immediately.",
+            "Snappier Dock access when auto-hide is on.",
+            "Brief edge hovers will reveal the Dock right away.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.dock",
+                "autohide-delay",
+                DefaultsValue::Float(0.0),
+                Some("Dock")
+            )
+        ),
+        tweak!(
+            "mac.ux.dock-autohide-speed",
+            "ux_developer",
+            "Faster Dock slide animation",
+            "Shortens the Dock show and hide slide duration.",
+            "Sets `com.apple.dock autohide-time-modifier` to `0.15` so the Dock opens and closes briskly.",
+            "Faster workspace transitions.",
+            "The Dock animation feels brisker than the macOS default.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.dock",
+                "autohide-time-modifier",
+                DefaultsValue::Float(0.15),
+                Some("Dock")
+            )
+        ),
+        tweak!(
+            "mac.ux.screenshot-png",
+            "ux_developer",
+            "Lossless PNG screenshots",
+            "Saves macOS screenshots in lossless PNG format.",
+            "Sets `com.apple.screencapture type` to `png` for crisp UI captures without JPEG artifacts.",
+            "Sharp text and interface captures.",
+            "Screenshots use slightly more disk space than JPEG.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.screencapture",
+                "type",
+                DefaultsValue::String("png".to_owned()),
+                Some("SystemUIServer")
+            )
+        ),
+        tweak!(
+            "mac.ux.screenshot-no-shadow",
+            "ux_developer",
+            "Window screenshots without drop shadow",
+            "Omits the wide translucent shadow around window screenshots.",
+            "Sets `com.apple.screencapture disable-shadow` to `true` so Cmd-Shift-4-Space captures produce tight, documentation-ready images.",
+            "Smaller, cleaner window captures.",
+            "Window screenshots will no longer include the macOS shadow border.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.screencapture",
+                "disable-shadow",
+                DefaultsValue::Bool(true),
+                Some("SystemUIServer")
+            )
+        ),
+        tweak!(
+            "mac.ux.screenshot-location",
+            "ux_developer",
+            "Save screenshots to Desktop/Screenshots",
+            "Routes new screenshots into a dedicated `~/Desktop/Screenshots` folder.",
+            "Keeps the main Desktop tidy by setting `com.apple.screencapture location` to `~/Desktop/Screenshots`.",
+            "A cleaner Desktop with organized captures.",
+            "New screenshots appear inside `Desktop/Screenshots` instead of directly on the Desktop.",
+            Risk::Low,
+            None,
+            Restart::None,
+            defaults_typed(
+                "com.apple.screencapture",
+                "location",
+                DefaultsValue::String("~/Desktop/Screenshots".to_owned()),
+                Some("SystemUIServer")
+            )
+        ),
+        tweak!(
+            "mac.ux.fast-key-repeat",
+            "ux_developer",
+            "Fast keyboard repeat rate",
+            "Increases key repeat speed for faster cursor navigation and editing.",
+            "Sets `NSGlobalDomain KeyRepeat` to `2` (30 ms per repeat), matching common developer editor setups.",
+            "Faster cursor movement and deletion in editors and terminals.",
+            "Holding a key repeats noticeably faster after signing out and back in.",
+            Risk::Low,
+            None,
+            Restart::LogOut,
+            defaults_typed("NSGlobalDomain", "KeyRepeat", DefaultsValue::Int(2), None)
+        ),
+        tweak!(
+            "mac.ux.fast-initial-key-repeat",
+            "ux_developer",
+            "Shorter initial key repeat delay",
+            "Reduces the delay before a held key begins repeating.",
+            "Sets `NSGlobalDomain InitialKeyRepeat` to `15` (225 ms) so navigation keys kick in sooner.",
+            "More responsive keyboard navigation.",
+            "Keys start repeating sooner if held slightly longer than a tap.",
+            Risk::Low,
+            None,
+            Restart::LogOut,
+            defaults_typed(
+                "NSGlobalDomain",
+                "InitialKeyRepeat",
+                DefaultsValue::Int(15),
+                None
+            )
+        ),
+        tweak!(
+            "mac.ux.reduce-motion",
+            "ux_developer",
+            "Reduce UI motion",
+            "Replaces macOS zoom and Space-switch animations with gentle cross-fades.",
+            "Sets `com.apple.universalaccess reduceMotion` to `true`, making desktop and full-screen transitions feel immediate.",
+            "Instant Space switches and less visual motion.",
+            "Window zoom and parallax animations are replaced by fades.",
+            Risk::Low,
+            None,
+            Restart::LogOut,
+            defaults_typed(
+                "com.apple.universalaccess",
+                "reduceMotion",
+                DefaultsValue::Bool(true),
+                None
+            )
+        ),
     ];
+
+    for tweak in &mut tweaks {
+        if tweak.category == "ux_developer" {
+            tweak.apply_enables = true;
+        }
+    }
 
     // Version gates. They are kept next to the catalog so a label that only
     // ships on a newer macOS is reported as unavailable instead of failing.
@@ -1374,6 +1612,16 @@ pub fn catalog() -> Catalog {
                 "system_features",
                 "Unwanted system features and integrations",
                 "Optional Apple features and device integrations you may never use.",
+            ),
+            category(
+                "ux_developer",
+                "UX and developer tweaks",
+                "Finder, Dock, screenshots, keyboard repeat, and motion preferences.",
+            ),
+            category(
+                "third_party_startup",
+                "Third-party login items and agents",
+                "User and system LaunchAgents installed by third-party applications.",
             ),
         ],
         tweaks,

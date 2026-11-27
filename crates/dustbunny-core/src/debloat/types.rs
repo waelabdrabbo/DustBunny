@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 pub enum TargetPlatform {
     MacOs,
     Windows,
+    Linux,
     #[default]
     Unsupported,
 }
@@ -21,6 +22,7 @@ impl TargetPlatform {
         match self {
             Self::MacOs => "macos",
             Self::Windows => "windows",
+            Self::Linux => "linux",
             Self::Unsupported => "unsupported",
         }
     }
@@ -29,6 +31,7 @@ impl TargetPlatform {
         match value {
             "macos" => Self::MacOs,
             "windows" => Self::Windows,
+            "linux" => Self::Linux,
             _ => Self::Unsupported,
         }
     }
@@ -37,6 +40,7 @@ impl TargetPlatform {
         match self {
             Self::MacOs => "macOS",
             Self::Windows => "Windows 11",
+            Self::Linux => "Linux",
             Self::Unsupported => "Unsupported system",
         }
     }
@@ -272,10 +276,40 @@ pub struct LaunchdOp {
     pub domain: LaunchdDomain,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum DefaultsValue {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    String(String),
+    Array(Vec<String>),
+}
+
+impl DefaultsValue {
+    pub fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => (a - b).abs() < 1e-4,
+            (Self::String(a), Self::String(b)) => a == b,
+            (Self::Array(a), Self::Array(b)) => a == b,
+            (Self::Int(a), Self::Float(b)) | (Self::Float(b), Self::Int(a)) => {
+                (*a as f64 - b).abs() < 1e-4
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DefaultsOp {
     pub domain: String,
     pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_value: Option<DefaultsValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_process: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -343,11 +377,31 @@ pub enum WindowsOperation {
     PowerPlan(PowerPlanOp),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemdScope {
+    System,
+    User,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SystemdUnitOp {
+    pub unit: String,
+    pub scope: SystemdScope,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinuxOperation {
+    SystemdUnit(SystemdUnitOp),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "platform", rename_all = "snake_case")]
 pub enum Operation {
     MacOs(MacOperation),
     Windows(WindowsOperation),
+    Linux(LinuxOperation),
 }
 
 impl Operation {
@@ -393,6 +447,15 @@ impl Operation {
                 },
                 WindowsOperation::PowerPlan(op) => {
                     vec![format!("powercfg /setactive {}", op.scheme_guid)]
+                }
+            },
+            Self::Linux(linux) => match linux {
+                LinuxOperation::SystemdUnit(op) => {
+                    let scope = match op.scope {
+                        SystemdScope::System => "system",
+                        SystemdScope::User => "user",
+                    };
+                    vec![format!("systemd ({scope}): {}", op.unit)]
                 }
             },
         }
@@ -584,6 +647,8 @@ pub enum CapturedState {
     MacDefaults {
         exists: bool,
         enabled: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<DefaultsValue>,
     },
     MacSpotlight {
         index_enabled: bool,
@@ -606,6 +671,11 @@ pub enum CapturedState {
     },
     WinPowerPlan {
         active_guid: Option<String>,
+    },
+    LinuxSystemd {
+        exists: bool,
+        enabled: bool,
+        active: bool,
     },
 }
 
@@ -632,7 +702,26 @@ impl CapturedState {
                     Some(!domains.iter().all(|domain| domain.disabled))
                 }
             }
-            Self::MacDefaults { enabled, .. } => Some(enabled.unwrap_or(true)),
+            Self::MacDefaults {
+                exists,
+                enabled,
+                value,
+            } => {
+                if let Operation::MacOs(MacOperation::Defaults(op)) = &tweak.operation
+                    && let Some(target) = &op.applied_value
+                {
+                    let matches_applied = *exists
+                        && value
+                            .as_ref()
+                            .is_some_and(|current| current.matches(target));
+                    return Some(if tweak.apply_enables {
+                        matches_applied
+                    } else {
+                        !matches_applied
+                    });
+                }
+                Some(enabled.unwrap_or(true))
+            }
             Self::MacSpotlight { index_enabled } => Some(*index_enabled),
             Self::WinRegistry { values } => {
                 let specs = tweak.registry_values()?;
@@ -678,6 +767,17 @@ impl CapturedState {
                     .as_deref()
                     .map(|current| current.eq_ignore_ascii_case(&op.scheme_guid))
             }
+            Self::LinuxSystemd {
+                exists,
+                enabled,
+                active,
+            } => {
+                if !*exists {
+                    None
+                } else {
+                    Some(*enabled || *active)
+                }
+            }
         }
     }
 
@@ -710,7 +810,23 @@ impl CapturedState {
                     "Enabled".to_owned()
                 }
             }
-            Self::MacDefaults { exists, enabled } => {
+            Self::MacDefaults {
+                exists,
+                enabled,
+                value,
+            } => {
+                if let Operation::MacOs(MacOperation::Defaults(op)) = &tweak.operation
+                    && let Some(target) = &op.applied_value
+                {
+                    if *exists
+                        && value
+                            .as_ref()
+                            .is_some_and(|current| current.matches(target))
+                    {
+                        return "Applied".to_owned();
+                    }
+                    return "Default".to_owned();
+                }
                 if !exists {
                     "Default".to_owned()
                 } else if *enabled == Some(false) {
@@ -772,6 +888,19 @@ impl CapturedState {
                     "Default".to_owned()
                 }
             }
+            Self::LinuxSystemd {
+                exists,
+                enabled,
+                active,
+            } => {
+                if !exists {
+                    "Not installed".to_owned()
+                } else if *enabled || *active {
+                    "Enabled".to_owned()
+                } else {
+                    "Disabled".to_owned()
+                }
+            }
         }
     }
 }
@@ -820,6 +949,10 @@ pub struct TweakView {
     pub managed: bool,
     #[serde(default)]
     pub apply_enables: bool,
+    #[serde(default)]
+    pub drifted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
 }
@@ -866,6 +999,8 @@ pub struct DebloatCounts {
     pub requires_admin: usize,
     pub restart_required: usize,
     pub managed: usize,
+    #[serde(default)]
+    pub drifted: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1005,6 +1140,15 @@ pub struct BaselineEntry {
 }
 
 pub type BaselineMap = BTreeMap<String, BaselineEntry>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesiredEntry {
+    pub tweak_id: String,
+    pub desired_enabled: bool,
+    pub applied_at: String,
+}
+
+pub type DesiredMap = BTreeMap<String, DesiredEntry>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProgressUpdate {

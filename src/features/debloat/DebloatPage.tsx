@@ -361,13 +361,26 @@ export default function DebloatPage() {
     setSelection((current) => toggleTweak(current, tweak));
   };
 
-  const openReview = async () => {
-    if (pending === 0) return;
+  const driftedTweaks = useMemo(
+    () =>
+      tweaks.filter(
+        (item) =>
+          item.drifted &&
+          item.available &&
+          item.desired_enabled !== undefined &&
+          item.desired_enabled !== null,
+      ),
+    [tweaks],
+  );
+
+  const openReviewFor = async (nextSelection: DebloatSelection) => {
+    const requests = selectionRequests(nextSelection);
+    if (requests.length === 0) return;
     setPlanBusy(true);
     setApplyError(null);
     setDryRunResult(null);
     try {
-      const next = await api.debloatPlan(selectionRequests(selection));
+      const next = await api.debloatPlan(requests);
       setPlan(next);
       setConsent(false);
       setReviewOpen(true);
@@ -380,6 +393,19 @@ export default function DebloatPage() {
     } finally {
       setPlanBusy(false);
     }
+  };
+
+  const openReview = () => openReviewFor(selection);
+
+  const reapplyDrifted = () => {
+    const next: DebloatSelection = {};
+    for (const item of driftedTweaks) {
+      if (typeof item.desired_enabled === "boolean") {
+        next[item.id] = item.desired_enabled;
+      }
+    }
+    setSelection(next);
+    void openReviewFor(next);
   };
 
   const runDryRun = async () => {
@@ -1091,6 +1117,26 @@ export default function DebloatPage() {
                 </Rail>
 
                 <section className="debloat-ledger">
+                  {driftedTweaks.length > 0 ? (
+                    <Notice
+                      tone="warning"
+                      actions={
+                        <Button
+                          type="button"
+                          size="sm"
+                          loading={planBusy}
+                          onClick={reapplyDrifted}
+                        >
+                          {t("debloat.reapplyDrifted")}
+                        </Button>
+                      }
+                    >
+                      {t("debloat.driftNotice", {
+                        count: driftedTweaks.length,
+                        formatted: formatCount(driftedTweaks.length, locale),
+                      })}
+                    </Notice>
+                  ) : null}
                   <div className="debloat-preset-strip">
                     <div className="debloat-preset-row">
                       <span className="debloat-preset-label">

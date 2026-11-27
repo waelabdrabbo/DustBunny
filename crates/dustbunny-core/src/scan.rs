@@ -7,8 +7,9 @@ use crate::coverage::{
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
-    EntryKind, EntryMeta, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_HIDDEN, FLAG_PLACEHOLDER,
-    FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id, mount_usage,
+    EntryKind, EntryMeta, FLAG_COW_CLONE, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_HIDDEN,
+    FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id, file_physical_extent,
+    mount_usage,
 };
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -21,7 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +39,8 @@ pub struct ScanOptions {
     pub follow_symlinks: bool,
     #[serde(default)]
     pub use_mft: bool,
+    #[serde(default)]
+    pub privileged: bool,
     pub exclude_patterns: Vec<String>,
     pub exclude_app_data: bool,
     pub workers: usize,
@@ -51,6 +54,7 @@ impl Default for ScanOptions {
             cross_filesystems: false,
             follow_symlinks: false,
             use_mft: false,
+            privileged: false,
             exclude_patterns: Vec::new(),
             exclude_app_data: true,
             workers: default_workers(),
@@ -99,6 +103,10 @@ pub struct ScanProgress {
     pub symlinks: u64,
     pub special: u64,
     pub hardlinks: u64,
+    #[serde(default)]
+    pub cow_clones: u64,
+    #[serde(default)]
+    pub cow_shared_bytes: u64,
     pub placeholders: u64,
     pub excluded_entries: u64,
     pub skipped_mounts: u64,
@@ -123,6 +131,8 @@ impl Default for ScanProgress {
             symlinks: 0,
             special: 0,
             hardlinks: 0,
+            cow_clones: 0,
+            cow_shared_bytes: 0,
             placeholders: 0,
             excluded_entries: 0,
             skipped_mounts: 0,
@@ -208,6 +218,7 @@ struct WorkerEntry {
     size: u64,
     allocated: u64,
     mtime: i64,
+    device: u64,
     identity: Option<(u64, u64)>,
     nlink: u64,
     child_path: Option<PathBuf>,
@@ -227,6 +238,7 @@ struct WorkerIssue {
 #[derive(Debug)]
 struct WorkerResult {
     parent_id: NodeId,
+    parent_path: PathBuf,
     entries: Vec<WorkerEntry>,
     issues: Vec<WorkerIssue>,
     read_error: bool,
@@ -254,9 +266,24 @@ fn dir_may_contain_mount(dir_key: &[u8], mounts: &HashSet<Vec<u8>>) -> bool {
         .any(|mount| mount.len() > dir_key.len() && mount.starts_with(dir_key))
 }
 
+const COW_MIN_ALLOCATED_BYTES: u64 = 4096;
+const COW_MAX_BUCKETS: usize = 65_536;
+
+enum CowBucket {
+    First { path: PathBuf, size: u64 },
+    Probed,
+}
+
+fn join_entry_path(parent: &Path, name: &[u8]) -> PathBuf {
+    use os_str_bytes::OsStrBytes;
+    parent.join(std::ffi::OsStr::assert_from_raw_bytes(name))
+}
+
 struct ScanAccumulator {
     progress: ScanProgress,
     hardlinks_seen: HashSet<(u64, u64)>,
+    cow_buckets: HashMap<(u64, u64), CowBucket>,
+    cow_extents_seen: HashSet<(u64, u64, u64)>,
     issues: Vec<CoverageIssue>,
     issue_count: u64,
     mount_aliases: u64,
@@ -271,12 +298,71 @@ impl ScanAccumulator {
         Self {
             progress: ScanProgress::default(),
             hardlinks_seen: HashSet::new(),
+            cow_buckets: HashMap::new(),
+            cow_extents_seen: HashSet::new(),
             issues: Vec::new(),
             issue_count: 0,
             mount_aliases: 0,
             skipped_mounts: Vec::new(),
             started: now,
             last_emit: now - Duration::from_secs(1),
+        }
+    }
+
+    fn is_cow_clone_duplicate(
+        &mut self,
+        device: u64,
+        allocated: u64,
+        logical_size: u64,
+        parent_path: &Path,
+        name: &[u8],
+    ) -> bool {
+        if device == 0 || allocated < COW_MIN_ALLOCATED_BYTES {
+            return false;
+        }
+        let key = (device, allocated);
+        match self.cow_buckets.get(&key) {
+            None => {
+                if self.cow_buckets.len() < COW_MAX_BUCKETS {
+                    self.cow_buckets.insert(
+                        key,
+                        CowBucket::First {
+                            path: join_entry_path(parent_path, name),
+                            size: logical_size,
+                        },
+                    );
+                }
+                false
+            }
+            Some(CowBucket::First { .. }) => {
+                if let Some(CowBucket::First {
+                    path: first_path,
+                    size: first_size,
+                }) = self.cow_buckets.insert(key, CowBucket::Probed)
+                    && let Some(ext) = file_physical_extent(&first_path, first_size)
+                {
+                    self.cow_extents_seen
+                        .insert((device, ext.physical_offset, ext.length));
+                }
+                let path = join_entry_path(parent_path, name);
+                if let Some(ext) = file_physical_extent(&path, logical_size) {
+                    !self
+                        .cow_extents_seen
+                        .insert((device, ext.physical_offset, ext.length))
+                } else {
+                    false
+                }
+            }
+            Some(CowBucket::Probed) => {
+                let path = join_entry_path(parent_path, name);
+                if let Some(ext) = file_physical_extent(&path, logical_size) {
+                    !self
+                        .cow_extents_seen
+                        .insert((device, ext.physical_offset, ext.length))
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -626,6 +712,25 @@ where
                         accumulator.progress.hardlinks += 1;
                     }
                 }
+                if entry.kind == EntryKind::File
+                    && allocated >= COW_MIN_ALLOCATED_BYTES
+                    && (flags & FLAG_HARDLINK_DUP == 0)
+                    && accumulator.is_cow_clone_duplicate(
+                        entry.device,
+                        real_allocated,
+                        entry.size,
+                        &result.parent_path,
+                        &entry.name,
+                    )
+                {
+                    allocated = 0;
+                    flags |= FLAG_COW_CLONE;
+                    accumulator.progress.cow_clones += 1;
+                    accumulator.progress.cow_shared_bytes = accumulator
+                        .progress
+                        .cow_shared_bytes
+                        .saturating_add(real_allocated);
+                }
 
                 match entry.kind {
                     EntryKind::Directory => {
@@ -856,6 +961,8 @@ where
             symlinks: accumulator.progress.symlinks,
             special: accumulator.progress.special,
             hardlinks: accumulator.progress.hardlinks,
+            cow_clones: accumulator.progress.cow_clones,
+            cow_shared_bytes: accumulator.progress.cow_shared_bytes,
             placeholders: accumulator.progress.placeholders,
             excluded_entries: accumulator.progress.excluded_entries,
             skipped_mounts: accumulator.progress.skipped_mounts,
@@ -1028,6 +1135,7 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
         if result_tx
             .send(WorkerResult {
                 parent_id: job.node_id,
+                parent_path: job.path,
                 entries: listing.entries,
                 issues: listing.issues,
                 read_error: listing.read_error,
@@ -1445,6 +1553,7 @@ fn admit(
         size,
         allocated,
         mtime,
+        device: meta.device,
         identity,
         nlink,
         child_path,
@@ -1743,5 +1852,35 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(external);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apfs_clone_does_not_double_count_allocated_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = temp_root("apfs-cow-clone");
+        let src = root.join("orig.bin");
+        let clone = root.join("clone.bin");
+        let payload = vec![0x5Au8; 65_536];
+        fs::write(&src, &payload).unwrap();
+        let src_c = std::ffi::CString::new(src.as_os_str().as_bytes()).unwrap();
+        let clone_c = std::ffi::CString::new(clone.as_os_str().as_bytes()).unwrap();
+        let cloned = unsafe { libc::clonefile(src_c.as_ptr(), clone_c.as_ptr(), 0) } == 0;
+        if cloned {
+            let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+            let outcome = run_scan(&prepared, |_| {}).unwrap();
+            assert_eq!(outcome.status, ScanStatus::Complete);
+            assert_eq!(outcome.progress.files, 2);
+            assert_eq!(outcome.progress.cow_clones, 1);
+            assert!(outcome.progress.cow_shared_bytes >= 65_536);
+            assert_eq!(outcome.coverage.counts.cow_clones, 1);
+            assert!(
+                outcome.progress.allocated < 131_072,
+                "allocated {} should count the shared APFS extent once",
+                outcome.progress.allocated
+            );
+            assert!(outcome.progress.logical >= 131_072);
+        }
+        let _ = fs::remove_dir_all(root);
     }
 }

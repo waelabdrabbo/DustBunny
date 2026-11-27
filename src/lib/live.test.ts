@@ -12,6 +12,7 @@ describe("liveState", () => {
 
   it("reads the watcher's own state when the run is available", () => {
     expect(liveState(live(true, "watching"), true)).toBe("watching");
+    expect(liveState(live(true, "degraded"), true)).toBe("degraded");
     expect(liveState(live(true, "paused"), true)).toBe("paused");
     expect(liveState(live(true, "out_of_sync"), true)).toBe("out_of_sync");
     expect(liveState(live(true, "off"), true)).toBe("off");
@@ -22,7 +23,13 @@ describe("liveState", () => {
   });
 
   it("never reads a disabled watcher as watching or paused", () => {
-    for (const state of ["watching", "pending", "paused", "out_of_sync"]) {
+    for (const state of [
+      "watching",
+      "degraded",
+      "pending",
+      "paused",
+      "out_of_sync",
+    ]) {
       expect(liveState(live(false, state), true)).toBe("off");
     }
   });
@@ -36,6 +43,7 @@ describe("liveLabelKey", () => {
   it("maps every state to a shipped label", () => {
     const expected: Record<LiveStateKey, string> = {
       watching: "history.live",
+      degraded: "scan.liveDegraded",
       paused: "common.paused",
       out_of_sync: "scan.outOfSync",
       off: "common.off",

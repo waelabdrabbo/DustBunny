@@ -544,7 +544,7 @@ impl WindowsExecutor {
                         },
                     );
                 }
-                Operation::MacOs(_) => {}
+                Operation::MacOs(_) | Operation::Linux(_) => {}
             }
         }
         Ok(probe)
@@ -1220,7 +1220,7 @@ fn apply_script_filtered(
                     body.push(power_plan_line(op, item.restore, &item.restore_state));
                 }
             }
-            Operation::MacOs(_) => {}
+            Operation::MacOs(_) | Operation::Linux(_) => {}
         }
         if body.is_empty() {
             continue;

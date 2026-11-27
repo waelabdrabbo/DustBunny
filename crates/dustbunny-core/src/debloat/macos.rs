@@ -4,9 +4,10 @@ use super::detect::{macos_support, parse_version};
 use super::plan::DebloatExecutor;
 use super::runner::{CommandOutput, SharedRunner};
 use super::types::{
-    Availability, Capability, CapturedState, DefaultsOp, ExecutionItem, LaunchdDomain,
-    LaunchdDomainState, MacOperation, Operation, OsInfo, PlatformProgress, ProbeResult, StepResult,
-    TargetPlatform, Tweak, version_supported,
+    Availability, Capability, CapturedState, DefaultsOp, DefaultsValue, ExecutionItem,
+    LaunchdDomain, LaunchdDomainState, LaunchdOp, MacOperation, Operation, OsInfo,
+    PlatformProgress, ProbeResult, Restart, Risk, StepResult, TargetPlatform, Tweak,
+    version_supported,
 };
 use crate::Result;
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,7 @@ const SW_VERS: &str = "/usr/bin/sw_vers";
 const UNAME: &str = "/usr/bin/uname";
 const CSRUTIL: &str = "/usr/bin/csrutil";
 const ID: &str = "/usr/bin/id";
+const KILLALL: &str = "/usr/bin/killall";
 
 type LaunchdIndex = Vec<(bool, HashSet<String>)>;
 
@@ -186,19 +188,29 @@ impl MacExecutor {
 
     fn read_defaults_all(
         &self,
-        requests: &[(String, String)],
+        requests: &[(String, String, Option<DefaultsValue>)],
     ) -> HashMap<(String, String), Result<CapturedState>> {
         if requests.len() <= 1 {
             return requests
                 .iter()
-                .map(|request| (request.clone(), self.read_defaults(&request.0, &request.1)))
+                .map(|(domain, key, expected)| {
+                    (
+                        (domain.clone(), key.clone()),
+                        self.read_defaults_typed(domain, key, expected.as_ref()),
+                    )
+                })
                 .collect();
         }
         std::thread::scope(|scope| {
             let handles: Vec<_> = requests
                 .iter()
-                .map(|request| {
-                    scope.spawn(|| (request.clone(), self.read_defaults(&request.0, &request.1)))
+                .map(|(domain, key, expected)| {
+                    scope.spawn(|| {
+                        (
+                            (domain.clone(), key.clone()),
+                            self.read_defaults_typed(domain, key, expected.as_ref()),
+                        )
+                    })
                 })
                 .collect();
             handles
@@ -208,7 +220,12 @@ impl MacExecutor {
         })
     }
 
-    fn read_defaults(&self, domain: &str, key: &str) -> Result<CapturedState> {
+    fn read_defaults_typed(
+        &self,
+        domain: &str,
+        key: &str,
+        expected: Option<&DefaultsValue>,
+    ) -> Result<CapturedState> {
         let output = self.runner.run(
             DEFAULTS,
             &["read".to_owned(), domain.to_owned(), key.to_owned()],
@@ -219,6 +236,7 @@ impl MacExecutor {
                 return Ok(CapturedState::MacDefaults {
                     exists: false,
                     enabled: None,
+                    value: None,
                 });
             }
             return Err(crate::Error::Io(std::io::Error::other(format!(
@@ -226,9 +244,11 @@ impl MacExecutor {
             ))));
         }
         let enabled = parse_bool(&output.stdout);
+        let value = parse_defaults_value(&output.stdout, expected);
         Ok(CapturedState::MacDefaults {
             exists: true,
             enabled,
+            value,
         })
     }
 
@@ -313,13 +333,13 @@ impl MacExecutor {
                         .collect(),
                 })
             }
-            Operation::MacOs(MacOperation::Defaults(op)) => {
-                self.read_defaults(&op.domain, &op.key).ok()
-            }
+            Operation::MacOs(MacOperation::Defaults(op)) => self
+                .read_defaults_typed(&op.domain, &op.key, op.applied_value.as_ref())
+                .ok(),
             Operation::MacOs(MacOperation::SpotlightIndex) => {
                 spotlight.map(|index_enabled| CapturedState::MacSpotlight { index_enabled })
             }
-            Operation::Windows(_) => None,
+            Operation::Windows(_) | Operation::Linux(_) => None,
         }
     }
 
@@ -336,12 +356,44 @@ impl MacExecutor {
         Some((system, gui, self.read_spotlight()))
     }
 
+    fn defaults_write_args(domain: &str, key: &str, value: &DefaultsValue) -> Vec<String> {
+        let mut args = vec!["write".to_owned(), domain.to_owned(), key.to_owned()];
+        match value {
+            DefaultsValue::Bool(b) => {
+                args.push("-bool".to_owned());
+                args.push(b.to_string());
+            }
+            DefaultsValue::Int(i) => {
+                args.push("-int".to_owned());
+                args.push(i.to_string());
+            }
+            DefaultsValue::Float(f) => {
+                args.push("-float".to_owned());
+                args.push(format!("{f}"));
+            }
+            DefaultsValue::String(s) => {
+                args.push("-string".to_owned());
+                args.push(s.clone());
+            }
+            DefaultsValue::Array(items) => {
+                args.push("-array".to_owned());
+                args.extend(items.iter().cloned());
+            }
+        }
+        args
+    }
+
     fn defaults_command(
         op: &DefaultsOp,
         desired_enabled: bool,
+        apply_enables: bool,
         before: &CapturedState,
     ) -> Option<Vec<String>> {
-        if !desired_enabled {
+        let applying = desired_enabled == apply_enables;
+        if applying {
+            if let Some(target) = &op.applied_value {
+                return Some(Self::defaults_write_args(&op.domain, &op.key, target));
+            }
             return Some(vec![
                 "write".to_owned(),
                 op.domain.clone(),
@@ -350,11 +402,19 @@ impl MacExecutor {
                 "false".to_owned(),
             ]);
         }
-        let CapturedState::MacDefaults { exists, enabled } = before else {
+        let CapturedState::MacDefaults {
+            exists,
+            enabled,
+            value,
+        } = before
+        else {
             return None;
         };
         if !*exists {
             return Some(vec!["delete".to_owned(), op.domain.clone(), op.key.clone()]);
+        }
+        if let Some(captured) = value {
+            return Some(Self::defaults_write_args(&op.domain, &op.key, captured));
         }
         let bool_value = enabled.unwrap_or(true);
         Some(vec![
@@ -381,14 +441,18 @@ impl MacExecutor {
             total,
             tweak: item.tweak.clone(),
             status: "starting".to_owned(),
-            message: if item.desired_enabled {
+            message: if item.restore {
                 "Restoring the user preference.".to_owned()
             } else {
-                "Turning the user preference off.".to_owned()
+                "Updating the user preference.".to_owned()
             },
         });
-        let Some(args) = Self::defaults_command(op, item.desired_enabled, &item.restore_state)
-        else {
+        let Some(args) = Self::defaults_command(
+            op,
+            item.desired_enabled,
+            item.tweak.apply_enables,
+            &item.restore_state,
+        ) else {
             return StepResult::failed(
                 &item.tweak,
                 "The saved user preference could not be read, so it was left untouched.",
@@ -404,7 +468,12 @@ impl MacExecutor {
                 format!("defaults failed: {}", output.combined()),
             );
         }
-        let after = self.read_defaults(&op.domain, &op.key).ok();
+        if let Some(proc_name) = op.restart_process.as_deref() {
+            let _ = self.runner.run(KILLALL, &[proc_name.to_owned()]);
+        }
+        let after = self
+            .read_defaults_typed(&op.domain, &op.key, op.applied_value.as_ref())
+            .ok();
         let achieved = after.as_ref().and_then(|state| state.enabled(&item.tweak))
             == Some(item.desired_enabled);
         if achieved {
@@ -578,7 +647,7 @@ impl DebloatExecutor for MacExecutor {
                 Operation::MacOs(MacOperation::Launchd(_) | MacOperation::SpotlightIndex) => {
                     privileged.push((index, item));
                 }
-                Operation::Windows(_) => {
+                Operation::Windows(_) | Operation::Linux(_) => {
                     results[index] = Some(StepResult::failed(
                         &item.tweak,
                         "This is not a macOS operation.",
@@ -676,7 +745,81 @@ impl DebloatExecutor for MacExecutor {
 }
 
 impl MacExecutor {
+    fn discover_third_party_agents(&self, catalog: &mut super::types::Catalog) {
+        let mut seen: HashSet<String> = catalog
+            .tweaks
+            .iter()
+            .filter_map(|t| t.launchd_label().map(str::to_owned))
+            .collect();
+        let mut discovered = Vec::new();
+        for dir in &self.launchd_dirs {
+            let path_str = dir.to_string_lossy();
+            let is_user_agent_dir =
+                path_str.contains("/Users/") && path_str.ends_with("LaunchAgents");
+            let is_local_agent_dir = path_str == "/Library/LaunchAgents";
+            if !is_user_agent_dir && !is_local_agent_dir {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let Some(label) = file_name.strip_suffix(".plist") else {
+                    continue;
+                };
+                if label.starts_with("com.apple.")
+                    || label.to_ascii_lowercase().contains("dustbunny")
+                    || super::safety::protected_mac_label(label).is_some()
+                    || !seen.insert(label.to_owned())
+                {
+                    continue;
+                }
+                let domain = if is_user_agent_dir {
+                    LaunchdDomain::Gui
+                } else {
+                    LaunchdDomain::System
+                };
+                let tweak = Tweak {
+                    id: format!("mac.thirdparty.{label}"),
+                    platform: TargetPlatform::MacOs,
+                    category: "third_party_startup".to_owned(),
+                    name: label.to_owned(),
+                    summary: format!("Third-party login agent ({label})."),
+                    description: format!(
+                        "Stops the third-party launch agent {label} from starting automatically at login."
+                    ),
+                    benefit: "Fewer third-party background helpers running at login.".to_owned(),
+                    side_effect: "The owning app's background updater or helper will stay off until re-enabled."
+                        .to_owned(),
+                    risk: Risk::Medium,
+                    preset: None,
+                    consent_required: false,
+                    requires_admin: domain != LaunchdDomain::Gui,
+                    restart: Restart::LogOut,
+                    min_version: None,
+                    max_version: None,
+                    apply_enables: false,
+                    operation: Operation::MacOs(MacOperation::Launchd(LaunchdOp {
+                        label: label.to_owned(),
+                        domain,
+                    })),
+                };
+                if super::safety::validate_tweak(&tweak).is_ok() {
+                    discovered.push(tweak);
+                }
+            }
+        }
+        discovered.sort_by(|a, b| a.name.cmp(&b.name));
+        for tweak in discovered {
+            catalog.upsert(tweak);
+        }
+    }
+
     fn probe_catalog(&self, catalog: &mut super::types::Catalog) -> Result<ProbeResult> {
+        self.discover_third_party_agents(catalog);
         let (uid, _admin) = self.identity();
         let requests = defaults_requests(catalog);
         let (os, launchd, spotlight, defaults) = std::thread::scope(|scope| {
@@ -806,39 +949,48 @@ impl MacExecutor {
                         );
                     }
                 },
-                Operation::Windows(_) => {}
+                Operation::Windows(_) | Operation::Linux(_) => {}
             }
         }
         Ok(probe)
     }
 }
 
-fn defaults_requests(catalog: &super::types::Catalog) -> Vec<(String, String)> {
-    let mut requests: Vec<(String, String)> = Vec::new();
+fn defaults_requests(
+    catalog: &super::types::Catalog,
+) -> Vec<(String, String, Option<DefaultsValue>)> {
+    let mut requests: Vec<(String, String, Option<DefaultsValue>)> = Vec::new();
     for tweak in &catalog.tweaks {
         let Operation::MacOs(MacOperation::Defaults(op)) = &tweak.operation else {
             continue;
         };
-        let request = (op.domain.clone(), op.key.clone());
-        if !requests.contains(&request) {
-            requests.push(request);
+        if !requests
+            .iter()
+            .any(|(d, k, _)| d == &op.domain && k == &op.key)
+        {
+            requests.push((op.domain.clone(), op.key.clone(), op.applied_value.clone()));
         }
     }
     requests
 }
 
 fn default_launchd_dirs() -> Vec<PathBuf> {
-    [
+    let mut dirs: Vec<PathBuf> = [
         "/System/Library/LaunchDaemons",
         "/System/Library/LaunchAgents",
         "/System/Cryptexes/App/System/Library/LaunchDaemons",
         "/System/Cryptexes/App/System/Library/LaunchAgents",
         "/Library/Apple/System/Library/LaunchDaemons",
         "/Library/Apple/System/Library/LaunchAgents",
+        "/Library/LaunchAgents",
     ]
     .iter()
     .map(PathBuf::from)
-    .collect()
+    .collect();
+    if let Some(home) = crate::volumes::home_dir() {
+        dirs.push(home.join("Library").join("LaunchAgents"));
+    }
+    dirs
 }
 
 pub(crate) fn parse_disabled(output: &str) -> HashSet<String> {
@@ -877,6 +1029,50 @@ pub(crate) fn parse_bool(output: &str) -> Option<bool> {
         "0" | "false" | "no" => Some(false),
         _ => None,
     }
+}
+
+pub(crate) fn parse_defaults_value(
+    output: &str,
+    expected: Option<&DefaultsValue>,
+) -> Option<DefaultsValue> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match expected {
+        Some(DefaultsValue::Bool(_)) => parse_bool(trimmed).map(DefaultsValue::Bool),
+        Some(DefaultsValue::Int(_)) => trimmed.parse::<i64>().ok().map(DefaultsValue::Int),
+        Some(DefaultsValue::Float(_)) => trimmed.parse::<f64>().ok().map(DefaultsValue::Float),
+        Some(DefaultsValue::String(_)) => {
+            Some(DefaultsValue::String(trimmed.trim_matches('"').to_owned()))
+        }
+        Some(DefaultsValue::Array(_)) => Some(DefaultsValue::Array(parse_defaults_array(trimmed))),
+        None => {
+            if let Some(b) = parse_bool(trimmed) {
+                Some(DefaultsValue::Bool(b))
+            } else if let Ok(i) = trimmed.parse::<i64>() {
+                Some(DefaultsValue::Int(i))
+            } else if let Ok(f) = trimmed.parse::<f64>() {
+                Some(DefaultsValue::Float(f))
+            } else {
+                Some(DefaultsValue::String(trimmed.to_owned()))
+            }
+        }
+    }
+}
+
+fn parse_defaults_array(output: &str) -> Vec<String> {
+    let trimmed = output.trim();
+    let inner = trimmed
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(trimmed);
+    inner
+        .lines()
+        .map(|line| line.trim().trim_end_matches(',').trim().trim_matches('"'))
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1069,10 +1265,12 @@ mod tests {
             before_state: CapturedState::MacDefaults {
                 exists: true,
                 enabled: Some(false),
+                value: Some(DefaultsValue::Bool(false)),
             },
             restore_state: CapturedState::MacDefaults {
                 exists: true,
                 enabled: Some(true),
+                value: Some(DefaultsValue::Bool(true)),
             },
             desired_enabled: true,
             restore: true,
@@ -1246,5 +1444,98 @@ mod tests {
                     .any(|arg| arg.contains("launchctl disable gui/502/com.apple.Siri.agent"))
         }));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn typed_defaults_write_and_restore_int_float_string_array() {
+        let int_op = DefaultsOp {
+            domain: "NSGlobalDomain".to_owned(),
+            key: "KeyRepeat".to_owned(),
+            applied_value: Some(DefaultsValue::Int(2)),
+            restart_process: None,
+        };
+        let write_int = MacExecutor::defaults_command(
+            &int_op,
+            true,
+            true,
+            &CapturedState::MacDefaults {
+                exists: true,
+                enabled: None,
+                value: Some(DefaultsValue::Int(6)),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            write_int,
+            vec!["write", "NSGlobalDomain", "KeyRepeat", "-int", "2"]
+        );
+
+        let restore_int = MacExecutor::defaults_command(
+            &int_op,
+            false,
+            true,
+            &CapturedState::MacDefaults {
+                exists: true,
+                enabled: None,
+                value: Some(DefaultsValue::Int(6)),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            restore_int,
+            vec!["write", "NSGlobalDomain", "KeyRepeat", "-int", "6"]
+        );
+
+        let restore_absent = MacExecutor::defaults_command(
+            &int_op,
+            false,
+            true,
+            &CapturedState::MacDefaults {
+                exists: false,
+                enabled: None,
+                value: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            restore_absent,
+            vec!["delete", "NSGlobalDomain", "KeyRepeat"]
+        );
+
+        let float_args = MacExecutor::defaults_write_args(
+            "com.apple.dock",
+            "autohide-time-modifier",
+            &DefaultsValue::Float(0.15),
+        );
+        assert_eq!(
+            float_args,
+            vec![
+                "write",
+                "com.apple.dock",
+                "autohide-time-modifier",
+                "-float",
+                "0.15"
+            ]
+        );
+
+        let array_args = MacExecutor::defaults_write_args(
+            "com.example.app",
+            "Items",
+            &DefaultsValue::Array(vec!["a".to_owned(), "b".to_owned()]),
+        );
+        assert_eq!(
+            array_args,
+            vec!["write", "com.example.app", "Items", "-array", "a", "b"]
+        );
+        assert_eq!(
+            parse_defaults_value(
+                "(\n    \"one\",\n    \"two\"\n)\n",
+                Some(&DefaultsValue::Array(vec![]))
+            ),
+            Some(DefaultsValue::Array(vec![
+                "one".to_owned(),
+                "two".to_owned()
+            ]))
+        );
     }
 }

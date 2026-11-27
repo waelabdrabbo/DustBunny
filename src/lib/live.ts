@@ -5,7 +5,7 @@ import type { LiveStateMeta } from "./types";
  * watcher state: the run is not loaded in memory, so nothing is watching it.
  */
 export type LiveStateKey =
-  "watching" | "paused" | "out_of_sync" | "off" | "record_only";
+  "watching" | "degraded" | "paused" | "out_of_sync" | "off" | "record_only";
 
 /**
  * The live state of a run as its record surfaces should name it. A run that is
@@ -22,6 +22,8 @@ export function liveState(
     case "watching":
     case "pending":
       return live.enabled ? "watching" : "off";
+    case "degraded":
+      return live.enabled ? "degraded" : "off";
     case "paused":
       return live.enabled ? "paused" : "off";
     case "out_of_sync":
@@ -36,6 +38,8 @@ export function liveLabelKey(state: LiveStateKey): string {
   switch (state) {
     case "watching":
       return "history.live";
+    case "degraded":
+      return "scan.liveDegraded";
     case "paused":
       return "common.paused";
     case "out_of_sync":

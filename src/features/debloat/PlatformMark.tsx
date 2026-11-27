@@ -1,4 +1,4 @@
-import { MonitorIcon } from "@phosphor-icons/react";
+import { LinuxLogoIcon, MonitorIcon } from "@phosphor-icons/react";
 
 interface Props {
   platform: string;
@@ -7,6 +7,9 @@ interface Props {
 
 /** The detected system's own mark, monochrome so it matches the card. */
 export default function PlatformMark({ platform, size = 24 }: Props) {
+  if (platform === "linux") {
+    return <LinuxLogoIcon size={size} aria-hidden="true" />;
+  }
   if (platform === "macos") {
     return (
       <svg

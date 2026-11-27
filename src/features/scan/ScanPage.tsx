@@ -43,10 +43,12 @@ import {
   MagnifyingGlassIcon,
   PauseIcon,
   PlayIcon,
+  ShieldIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { api, isTauri } from "@/lib/api";
+import { filterLayoutTree } from "@/lib/chartFilter";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -81,6 +83,9 @@ import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
+import MillerColumnsView from "./MillerColumnsView";
+import ScanTableView from "./ScanTableView";
+import SearchField from "@/components/SearchField";
 import SplitResizer from "@/components/SplitResizer";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
@@ -123,6 +128,10 @@ export default function ScanPage() {
   const toast = useAppStore((state) => state.toast);
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
+  const [viewMode, setViewMode] = useState<
+    "sunburst" | "treemap" | "table" | "columns"
+  >(chart);
+  const [chartFilterExpr, setChartFilterExpr] = useState("");
   const [hintDismissed, setHintDismissed] = useState(false);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
@@ -236,6 +245,10 @@ export default function ScanPage() {
     if (!scanId) return;
     rememberView(scanId, { focusId, tab });
   }, [scanId, focusId, tab, rememberView]);
+
+  useEffect(() => {
+    setViewMode(chart);
+  }, [chart]);
 
   useEffect(() => {
     setGroupStack([]);
@@ -374,6 +387,18 @@ export default function ScanPage() {
   const remoteScan = useRemoteScan();
   const rescan = useMutation({
     mutationFn: () => api.startScan({ roots: rootPaths, save: true }),
+    onSuccess: (next) => navigate(`/scan/${next.id}`),
+    onError: (error) =>
+      toast({
+        title: t("errors.scanStart"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+  });
+
+  const rescanPrivileged = useMutation({
+    mutationFn: () =>
+      api.startScan({ roots: rootPaths, save: true, privileged: true }),
     onSuccess: (next) => navigate(`/scan/${next.id}`),
     onError: (error) =>
       toast({
@@ -763,6 +788,12 @@ export default function ScanPage() {
       focusDisplay,
     ],
   );
+  const filteredChart = useMemo(() => {
+    const base = chartFocus ?? focusDisplay;
+    if (!base) return null;
+    return filterLayoutTree(base, chartFilterExpr, chartMetric, nowSec);
+  }, [chartFocus, focusDisplay, chartFilterExpr, chartMetric, nowSec]);
+  const displayChartNode = filteredChart?.node ?? chartFocus ?? focusDisplay;
 
   if (!scanId) return null;
 
@@ -950,6 +981,17 @@ export default function ScanPage() {
       onSelect: rescanAction,
       disabled: scanning || rescan.isPending,
     },
+    ...(!remote
+      ? [
+          {
+            label: t("scan.rescanPrivileged"),
+            icon: <ShieldIcon size={15} />,
+            onSelect: () => rescanPrivileged.mutate(),
+            disabled:
+              scanning || rescanPrivileged.isPending || rootPaths.length === 0,
+          },
+        ]
+      : []),
     {
       label: t("export.menuAction"),
       icon: <DownloadSimpleIcon size={15} />,
@@ -1249,11 +1291,18 @@ export default function ScanPage() {
             ) : null}
             <SegmentedControl
               label={t("chart.chartType")}
-              value={chart}
-              onChange={setChart}
+              value={viewMode}
+              onChange={(next) => {
+                setViewMode(next);
+                if (next === "sunburst" || next === "treemap") {
+                  setChart(next);
+                }
+              }}
               options={[
                 { value: "sunburst", label: t("chart.sunburst") },
                 { value: "treemap", label: t("chart.treemap") },
+                { value: "table", label: t("chart.tableView") },
+                { value: "columns", label: t("chart.columnsView") },
               ]}
             />
             <Select
@@ -1470,6 +1519,28 @@ export default function ScanPage() {
                 ) : null}
               </div>
             ) : null}
+            {layout.data && focusDisplay && !hiddenFocus ? (
+              <div className="chart-filter-bar">
+                <SearchField
+                  value={chartFilterExpr}
+                  onChange={setChartFilterExpr}
+                  label={t("chart.filterLabel")}
+                  placeholder={t("chart.filterPlaceholder")}
+                  clearLabel={t("common.clear")}
+                />
+                {filteredChart?.active ? (
+                  <span className="chart-filter-badge">
+                    {t("chart.filterMatches", {
+                      count: filteredChart.matchedCount,
+                      formatted: formatCount(
+                        filteredChart.matchedCount,
+                        locale,
+                      ),
+                    })}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             <div className="chart-stage-canvas">
               {hint.present ? (
                 <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
@@ -1504,15 +1575,42 @@ export default function ScanPage() {
                   />
                 </div>
               ) : null}
-              {layout.data && focusDisplay ? (
-                focusDisplay.children.length === 0 ? (
+              {layout.data && displayChartNode ? (
+                displayChartNode.children.length === 0 ? (
                   <div className="chart-empty">
                     <BroomIcon size={22} />
-                    <h3>{t("chart.empty")}</h3>
+                    <h3>
+                      {filteredChart?.active
+                        ? t("chart.filterEmpty")
+                        : t("chart.empty")}
+                    </h3>
                   </div>
-                ) : chart === "sunburst" ? (
+                ) : viewMode === "table" ? (
+                  <ScanTableView
+                    root={displayChartNode}
+                    metric={chartMetric}
+                    locale={locale}
+                    selectedIds={selectedIdSet}
+                    hoveredId={hoveredNodeId}
+                    onHoverId={setHoveredNodeId}
+                    onSelect={handleChartSelect}
+                    onFocus={focusChartNode}
+                  />
+                ) : viewMode === "columns" ? (
+                  <MillerColumnsView
+                    scanId={scanId}
+                    root={displayChartNode}
+                    metric={chartMetric}
+                    locale={locale}
+                    filterActive={Boolean(filteredChart?.active)}
+                    selectedIds={selectedIdSet}
+                    onHoverId={setHoveredNodeId}
+                    onSelect={handleChartSelect}
+                    onFocus={focusChartNode}
+                  />
+                ) : viewMode === "sunburst" ? (
                   <SunburstCanvas
-                    focus={chartFocus ?? focusDisplay}
+                    focus={displayChartNode}
                     metric={chartMetric}
                     lens={activeLens}
                     reclaimableIds={reclaimableIds}
@@ -1527,7 +1625,9 @@ export default function ScanPage() {
                     onReveal={remote ? undefined : revealNode}
                     onUp={canStepUp ? stepUp : undefined}
                     onGroup={
-                      activeExt === null && activeOther
+                      activeExt === null &&
+                      activeOther &&
+                      !filteredChart?.active
                         ? openMoreGroup
                         : undefined
                     }
@@ -1549,7 +1649,7 @@ export default function ScanPage() {
                   />
                 ) : (
                   <TreemapCanvas
-                    focus={chartFocus ?? focusDisplay}
+                    focus={displayChartNode}
                     metric={chartMetric}
                     lens={activeLens}
                     reclaimableIds={reclaimableIds}
@@ -1562,7 +1662,9 @@ export default function ScanPage() {
                     onFocus={focusChartNode}
                     onReveal={remote ? undefined : revealNode}
                     onGroup={
-                      activeExt === null && activeOther
+                      activeExt === null &&
+                      activeOther &&
+                      !filteredChart?.active
                         ? openMoreGroup
                         : undefined
                     }

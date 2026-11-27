@@ -1,12 +1,14 @@
 //! Catalog construction helpers and the platform catalog lookup.
 
+use super::catalog_linux;
 use super::catalog_macos;
 use super::catalog_windows;
 use super::safety::{expected_admin, validate_catalog};
 use super::types::{
-    AppxOp, Catalog, CategoryDef, DefaultsOp, LaunchdDomain, LaunchdOp, MacOperation, Operation,
-    PowerPlanOp, RegistryData, RegistryHive, RegistryValueSpec, RegistryWrite, ScheduledTaskOp,
-    ServiceOp, TargetPlatform, Tweak, WindowsOperation,
+    AppxOp, Catalog, CategoryDef, DefaultsOp, DefaultsValue, LaunchdDomain, LaunchdOp,
+    LinuxOperation, MacOperation, Operation, PowerPlanOp, RegistryData, RegistryHive,
+    RegistryValueSpec, RegistryWrite, ScheduledTaskOp, ServiceOp, SystemdScope, SystemdUnitOp,
+    TargetPlatform, Tweak, WindowsOperation,
 };
 
 pub(crate) fn launchd(label: &str) -> Operation {
@@ -20,6 +22,29 @@ pub(crate) fn defaults(domain: &str, key: &str) -> Operation {
     Operation::MacOs(MacOperation::Defaults(DefaultsOp {
         domain: domain.to_owned(),
         key: key.to_owned(),
+        applied_value: None,
+        restart_process: None,
+    }))
+}
+
+pub(crate) fn defaults_typed(
+    domain: &str,
+    key: &str,
+    applied_value: DefaultsValue,
+    restart_process: Option<&str>,
+) -> Operation {
+    Operation::MacOs(MacOperation::Defaults(DefaultsOp {
+        domain: domain.to_owned(),
+        key: key.to_owned(),
+        applied_value: Some(applied_value),
+        restart_process: restart_process.map(str::to_owned),
+    }))
+}
+
+pub(crate) fn systemd_unit(unit: &str, scope: SystemdScope) -> Operation {
+    Operation::Linux(LinuxOperation::SystemdUnit(SystemdUnitOp {
+        unit: unit.to_owned(),
+        scope,
     }))
 }
 
@@ -174,6 +199,7 @@ pub fn catalog_for(platform: TargetPlatform) -> Catalog {
     match platform {
         TargetPlatform::MacOs => catalog_macos::catalog(),
         TargetPlatform::Windows => catalog_windows::catalog(),
+        TargetPlatform::Linux => catalog_linux::catalog(),
         TargetPlatform::Unsupported => Catalog {
             platform,
             ..Catalog::default()

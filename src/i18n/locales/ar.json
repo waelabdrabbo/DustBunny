@@ -76,7 +76,9 @@
     "quickLook": "عرض سريع",
     "clear": "مسح",
     "dismiss": "إغلاق",
-    "localOnly": "تبقى الملفات على هذا الجهاز."
+    "localOnly": "تبقى الملفات على هذا الجهاز.",
+    "expand": "توسيع",
+    "collapse": "طي"
   },
   "drop": {
     "title": "أفلت للفحص",
@@ -288,7 +290,9 @@
     "saved": "محفوظ في السجل",
     "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}",
     "locations": "{{count}} من المواقع",
-    "heaviestSoFar": "الأكبر حتى الآن"
+    "heaviestSoFar": "الأكبر حتى الآن",
+    "rescanPrivileged": "إعادة الفحص بصلاحيات المسؤول",
+    "liveDegraded": "تحديثات دورية"
   },
   "chart": {
     "sunburst": "المخطط الشمسي",
@@ -326,7 +330,18 @@
     "reclaimableFolder": "يضم عناصر قابلة للاسترداد",
     "reclaimableKeep": "محتفظ به",
     "exportPng": "حفظ المخطط كصورة PNG",
-    "exportPngSuccess": "تم حفظ صورة المخطط"
+    "exportPngSuccess": "تم حفظ صورة المخطط",
+    "tableView": "جدول",
+    "columnsView": "أعمدة",
+    "filterLabel": "تصفية عناصر المخطط",
+    "filterPlaceholder": "تصفية: *.log، >100mb، <30d، -*.tmp",
+    "filterMatches_one": "تطابق واحد ({{formatted}})",
+    "filterMatches_other": "{{formatted}} تطابق",
+    "filterEmpty": "لا توجد عناصر تطابق هذه التصفية",
+    "filterMatches_zero": "لا توجد تطابقات",
+    "filterMatches_two": "تطابقان ({{formatted}})",
+    "filterMatches_few": "{{formatted}} تطابقات",
+    "filterMatches_many": "{{formatted}} تطابقاً"
   },
   "inspector": {
     "resize": "تغيير حجم لوحة التفاصيل",
@@ -382,7 +397,10 @@
     "deletedMany_other": "حُذف {{count}} عنصر نهائيًا",
     "filterPlaceholder": "تصفية هذا المجلد…",
     "filterLabel": "تصفية العناصر في هذا المجلد",
-    "collectorMode": "وضع الحذف في سلة التجميع"
+    "collectorMode": "وضع الحذف في سلة التجميع",
+    "name": "الاسم",
+    "share": "النسبة",
+    "modified": "آخر تعديل"
   },
   "coverage": {
     "title": "التغطية",
@@ -539,7 +557,12 @@
     "showMore_other": "عرض {{count}} عنصر إضافي",
     "catalogNote": "لا تُقارن سوى أكبر المجلدات والملفات التي سجّلها كل فحص؛ وتظهر التغييرات خارج تلك القوائم في الإجماليات فقط.",
     "detailMissing": "سُجّلت الإجماليات فقط لواحد من هذين الفحصين على الأقل، لذا لا يمكن مقارنة المجلدات والملفات والأنواع. قارن بين فحصين أحدث لعرض التفاصيل.",
-    "sparklineLabel": "المساحة عبر الزمن: {{first}} ← {{last}} خلال {{count}} من عمليات الفحص"
+    "sparklineLabel": "المساحة عبر الزمن: {{first}} ← {{last}} خلال {{count}} من عمليات الفحص",
+    "tabTree": "شجرة المقارنة ({{formatted}})",
+    "visualTreeDiff": "مقارنة شجرية مرئية جنباً إلى جنب",
+    "baseSnapshot": "الأساس",
+    "targetSnapshot": "الهدف",
+    "netChange": "التغيير"
   },
   "cleanup": {
     "title": "التنظيف",
@@ -1714,7 +1737,10 @@
       "ads": "الإعلانات والتوصيات والاقتراحات",
       "start_taskbar": "قائمة ⁦Start⁩ وشريط المهام",
       "privacy": "إعدادات الخصوصية",
-      "windows_features": "ميزات ⁦Windows⁩ غير الضرورية"
+      "windows_features": "ميزات ⁦Windows⁩ غير الضرورية",
+      "ux_developer": "تعديلات التجربة والمطورين",
+      "third_party_startup": "عناصر الدخول ووكلاء الطرف الثالث",
+      "indexing": "فهرسة ملفات سطح المكتب"
     },
     "capability": {
       "launchd": "التحكم في الخدمات الخلفية",
@@ -1725,7 +1751,8 @@
       "winget": "أداة ⁦WinGet⁩",
       "defender": "حماية ⁦Defender⁩",
       "firewall": "جدار حماية ⁦Windows⁩",
-      "uac": "التحكم في حساب المستخدم"
+      "uac": "التحكم في حساب المستخدم",
+      "systemd": "مدير خدمات systemd"
     },
     "state": {
       "enabled": "مفعّل",
@@ -1742,7 +1769,9 @@
       "notPresent": "غير موجود",
       "startsAtLogin": "يبدأ مع ⁦Windows⁩",
       "partial": "مطبّق جزئيًا",
-      "unverified": "غير مُتحقَّق منه"
+      "unverified": "غير مُتحقَّق منه",
+      "applied": "مطبق",
+      "notInstalled": "غير مثبت"
     },
     "postureTitle": "وضع النظام",
     "postureCurrent": "{{done}} من أصل {{total}} مُحسّنة",
@@ -1770,7 +1799,15 @@
     "unavailableGroup_two": "غير متاح على هذا النظام ({{count}})",
     "unavailableGroup_few": "غير متاح على هذا النظام ({{count}})",
     "unavailableGroup_many": "غير متاح على هذا النظام ({{count}})",
-    "unavailableGroup_other": "غير متاح على هذا النظام ({{count}})"
+    "unavailableGroup_other": "غير متاح على هذا النظام ({{count}})",
+    "driftedTag": "أعاد النظام ضبطه",
+    "reapplyDrifted": "إعادة تطبيق التعديلات المتغيرة",
+    "driftNotice_one": "تمت إعادة ضبط تعديل واحد ({{formatted}}) خارج DustBunny.",
+    "driftNotice_other": "تمت إعادة ضبط {{formatted}} تعديل مطبق سابقاً خارج DustBunny.",
+    "driftNotice_zero": "لا توجد تعديلات أعيد ضبطها خارج DustBunny.",
+    "driftNotice_two": "تمت إعادة ضبط تعديلين ({{formatted}}) خارج DustBunny.",
+    "driftNotice_few": "تمت إعادة ضبط {{formatted}} تعديلات مطبقة سابقاً خارج DustBunny.",
+    "driftNotice_many": "تمت إعادة ضبط {{formatted}} تعديلاً مطبقاً سابقاً خارج DustBunny."
   },
   "extensions": {
     "paneToggle": "عرض الفاحص",

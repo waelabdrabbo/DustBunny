@@ -39,6 +39,10 @@ pub struct CoverageCounts {
     pub symlinks: u64,
     pub special: u64,
     pub hardlinks: u64,
+    #[serde(default)]
+    pub cow_clones: u64,
+    #[serde(default)]
+    pub cow_shared_bytes: u64,
     pub placeholders: u64,
     pub excluded_entries: u64,
     pub skipped_mounts: u64,

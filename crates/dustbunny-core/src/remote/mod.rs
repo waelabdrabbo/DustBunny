@@ -160,6 +160,8 @@ impl RemoteRun {
                 symlinks: self.progress.symlinks,
                 special: self.progress.special,
                 hardlinks: self.progress.hardlinks,
+                cow_clones: self.progress.cow_clones,
+                cow_shared_bytes: self.progress.cow_shared_bytes,
                 placeholders: self.progress.placeholders,
                 excluded_entries: self.progress.excluded_entries,
                 skipped_mounts: 0,

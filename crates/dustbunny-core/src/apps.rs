@@ -724,7 +724,18 @@ pub fn execute_app_action(
     } else {
         false
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
+        if let Some(cmd) = linux_uninstall_command(app) {
+            run_linux_native_uninstall(&cmd)?;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
     let native_uninstalled = false;
 
     let roots = action_roots(environment, plan);
@@ -736,6 +747,11 @@ pub fn execute_app_action(
                     return Err(Error::safety("a grouped selection has an unreadable path"));
                 };
                 if !path.exists() {
+                    continue;
+                }
+                if environment.platform == PlatformKind::Linux
+                    && is_linux_managed_system_path(&path)
+                {
                     continue;
                 }
                 validate_app_uninstall_path(&path, &roots, data_dir)?;
@@ -753,6 +769,9 @@ pub fn execute_app_action(
             continue;
         }
         let path = plan_item_path(item);
+        if environment.platform == PlatformKind::Linux && is_linux_managed_system_path(&path) {
+            continue;
+        }
         if native_uninstalled && !path.exists() {
             continue;
         }
@@ -1025,6 +1044,249 @@ fn cleanup_windows_registry_remnants(app: &InstalledAppRecord) {
             let _ = del.status();
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinuxUninstallCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub package_manager: String,
+}
+
+fn valid_linux_package_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '+' | ':'))
+        && !value.starts_with('-')
+}
+
+/// Paths owned by Linux package managers or squashfs mounts that DustBunny must
+/// never delete directly from the filesystem.
+pub fn is_linux_managed_system_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let normalized = raw.trim_end_matches('/');
+    [
+        "/usr",
+        "/snap",
+        "/var/lib/flatpak",
+        "/var/lib/snapd",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+    ]
+    .iter()
+    .any(|prefix| normalized == *prefix || normalized.starts_with(&format!("{prefix}/")))
+}
+
+/// Build the native Linux uninstall invocation (`flatpak`, `snap`, `apt-get`,
+/// `dnf`, or `pacman`) for an installed app record.
+pub fn linux_uninstall_command(app: &InstalledAppRecord) -> Option<LinuxUninstallCommand> {
+    let target = app
+        .uninstall_string
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| app.id.trim());
+    if !valid_linux_package_id(target) {
+        return None;
+    }
+    match app.source.as_str() {
+        "flatpak" => Some(LinuxUninstallCommand {
+            program: "flatpak".to_owned(),
+            args: vec![
+                "uninstall".to_owned(),
+                "-y".to_owned(),
+                "--delete-data".to_owned(),
+                target.to_owned(),
+            ],
+            package_manager: "flatpak".to_owned(),
+        }),
+        "snap" => Some(LinuxUninstallCommand {
+            program: "pkexec".to_owned(),
+            args: vec!["snap".to_owned(), "remove".to_owned(), target.to_owned()],
+            package_manager: "snap".to_owned(),
+        }),
+        "dpkg" => Some(LinuxUninstallCommand {
+            program: "pkexec".to_owned(),
+            args: vec![
+                "apt-get".to_owned(),
+                "remove".to_owned(),
+                "-y".to_owned(),
+                target.to_owned(),
+            ],
+            package_manager: "dpkg".to_owned(),
+        }),
+        "rpm" => Some(LinuxUninstallCommand {
+            program: "pkexec".to_owned(),
+            args: vec![
+                "dnf".to_owned(),
+                "remove".to_owned(),
+                "-y".to_owned(),
+                target.to_owned(),
+            ],
+            package_manager: "rpm".to_owned(),
+        }),
+        "pacman" => Some(LinuxUninstallCommand {
+            program: "pkexec".to_owned(),
+            args: vec![
+                "pacman".to_owned(),
+                "-R".to_owned(),
+                "--noconfirm".to_owned(),
+                target.to_owned(),
+            ],
+            package_manager: "pacman".to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+pub fn parse_flatpak_list(output: &str) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split('\t');
+        let Some(app_id) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let name = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(app_id);
+        let version = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        out.push((app_id.to_owned(), name.to_owned(), version));
+    }
+    out
+}
+
+pub fn parse_snap_list(output: &str) -> Vec<(String, Option<String>)> {
+    const SYSTEM_SNAPS: &[&str] = &[
+        "bare",
+        "core",
+        "core18",
+        "core20",
+        "core22",
+        "core24",
+        "snapd",
+        "gtk-common-themes",
+        "mesa-2404",
+    ];
+    let mut out = Vec::new();
+    for (idx, line) in output.lines().enumerate() {
+        if idx == 0 && line.to_ascii_lowercase().starts_with("name") {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        let Some(&name) = cols.first() else {
+            continue;
+        };
+        if SYSTEM_SNAPS.contains(&name)
+            || name.starts_with("gnome-")
+            || name.starts_with("kde-frameworks-")
+        {
+            continue;
+        }
+        let version = cols.get(1).map(|v| (*v).to_owned());
+        out.push((name.to_owned(), version));
+    }
+    out
+}
+
+pub fn parse_dpkg_owner(output: &str) -> Option<String> {
+    let first = output.lines().next()?.trim();
+    let (pkg, _) = first.split_once(':')?;
+    let pkg = pkg.split(':').next()?.trim();
+    valid_linux_package_id(pkg).then(|| pkg.to_owned())
+}
+
+pub fn parse_rpm_owner(output: &str) -> Option<String> {
+    let first = output.lines().next()?.trim();
+    if first.contains("not owned") || first.is_empty() {
+        return None;
+    }
+    valid_linux_package_id(first).then(|| first.to_owned())
+}
+
+pub fn parse_pacman_owner(output: &str) -> Option<String> {
+    let first = output.lines().next()?.trim();
+    let (_, rest) = first.split_once("is owned by ")?;
+    let pkg = rest.split_whitespace().next()?.trim();
+    valid_linux_package_id(pkg).then(|| pkg.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux_native_uninstall(cmd: &LinuxUninstallCommand) -> Result<()> {
+    let output = std::process::Command::new(&cmd.program)
+        .args(&cmd.args)
+        .output()
+        .map_err(|err| {
+            Error::Io(std::io::Error::new(
+                err.kind(),
+                format!(
+                    "could not launch {} uninstaller: {err}",
+                    cmd.package_manager
+                ),
+            ))
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("dismissed") || lower.contains("cancel") {
+            return Err(Error::Canceled);
+        }
+        return Err(Error::internal(if stderr.is_empty() {
+            format!(
+                "{} uninstall failed with status {}",
+                cmd.package_manager,
+                output.status.code().unwrap_or(-1)
+            )
+        } else {
+            format!("{} uninstall failed: {stderr}", cmd.package_manager)
+        }));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_distro_package(binary: &str) -> Option<(String, String)> {
+    if binary.is_empty() || !binary.starts_with('/') {
+        return None;
+    }
+    if let Ok(out) = std::process::Command::new("dpkg")
+        .args(["-S", binary])
+        .output()
+        && out.status.success()
+        && let Some(pkg) = parse_dpkg_owner(&String::from_utf8_lossy(&out.stdout))
+    {
+        return Some(("dpkg".to_owned(), pkg));
+    }
+    if let Ok(out) = std::process::Command::new("rpm")
+        .args(["-qf", "--qf", "%{NAME}\n", binary])
+        .output()
+        && out.status.success()
+        && let Some(pkg) = parse_rpm_owner(&String::from_utf8_lossy(&out.stdout))
+    {
+        return Some(("rpm".to_owned(), pkg));
+    }
+    if let Ok(out) = std::process::Command::new("pacman")
+        .args(["-Qo", binary])
+        .output()
+        && out.status.success()
+        && let Some(pkg) = parse_pacman_owner(&String::from_utf8_lossy(&out.stdout))
+    {
+        return Some(("pacman".to_owned(), pkg));
+    }
+    None
 }
 
 pub fn preference_domains(items: &[AppPlanItem]) -> Vec<String> {
@@ -3220,25 +3482,80 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         }
     }
     let mut records = Vec::with_capacity(apps.len());
+    #[cfg(target_os = "linux")]
+    let flatpak_versions: HashMap<String, (String, Option<String>)> =
+        std::process::Command::new("flatpak")
+            .args(["list", "--app", "--columns=application,name,version"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| {
+                parse_flatpak_list(&String::from_utf8_lossy(&out.stdout))
+                    .into_iter()
+                    .map(|(id, name, ver)| (id, (name, ver)))
+                    .collect()
+            })
+            .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let snap_versions: HashMap<String, Option<String>> = std::process::Command::new("snap")
+        .arg("list")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            parse_snap_list(&String::from_utf8_lossy(&out.stdout))
+                .into_iter()
+                .collect()
+        })
+        .unwrap_or_default();
+
     for app in apps {
         let mut artifacts = Vec::new();
         let mut install_path = app.install_path.clone();
-        if app.source == "flatpak"
-            && let Some(install) = flatpak_install_dir(environment, &app.id)
-        {
-            install_path = install.display().to_string();
-            push_artifact(&mut artifacts, install, AppArtifactKind::Bundle, Vec::new());
+        #[allow(unused_mut)]
+        let mut source = app.source.clone();
+        #[allow(unused_mut)]
+        let mut version: Option<String> = None;
+        let mut uninstall_string: Option<String> = None;
+        #[allow(unused_mut)]
+        let mut name = app.name.clone();
+
+        if source == "flatpak" {
+            uninstall_string = Some(app.id.clone());
+            #[cfg(target_os = "linux")]
+            if let Some((fp_name, fp_ver)) = flatpak_versions.get(&app.id) {
+                if name == app.id {
+                    name = fp_name.clone();
+                }
+                version = fp_ver.clone();
+            }
+            if let Some(install) = flatpak_install_dir(environment, &app.id) {
+                install_path = install.display().to_string();
+                push_artifact(&mut artifacts, install, AppArtifactKind::Bundle, Vec::new());
+            }
         }
-        if app.source == "snap"
-            && let Some(install) = snap_install_path(&app.id)
-        {
-            install_path = install.display().to_string();
-            push_artifact(&mut artifacts, install, AppArtifactKind::Bundle, Vec::new());
+        if source == "snap" {
+            uninstall_string = Some(app.id.clone());
+            #[cfg(target_os = "linux")]
+            if let Some(snap_ver) = snap_versions.get(&app.id) {
+                version = snap_ver.clone();
+            }
+            if let Some(install) = snap_install_path(&app.id) {
+                install_path = install.display().to_string();
+                push_artifact(&mut artifacts, install, AppArtifactKind::Bundle, Vec::new());
+            }
         }
         if install_path.is_empty()
             && let Some(program) = app.exec.as_deref().and_then(exec_program)
         {
             install_path = program;
+        }
+        #[cfg(target_os = "linux")]
+        if source == "desktop"
+            && let Some((pkg_mgr, pkg_name)) = detect_linux_distro_package(&install_path)
+        {
+            source = pkg_mgr;
+            uninstall_string = Some(pkg_name);
         }
         if install_path.is_empty() {
             install_path = app.install_path.clone();
@@ -3265,8 +3582,8 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             let Some(root) = root else {
                 continue;
             };
-            for name in [&app.id, &app.name] {
-                let path = root.join(name);
+            for candidate_name in [&app.id, &name] {
+                let path = root.join(candidate_name);
                 if path.exists() {
                     push_artifact(&mut artifacts, path, kind, Vec::new());
                 }
@@ -3274,13 +3591,13 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         }
         records.push(InstalledAppRecord {
             id: app.id,
-            name: app.name,
-            version: None,
+            name,
+            version,
             publisher: None,
             install_path,
-            source: app.source,
+            source,
             cask_name: None,
-            uninstall_string: None,
+            uninstall_string,
             quiet_uninstall_string: None,
             registry_key: None,
             last_used: None,
@@ -3375,7 +3692,12 @@ fn finalize_fast(
         record.sizes_pending = any_pending;
         recompute_totals(record);
         record.running = environment.running.is_running(&record.install_path);
-        record.protected = is_protected_app(&record.install_path, &record.id, &record.name);
+        record.protected = is_protected_app_for_source(
+            &record.install_path,
+            &record.id,
+            &record.name,
+            &record.source,
+        );
         if record.last_used.is_none() {
             record.last_used = meta
                 .and_then(|entry| entry.last_used)
@@ -3395,6 +3717,10 @@ fn finalize_fast(
 }
 
 fn is_protected_app(install_path: &str, id: &str, name: &str) -> bool {
+    is_protected_app_for_source(install_path, id, name, "")
+}
+
+fn is_protected_app_for_source(install_path: &str, id: &str, name: &str, source: &str) -> bool {
     let identifier = id.trim().to_ascii_lowercase();
     if identifier == "com.apple" || identifier.starts_with("com.apple.") {
         return true;
@@ -3418,7 +3744,11 @@ fn is_protected_app(install_path: &str, id: &str, name: &str) -> bool {
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_ascii_lowercase();
+    let linux_pkg_managed = matches!(source, "dpkg" | "rpm" | "pacman");
     for prefix in ["/system", "/usr", "c:/windows"] {
+        if prefix == "/usr" && linux_pkg_managed {
+            continue;
+        }
         if normalized == prefix || normalized.starts_with(&format!("{prefix}/")) {
             return true;
         }
@@ -5691,5 +6021,113 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
         assert!(resources.join("en.lproj").exists());
         assert!(resources.join("fr.lproj").exists());
         assert!(!resources.join("de.lproj").exists());
+    }
+
+    #[test]
+    fn linux_native_uninstaller_parsers_commands_and_system_guards() {
+        let flatpaks = parse_flatpak_list(
+            "org.mozilla.firefox\tFirefox\t126.0\ncom.spotify.Client\tSpotify\t1.2.3\n",
+        );
+        assert_eq!(flatpaks.len(), 2);
+        assert_eq!(
+            flatpaks[0],
+            (
+                "org.mozilla.firefox".to_owned(),
+                "Firefox".to_owned(),
+                Some("126.0".to_owned())
+            )
+        );
+
+        let snaps = parse_snap_list(
+            "Name               Version    Rev    Tracking\nbare               1.0        5      latest/stable\ncore22             20240101   1122   latest/stable\ngnome-42-2204      0+git      141    latest/stable\nfirefox            126.0      4200   latest/stable\n",
+        );
+        assert_eq!(
+            snaps,
+            vec![("firefox".to_owned(), Some("126.0".to_owned()))]
+        );
+
+        assert_eq!(
+            parse_dpkg_owner("firefox: /usr/bin/firefox\n"),
+            Some("firefox".to_owned())
+        );
+        assert_eq!(parse_rpm_owner("gimp\n"), Some("gimp".to_owned()));
+        assert_eq!(
+            parse_rpm_owner("file /tmp/foo is not owned by any package\n"),
+            None
+        );
+        assert_eq!(
+            parse_pacman_owner("/usr/bin/vlc is owned by vlc 3.0.20-1\n"),
+            Some("vlc".to_owned())
+        );
+
+        assert!(is_linux_managed_system_path(Path::new("/usr/bin/firefox")));
+        assert!(is_linux_managed_system_path(Path::new("/snap/firefox")));
+        assert!(is_linux_managed_system_path(Path::new(
+            "/var/lib/flatpak/app/org.mozilla.firefox"
+        )));
+        assert!(!is_linux_managed_system_path(Path::new(
+            "/home/alex/.var/app/org.mozilla.firefox"
+        )));
+        assert!(!is_linux_managed_system_path(Path::new(
+            "/home/alex/.config/firefox"
+        )));
+
+        let base = |id: &str, source: &str, uninstall: Option<&str>| InstalledAppRecord {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            version: None,
+            publisher: None,
+            install_path: "/usr/bin/app".to_owned(),
+            source: source.to_owned(),
+            cask_name: None,
+            uninstall_string: uninstall.map(str::to_owned),
+            quiet_uninstall_string: None,
+            registry_key: None,
+            last_used: None,
+            bundle_bytes: 0,
+            data_bytes: 0,
+            review_bytes: 0,
+            total_bytes: 0,
+            running: false,
+            protected: false,
+            sizes_pending: false,
+            icon_hint: None,
+            artifacts: Vec::new(),
+        };
+
+        let fp = linux_uninstall_command(&base("org.mozilla.firefox", "flatpak", None)).unwrap();
+        assert_eq!(fp.program, "flatpak");
+        assert_eq!(
+            fp.args,
+            vec!["uninstall", "-y", "--delete-data", "org.mozilla.firefox"]
+        );
+
+        let sp = linux_uninstall_command(&base("firefox", "snap", None)).unwrap();
+        assert_eq!(sp.program, "pkexec");
+        assert_eq!(sp.args, vec!["snap", "remove", "firefox"]);
+
+        let dp = linux_uninstall_command(&base("vlc", "dpkg", Some("vlc"))).unwrap();
+        assert_eq!(dp.program, "pkexec");
+        assert_eq!(dp.args, vec!["apt-get", "remove", "-y", "vlc"]);
+
+        let rp = linux_uninstall_command(&base("gimp", "rpm", Some("gimp"))).unwrap();
+        assert_eq!(rp.args, vec!["dnf", "remove", "-y", "gimp"]);
+
+        let pm = linux_uninstall_command(&base("htop", "pacman", Some("htop"))).unwrap();
+        assert_eq!(pm.args, vec!["pacman", "-R", "--noconfirm", "htop"]);
+
+        assert!(linux_uninstall_command(&base("bad; rm -rf /", "flatpak", None)).is_none());
+        assert!(!is_protected_app_for_source(
+            "/usr/bin/vlc",
+            "vlc",
+            "VLC",
+            "dpkg"
+        ));
+        assert!(is_protected_app_for_source(
+            "/usr/bin/vlc",
+            "vlc",
+            "VLC",
+            "desktop"
+        ));
     }
 }

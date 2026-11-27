@@ -5,8 +5,8 @@
 //! mechanism is refused even if someone adds it by mistake.
 
 use super::types::{
-    Catalog, LaunchdDomain, MacOperation, Operation, PresetTier, RegistryHive, Risk,
-    TargetPlatform, Tweak, WindowsOperation,
+    Catalog, LaunchdDomain, LinuxOperation, MacOperation, Operation, PresetTier, RegistryHive,
+    Risk, SystemdScope, TargetPlatform, Tweak, WindowsOperation,
 };
 use crate::{Error, Result};
 
@@ -160,6 +160,79 @@ const PROTECTED_WIN_TASK_PARTS: &[&str] = &[
     "appidcertstorecheck",
 ];
 
+const PROTECTED_LINUX_UNITS: &[&str] = &[
+    "NetworkManager.service",
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+    "systemd-journald.service",
+    "systemd-logind.service",
+    "systemd-udevd.service",
+    "dbus.service",
+    "dbus-broker.service",
+    "sshd.service",
+    "ssh.service",
+    "ufw.service",
+    "firewalld.service",
+    "nftables.service",
+    "iptables.service",
+    "apparmor.service",
+    "polkit.service",
+    "gdm.service",
+    "gdm3.service",
+    "sddm.service",
+    "lightdm.service",
+    "display-manager.service",
+    "apt-daily-upgrade.timer",
+    "unattended-upgrades.service",
+    "dnf-automatic.timer",
+];
+
+const PROTECTED_LINUX_PREFIXES: &[&str] = &[
+    "systemd-network",
+    "systemd-resolved",
+    "systemd-journal",
+    "systemd-logind",
+    "systemd-udev",
+    "network",
+    "firewall",
+    "apparmor",
+    "selinux",
+    "auditd",
+    "polkit",
+    "ssh",
+    "ufw",
+];
+
+const ALLOWED_MAC_RESTART_PROCESSES: &[&str] = &["Finder", "Dock", "SystemUIServer"];
+
+pub fn protected_linux_unit(unit: &str) -> Option<String> {
+    if PROTECTED_LINUX_UNITS
+        .iter()
+        .any(|protected| protected.eq_ignore_ascii_case(unit))
+    {
+        return Some(format!("{unit} is a protected Linux system unit."));
+    }
+    let lowered = lower(unit);
+    for prefix in PROTECTED_LINUX_PREFIXES {
+        if lowered.starts_with(&lower(prefix)) {
+            return Some(format!("{unit} belongs to a protected Linux subsystem."));
+        }
+    }
+    None
+}
+
+fn valid_systemd_unit(unit: &str) -> bool {
+    !unit.is_empty()
+        && unit.len() <= 160
+        && unit
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '@'))
+        && (unit.ends_with(".service")
+            || unit.ends_with(".timer")
+            || unit.ends_with(".socket")
+            || unit.ends_with(".path"))
+}
+
 fn lower(value: &str) -> String {
     value.to_ascii_lowercase()
 }
@@ -283,6 +356,11 @@ pub fn operation_problem(tweak: &Tweak) -> Option<String> {
                 {
                     return Some("Invalid defaults domain or key.".to_owned());
                 }
+                if let Some(proc_name) = defaults.restart_process.as_deref()
+                    && !ALLOWED_MAC_RESTART_PROCESSES.contains(&proc_name)
+                {
+                    return Some(format!("Unsupported process restart target: {proc_name}."));
+                }
                 None
             }
             MacOperation::SpotlightIndex => None,
@@ -383,10 +461,19 @@ pub fn operation_problem(tweak: &Tweak) -> Option<String> {
                 None
             }
         },
+        (Operation::Linux(op), TargetPlatform::Linux) => match op {
+            LinuxOperation::SystemdUnit(unit_op) => {
+                if !valid_systemd_unit(&unit_op.unit) {
+                    return Some(format!("Invalid systemd unit name: {}", unit_op.unit));
+                }
+                protected_linux_unit(&unit_op.unit)
+            }
+        },
         (Operation::MacOs(_), _) => Some("macOS operation in a non-macOS catalog.".to_owned()),
         (Operation::Windows(_), _) => {
             Some("Windows operation in a non-Windows catalog.".to_owned())
         }
+        (Operation::Linux(_), _) => Some("Linux operation in a non-Linux catalog.".to_owned()),
     }
 }
 
@@ -403,6 +490,7 @@ pub fn expected_admin(tweak: &Tweak) -> bool {
         Operation::Windows(WindowsOperation::ScheduledTask(_)) => true,
         Operation::Windows(WindowsOperation::Startup(op)) => op.hive == RegistryHive::LocalMachine,
         Operation::Windows(WindowsOperation::PowerPlan(_)) => false,
+        Operation::Linux(LinuxOperation::SystemdUnit(op)) => op.scope == SystemdScope::System,
     }
 }
 

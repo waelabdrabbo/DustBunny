@@ -14,6 +14,7 @@ import TextButton from "@/components/TextButton";
 import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
 import StatList, { type Stat } from "@/components/StatList";
+import VisualTreeDiff from "./VisualTreeDiff";
 /** Rows shown per list; a run records far more than a pane can show. */
 const VISIBLE_ROWS = 6;
 
@@ -39,7 +40,9 @@ export default function CompareDetail({
     pair: string;
     tab: ChangeTab;
   } | null>(null);
+  const [visualTree, setVisualTree] = useState(false);
   const picked = choice?.pair === pair ? choice.tab : null;
+  const treeCount = data.folder_changes.length + data.file_changes.length;
   const tabs = (
     [
       { id: "files", count: data.file_changes.length },
@@ -146,21 +149,46 @@ export default function CompareDetail({
             <p className="compare-note">{t("history.noCatalogChanges")}</p>
           ) : (
             <>
-              {tabs.length > 1 ? (
-                <SegmentedControl
-                  className="compare-tabs"
-                  label={t("history.changes")}
-                  value={active}
-                  onChange={(tab) => setChoice({ pair, tab })}
-                  options={tabs.map((tab) => ({
-                    value: tab.id,
-                    label: t(tabLabelKey[tab.id], {
-                      formatted: formatCount(tab.count, locale),
-                    }),
-                  }))}
-                />
+              {tabs.length > 1 || treeCount > 0 ? (
+                <div className="compare-controls-row">
+                  {tabs.length > 1 ? (
+                    <SegmentedControl
+                      className="compare-tabs"
+                      label={t("history.changes")}
+                      value={active}
+                      onChange={(tab) => {
+                        setVisualTree(false);
+                        setChoice({ pair, tab });
+                      }}
+                      options={tabs.map((tab) => ({
+                        value: tab.id,
+                        label: t(tabLabelKey[tab.id], {
+                          formatted: formatCount(tab.count, locale),
+                        }),
+                      }))}
+                    />
+                  ) : null}
+                  {treeCount > 0 ? (
+                    <TextButton
+                      type="button"
+                      onClick={() => setVisualTree((prev) => !prev)}
+                    >
+                      {visualTree
+                        ? t("history.changes")
+                        : t("history.tabTree", {
+                            formatted: formatCount(treeCount, locale),
+                          })}
+                    </TextButton>
+                  ) : null}
+                </div>
               ) : null}
-              {active === "types" ? (
+              {visualTree && treeCount > 0 ? (
+                <VisualTreeDiff
+                  folders={data.folder_changes}
+                  files={data.file_changes}
+                  locale={locale}
+                />
+              ) : active === "types" ? (
                 <TypeSection
                   rows={data.type_changes}
                   locale={locale}

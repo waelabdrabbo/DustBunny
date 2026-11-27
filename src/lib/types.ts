@@ -126,6 +126,8 @@ export interface ScanProgress {
   symlinks: number;
   special: number;
   hardlinks: number;
+  cow_clones?: number;
+  cow_shared_bytes?: number;
   placeholders: number;
   excluded_entries: number;
   skipped_mounts: number;
@@ -433,6 +435,8 @@ export interface CoverageCounts {
   symlinks: number;
   special: number;
   hardlinks: number;
+  cow_clones?: number;
+  cow_shared_bytes?: number;
   placeholders: number;
   excluded_entries: number;
   skipped_mounts: number;
@@ -1181,6 +1185,7 @@ export interface StartScanRequest {
   cross_filesystems?: boolean;
   exclude_patterns?: string[];
   live_updates?: boolean;
+  privileged?: boolean;
   save?: boolean;
   source?: StartSource;
 }
@@ -1289,7 +1294,7 @@ export interface DebloatCapability {
 }
 
 export interface DebloatOsInfo {
-  platform: "macos" | "windows" | "unsupported";
+  platform: "macos" | "windows" | "linux" | "unsupported";
   supported: boolean;
   name: string;
   version: string;
@@ -1322,6 +1327,8 @@ export interface DebloatTweak {
   enable_blocked_reason: string | null;
   managed: boolean;
   apply_enables?: boolean;
+  drifted?: boolean;
+  desired_enabled?: boolean | null;
   targets?: string[];
 }
 
@@ -1354,6 +1361,7 @@ export interface DebloatCounts {
   requires_admin: number;
   restart_required: number;
   managed: number;
+  drifted?: number;
 }
 
 export interface DebloatBaselineView {
@@ -1365,7 +1373,7 @@ export interface DebloatBaselineView {
 /** The catalog definition stored with a history item, not its live view. */
 export interface DebloatCatalogTweak {
   id: string;
-  platform: "macos" | "windows" | "unsupported";
+  platform: "macos" | "windows" | "linux" | "unsupported";
   category: string;
   name: string;
   summary: string;
@@ -1401,7 +1409,7 @@ export interface DebloatHistoryRecord {
   kind: DebloatHistoryKind;
   started_at: string;
   finished_at: string;
-  platform: "macos" | "windows" | "unsupported";
+  platform: "macos" | "windows" | "linux" | "unsupported";
   os_name: string;
   dry_run: boolean;
   status: DebloatRecordStatus;
@@ -1434,7 +1442,7 @@ export interface DebloatPlanItem {
 
 export interface DebloatPlan {
   token: string;
-  platform: "macos" | "windows" | "unsupported";
+  platform: "macos" | "windows" | "linux" | "unsupported";
   os_name: string;
   changes: DebloatPlanItem[];
   skipped: DebloatPlanItem[];

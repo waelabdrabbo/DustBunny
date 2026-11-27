@@ -4,9 +4,11 @@
 //! modules only translate validated operations into native system calls.
 
 pub mod catalog;
+pub mod catalog_linux;
 pub mod catalog_macos;
 pub mod catalog_windows;
 pub mod detect;
+pub mod linux;
 pub mod macos;
 pub mod plan;
 pub mod runner;
@@ -18,7 +20,7 @@ pub mod windows;
 pub use catalog::{catalog_for, validate};
 pub use plan::{
     ApplyResult, DebloatExecutor, apply_selection, build_plan, empty_overview, overview,
-    restore_all, restore_from_history,
+    overview_with_desired, restore_all, restore_from_history,
 };
 pub use store::DebloatStore;
 pub use types::*;
@@ -39,6 +41,11 @@ pub fn current_executor(data_root: &Path) -> Option<Box<dyn DebloatExecutor>> {
             runner::system_runner(),
             data_root.to_path_buf(),
         )));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = data_root;
+        return Some(Box::new(linux::LinuxExecutor::new(runner::system_runner())));
     }
     #[allow(unreachable_code)]
     {

@@ -35,11 +35,14 @@ export const capabilityLabelKey: Record<string, string> = {
   defender: "debloat.capability.defender",
   firewall: "debloat.capability.firewall",
   uac: "debloat.capability.uac",
+  systemd: "debloat.capability.systemd",
 };
 
 const stateLabelKeys: Record<string, string> = {
   Enabled: "debloat.state.enabled",
   Disabled: "debloat.state.disabled",
+  Applied: "debloat.state.applied",
+  "Not installed": "debloat.state.notInstalled",
   "Indexing on": "debloat.state.indexingOn",
   "Indexing off": "debloat.state.indexingOff",
   Default: "debloat.state.default",

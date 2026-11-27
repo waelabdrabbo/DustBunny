@@ -72,7 +72,9 @@
     "quickLook": "Quick Look",
     "clear": "Clear",
     "dismiss": "Dismiss",
-    "localOnly": "Files stay on this computer."
+    "localOnly": "Files stay on this computer.",
+    "expand": "Expand",
+    "collapse": "Collapse"
   },
   "drop": {
     "title": "Drop to scan",
@@ -272,7 +274,9 @@
     "saved": "Saved to history",
     "biggestSoFar": "Largest so far: {{name}} · {{size}}",
     "locations": "{{count}} locations",
-    "heaviestSoFar": "Largest so far"
+    "heaviestSoFar": "Largest so far",
+    "rescanPrivileged": "Rescan as administrator",
+    "liveDegraded": "Periodic updates"
   },
   "chart": {
     "sunburst": "Sunburst",
@@ -310,7 +314,14 @@
     "reclaimableFolder": "Contains reclaimable",
     "reclaimableKeep": "Keep",
     "exportPng": "Save chart as PNG",
-    "exportPngSuccess": "Chart image saved"
+    "exportPngSuccess": "Chart image saved",
+    "tableView": "Table",
+    "columnsView": "Columns",
+    "filterLabel": "Filter chart items",
+    "filterPlaceholder": "Filter: *.log, >100mb, <30d, -*.tmp",
+    "filterMatches_one": "{{formatted}} match",
+    "filterMatches_other": "{{formatted}} matches",
+    "filterEmpty": "No items match this filter"
   },
   "inspector": {
     "resize": "Resize details panel",
@@ -358,7 +369,10 @@
     "deletedMany_other": "{{count}} items deleted permanently",
     "filterPlaceholder": "Filter this folder…",
     "filterLabel": "Filter items in this folder",
-    "collectorMode": "Collector delete mode"
+    "collectorMode": "Collector delete mode",
+    "name": "Name",
+    "share": "Share",
+    "modified": "Modified"
   },
   "coverage": {
     "title": "Coverage",
@@ -511,7 +525,12 @@
     "showMore_other": "Show {{count}} more",
     "catalogNote": "Only the largest folders and files recorded by each scan are compared; changes outside those lists are reflected in the totals only.",
     "detailMissing": "Only totals were recorded for at least one of these scans, so folders, files, and types cannot be compared. Compare two newer scans to see detailed changes.",
-    "sparklineLabel": "Space over time: {{first}} → {{last}} across {{count}} scans"
+    "sparklineLabel": "Space over time: {{first}} → {{last}} across {{count}} scans",
+    "tabTree": "Visual tree ({{formatted}})",
+    "visualTreeDiff": "Visual side-by-side tree diff",
+    "baseSnapshot": "Base",
+    "targetSnapshot": "Target",
+    "netChange": "Change"
   },
   "cleanup": {
     "title": "Cleanup",
@@ -1578,7 +1597,10 @@
       "ads": "Ads, recommendations, and suggestions",
       "start_taskbar": "Start menu and taskbar",
       "privacy": "Privacy-related settings",
-      "windows_features": "Unnecessary Windows features"
+      "windows_features": "Unnecessary Windows features",
+      "ux_developer": "UX and developer tweaks",
+      "third_party_startup": "Third-party login items and agents",
+      "indexing": "Desktop file indexing"
     },
     "capability": {
       "launchd": "Background service control",
@@ -1589,7 +1611,8 @@
       "winget": "WinGet",
       "defender": "Microsoft Defender",
       "firewall": "Windows Firewall",
-      "uac": "User Account Control"
+      "uac": "User Account Control",
+      "systemd": "systemd service manager"
     },
     "state": {
       "enabled": "Enabled",
@@ -1606,7 +1629,9 @@
       "notPresent": "Not present",
       "startsAtLogin": "Starts with Windows",
       "partial": "Partially applied",
-      "unverified": "Unverified"
+      "unverified": "Unverified",
+      "applied": "Applied",
+      "notInstalled": "Not installed"
     },
     "postureTitle": "System posture",
     "postureCurrent": "{{done}} of {{total}} optimized",
@@ -1626,7 +1651,11 @@
     "viewPending": "View pending",
     "resetFilters": "Reset filters",
     "unavailableGroup_one": "Unavailable on this system ({{count}})",
-    "unavailableGroup_other": "Unavailable on this system ({{count}})"
+    "unavailableGroup_other": "Unavailable on this system ({{count}})",
+    "driftedTag": "Reset by OS",
+    "reapplyDrifted": "Re-apply drifted tweaks",
+    "driftNotice_one": "{{formatted}} previously applied tweak was reset outside DustBunny.",
+    "driftNotice_other": "{{formatted}} previously applied tweaks were reset outside DustBunny."
   },
   "extensions": {
     "paneToggle": "Inspector view",

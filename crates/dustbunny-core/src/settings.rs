@@ -208,6 +208,7 @@ impl Settings {
             cross_filesystems: self.cross_filesystems,
             follow_symlinks: false,
             use_mft: false,
+            privileged: false,
             exclude_patterns: self.exclude_patterns.clone(),
             exclude_app_data: true,
             workers: crate::scan::default_workers(),

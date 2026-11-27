@@ -30,6 +30,30 @@ use tauri::{AppHandle, Emitter};
 /// How often a live batch writes the watcher's figures back to the record. The
 /// measurement the scan took is never rewritten, and pausing flushes the rest.
 const PERSIST_INTERVAL: Duration = Duration::from_secs(20);
+const DEGRADED_POLL_INTERVAL: Duration = Duration::from_secs(15);
+
+pub(crate) const WATCH_LIMIT_HINT: &str = "Filesystem watch limit reached (fs.inotify.max_user_watches). Falling back to periodic top-level updates.";
+
+pub(crate) fn is_watch_limit_error(err: &notify::Error) -> bool {
+    if matches!(err.kind, notify::ErrorKind::MaxFilesWatch) {
+        return true;
+    }
+    if let notify::ErrorKind::Io(io_err) = &err.kind
+        && io_err.raw_os_error() == Some(28)
+    {
+        return true;
+    }
+    is_watch_limit_message(&err.to_string())
+}
+
+pub(crate) fn is_watch_limit_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("maxfileswatch")
+        || lower.contains("max_user_watches")
+        || lower.contains("inotify")
+        || lower.contains("no space left on device")
+        || lower.contains("too many open files")
+}
 
 #[derive(Clone)]
 pub struct LiveConfig {
@@ -292,10 +316,40 @@ fn run(
             let _ = tx.try_send(());
         })
         .map_err(|err| Error::internal(format!("cannot create filesystem watcher: {err}")))?;
+    let mut degraded_polling = false;
     for (root, _) in &config.roots {
-        watcher
-            .watch(root, RecursiveMode::Recursive)
-            .map_err(|err| Error::internal(format!("cannot watch {}: {err}", root.display())))?;
+        if let Err(err) = watcher.watch(root, RecursiveMode::Recursive) {
+            if is_watch_limit_error(&err) {
+                tracing::warn!(
+                    ?err,
+                    root = %root.display(),
+                    "watch limit reached; degrading to non-recursive watch and periodic polling"
+                );
+                let _ = watcher.watch(root, RecursiveMode::NonRecursive);
+                degraded_polling = true;
+            } else {
+                return Err(Error::internal(format!(
+                    "cannot watch {}: {err}",
+                    root.display()
+                )));
+            }
+        }
+    }
+    if degraded_polling {
+        let mut live = view.live();
+        live.enabled = true;
+        live.state = "degraded".to_owned();
+        view.set_live(live.clone());
+        let _ = app.emit(
+            "scan-live-changed",
+            json!({
+                "scan_id": view.id,
+                "live": live,
+                "warning": WATCH_LIMIT_HINT,
+                "degraded": true,
+                "revision": view.revision(),
+            }),
+        );
     }
 
     let excludes = build_excludes_for_roots(&config.options.exclude_patterns, &config.roots);
@@ -310,6 +364,7 @@ fn run(
     let mut last_event = Instant::now();
     let mut last_process = Instant::now();
     let mut last_persist = Instant::now() - Duration::from_secs(30);
+    let mut last_degraded_poll = Instant::now();
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -337,18 +392,42 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if let Some(error) = watcher_error.lock().ok().and_then(|mut slot| slot.take()) {
-            let mut live = view.live();
-            live.state = "out_of_sync".to_owned();
-            view.set_live(live.clone());
-            let _ = app.emit(
-                "scan-live-changed",
-                json!({
-                    "scan_id": view.id,
-                    "live": live,
-                    "error": error,
-                    "revision": view.revision(),
-                }),
-            );
+            if is_watch_limit_message(&error) {
+                degraded_polling = true;
+                let mut live = view.live();
+                live.state = "degraded".to_owned();
+                view.set_live(live.clone());
+                let _ = app.emit(
+                    "scan-live-changed",
+                    json!({
+                        "scan_id": view.id,
+                        "live": live,
+                        "warning": WATCH_LIMIT_HINT,
+                        "degraded": true,
+                        "revision": view.revision(),
+                    }),
+                );
+            } else {
+                let mut live = view.live();
+                live.state = "out_of_sync".to_owned();
+                view.set_live(live.clone());
+                let _ = app.emit(
+                    "scan-live-changed",
+                    json!({
+                        "scan_id": view.id,
+                        "live": live,
+                        "error": error,
+                        "revision": view.revision(),
+                    }),
+                );
+            }
+        }
+        if degraded_polling && last_degraded_poll.elapsed() >= DEGRADED_POLL_INTERVAL {
+            for (root, _) in &roots {
+                pending.insert(root.clone());
+            }
+            last_degraded_poll = Instant::now();
+            last_event = Instant::now() - Duration::from_secs(1);
         }
 
         let due = !pending.is_empty()
@@ -397,6 +476,8 @@ fn run(
                 live.enabled = true;
                 live.state = if stats.errors {
                     "out_of_sync".to_owned()
+                } else if degraded_polling {
+                    "degraded".to_owned()
                 } else {
                     "watching".to_owned()
                 };
@@ -433,7 +514,7 @@ fn run(
     }
     drop(watcher);
     let mut live = view.live();
-    if live.state == "watching" || live.state == "out_of_sync" {
+    if live.state == "watching" || live.state == "out_of_sync" || live.state == "degraded" {
         live.state = "paused".to_owned();
         view.set_live(live.clone());
     }
@@ -1251,5 +1332,20 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(tree.nodes[root as usize].flags & dustbunny_core::platform::FLAG_DENIED != 0);
+    }
+
+    #[test]
+    fn detects_linux_inotify_watch_limit_errors() {
+        assert!(is_watch_limit_error(&notify::Error::new(
+            notify::ErrorKind::MaxFilesWatch
+        )));
+        assert!(is_watch_limit_error(&notify::Error::io(
+            std::io::Error::from_raw_os_error(28)
+        )));
+        assert!(is_watch_limit_message(
+            "inotify watch limit reached (fs.inotify.max_user_watches)"
+        ));
+        assert!(is_watch_limit_message("No space left on device"));
+        assert!(!is_watch_limit_message("permission denied"));
     }
 }

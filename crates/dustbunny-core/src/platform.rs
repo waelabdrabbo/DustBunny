@@ -18,6 +18,15 @@ pub const FLAG_MOUNT_SKIPPED: u16 = 1 << 7;
 pub const FLAG_SPECIAL: u16 = 1 << 8;
 pub const FLAG_SCAN_ROOT: u16 = 1 << 9;
 pub const FLAG_EXCLUDED: u16 = 1 << 10;
+pub const FLAG_COW_CLONE: u16 = 1 << 11;
+
+/// Physical extent location for copy-on-write clone / reflink accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PhysicalExtent {
+    pub physical_offset: u64,
+    pub length: u64,
+    pub shared: bool,
+}
 
 /// File identity used to deduplicate hard links without opening every file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -415,6 +424,123 @@ pub fn crosses_filesystem(root_device: u64, metadata: &Metadata) -> bool {
     }
 }
 
+/// Query the first physical extent of a regular file for APFS clone / Btrfs & XFS
+/// reflink deduplication. Returns `None` on filesystems or platforms without
+/// physical extent reporting.
+#[cfg(target_os = "macos")]
+pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalExtent> {
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct Log2Phys {
+        l2p_flags: u32,
+        l2p_contigbytes: libc::off_t,
+        l2p_devoffset: libc::off_t,
+    }
+
+    const F_LOG2PHYS_EXT: libc::c_int = 65;
+
+    let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let fd = unsafe {
+        libc::open(
+            raw.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut info = Log2Phys {
+        l2p_flags: 0,
+        l2p_contigbytes: i64::try_from(logical_size).unwrap_or(i64::MAX),
+        l2p_devoffset: 0,
+    };
+    let rc = unsafe { libc::fcntl(fd, F_LOG2PHYS_EXT, &raw mut info) };
+    unsafe {
+        libc::close(fd);
+    }
+    if rc != 0 || info.l2p_devoffset <= 0 {
+        return None;
+    }
+    let length = u64::try_from(info.l2p_contigbytes).unwrap_or(0);
+    if length == 0 {
+        return None;
+    }
+    Some(PhysicalExtent {
+        physical_offset: info.l2p_devoffset as u64,
+        length,
+        shared: false,
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalExtent> {
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FiemapExtent {
+        fe_logical: u64,
+        fe_physical: u64,
+        fe_length: u64,
+        fe_reserved64: [u64; 2],
+        fe_flags: u32,
+        fe_reserved: [u32; 3],
+    }
+
+    #[repr(C)]
+    struct FiemapSingle {
+        fm_start: u64,
+        fm_length: u64,
+        fm_flags: u32,
+        fm_mapped_extents: u32,
+        fm_extent_count: u32,
+        fm_reserved: u32,
+        extent: FiemapExtent,
+    }
+
+    const FS_IOC_FIEMAP: libc::c_ulong = 0xC020_660B;
+    const FIEMAP_FLAG_SYNC: u32 = 0x0000_0001;
+    const FIEMAP_EXTENT_SHARED: u32 = 0x0000_2000;
+
+    let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let fd = unsafe {
+        libc::open(
+            raw.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut query = FiemapSingle {
+        fm_start: 0,
+        fm_length: logical_size.max(1),
+        fm_flags: FIEMAP_FLAG_SYNC,
+        fm_mapped_extents: 0,
+        fm_extent_count: 1,
+        fm_reserved: 0,
+        extent: FiemapExtent::default(),
+    };
+    let rc = unsafe { libc::ioctl(fd, FS_IOC_FIEMAP as _, &raw mut query) };
+    unsafe {
+        libc::close(fd);
+    }
+    if rc != 0 || query.fm_mapped_extents == 0 || query.extent.fe_physical == 0 {
+        return None;
+    }
+    Some(PhysicalExtent {
+        physical_offset: query.extent.fe_physical,
+        length: query.extent.fe_length,
+        shared: query.extent.fe_flags & FIEMAP_EXTENT_SHARED != 0,
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn file_physical_extent(_path: &Path, _logical_size: u64) -> Option<PhysicalExtent> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +555,39 @@ mod tests {
         let sized = sized_meta(&meta, &file);
         assert_eq!(sized.size, 5);
         assert_eq!(entry_kind(meta.file_type()), EntryKind::File);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detects_apfs_clone_shared_physical_extent() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempdir().join(format!(
+            "cow-extent-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("orig.bin");
+        let clone = dir.join("clone.bin");
+        let separate = dir.join("separate.bin");
+        let payload = vec![0xA5u8; 65_536];
+        fs::write(&src, &payload).unwrap();
+        fs::write(&separate, &payload).unwrap();
+
+        let src_c = std::ffi::CString::new(src.as_os_str().as_bytes()).unwrap();
+        let clone_c = std::ffi::CString::new(clone.as_os_str().as_bytes()).unwrap();
+        let cloned = unsafe { libc::clonefile(src_c.as_ptr(), clone_c.as_ptr(), 0) } == 0;
+        if cloned {
+            let ext_src = file_physical_extent(&src, payload.len() as u64);
+            let ext_clone = file_physical_extent(&clone, payload.len() as u64);
+            let ext_sep = file_physical_extent(&separate, payload.len() as u64);
+            assert!(ext_src.is_some());
+            assert_eq!(ext_src, ext_clone);
+            assert_ne!(ext_src, ext_sep);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

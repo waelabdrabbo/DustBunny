@@ -67,6 +67,40 @@ pub fn windows_name(build: u32, display_version: &str) -> String {
     }
 }
 
+pub fn parse_os_release(content: &str) -> (String, String) {
+    let mut pretty = None;
+    let mut name = None;
+    let mut version_id = None;
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let cleaned = val.trim().trim_matches('"').trim_matches('\'').to_owned();
+        match key.trim() {
+            "PRETTY_NAME" => pretty = Some(cleaned),
+            "NAME" => name = Some(cleaned),
+            "VERSION_ID" => version_id = Some(cleaned),
+            _ => {}
+        }
+    }
+    let display = pretty
+        .or_else(|| {
+            name.map(|n| {
+                if let Some(ref v) = version_id {
+                    format!("{n} {v}")
+                } else {
+                    n
+                }
+            })
+        })
+        .unwrap_or_else(|| "Linux".to_owned());
+    (display, version_id.unwrap_or_default())
+}
+
 pub fn unsupported_info() -> OsInfo {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
@@ -85,14 +119,14 @@ pub fn unsupported_info() -> OsInfo {
         build: String::new(),
         arch: arch.to_owned(),
         note: Some(
-            "System optimization is available on macOS 13 or later and Windows 10/11 (build 19041+). No changes are offered on this system."
+            "System optimization is available on macOS 13+, Windows 10/11 (build 19041+), and systemd-based Linux distributions. No changes are offered on this system."
                 .to_owned(),
         ),
         capabilities: vec![Capability {
             id: "platform".to_owned(),
             label: "Supported platform".to_owned(),
             available: false,
-            detail: "DustBunny system optimization supports macOS and Windows 10/11.".to_owned(),
+            detail: "DustBunny system optimization supports macOS, Windows 10/11, and Linux (systemd).".to_owned(),
             protected: false,
         }],
     }

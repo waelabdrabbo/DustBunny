@@ -318,6 +318,8 @@ pub struct StartScanRequest {
     pub cross_filesystems: Option<bool>,
     pub exclude_patterns: Option<Vec<String>>,
     pub live_updates: Option<bool>,
+    #[serde(default)]
+    pub privileged: Option<bool>,
     #[serde(default = "default_save")]
     pub save: bool,
     #[serde(default)]
@@ -1502,6 +1504,14 @@ fn start_scan(
     if let Some(live_updates) = request.live_updates {
         options.live_updates = live_updates;
     }
+    if let Some(privileged) = request.privileged {
+        options.privileged = privileged;
+    }
+    if options.privileged && request.source.is_some() {
+        return Err(ApiError::from(
+            "privileged scan is only supported for local volumes and folders".to_owned(),
+        ));
+    }
     let prepared = match request.source {
         Some(StartSource::Ssh(connection)) => {
             let (auth, key_path, secret) = connection.checked()?;
@@ -1590,16 +1600,20 @@ fn start_scan(
         .spawn(move || {
             let progress_view = Arc::clone(&view_for_thread);
             let progress_app = app_handle.clone();
-            let outcome = run_scan(&prepared, move |progress| {
-                progress_view.set_progress(progress.clone());
-                let _ = progress_app.emit(
-                    "scan-progress",
-                    json!({
-                        "scan_id": progress_view.id,
-                        "progress": progress,
-                    }),
-                );
-            });
+            let outcome = if prepared.options.privileged {
+                run_privileged_scan(&prepared)
+            } else {
+                run_scan(&prepared, move |progress| {
+                    progress_view.set_progress(progress.clone());
+                    let _ = progress_app.emit(
+                        "scan-progress",
+                        json!({
+                            "scan_id": progress_view.id,
+                            "progress": progress,
+                        }),
+                    );
+                })
+            };
             match outcome {
                 Ok(outcome) => {
                     view_for_thread.set_progress(outcome.progress.clone());
@@ -5379,5 +5393,218 @@ fn drop_measured_sizes(state: &AppState, roots: &[PathBuf]) {
         if let Err(err) = sizes.save(&state.store.paths.root) {
             tracing::warn!(?err, "cannot save runtime size cache");
         }
+    }
+}
+
+fn posix_shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn build_privileged_scan_args(
+    data_dir: &Path,
+    roots: &[PathBuf],
+    options: &ScanOptions,
+) -> Vec<String> {
+    let mut args = vec![
+        "scan".to_owned(),
+        "--data-dir".to_owned(),
+        data_dir.display().to_string(),
+        "--no-progress".to_owned(),
+        "--hidden".to_owned(),
+        options.include_hidden.to_string(),
+    ];
+    if options.cross_filesystems {
+        args.push("--cross-filesystems".to_owned());
+    }
+    for pattern in &options.exclude_patterns {
+        args.push("--exclude".to_owned());
+        args.push(pattern.clone());
+    }
+    for root in roots {
+        args.push(root.display().to_string());
+    }
+    args
+}
+
+#[allow(dead_code)]
+fn macos_privileged_script(exe: &Path, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(posix_shell_quote(&exe.display().to_string()));
+    for arg in args {
+        parts.push(posix_shell_quote(arg));
+    }
+    let command = parts.join(" ");
+    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("do shell script \"{escaped}\" with administrator privileges")
+}
+
+#[allow(dead_code)]
+fn windows_privileged_script(exe: &Path, args: &[String]) -> String {
+    let quote_ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let arg_list = args
+        .iter()
+        .map(|a| quote_ps(a))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "$p = Start-Process -FilePath {} -ArgumentList @({arg_list}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode",
+        quote_ps(&exe.display().to_string())
+    )
+}
+
+fn run_privileged_scan(
+    prepared: &dustbunny_core::scan::PreparedScan,
+) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    let exe = std::env::current_exe().map_err(Error::Io)?;
+    let staging = std::env::temp_dir().join(format!("dustbunny-privileged-{}", prepared.id));
+    std::fs::create_dir_all(&staging).map_err(Error::Io)?;
+    let roots: Vec<PathBuf> = prepared
+        .roots
+        .iter()
+        .map(|root| root.path.clone())
+        .collect();
+    let args = build_privileged_scan_args(&staging, &roots, &prepared.options);
+
+    let output = {
+        #[cfg(target_os = "macos")]
+        {
+            let script = macos_privileged_script(&exe, &args);
+            std::process::Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut cmd = std::process::Command::new("pkexec");
+            cmd.arg(&exe).args(&args);
+            cmd.output()
+        }
+        #[cfg(windows)]
+        {
+            let script = windows_privileged_script(&exe, &args);
+            std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        {
+            let _ = (&exe, &args);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "privileged scan is not supported on this platform",
+            ))
+        }
+    };
+
+    let result = (|| -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+        let output = output.map_err(Error::Io)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let lower = stderr.to_ascii_lowercase();
+            if lower.contains("user canceled")
+                || lower.contains("dismissed")
+                || lower.contains("-128")
+            {
+                return Err(Error::Canceled);
+            }
+            return Err(Error::internal(if stderr.is_empty() {
+                format!(
+                    "administrator scan exited with status {}",
+                    output.status.code().unwrap_or(-1)
+                )
+            } else {
+                format!("administrator scan failed: {stderr}")
+            }));
+        }
+        let temp_store = dustbunny_core::store::SnapshotStore::open(Some(staging.clone()))?;
+        let snapshots = temp_store.list()?;
+        let latest = snapshots
+            .first()
+            .ok_or_else(|| Error::internal("administrator scan produced no snapshot"))?;
+        let loaded = temp_store.load(&latest.id)?;
+        let progress = ScanProgress {
+            status: loaded.meta.status,
+            dirs_visited: loaded.coverage.counts.dirs_visited,
+            dirs_denied: loaded.coverage.counts.dirs_denied,
+            dirs_errored: loaded.coverage.counts.dirs_errored,
+            files: loaded.coverage.counts.files,
+            symlinks: loaded.coverage.counts.symlinks,
+            special: loaded.coverage.counts.special,
+            hardlinks: loaded.coverage.counts.hardlinks,
+            cow_clones: loaded.coverage.counts.cow_clones,
+            cow_shared_bytes: loaded.coverage.counts.cow_shared_bytes,
+            placeholders: loaded.coverage.counts.placeholders,
+            excluded_entries: loaded.coverage.counts.excluded_entries,
+            skipped_mounts: loaded.coverage.counts.skipped_mounts,
+            errors: loaded.coverage.counts.errors,
+            current_path: String::new(),
+            elapsed_ms: loaded.coverage.duration_ms,
+            files_per_sec: if loaded.coverage.duration_ms > 0 {
+                loaded.coverage.counts.files as f64 / (loaded.coverage.duration_ms as f64 / 1000.0)
+            } else {
+                0.0
+            },
+            logical: loaded.tree.total_logical,
+            allocated: loaded.tree.total_allocated,
+            total_files: loaded.tree.total_files,
+            total_dirs: loaded.tree.total_dirs,
+        };
+        {
+            let mut tree = prepared
+                .tree
+                .write()
+                .map_err(|_| Error::internal("scan tree lock poisoned"))?;
+            *tree = loaded.tree;
+        }
+        if let Ok(mut slot) = prepared.progress.lock() {
+            *slot = progress.clone();
+        }
+        Ok(dustbunny_core::scan::ScanOutcome {
+            scan_id: prepared.id.to_string(),
+            status: loaded.meta.status,
+            progress,
+            duration_ms: loaded.coverage.duration_ms,
+            coverage: loaded.coverage,
+        })
+    })();
+
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+#[cfg(test)]
+mod privileged_scan_tests {
+    use super::*;
+
+    #[test]
+    fn builds_privileged_scan_cli_args_and_escapes_paths() {
+        let opts = ScanOptions {
+            include_hidden: false,
+            cross_filesystems: true,
+            exclude_patterns: vec!["*.tmp".to_owned()],
+            ..ScanOptions::default()
+        };
+        let args = build_privileged_scan_args(
+            Path::new("/tmp/db data"),
+            &[PathBuf::from("/Users/o'neil/Work")],
+            &opts,
+        );
+        assert_eq!(args[0], "scan");
+        assert!(args.contains(&"--data-dir".to_owned()));
+        assert!(args.contains(&"--no-progress".to_owned()));
+        assert!(args.contains(&"--cross-filesystems".to_owned()));
+        assert!(args.contains(&"*.tmp".to_owned()));
+
+        let script =
+            macos_privileged_script(Path::new("/Applications/DustBunny.app/dustbunny"), &args);
+        assert!(script.contains("with administrator privileges"));
+        assert!(script.contains("o'\\\\''neil"));
+
+        let ps = windows_privileged_script(
+            Path::new(r"C:\Program Files\DustBunny\dustbunny.exe"),
+            &args,
+        );
+        assert!(ps.contains("-Verb RunAs"));
+        assert!(ps.contains("o''neil"));
     }
 }

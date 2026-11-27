@@ -109,6 +109,9 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                   {t("debloat.pending")}
                 </Tag>
               ) : null}
+              {tweak.drifted ? (
+                <Tag tone="warning">{t("debloat.driftedTag")}</Tag>
+              ) : null}
               {tweak.risk !== "low" ? (
                 <Tag tone={riskTone[tweak.risk]}>{t(riskKey[tweak.risk])}</Tag>
               ) : null}

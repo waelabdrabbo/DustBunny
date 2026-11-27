@@ -113,8 +113,11 @@ pub async fn debloat_overview(app: AppHandle) -> ApiResult<DebloatOverview> {
         let probe = executor.probe(&mut catalog)?;
         let store = DebloatStore::open(&root)?;
         let baseline = store.load_baseline()?;
+        let desired = store.load_desired()?;
         let history = store.read_history(HISTORY_LIMIT)?;
-        Ok(debloat::overview(&catalog, &probe, &baseline, history))
+        Ok(debloat::overview_with_desired(
+            &catalog, &probe, &baseline, &desired, history,
+        ))
     })
     .await
 }

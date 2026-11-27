@@ -8,10 +8,10 @@ use super::catalog::catalog_for;
 use super::store::DebloatStore;
 use super::types::{
     Availability, BaselineEntry, BaselineMap, BaselineView, CapturedState, CategoryView,
-    ChangeRequest, DebloatCounts, DebloatOverview, DebloatPlan, ExecutionItem, HistoryItem,
-    HistoryKind, HistoryRecord, ItemStatus, Operation, OsInfo, PlanItem, PlatformProgress,
-    PresetTier, PresetView, ProbeResult, ProgressUpdate, RecordStatus, Restart, Risk, StepResult,
-    TargetPlatform, Tweak, TweakView, WindowsOperation,
+    ChangeRequest, DebloatCounts, DebloatOverview, DebloatPlan, DesiredEntry, DesiredMap,
+    ExecutionItem, HistoryItem, HistoryKind, HistoryRecord, ItemStatus, Operation, OsInfo,
+    PlanItem, PlatformProgress, PresetTier, PresetView, ProbeResult, ProgressUpdate, RecordStatus,
+    Restart, Risk, StepResult, TargetPlatform, Tweak, TweakView, WindowsOperation,
 };
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +36,7 @@ fn can_enable_without_baseline(tweak: &Tweak) -> bool {
         Operation::MacOs(
             super::types::MacOperation::Launchd(_) | super::types::MacOperation::SpotlightIndex
         ) | Operation::Windows(WindowsOperation::ScheduledTask(_))
+            | Operation::Linux(super::types::LinuxOperation::SystemdUnit(_))
     )
 }
 
@@ -108,6 +109,7 @@ fn view_for(
     probe: &ProbeResult,
     tweak: &Tweak,
     baseline: &BaselineMap,
+    desired: &DesiredMap,
     synthesized: &mut HashMap<String, CapturedState>,
 ) -> TweakView {
     let availability = probe.availability_for(&tweak.id);
@@ -115,6 +117,11 @@ fn view_for(
     let enabled = state.and_then(|state| state.enabled(tweak));
     let partial = state.is_some_and(|state| state.partial(tweak));
     let managed = baseline.contains_key(&tweak.id);
+    let desired_entry = desired.get(&tweak.id);
+    let drifted = desired_entry.is_some_and(|entry| {
+        availability.available && enabled.is_some_and(|live| live != entry.desired_enabled)
+    });
+    let desired_enabled = desired_entry.map(|entry| entry.desired_enabled);
     let restorable = can_restore_managed(tweak, enabled, managed);
     let available = availability.available || restorable;
     let unavailable_reason = if available {
@@ -184,6 +191,8 @@ fn view_for(
         enable_blocked_reason,
         managed,
         apply_enables: tweak.apply_enables,
+        drifted,
+        desired_enabled,
         targets: tweak.technical_targets(),
     }
 }
@@ -192,12 +201,13 @@ fn build_views(
     catalog: &super::types::Catalog,
     probe: &ProbeResult,
     baseline: &BaselineMap,
+    desired: &DesiredMap,
 ) -> Vec<TweakView> {
     let mut synthesized = HashMap::new();
     catalog
         .tweaks
         .iter()
-        .map(|tweak| view_for(probe, tweak, baseline, &mut synthesized))
+        .map(|tweak| view_for(probe, tweak, baseline, desired, &mut synthesized))
         .collect()
 }
 
@@ -239,6 +249,9 @@ fn after_label(tweak: &Tweak, enabled: bool) -> String {
         Operation::Windows(WindowsOperation::PowerPlan(_)) => {
             if enabled { "Enabled" } else { "Default" }.to_owned()
         }
+        Operation::Linux(super::types::LinuxOperation::SystemdUnit(_)) => {
+            if enabled { "Enabled" } else { "Disabled" }.to_owned()
+        }
     }
 }
 
@@ -248,7 +261,8 @@ fn plan_changes(
     baseline: &BaselineMap,
     selection: &[ChangeRequest],
 ) -> Result<(Vec<PlanItem>, Vec<PlanItem>)> {
-    let views = build_views(catalog, probe, baseline);
+    let empty_desired = DesiredMap::new();
+    let views = build_views(catalog, probe, baseline, &empty_desired);
     let by_id: HashMap<&str, &TweakView> =
         views.iter().map(|view| (view.id.as_str(), view)).collect();
     let mut seen = HashSet::new();
@@ -335,6 +349,10 @@ fn plan_warnings(changes: &[PlanItem], os: &OsInfo, platform: TargetPlatform) ->
             }
             TargetPlatform::Windows => {
                 "Windows will ask for administrator approval for the machine-wide changes. User-scope changes do not need it."
+                    .to_owned()
+            }
+            TargetPlatform::Linux => {
+                "Linux will prompt via polkit (pkexec) to update system-wide systemd units. User units do not need elevation."
                     .to_owned()
             }
             TargetPlatform::Unsupported => String::new(),
@@ -596,6 +614,8 @@ fn run_items(
         .collect();
     let mut history_items = Vec::with_capacity(items.len());
     let mut restored_baselines = Vec::new();
+    let mut desired_updates: Vec<DesiredEntry> = Vec::new();
+    let mut desired_removals: Vec<String> = Vec::new();
     for (change, before_state, _restore_state) in items {
         let step = by_id
             .remove(&change.tweak.id)
@@ -614,11 +634,23 @@ fn run_items(
                 after_state: None,
             });
         let succeeded = matches!(step.status, ItemStatus::Changed | ItemStatus::Already);
-        if succeeded
-            && let Some(entry) = baseline.get(&change.tweak.id)
-            && baseline_matches_after(entry, step.after_state.as_ref(), &change.tweak)
-        {
+        let matched_baseline = succeeded
+            && baseline.get(&change.tweak.id).is_some_and(|entry| {
+                baseline_matches_after(entry, step.after_state.as_ref(), &change.tweak)
+            });
+        if matched_baseline {
             restored_baselines.push(change.tweak.id.clone());
+            desired_removals.push(change.tweak.id.clone());
+        } else if succeeded {
+            if kind == HistoryKind::Apply {
+                desired_updates.push(DesiredEntry {
+                    tweak_id: change.tweak.id.clone(),
+                    desired_enabled: change.to_enabled,
+                    applied_at: started_at.clone(),
+                });
+            } else {
+                desired_removals.push(change.tweak.id.clone());
+            }
         } else if step.status == ItemStatus::Failed && newly_inserted.contains(&change.tweak.id) {
             let untouched = match step.after_state.as_ref() {
                 None => true,
@@ -659,6 +691,16 @@ fn run_items(
             && let Err(err) = store.remove_baselines(&restored_baselines)
         {
             tracing::warn!(?err, "could not clear restored debloat baselines");
+        }
+        if !desired_removals.is_empty()
+            && let Err(err) = store.remove_desired(&desired_removals)
+        {
+            tracing::warn!(?err, "could not clear desired debloat entries");
+        }
+        if !desired_updates.is_empty()
+            && let Err(err) = store.set_desired(desired_updates)
+        {
+            tracing::warn!(?err, "could not save desired debloat state");
         }
         if let Err(err) = store.append_history(&record) {
             tracing::error!(?err, "could not append debloat history");
@@ -1009,8 +1051,19 @@ pub fn overview(
     baseline: &BaselineMap,
     history: Vec<HistoryRecord>,
 ) -> DebloatOverview {
+    let empty = DesiredMap::new();
+    overview_with_desired(catalog, probe, baseline, &empty, history)
+}
+
+pub fn overview_with_desired(
+    catalog: &super::types::Catalog,
+    probe: &ProbeResult,
+    baseline: &BaselineMap,
+    desired: &DesiredMap,
+    history: Vec<HistoryRecord>,
+) -> DebloatOverview {
     let confirmed = effective_catalog(catalog, baseline);
-    let views = build_views(&confirmed, probe, baseline);
+    let views = build_views(&confirmed, probe, baseline, desired);
     let by_id: HashMap<&str, &TweakView> =
         views.iter().map(|view| (view.id.as_str(), view)).collect();
     let mut counts = DebloatCounts::default();
@@ -1045,6 +1098,9 @@ pub fn overview(
         }
         if view.managed {
             counts.managed += 1;
+        }
+        if view.drifted {
+            counts.drifted += 1;
         }
     }
     let categories = confirmed
@@ -1166,6 +1222,7 @@ mod tests {
                 Operation::MacOs(MacOperation::Defaults(_)) => CapturedState::MacDefaults {
                     exists: false,
                     enabled: None,
+                    value: None,
                 },
                 Operation::MacOs(MacOperation::SpotlightIndex) => CapturedState::MacSpotlight {
                     index_enabled: true,
@@ -1208,6 +1265,13 @@ mod tests {
                 Operation::Windows(WindowsOperation::PowerPlan(_)) => CapturedState::WinPowerPlan {
                     active_guid: Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_owned()),
                 },
+                Operation::Linux(super::super::types::LinuxOperation::SystemdUnit(_)) => {
+                    CapturedState::LinuxSystemd {
+                        exists: true,
+                        enabled: true,
+                        active: true,
+                    }
+                }
             }
         }
 
@@ -1287,13 +1351,20 @@ mod tests {
                             disabled: !item.desired_enabled,
                         }],
                     },
-                    Operation::MacOs(MacOperation::Defaults(_)) => {
-                        if item.desired_enabled {
+                    Operation::MacOs(MacOperation::Defaults(op)) => {
+                        if item.restore {
                             item.restore_state.clone()
+                        } else if let Some(val) = &op.applied_value {
+                            CapturedState::MacDefaults {
+                                exists: true,
+                                enabled: None,
+                                value: Some(val.clone()),
+                            }
                         } else {
                             CapturedState::MacDefaults {
                                 exists: true,
                                 enabled: Some(false),
+                                value: None,
                             }
                         }
                     }
@@ -1365,6 +1436,13 @@ mod tests {
                             CapturedState::WinPowerPlan {
                                 active_guid: Some(op.scheme_guid.clone()),
                             }
+                        }
+                    }
+                    Operation::Linux(super::super::types::LinuxOperation::SystemdUnit(_)) => {
+                        CapturedState::LinuxSystemd {
+                            exists: true,
+                            enabled: item.desired_enabled,
+                            active: item.desired_enabled,
                         }
                     }
                 };
@@ -1821,6 +1899,61 @@ mod tests {
         assert_eq!(overview.counts.disabled_managed, 1);
         assert_eq!(overview.counts.disabled_preexisting, 1);
         assert_eq!(overview.counts.managed, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn detects_os_update_drift_from_desired_state() {
+        let root = temp_root("drift-detect");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = FakeExecutor::new(TargetPlatform::MacOs);
+        let mut catalog = catalog_for(TargetPlatform::MacOs);
+        let tweak = catalog
+            .tweaks
+            .iter()
+            .find(|t| t.id == "mac.telemetry.diagnostic-services")
+            .unwrap()
+            .clone();
+
+        apply_selection(
+            &executor,
+            &store,
+            &[ChangeRequest {
+                id: tweak.id.clone(),
+                enabled: false,
+            }],
+            false,
+            false,
+            "run-drift-1",
+            &mut |_| {},
+        )
+        .unwrap();
+
+        let desired = store.load_desired().unwrap();
+        assert_eq!(
+            desired.get(&tweak.id).map(|d| d.desired_enabled),
+            Some(false)
+        );
+
+        // Simulate an OS update turning the service back on externally.
+        executor.set(
+            &tweak,
+            CapturedState::MacLaunchd {
+                domains: vec![LaunchdDomainState {
+                    domain: "system".to_owned(),
+                    present: true,
+                    disabled: false,
+                }],
+            },
+        );
+        let baseline = store.load_baseline().unwrap();
+        let probe = executor.probe(&mut catalog).unwrap();
+        let ov = overview_with_desired(&catalog, &probe, &baseline, &desired, Vec::new());
+        assert_eq!(ov.counts.drifted, 1);
+        let row = ov.tweaks.iter().find(|v| v.id == tweak.id).unwrap();
+        assert!(row.drifted);
+        assert_eq!(row.desired_enabled, Some(false));
+
         let _ = std::fs::remove_dir_all(root);
     }
 }
