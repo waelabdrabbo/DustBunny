@@ -1467,8 +1467,14 @@ export type RuntimeKind =
   | "lm_studio"
   | "hugging_face"
   | "comfy_ui"
+  | "local_ai"
   | "docker"
   | "podman"
+  | "orb_stack"
+  | "colima"
+  | "lima"
+  | "rancher_desktop"
+  | "wsl2"
   | "xcode"
   | "package_manager";
 
@@ -1477,18 +1483,54 @@ export type RuntimeStatus = "ready" | "daemon_stopped" | "timed_out" | "failed";
 export type RuntimeItemKind =
   | "model"
   | "dataset"
+  | "ai_engine"
   | "build_cache"
   | "images"
+  | "dangling_images"
+  | "image_item"
   | "containers"
+  | "container_item"
   | "volumes"
+  | "volume_item"
+  | "vm_disk"
   | "unavailable_simulators"
   | "simulator_runtime"
+  | "simulator_device"
   | "simulator_caches"
+  | "xcode_previews"
   | "derived_data"
   | "device_support"
   | "archives"
+  | "xcode_cache"
   | "package_cache"
   | "orphaned_blobs";
+
+export type ProjectArtifactKind =
+  | "node_modules"
+  | "rust_target"
+  | "python_venv"
+  | "next_build"
+  | "gradle_build";
+
+export interface ProjectArtifact {
+  id: string;
+  kind: ProjectArtifactKind;
+  project_name: string;
+  project_path: string;
+  artifact_name: string;
+  artifact_path: string;
+  path_b64: string;
+  bytes: number;
+  project_mtime: number;
+}
+
+export interface ProjectSweepResult {
+  roots: string[];
+  artifacts: ProjectArtifact[];
+  total_bytes: number;
+  truncated: boolean;
+  scanned_at: string;
+}
 
 export interface RuntimeItem {
   id: string;

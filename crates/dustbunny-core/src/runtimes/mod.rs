@@ -11,6 +11,7 @@
 mod ai;
 mod containers;
 mod packages;
+pub mod projects;
 pub mod runner;
 mod sizes;
 mod xcode;
@@ -46,8 +47,14 @@ pub enum RuntimeKind {
     LmStudio,
     HuggingFace,
     ComfyUi,
+    LocalAi,
     Docker,
     Podman,
+    OrbStack,
+    Colima,
+    Lima,
+    RancherDesktop,
+    Wsl2,
     Xcode,
     PackageManager,
 }
@@ -55,12 +62,18 @@ pub enum RuntimeKind {
 impl RuntimeKind {
     fn category(self) -> CleanupCategory {
         match self {
-            Self::Ollama | Self::LmStudio | Self::HuggingFace | Self::ComfyUi => {
+            Self::Ollama | Self::LmStudio | Self::HuggingFace | Self::ComfyUi | Self::LocalAi => {
                 CleanupCategory::AiTools
             }
-            Self::Docker | Self::Podman | Self::Xcode | Self::PackageManager => {
-                CleanupCategory::DeveloperArtifacts
-            }
+            Self::Docker
+            | Self::Podman
+            | Self::OrbStack
+            | Self::Colima
+            | Self::Lima
+            | Self::RancherDesktop
+            | Self::Wsl2
+            | Self::Xcode
+            | Self::PackageManager => CleanupCategory::DeveloperArtifacts,
         }
     }
 }
@@ -79,16 +92,25 @@ pub enum RuntimeStatus {
 pub enum RuntimeItemKind {
     Model,
     Dataset,
+    AiEngine,
     BuildCache,
     Images,
+    DanglingImages,
+    ImageItem,
     Containers,
+    ContainerItem,
     Volumes,
+    VolumeItem,
+    VmDisk,
     UnavailableSimulators,
     SimulatorRuntime,
+    SimulatorDevice,
     SimulatorCaches,
+    XcodePreviews,
     DerivedData,
     DeviceSupport,
     Archives,
+    XcodeCache,
     PackageCache,
     OrphanedBlobs,
 }
@@ -133,12 +155,19 @@ pub(crate) enum Tool {
     Ollama,
     Docker,
     Podman,
+    Colima,
+    Limactl,
+    Orb,
     Xcrun,
     Pnpm,
     Uv,
     Conda,
     Mamba,
     Micromamba,
+    Brew,
+    Rustup,
+    Go,
+    PowerShell,
 }
 
 impl Tool {
@@ -147,12 +176,19 @@ impl Tool {
             Self::Ollama => "ollama",
             Self::Docker => "docker",
             Self::Podman => "podman",
+            Self::Colima => "colima",
+            Self::Limactl => "limactl",
+            Self::Orb => "orb",
             Self::Xcrun => "xcrun",
             Self::Pnpm => "pnpm",
             Self::Uv => "uv",
             Self::Conda => "conda",
             Self::Mamba => "mamba",
             Self::Micromamba => "micromamba",
+            Self::Brew => "brew",
+            Self::Rustup => "rustup",
+            Self::Go => "go",
+            Self::PowerShell => "powershell",
         }
     }
 }
@@ -162,6 +198,7 @@ impl Tool {
 pub(crate) enum PruneTarget {
     BuildCache,
     Images,
+    DanglingImages,
     Containers,
     Volumes,
 }
@@ -175,12 +212,42 @@ pub(crate) enum CommandOp {
         target: PruneTarget,
         all_volumes: bool,
     },
+    EngineRemoveImage {
+        tool: Tool,
+        id: String,
+    },
+    EngineRemoveContainer {
+        tool: Tool,
+        id: String,
+    },
+    EngineRemoveVolume {
+        tool: Tool,
+        name: String,
+    },
+    ColimaCompact,
+    LimaCompact {
+        instance: String,
+    },
+    WslOptimizeVhd {
+        vhdx_path: String,
+    },
     SimctlDeleteUnavailable,
+    SimctlDeletePreviews,
     SimctlRuntimeDelete {
         identifier: String,
     },
+    SimctlEraseDevice {
+        udid: String,
+    },
+    SimctlDeleteDevice {
+        udid: String,
+    },
     PnpmStorePrune,
     UvCachePrune,
+    BrewCleanup,
+    RustupToolchainUninstall {
+        toolchain: String,
+    },
     CondaClean {
         program: PathBuf,
     },
@@ -189,10 +256,22 @@ pub(crate) enum CommandOp {
 impl CommandOp {
     fn tool(&self) -> Tool {
         match self {
-            Self::EnginePrune { tool, .. } => *tool,
-            Self::SimctlDeleteUnavailable | Self::SimctlRuntimeDelete { .. } => Tool::Xcrun,
+            Self::EnginePrune { tool, .. }
+            | Self::EngineRemoveImage { tool, .. }
+            | Self::EngineRemoveContainer { tool, .. }
+            | Self::EngineRemoveVolume { tool, .. } => *tool,
+            Self::ColimaCompact => Tool::Colima,
+            Self::LimaCompact { .. } => Tool::Limactl,
+            Self::WslOptimizeVhd { .. } => Tool::PowerShell,
+            Self::SimctlDeleteUnavailable
+            | Self::SimctlDeletePreviews
+            | Self::SimctlRuntimeDelete { .. }
+            | Self::SimctlEraseDevice { .. }
+            | Self::SimctlDeleteDevice { .. } => Tool::Xcrun,
             Self::PnpmStorePrune => Tool::Pnpm,
             Self::UvCachePrune => Tool::Uv,
+            Self::BrewCleanup => Tool::Brew,
+            Self::RustupToolchainUninstall { .. } => Tool::Rustup,
             Self::CondaClean { .. } => Tool::Conda,
         }
     }
@@ -206,13 +285,44 @@ impl CommandOp {
             } => match (tool, target) {
                 (_, PruneTarget::BuildCache) => vec!["builder", "prune", "-a", "-f"],
                 (_, PruneTarget::Images) => vec!["image", "prune", "-a", "-f"],
+                (_, PruneTarget::DanglingImages) => vec!["image", "prune", "-f"],
                 (_, PruneTarget::Containers) => vec!["container", "prune", "-f"],
                 (Tool::Docker, PruneTarget::Volumes) if *all_volumes => {
                     vec!["volume", "prune", "-a", "-f"]
                 }
                 (_, PruneTarget::Volumes) => vec!["volume", "prune", "-f"],
             },
+            Self::EngineRemoveImage { id, .. } => {
+                return vec!["image".to_owned(), "rm".to_owned(), id.clone()];
+            }
+            Self::EngineRemoveContainer { id, .. } => {
+                return vec!["container".to_owned(), "rm".to_owned(), id.clone()];
+            }
+            Self::EngineRemoveVolume { name, .. } => {
+                return vec!["volume".to_owned(), "rm".to_owned(), name.clone()];
+            }
+            Self::ColimaCompact => vec!["ssh", "--", "sudo", "fstrim", "-av"],
+            Self::LimaCompact { instance } => {
+                return vec![
+                    "shell".to_owned(),
+                    instance.clone(),
+                    "--".to_owned(),
+                    "sudo".to_owned(),
+                    "fstrim".to_owned(),
+                    "-av".to_owned(),
+                ];
+            }
+            Self::WslOptimizeVhd { vhdx_path } => {
+                let escaped = vhdx_path.replace('\'', "''");
+                return vec![
+                    "-NoProfile".to_owned(),
+                    "-NonInteractive".to_owned(),
+                    "-Command".to_owned(),
+                    format!("Optimize-VHD -Path '{escaped}' -Mode Full"),
+                ];
+            }
             Self::SimctlDeleteUnavailable => vec!["simctl", "delete", "unavailable"],
+            Self::SimctlDeletePreviews => vec!["simctl", "--set", "previews", "delete", "all"],
             Self::SimctlRuntimeDelete { identifier } => {
                 return vec![
                     "simctl".to_owned(),
@@ -221,8 +331,22 @@ impl CommandOp {
                     identifier.clone(),
                 ];
             }
+            Self::SimctlEraseDevice { udid } => {
+                return vec!["simctl".to_owned(), "erase".to_owned(), udid.clone()];
+            }
+            Self::SimctlDeleteDevice { udid } => {
+                return vec!["simctl".to_owned(), "delete".to_owned(), udid.clone()];
+            }
             Self::PnpmStorePrune => vec!["store", "prune"],
             Self::UvCachePrune => vec!["cache", "prune"],
+            Self::BrewCleanup => vec!["cleanup", "--prune=all"],
+            Self::RustupToolchainUninstall { toolchain } => {
+                return vec![
+                    "toolchain".to_owned(),
+                    "uninstall".to_owned(),
+                    toolchain.clone(),
+                ];
+            }
             Self::CondaClean { .. } => vec!["clean", "--all", "--yes"],
         };
         parts.into_iter().map(str::to_owned).collect()
@@ -358,14 +482,24 @@ impl ToolPaths {
             Tool::Ollama,
             Tool::Docker,
             Tool::Podman,
+            Tool::Colima,
+            Tool::Limactl,
+            Tool::Orb,
             Tool::Xcrun,
             Tool::Pnpm,
             Tool::Uv,
             Tool::Conda,
             Tool::Mamba,
             Tool::Micromamba,
+            Tool::Brew,
+            Tool::Rustup,
+            Tool::Go,
+            Tool::PowerShell,
         ] {
             if tool == Tool::Xcrun && platform != PlatformKind::Macos {
+                continue;
+            }
+            if tool == Tool::PowerShell && platform != PlatformKind::Windows {
                 continue;
             }
             let file = if platform == PlatformKind::Windows {
@@ -678,13 +812,15 @@ impl RuntimeProbe {
 /// Probe every runtime family concurrently.
 pub fn probe(environment: &RuntimeEnvironment) -> RuntimeProbe {
     type Probe = fn(&RuntimeEnvironment) -> ProbeOutput;
-    let probes: [Probe; 8] = [
+    let probes: [Probe; 10] = [
         ai::probe_ollama,
         ai::probe_lmstudio,
         ai::probe_huggingface,
         ai::probe_comfyui,
+        ai::probe_local_ai_ecosystem,
         containers::probe_docker,
         containers::probe_podman,
+        containers::probe_container_vms,
         xcode::probe_xcode,
         packages::probe_packages,
     ];

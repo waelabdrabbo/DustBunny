@@ -1,4 +1,10 @@
-import { HammerIcon, PackageIcon } from "@phosphor-icons/react";
+import {
+  CpuIcon,
+  CubeIcon,
+  HammerIcon,
+  HardDrivesIcon,
+  PackageIcon,
+} from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { RuntimeKind } from "@/lib/types";
 
@@ -100,6 +106,12 @@ const glyphs: Record<RuntimeKind, ReactNode> = {
       <rect x="13" y="7.7" width="1.9" height="3.6" rx="0.95" />
     </svg>
   ),
+  local_ai: <CpuIcon weight="fill" aria-hidden="true" />,
+  orb_stack: <CubeIcon weight="fill" aria-hidden="true" />,
+  colima: <CubeIcon weight="fill" aria-hidden="true" />,
+  lima: <CubeIcon weight="fill" aria-hidden="true" />,
+  rancher_desktop: <CubeIcon weight="fill" aria-hidden="true" />,
+  wsl2: <HardDrivesIcon weight="fill" aria-hidden="true" />,
   xcode: <HammerIcon weight="fill" aria-hidden="true" />,
   package_manager: <PackageIcon weight="fill" aria-hidden="true" />,
 };

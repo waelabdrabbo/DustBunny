@@ -515,60 +515,125 @@ pub(crate) fn quantization(file: &str) -> Option<String> {
 pub(crate) fn probe_lmstudio(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     for root in &environment.lmstudio_models {
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<(PathBuf, String, Option<String>, RuntimeItemKind, bool)> =
+            Vec::new();
         for publisher in child_dirs(root) {
             for model in child_dirs(&publisher) {
-                let files: Vec<String> = std::fs::read_dir(&model)
+                let entries: Vec<(String, PathBuf)> = std::fs::read_dir(&model)
                     .map(|reader| {
                         reader
                             .flatten()
-                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                            .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_file()))
+                            .map(|entry| {
+                                (
+                                    entry.file_name().to_string_lossy().into_owned(),
+                                    entry.path(),
+                                )
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
-                let detail = files
+                let gguf_files: Vec<(String, PathBuf)> = entries
                     .iter()
-                    .find(|file| file.ends_with(".gguf"))
-                    .and_then(|file| quantization(file))
-                    .or_else(|| {
-                        files
-                            .iter()
-                            .any(|file| file.ends_with(".safetensors"))
-                            .then(|| "MLX".to_owned())
-                    });
-                let name = format!("{}/{}", file_name(&publisher), file_name(&model));
-                candidates.push((model, name, detail));
+                    .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".gguf"))
+                    .cloned()
+                    .collect();
+                let repo_name = format!("{}/{}", file_name(&publisher), file_name(&model));
+                if gguf_files.len() > 1 {
+                    for (fname, fpath) in gguf_files {
+                        let quant = quantization(&fname).unwrap_or_else(|| "GGUF".to_owned());
+                        candidates.push((
+                            fpath,
+                            format!("{repo_name} ({quant})"),
+                            Some(fname),
+                            RuntimeItemKind::Model,
+                            true,
+                        ));
+                    }
+                } else {
+                    let detail = gguf_files
+                        .first()
+                        .and_then(|(file, _)| quantization(file))
+                        .or_else(|| {
+                            entries
+                                .iter()
+                                .any(|(file, _)| file.ends_with(".safetensors"))
+                                .then(|| "MLX".to_owned())
+                        });
+                    candidates.push((model, repo_name, detail, RuntimeItemKind::Model, false));
+                }
             }
         }
         let paths: Vec<PathBuf> = candidates
             .iter()
-            .map(|(model, _, _)| model.clone())
+            .map(|(path, _, _, _, _)| path.clone())
             .collect();
         let measured = environment.measure_many(&paths);
         let mut items = Vec::new();
         let mut ops = Vec::new();
-        for ((model, name, detail), size) in candidates.into_iter().zip(measured) {
+        for ((target, name, detail, kind, is_quant), size) in candidates.into_iter().zip(measured) {
             if size == Some(0) {
                 continue;
             }
-            let id = format!("lmstudio:{}:{name}", display(root));
-            items.push(model_item(
+            let id = if is_quant {
+                format!("lmstudio:{}:{}:{}", display(root), name, file_name(&target))
+            } else {
+                format!("lmstudio:{}:{name}", display(root))
+            };
+            let mut item = model_item(
                 id.clone(),
                 RuntimeKind::LmStudio,
                 name,
                 detail,
                 size.unwrap_or(0),
                 size.is_none(),
-                &model,
-            ));
+                &target,
+            );
+            item.kind = kind;
+            items.push(item);
             ops.push((
                 id,
                 RuntimeOp::TrashPaths {
                     root: root.clone(),
-                    paths: vec![model],
+                    paths: vec![target],
                 },
             ));
         }
+
+        // LM Studio backend engines (`~/.lmstudio/extensions/backends/*`)
+        if let Some(lm_parent) = root.parent() {
+            let backends_root = lm_parent.join("extensions").join("backends");
+            if backends_root.is_dir() {
+                let engines = child_dirs(&backends_root);
+                let engine_sizes = environment.measure_many(&engines);
+                for (engine_dir, size) in engines.into_iter().zip(engine_sizes) {
+                    if size == Some(0) {
+                        continue;
+                    }
+                    let engine_name = file_name(&engine_dir);
+                    let id = format!("lmstudio:backend:{engine_name}");
+                    let mut item = model_item(
+                        id.clone(),
+                        RuntimeKind::LmStudio,
+                        format!("Backend Engine · {engine_name}"),
+                        Some("LM Studio runtime backend".to_owned()),
+                        size.unwrap_or(0),
+                        size.is_none(),
+                        &engine_dir,
+                    );
+                    item.kind = RuntimeItemKind::AiEngine;
+                    items.push(item);
+                    ops.push((
+                        id,
+                        RuntimeOp::TrashPaths {
+                            root: backends_root.clone(),
+                            paths: vec![engine_dir],
+                        },
+                    ));
+                }
+            }
+        }
+
         if items.is_empty() {
             continue;
         }
@@ -600,6 +665,30 @@ pub(crate) fn decode_hf_repo(directory: &str) -> Option<(RuntimeItemKind, String
     (!name.is_empty()).then_some((kind, name))
 }
 
+fn hf_snapshot_blob_targets(snapshot_dir: &Path) -> HashSet<PathBuf> {
+    let mut blobs = HashSet::new();
+    let mut stack = vec![snapshot_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                if let Ok(resolved) = std::fs::canonicalize(&path) {
+                    blobs.insert(resolved);
+                }
+            } else if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    blobs
+}
+
 pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     let Some(hub) = environment.hf_hub.as_deref() else {
@@ -620,18 +709,24 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
     let measured = environment.measure_many(&blob_paths);
     let mut items = Vec::new();
     let mut ops = Vec::new();
+    let mut primary_total = 0u64;
+
     for ((repo, kind, name, blobs), size) in candidates.into_iter().zip(measured) {
         if size == Some(0) || (size.is_none() && !blobs.is_dir()) {
             continue;
         }
-        let revisions = child_dirs(&repo.join("snapshots")).len();
+        let snapshots_dir = repo.join("snapshots");
+        let snapshot_dirs = child_dirs(&snapshots_dir);
+        let revisions = snapshot_dirs.len();
         let id = format!("hf:{}", file_name(&repo));
+        let repo_bytes = size.unwrap_or(0);
+        primary_total = primary_total.saturating_add(repo_bytes);
         let mut item = model_item(
             id.clone(),
             RuntimeKind::HuggingFace,
-            name,
+            name.clone(),
             None,
-            size.unwrap_or(0),
+            repo_bytes,
             size.is_none(),
             &repo,
         );
@@ -643,10 +738,125 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
             id,
             RuntimeOp::TrashPaths {
                 root: hub.to_path_buf(),
-                paths: vec![repo],
+                paths: vec![repo.clone()],
             },
         ));
+
+        // Per-revision pruning when multiple snapshots exist: keep `refs/main`
+        // (or newest snapshot) and surface older revisions with their unique blobs.
+        if snapshot_dirs.len() > 1 {
+            let main_rev = std::fs::read_to_string(repo.join("refs").join("main"))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let mut per_rev_blobs: Vec<(String, PathBuf, HashSet<PathBuf>)> = snapshot_dirs
+                .into_iter()
+                .map(|dir| {
+                    let rev = file_name(&dir);
+                    let targets = hf_snapshot_blob_targets(&dir);
+                    (rev, dir, targets)
+                })
+                .collect();
+            let mut blob_refcounts: HashMap<PathBuf, usize> = HashMap::new();
+            for (_, _, targets) in &per_rev_blobs {
+                for blob in targets {
+                    *blob_refcounts.entry(blob.clone()).or_insert(0) += 1;
+                }
+            }
+            per_rev_blobs.sort_by_key(|entry| std::cmp::Reverse(mtime_secs(&entry.1)));
+            for (idx, (rev, snap_dir, targets)) in per_rev_blobs.into_iter().enumerate() {
+                let is_active = main_rev.as_deref().map(|m| m == rev).unwrap_or(idx == 0);
+                if is_active {
+                    continue;
+                }
+                let unique_blobs: Vec<PathBuf> = targets
+                    .into_iter()
+                    .filter(|b| blob_refcounts.get(b).copied() == Some(1))
+                    .collect();
+                let unique_bytes: u64 = unique_blobs
+                    .iter()
+                    .filter_map(|p| std::fs::symlink_metadata(p).ok())
+                    .map(|m| crate::platform::sized_meta(&m, &blobs).allocated)
+                    .sum();
+                let short_rev = &rev[..rev.len().min(8)];
+                let rev_id = format!("hf_rev:{}:{rev}", file_name(&repo));
+                let mut trash_paths = vec![snap_dir.clone()];
+                trash_paths.extend(unique_blobs);
+                let mut rev_item = model_item(
+                    rev_id.clone(),
+                    RuntimeKind::HuggingFace,
+                    format!("{name} @ {short_rev}"),
+                    Some("Older snapshot revision (keeps refs/main)".to_owned()),
+                    unique_bytes,
+                    false,
+                    &snap_dir,
+                );
+                rev_item.kind = kind;
+                rev_item.safety = SafetyLevel::Safe;
+                items.push(rev_item);
+                ops.push((
+                    rev_id,
+                    RuntimeOp::TrashPaths {
+                        root: repo.clone(),
+                        paths: trash_paths,
+                    },
+                ));
+            }
+        }
     }
+
+    // Hugging Face `datasets` and `xet` caches beside `hub`
+    if let Some(hf_home) = hub.parent() {
+        let extras = [
+            (
+                "hf:datasets_cache",
+                "Hugging Face Datasets Cache",
+                "Arrow/Parquet dataset cache",
+                hf_home.join("datasets"),
+                RuntimeItemKind::Dataset,
+            ),
+            (
+                "hf:xet_cache",
+                "Hugging Face Xet Chunk Cache",
+                "Deduplicated Xet chunk storage cache",
+                hf_home.join("xet"),
+                RuntimeItemKind::PackageCache,
+            ),
+        ];
+        let existing: Vec<_> = extras
+            .into_iter()
+            .filter(|(_, _, _, path, _)| path.is_dir())
+            .collect();
+        let extra_paths: Vec<PathBuf> = existing.iter().map(|(_, _, _, p, _)| p.clone()).collect();
+        let extra_sizes = environment.measure_many(&extra_paths);
+        for ((id, label, detail, path, kind), size) in existing.into_iter().zip(extra_sizes) {
+            if size == Some(0) {
+                continue;
+            }
+            let bytes = size.unwrap_or(0);
+            primary_total = primary_total.saturating_add(bytes);
+            let mut item = model_item(
+                id.to_owned(),
+                RuntimeKind::HuggingFace,
+                label.to_owned(),
+                Some(detail.to_owned()),
+                bytes,
+                size.is_none(),
+                &path,
+            );
+            item.kind = kind;
+            item.safety = SafetyLevel::Safe;
+            items.push(item);
+            ops.push((
+                id.to_owned(),
+                RuntimeOp::TrashPaths {
+                    root: hf_home.to_path_buf(),
+                    paths: vec![path],
+                },
+            ));
+        }
+    }
+
     if items.is_empty() {
         return output;
     }
@@ -655,11 +865,162 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
             runtime: RuntimeKind::HuggingFace,
             status: RuntimeStatus::Ready,
             location: Some(display(hub)),
-            total_bytes: 0,
+            total_bytes: primary_total,
             items,
         },
         ops,
     );
+    output
+}
+
+/// Additional local AI ecosystems: `llama.cpp`, Draw Things, DiffusionBee,
+/// Automatic1111 / Forge, Jan, and PyTorch / Whisper model caches.
+pub(crate) fn probe_local_ai_ecosystem(environment: &RuntimeEnvironment) -> ProbeOutput {
+    let mut output = ProbeOutput::default();
+    let Some(home) = environment.home.as_deref() else {
+        return output;
+    };
+    let cache = environment
+        .cache_dir
+        .clone()
+        .unwrap_or_else(|| home.join(".cache"));
+
+    let stores: Vec<(&str, &str, &str, PathBuf, PathBuf, SafetyLevel)> = vec![
+        (
+            "localai:llamacpp_cache",
+            "llama.cpp Model Cache",
+            "Cached GGUF models downloaded by llama-cli / llama-server",
+            cache.clone(),
+            cache.join("llama.cpp"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:llamacpp_dotcache",
+            "llama.cpp Cache (~/.cache)",
+            "Cached GGUF weights for llama.cpp",
+            home.join(".cache"),
+            home.join(".cache").join("llama.cpp"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:draw_things",
+            "Draw Things Models",
+            "CoreML / Stable Diffusion weights managed by Draw Things",
+            home.join("Library/Containers/com.liuliu.draw-things/Data/Documents"),
+            home.join("Library/Containers/com.liuliu.draw-things/Data/Documents/Models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:diffusionbee",
+            "DiffusionBee Models",
+            "Downloaded image generation checkpoints for DiffusionBee",
+            home.join(".diffusionbee"),
+            home.join(".diffusionbee").join("images_models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:a1111",
+            "Automatic1111 WebUI Models",
+            "Stable Diffusion checkpoints and LoRAs",
+            home.join("stable-diffusion-webui"),
+            home.join("stable-diffusion-webui").join("models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:forge",
+            "Stable Diffusion Forge Models",
+            "WebUI Forge checkpoints and VAE weights",
+            home.join("stable-diffusion-webui-forge"),
+            home.join("stable-diffusion-webui-forge").join("models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:jan_home",
+            "Jan AI Models",
+            "Local LLM weights downloaded by Jan",
+            home.join("jan"),
+            home.join("jan").join("models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:jan_app_support",
+            "Jan AI Models (App Support)",
+            "Local LLM weights stored in Jan data folder",
+            home.join("Library/Application Support/Jan/data"),
+            home.join("Library/Application Support/Jan/data/models"),
+            SafetyLevel::Review,
+        ),
+        (
+            "localai:pytorch",
+            "PyTorch Model Hub Cache",
+            "Cached torch.hub / torchvision checkpoints (~/.cache/torch)",
+            home.join(".cache"),
+            home.join(".cache").join("torch"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "localai:whisper",
+            "OpenAI Whisper Models",
+            "Downloaded Whisper speech recognition weights (~/.cache/whisper)",
+            home.join(".cache"),
+            home.join(".cache").join("whisper"),
+            SafetyLevel::Safe,
+        ),
+    ];
+
+    let mut seen_paths = HashSet::new();
+    let present: Vec<_> = stores
+        .into_iter()
+        .filter(|(_, _, _, _, path, _)| {
+            path.is_dir() && seen_paths.insert(crate::paths::path_key(path))
+        })
+        .collect();
+    if present.is_empty() {
+        return output;
+    }
+
+    let paths: Vec<PathBuf> = present.iter().map(|(_, _, _, _, p, _)| p.clone()).collect();
+    let measured = environment.measure_many(&paths);
+    let mut items = Vec::new();
+    let mut ops = Vec::new();
+
+    for ((id, name, detail, root, path, safety), size) in present.into_iter().zip(measured) {
+        if size == Some(0) {
+            continue;
+        }
+        let mut item = model_item(
+            id.to_owned(),
+            RuntimeKind::LocalAi,
+            name.to_owned(),
+            Some(detail.to_owned()),
+            size.unwrap_or(0),
+            size.is_none(),
+            &path,
+        );
+        item.safety = safety;
+        item.default_selected = safety == SafetyLevel::Safe;
+        items.push(item);
+        ops.push((
+            id.to_owned(),
+            RuntimeOp::TrashPaths {
+                root,
+                paths: vec![path],
+            },
+        ));
+    }
+
+    if !items.is_empty() {
+        output.push_group(
+            RuntimeGroup {
+                runtime: RuntimeKind::LocalAi,
+                status: RuntimeStatus::Ready,
+                location: None,
+                total_bytes: 0,
+                items,
+            },
+            ops,
+        );
+    }
     output
 }
 
@@ -1043,5 +1404,78 @@ mod tests {
         assert_eq!(orphans.count, Some(2));
         assert!(orphans.default_selected);
         assert!(orphans.bytes >= 48 * 1024);
+    }
+
+    #[test]
+    fn probes_lmstudio_per_quant_backends_hf_revisions_and_local_ai_ecosystem() {
+        let dir = TempDir::new("ai-depth");
+        // LM Studio multi-quant GGUF + backend engine
+        let lms_model = dir.path().join(".lmstudio/models/org/Llama-3-GGUF");
+        write_file(&lms_model.join("Llama-3-Q4_K_M.gguf"), 16 * 1024);
+        write_file(&lms_model.join("Llama-3-Q8_0.gguf"), 32 * 1024);
+        write_file(
+            &dir.path()
+                .join(".lmstudio/extensions/backends/llama.cpp-mac-arm64/server"),
+            8192,
+        );
+        // HF datasets + xet + multi-revision snapshots
+        let hf_home = dir.path().join(".cache/huggingface");
+        write_file(&hf_home.join("datasets/wiki/data.arrow"), 8192);
+        write_file(&hf_home.join("xet/chunks/abc"), 8192);
+        let repo = hf_home.join("hub/models--org--test");
+        write_file(&repo.join("blobs/shared"), 4096);
+        write_file(&repo.join("blobs/oldonly"), 8192);
+        write_text(&repo.join("refs/main"), "rev_new\n");
+        std::fs::create_dir_all(repo.join("snapshots/rev_new")).unwrap();
+        std::fs::create_dir_all(repo.join("snapshots/rev_old")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                repo.join("blobs/shared"),
+                repo.join("snapshots/rev_new/w.bin"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                repo.join("blobs/shared"),
+                repo.join("snapshots/rev_old/w.bin"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                repo.join("blobs/oldonly"),
+                repo.join("snapshots/rev_old/old.bin"),
+            )
+            .unwrap();
+        }
+        // Additional local AI ecosystems
+        write_file(&dir.path().join(".cache/torch/hub/model.pt"), 8192);
+        write_file(&dir.path().join(".cache/whisper/base.pt"), 8192);
+        write_file(&dir.path().join("jan/models/mistral/model.gguf"), 8192);
+        write_file(&dir.path().join("Library/Caches/llama.cpp/qwen.gguf"), 8192);
+
+        let env = RuntimeEnvironment::for_test(
+            PlatformKind::Macos,
+            dir.path(),
+            ScriptedRunner::new(Vec::new()),
+        );
+        let result = probe(&env);
+        let lms = result
+            .groups
+            .iter()
+            .find(|g| g.runtime == RuntimeKind::LmStudio)
+            .expect("lmstudio");
+        assert!(lms.items.iter().any(|i| i.name.contains("Q4_K_M")));
+        assert!(lms.items.iter().any(|i| i.name.contains("Q8_0")));
+        assert!(
+            result
+                .item("lmstudio:backend:llama.cpp-mac-arm64")
+                .is_some()
+        );
+        assert!(result.item("hf:datasets_cache").is_some());
+        assert!(result.item("hf:xet_cache").is_some());
+        assert!(result.item("hf_rev:models--org--test:rev_old").is_some());
+        assert!(result.item("localai:pytorch").is_some());
+        assert!(result.item("localai:whisper").is_some());
+        assert!(result.item("localai:jan_home").is_some());
+        assert!(result.item("localai:llamacpp_cache").is_some());
     }
 }

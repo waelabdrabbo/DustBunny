@@ -408,6 +408,23 @@ export const api = {
       ...(mode !== undefined ? { mode } : {}),
       ...(confirmed !== undefined ? { confirmed } : {}),
     }),
+  runtimesSweepProjects: (roots?: string[] | null) =>
+    invoke<import("./types").ProjectSweepResult>("runtimes_sweep_projects", {
+      roots: roots ?? null,
+    }),
+  runtimesCleanProjectArtifacts: (
+    paths: string[],
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").CleanupResult>(
+      "runtimes_clean_project_artifacts",
+      {
+        paths,
+        mode,
+        confirmed,
+      },
+    ),
   coverage: (scanId: string) =>
     invoke<CoverageReport>("coverage_get", { scanId }),
   snapshotsList: (mount: string) =>

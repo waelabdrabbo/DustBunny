@@ -1,9 +1,12 @@
-//! Xcode: unavailable simulators, simulator runtimes, and the per-user
-//! developer folders Xcode rebuilds on demand.
+//! Xcode granularity: per-project `DerivedData`, per-OS-version `DeviceSupport`
+//! (with "Keep latest" selection), per-app/build `Archives`, Xcode Previews,
+//! per-simulator erase/delete, SwiftPM, CocoaPods, Carthage, DocumentationCache,
+//! iOS Device Logs, Products, and `.xcresult` bundles.
 
 use super::{
     CommandOp, ProbeOutput, RuntimeEnvironment, RuntimeGroup, RuntimeItem, RuntimeItemKind,
-    RuntimeKind, RuntimeOp, RuntimeStatus, Tool, XCRUN_PROBE_TIMEOUT, display, mtime_secs,
+    RuntimeKind, RuntimeOp, RuntimeStatus, Tool, XCRUN_PROBE_TIMEOUT, child_dirs, display,
+    file_name, mtime_secs,
 };
 use crate::cleanup::SafetyLevel;
 use crate::cleanup_env::PlatformKind;
@@ -20,6 +23,12 @@ struct DeviceList {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Device {
+    #[serde(default)]
+    udid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    state: String,
     #[serde(default)]
     is_available: bool,
     #[serde(default)]
@@ -46,10 +55,21 @@ pub(crate) struct SimRuntime {
     pub deletable: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct AvailableSimulator {
+    pub udid: String,
+    pub name: String,
+    pub runtime: String,
+    pub booted: bool,
+    pub bytes: u64,
+    pub data_path: Option<String>,
+}
+
 pub(crate) struct Devices {
     pub unavailable: u64,
     pub unavailable_bytes: u64,
     pub runtimes_in_use: HashSet<String>,
+    pub available_devices: Vec<AvailableSimulator>,
 }
 
 pub(crate) fn parse_devices(text: &str) -> Option<Devices> {
@@ -58,14 +78,10 @@ pub(crate) fn parse_devices(text: &str) -> Option<Devices> {
         unavailable: 0,
         unavailable_bytes: 0,
         runtimes_in_use: HashSet::new(),
+        available_devices: Vec::new(),
     };
     for (runtime, entries) in &list.devices {
         for device in entries {
-            if device.is_available {
-                devices.runtimes_in_use.insert(runtime.clone());
-                continue;
-            }
-            devices.unavailable += 1;
             let bytes = device.data_path_size.unwrap_or_else(|| {
                 device
                     .data_path
@@ -73,10 +89,33 @@ pub(crate) fn parse_devices(text: &str) -> Option<Devices> {
                     .map(|path| super::tree_allocated(Path::new(path)))
                     .unwrap_or(0)
             });
+            if device.is_available {
+                devices.runtimes_in_use.insert(runtime.clone());
+                if is_uuid(&device.udid) && bytes > 0 {
+                    devices.available_devices.push(AvailableSimulator {
+                        udid: device.udid.clone(),
+                        name: device.name.clone(),
+                        runtime: short_runtime_label(runtime),
+                        booted: device.state.eq_ignore_ascii_case("Booted"),
+                        bytes,
+                        data_path: device.data_path.clone(),
+                    });
+                }
+                continue;
+            }
+            devices.unavailable += 1;
             devices.unavailable_bytes = devices.unavailable_bytes.saturating_add(bytes);
         }
     }
     Some(devices)
+}
+
+fn short_runtime_label(runtime_id: &str) -> String {
+    runtime_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(runtime_id)
+        .replace('-', " ")
 }
 
 pub(crate) fn parse_runtimes(text: &str) -> Option<Vec<SimRuntime>> {
@@ -107,10 +146,51 @@ fn platform_name(identifier: &str) -> &'static str {
     }
 }
 
+fn version_sort_key(label: &str) -> Vec<u32> {
+    let first = label.split_whitespace().next().unwrap_or(label);
+    first
+        .split('.')
+        .filter_map(|part| part.parse::<u32>().ok())
+        .collect()
+}
+
+fn clean_derived_project_name(dir_name: &str) -> String {
+    if let Some((prefix, suffix)) = dir_name.rsplit_once('-')
+        && suffix.len() >= 10
+        && suffix.bytes().all(|b| b.is_ascii_lowercase())
+    {
+        return prefix.to_owned();
+    }
+    dir_name.to_owned()
+}
+
+fn archive_detail(xcarchive: &Path, date_dir: &str) -> String {
+    let info_plist = xcarchive.join("Info.plist");
+    if let Ok(value) = plist::Value::from_file(&info_plist)
+        && let Some(dict) = value.as_dictionary()
+        && let Some(app_props) = dict
+            .get("ApplicationProperties")
+            .and_then(|v| v.as_dictionary())
+    {
+        let version = app_props
+            .get("CFBundleShortVersionString")
+            .and_then(|v| v.as_string());
+        let build = app_props.get("CFBundleVersion").and_then(|v| v.as_string());
+        match (version, build) {
+            (Some(v), Some(b)) => return format!("v{v} ({b}) · {date_dir}"),
+            (Some(v), None) => return format!("v{v} · {date_dir}"),
+            _ => {}
+        }
+    }
+    date_dir.to_owned()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn folder_item(
     id: &str,
     kind: RuntimeItemKind,
     name: &str,
+    detail: Option<String>,
     path: &Path,
     bytes: u64,
     measuring: bool,
@@ -121,7 +201,7 @@ fn folder_item(
         runtime: RuntimeKind::Xcode,
         kind,
         name: name.to_owned(),
-        detail: None,
+        detail,
         bytes,
         measuring,
         shared_bytes: 0,
@@ -136,6 +216,17 @@ fn folder_item(
     }
 }
 
+struct FolderSpec {
+    id: String,
+    kind: RuntimeItemKind,
+    name: String,
+    detail: Option<String>,
+    root: PathBuf,
+    path: PathBuf,
+    safety: SafetyLevel,
+    default_selected_override: Option<bool>,
+}
+
 pub(crate) fn probe_xcode(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     if environment.platform != PlatformKind::Macos {
@@ -147,86 +238,362 @@ pub(crate) fn probe_xcode(environment: &RuntimeEnvironment) -> ProbeOutput {
     let developer = home.join("Library").join("Developer");
     let xcode = developer.join("Xcode");
     let simulator = developer.join("CoreSimulator");
+    let caches = environment
+        .cache_dir
+        .clone()
+        .unwrap_or_else(|| home.join("Library").join("Caches"));
+
     let mut items = Vec::new();
     let mut ops = Vec::new();
+    let mut specs: Vec<FolderSpec> = Vec::new();
 
-    let mut folders: Vec<(String, RuntimeItemKind, &str, PathBuf, PathBuf, SafetyLevel)> = vec![
-        (
-            "xcode:derived_data".to_owned(),
-            RuntimeItemKind::DerivedData,
-            "DerivedData",
-            xcode.clone(),
-            xcode.join("DerivedData"),
-            SafetyLevel::Safe,
-        ),
-        (
-            "xcode:simulator_caches".to_owned(),
-            RuntimeItemKind::SimulatorCaches,
-            "CoreSimulator Caches",
-            simulator.clone(),
-            simulator.join("Caches"),
-            SafetyLevel::Safe,
-        ),
-        (
-            "xcode:archives".to_owned(),
-            RuntimeItemKind::Archives,
-            "Archives",
-            xcode.clone(),
-            xcode.join("Archives"),
-            SafetyLevel::Risky,
-        ),
-    ];
+    // 1. DerivedData — per-project granularity (preserving `xcode:derived_data` when single project)
+    let derived_root = xcode.join("DerivedData");
+    if derived_root.is_dir() {
+        let project_dirs: Vec<PathBuf> = child_dirs(&derived_root)
+            .into_iter()
+            .filter(|dir| file_name(dir) != "ModuleCache.noindex")
+            .collect();
+        if project_dirs.len() > 1 {
+            for dir in &project_dirs {
+                let raw = file_name(dir);
+                let project = clean_derived_project_name(&raw);
+                specs.push(FolderSpec {
+                    id: format!("xcode:derived_data:{raw}"),
+                    kind: RuntimeItemKind::DerivedData,
+                    name: format!("DerivedData · {project}"),
+                    detail: Some(raw),
+                    root: derived_root.clone(),
+                    path: dir.clone(),
+                    safety: SafetyLevel::Safe,
+                    default_selected_override: None,
+                });
+            }
+            let module_cache = derived_root.join("ModuleCache.noindex");
+            if module_cache.is_dir() {
+                specs.push(FolderSpec {
+                    id: "xcode:derived_data:ModuleCache.noindex".to_owned(),
+                    kind: RuntimeItemKind::DerivedData,
+                    name: "DerivedData · ModuleCache".to_owned(),
+                    detail: Some("Shared Clang/Swift module cache".to_owned()),
+                    root: derived_root.clone(),
+                    path: module_cache,
+                    safety: SafetyLevel::Safe,
+                    default_selected_override: None,
+                });
+            }
+        } else {
+            let detail = project_dirs
+                .first()
+                .map(|dir| clean_derived_project_name(&file_name(dir)));
+            specs.push(FolderSpec {
+                id: "xcode:derived_data".to_owned(),
+                kind: RuntimeItemKind::DerivedData,
+                name: "DerivedData".to_owned(),
+                detail,
+                root: xcode.clone(),
+                path: derived_root.clone(),
+                safety: SafetyLevel::Safe,
+                default_selected_override: None,
+            });
+        }
+
+        // `.xcresult` test result bundles inside DerivedData/*/Logs/Test
+        for dir in &project_dirs {
+            let test_logs = dir.join("Logs").join("Test");
+            let Ok(entries) = std::fs::read_dir(&test_logs) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xcresult"))
+                {
+                    let bundle_name = file_name(&path);
+                    specs.push(FolderSpec {
+                        id: format!("xcode:xcresult:{}:{}", file_name(dir), bundle_name),
+                        kind: RuntimeItemKind::XcodeCache,
+                        name: bundle_name,
+                        detail: Some(format!(
+                            "Test result bundle · {}",
+                            clean_derived_project_name(&file_name(dir))
+                        )),
+                        root: derived_root.clone(),
+                        path,
+                        safety: SafetyLevel::Safe,
+                        default_selected_override: Some(false),
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. CoreSimulator Caches
+    let sim_caches = simulator.join("Caches");
+    if sim_caches.is_dir() {
+        specs.push(FolderSpec {
+            id: "xcode:simulator_caches".to_owned(),
+            kind: RuntimeItemKind::SimulatorCaches,
+            name: "CoreSimulator Caches".to_owned(),
+            detail: None,
+            root: simulator.clone(),
+            path: sim_caches,
+            safety: SafetyLevel::Safe,
+            default_selected_override: None,
+        });
+    }
+
+    // 3. Archives — per-app/build granularity (preserving `xcode:archives` when single archive)
+    let archives_root = xcode.join("Archives");
+    if archives_root.is_dir() {
+        let mut archive_bundles: Vec<(String, PathBuf)> = Vec::new();
+        for date_dir in child_dirs(&archives_root) {
+            let date_name = file_name(&date_dir);
+            for bundle in child_dirs(&date_dir) {
+                if bundle
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xcarchive"))
+                {
+                    archive_bundles.push((date_name.clone(), bundle));
+                }
+            }
+        }
+        if archive_bundles.len() > 1 {
+            for (date_name, bundle) in archive_bundles {
+                let app_name = bundle
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Archive")
+                    .to_owned();
+                let detail = archive_detail(&bundle, &date_name);
+                specs.push(FolderSpec {
+                    id: format!("xcode:archive:{date_name}/{}", file_name(&bundle)),
+                    kind: RuntimeItemKind::Archives,
+                    name: format!("Archive · {app_name}"),
+                    detail: Some(detail),
+                    root: archives_root.clone(),
+                    path: bundle,
+                    safety: SafetyLevel::Risky,
+                    default_selected_override: Some(false),
+                });
+            }
+        } else {
+            let detail = archive_bundles
+                .first()
+                .map(|(date_name, bundle)| archive_detail(bundle, date_name));
+            specs.push(FolderSpec {
+                id: "xcode:archives".to_owned(),
+                kind: RuntimeItemKind::Archives,
+                name: "Archives".to_owned(),
+                detail,
+                root: xcode.clone(),
+                path: archives_root,
+                safety: SafetyLevel::Risky,
+                default_selected_override: Some(false),
+            });
+        }
+    }
+
+    // 4. DeviceSupport — per-OS-version granularity with "Keep latest" helper
     for platform in [
         "iOS DeviceSupport",
         "watchOS DeviceSupport",
         "tvOS DeviceSupport",
         "visionOS DeviceSupport",
     ] {
-        let id = if platform == "iOS DeviceSupport" {
-            "xcode:device_support".to_owned()
+        let ds_root = xcode.join(platform);
+        if !ds_root.is_dir() {
+            continue;
+        }
+        let mut versions = child_dirs(&ds_root);
+        if versions.len() > 1 {
+            versions.sort_by(|a, b| {
+                version_sort_key(&file_name(b)).cmp(&version_sort_key(&file_name(a)))
+            });
+            let slug = platform.replace(' ', "_").to_ascii_lowercase();
+            for (idx, ver_dir) in versions.into_iter().enumerate() {
+                let ver_label = file_name(&ver_dir);
+                let is_latest = idx == 0;
+                specs.push(FolderSpec {
+                    id: format!("xcode:{slug}:{ver_label}"),
+                    kind: RuntimeItemKind::DeviceSupport,
+                    name: format!("{platform} · {ver_label}"),
+                    detail: Some(if is_latest {
+                        "Latest OS symbols (kept by default)".to_owned()
+                    } else {
+                        "Older OS symbols (Keep latest)".to_owned()
+                    }),
+                    root: ds_root.clone(),
+                    path: ver_dir,
+                    safety: SafetyLevel::Review,
+                    default_selected_override: Some(!is_latest),
+                });
+            }
         } else {
-            format!("xcode:{}", platform.replace(' ', "_").to_ascii_lowercase())
-        };
-        folders.push((
-            id,
-            RuntimeItemKind::DeviceSupport,
-            platform,
-            xcode.clone(),
-            xcode.join(platform),
-            SafetyLevel::Review,
-        ));
+            let id = if platform == "iOS DeviceSupport" {
+                "xcode:device_support".to_owned()
+            } else {
+                format!("xcode:{}", platform.replace(' ', "_").to_ascii_lowercase())
+            };
+            specs.push(FolderSpec {
+                id,
+                kind: RuntimeItemKind::DeviceSupport,
+                name: platform.to_owned(),
+                detail: versions.first().map(|v| file_name(v)),
+                root: xcode.clone(),
+                path: ds_root,
+                safety: SafetyLevel::Review,
+                default_selected_override: Some(false),
+            });
+        }
     }
-    folders.retain(|folder| folder.4.is_dir());
-    let paths: Vec<PathBuf> = folders.iter().map(|folder| folder.4.clone()).collect();
+
+    // 5. Additional Xcode / Apple dev caches
+    let extra_folders: &[(
+        &str,
+        RuntimeItemKind,
+        &str,
+        &str,
+        PathBuf,
+        PathBuf,
+        SafetyLevel,
+    )] = &[
+        (
+            "xcode:previews",
+            RuntimeItemKind::XcodePreviews,
+            "Xcode Previews Simulators",
+            "SwiftUI Canvas preview simulator devices",
+            xcode.join("UserData").join("Previews"),
+            xcode
+                .join("UserData")
+                .join("Previews")
+                .join("Simulator Devices"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "xcode:documentation_cache",
+            RuntimeItemKind::XcodeCache,
+            "Xcode DocumentationCache",
+            "Cached Apple developer documentation indexes",
+            xcode.clone(),
+            xcode.join("DocumentationCache"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "xcode:ios_device_logs",
+            RuntimeItemKind::XcodeCache,
+            "iOS Device Logs",
+            "Symbolicated crash logs from connected devices",
+            xcode.clone(),
+            xcode.join("iOS Device Logs"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "xcode:products",
+            RuntimeItemKind::XcodeCache,
+            "Xcode Products",
+            "Intermediate build products",
+            xcode.clone(),
+            xcode.join("Products"),
+            SafetyLevel::Review,
+        ),
+        (
+            "xcode:swiftpm_cache",
+            RuntimeItemKind::XcodeCache,
+            "Swift Package Manager Cache",
+            "Downloaded SwiftPM repositories and artifacts",
+            caches.clone(),
+            caches.join("org.swift.swiftpm"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "xcode:cocoapods_cache",
+            RuntimeItemKind::XcodeCache,
+            "CocoaPods Cache",
+            "Cached CocoaPods pods and specs",
+            caches.clone(),
+            caches.join("CocoaPods"),
+            SafetyLevel::Safe,
+        ),
+        (
+            "xcode:carthage_cache",
+            RuntimeItemKind::XcodeCache,
+            "Carthage Cache",
+            "Cached Carthage frameworks and builds",
+            caches.clone(),
+            caches.join("org.carthage.CarthageKit"),
+            SafetyLevel::Safe,
+        ),
+    ];
+    for (id, kind, name, detail, root, path, safety) in extra_folders {
+        if path.is_dir() {
+            specs.push(FolderSpec {
+                id: (*id).to_owned(),
+                kind: *kind,
+                name: (*name).to_owned(),
+                detail: Some((*detail).to_owned()),
+                root: root.clone(),
+                path: path.clone(),
+                safety: *safety,
+                default_selected_override: None,
+            });
+        }
+    }
+
+    let paths: Vec<PathBuf> = specs.iter().map(|spec| spec.path.clone()).collect();
     let sizes = environment.measure_many(&paths);
-    for ((id, kind, name, root, path, safety), size) in folders.into_iter().zip(sizes) {
+    for (spec, size) in specs.into_iter().zip(sizes) {
         if size == Some(0) {
             continue;
         }
         let mut item = folder_item(
-            &id,
-            kind,
-            name,
-            &path,
+            &spec.id,
+            spec.kind,
+            &spec.name,
+            spec.detail,
+            &spec.path,
             size.unwrap_or(0),
             size.is_none(),
-            safety,
+            spec.safety,
         );
-        if (kind == RuntimeItemKind::DerivedData && environment.xcode_running)
-            || (kind == RuntimeItemKind::SimulatorCaches
+        if let Some(default_sel) = spec.default_selected_override {
+            item.default_selected = default_sel;
+        }
+        if (spec.kind == RuntimeItemKind::DerivedData && environment.xcode_running)
+            || ((spec.kind == RuntimeItemKind::SimulatorCaches
+                || spec.kind == RuntimeItemKind::XcodePreviews)
                 && (environment.xcode_running || environment.simulator_running))
         {
             item.in_use = true;
             item.default_selected = false;
         }
+
+        if spec.kind == RuntimeItemKind::XcodePreviews
+            && environment.tools.get(Tool::Xcrun).is_some()
+        {
+            let op = CommandOp::SimctlDeletePreviews;
+            item.command = Some(op.preview());
+            ops.push((
+                spec.id,
+                RuntimeOp::Command {
+                    op,
+                    measure: Some(spec.path),
+                    expected_bytes: size.unwrap_or(0),
+                },
+            ));
+        } else {
+            ops.push((
+                spec.id,
+                RuntimeOp::TrashPaths {
+                    root: spec.root,
+                    paths: vec![spec.path],
+                },
+            ));
+        }
         items.push(item);
-        ops.push((
-            id,
-            RuntimeOp::TrashPaths {
-                root,
-                paths: vec![path],
-            },
-        ));
     }
 
     let mut status = RuntimeStatus::Ready;
@@ -243,36 +610,102 @@ pub(crate) fn probe_xcode(environment: &RuntimeEnvironment) -> ProbeOutput {
             }
             _ => None,
         };
-        if let Some(devices) = &devices
-            && devices.unavailable > 0
-        {
-            let op = CommandOp::SimctlDeleteUnavailable;
-            items.push(RuntimeItem {
-                id: "xcode:unavailable_simulators".to_owned(),
-                runtime: RuntimeKind::Xcode,
-                kind: RuntimeItemKind::UnavailableSimulators,
-                name: "unavailable_simulators".to_owned(),
-                detail: None,
-                bytes: devices.unavailable_bytes,
-                measuring: false,
-                shared_bytes: 0,
-                count: Some(devices.unavailable),
-                mtime: None,
-                safety: SafetyLevel::Safe,
-                default_selected: true,
-                command: Some(op.preview()),
-                path: Some(display(simulator.join("Devices"))),
-                requires_daemon: false,
-                in_use: false,
-            });
-            ops.push((
-                "xcode:unavailable_simulators".to_owned(),
-                RuntimeOp::Command {
-                    op,
-                    measure: Some(simulator.join("Devices")),
-                    expected_bytes: devices.unavailable_bytes,
-                },
-            ));
+        if let Some(devices) = &devices {
+            if devices.unavailable > 0 {
+                let op = CommandOp::SimctlDeleteUnavailable;
+                items.push(RuntimeItem {
+                    id: "xcode:unavailable_simulators".to_owned(),
+                    runtime: RuntimeKind::Xcode,
+                    kind: RuntimeItemKind::UnavailableSimulators,
+                    name: "unavailable_simulators".to_owned(),
+                    detail: None,
+                    bytes: devices.unavailable_bytes,
+                    measuring: false,
+                    shared_bytes: 0,
+                    count: Some(devices.unavailable),
+                    mtime: None,
+                    safety: SafetyLevel::Safe,
+                    default_selected: true,
+                    command: Some(op.preview()),
+                    path: Some(display(simulator.join("Devices"))),
+                    requires_daemon: false,
+                    in_use: false,
+                });
+                ops.push((
+                    "xcode:unavailable_simulators".to_owned(),
+                    RuntimeOp::Command {
+                        op,
+                        measure: Some(simulator.join("Devices")),
+                        expected_bytes: devices.unavailable_bytes,
+                    },
+                ));
+            }
+            // Per-simulator erase (wipe app data, keep device) for large available simulators (> 250 MB).
+            for sim in &devices.available_devices {
+                if sim.bytes < 250 * 1024 * 1024 {
+                    continue;
+                }
+                let erase_op = CommandOp::SimctlEraseDevice {
+                    udid: sim.udid.clone(),
+                };
+                let erase_id = format!("xcode:sim_erase:{}", sim.udid);
+                items.push(RuntimeItem {
+                    id: erase_id.clone(),
+                    runtime: RuntimeKind::Xcode,
+                    kind: RuntimeItemKind::SimulatorDevice,
+                    name: format!("Erase Simulator · {}", sim.name),
+                    detail: Some(format!("{} · wipes apps & data", sim.runtime)),
+                    bytes: sim.bytes,
+                    measuring: false,
+                    shared_bytes: 0,
+                    count: None,
+                    mtime: None,
+                    safety: SafetyLevel::Review,
+                    default_selected: false,
+                    command: Some(erase_op.preview()),
+                    path: sim.data_path.clone(),
+                    requires_daemon: false,
+                    in_use: sim.booted,
+                });
+                ops.push((
+                    erase_id,
+                    RuntimeOp::Command {
+                        op: erase_op,
+                        measure: sim.data_path.as_ref().map(PathBuf::from),
+                        expected_bytes: sim.bytes,
+                    },
+                ));
+                let delete_op = CommandOp::SimctlDeleteDevice {
+                    udid: sim.udid.clone(),
+                };
+                let delete_id = format!("xcode:sim_delete:{}", sim.udid);
+                items.push(RuntimeItem {
+                    id: delete_id.clone(),
+                    runtime: RuntimeKind::Xcode,
+                    kind: RuntimeItemKind::SimulatorDevice,
+                    name: format!("Delete Simulator · {}", sim.name),
+                    detail: Some(format!("{} · removes device completely", sim.runtime)),
+                    bytes: sim.bytes,
+                    measuring: false,
+                    shared_bytes: 0,
+                    count: None,
+                    mtime: None,
+                    safety: SafetyLevel::Risky,
+                    default_selected: false,
+                    command: Some(delete_op.preview()),
+                    path: sim.data_path.clone(),
+                    requires_daemon: false,
+                    in_use: sim.booted,
+                });
+                ops.push((
+                    delete_id,
+                    RuntimeOp::Command {
+                        op: delete_op,
+                        measure: sim.data_path.as_ref().map(PathBuf::from),
+                        expected_bytes: sim.bytes,
+                    },
+                ));
+            }
         }
         if status == RuntimeStatus::Ready
             && let Some(Ok(result)) = environment.run(
@@ -419,6 +852,61 @@ mod tests {
             .item("xcode:runtime:1C6B5D5F-2D4C-4FAC-8D2B-3E4F5A6B7C8D")
             .expect("watch runtime");
         assert_eq!(watch.safety, SafetyLevel::Review);
+    }
+
+    #[test]
+    fn xcode_granularity_expands_derived_data_device_support_previews_and_caches() {
+        let dir = TempDir::new("xcode-granular");
+        let dev = dir.path().join("Library/Developer/Xcode");
+        write_file(&dev.join("DerivedData/Alpha-abcdefghijkl/Build/a.o"), 8192);
+        write_file(&dev.join("DerivedData/Beta-mnopqrstuvwx/Build/b.o"), 8192);
+        write_file(&dev.join("iOS DeviceSupport/17.5 (21F79)/Symbols"), 4096);
+        write_file(&dev.join("iOS DeviceSupport/18.2 (22C150)/Symbols"), 4096);
+        write_file(
+            &dev.join("UserData/Previews/Simulator Devices/preview.bin"),
+            4096,
+        );
+        write_file(
+            &dir.path().join("Library/Caches/org.swift.swiftpm/repo"),
+            4096,
+        );
+        write_file(&dir.path().join("Library/Caches/CocoaPods/pod"), 4096);
+
+        let mut env = RuntimeEnvironment::for_test(
+            PlatformKind::Macos,
+            dir.path(),
+            ScriptedRunner::new(Vec::new()),
+        );
+        env.tools = ToolPaths::default().with(Tool::Xcrun, "/usr/bin/xcrun");
+        let result = probe(&env);
+
+        assert!(
+            result
+                .item("xcode:derived_data:Alpha-abcdefghijkl")
+                .is_some()
+        );
+        assert!(
+            result
+                .item("xcode:derived_data:Beta-mnopqrstuvwx")
+                .is_some()
+        );
+
+        let latest_ds = result
+            .item("xcode:ios_devicesupport:18.2 (22C150)")
+            .expect("latest device support");
+        let older_ds = result
+            .item("xcode:ios_devicesupport:17.5 (21F79)")
+            .expect("older device support");
+        assert!(!latest_ds.default_selected);
+        assert!(older_ds.default_selected);
+
+        let previews = result.item("xcode:previews").expect("previews");
+        assert_eq!(
+            previews.command.as_deref(),
+            Some(&["xcrun", "simctl", "--set", "previews", "delete", "all"].map(str::to_owned)[..])
+        );
+        assert!(result.item("xcode:swiftpm_cache").is_some());
+        assert!(result.item("xcode:cocoapods_cache").is_some());
     }
 
     #[test]

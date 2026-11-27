@@ -1,10 +1,10 @@
-//! Package-manager stores. Pure download caches go to the Trash; stores that
-//! installed environments hard-link into are pruned by their own tool so the
-//! reported bytes are bytes the disk actually gets back.
+//! Package-manager and developer SDK caches. Pure download caches go to the
+//! Trash; stores that installed environments hard-link into are pruned by their
+//! own tool so the reported bytes are bytes the disk actually gets back.
 
 use super::{
     CommandOp, ProbeOutput, RuntimeEnvironment, RuntimeGroup, RuntimeItem, RuntimeItemKind,
-    RuntimeKind, RuntimeOp, RuntimeStatus, Tool, display, mtime_secs,
+    RuntimeKind, RuntimeOp, RuntimeStatus, Tool, child_dirs, display, file_name, mtime_secs,
 };
 use crate::cleanup::SafetyLevel;
 use crate::cleanup_env::PlatformKind;
@@ -16,10 +16,31 @@ enum Removal {
 }
 
 struct Store {
-    name: &'static str,
+    id_suffix: String,
+    name: String,
+    detail: Option<String>,
     paths: Vec<PathBuf>,
     removal: Removal,
     safety: SafetyLevel,
+}
+
+impl Store {
+    fn trash(
+        name: &str,
+        detail: Option<&str>,
+        root: PathBuf,
+        paths: Vec<PathBuf>,
+        safety: SafetyLevel,
+    ) -> Self {
+        Self {
+            id_suffix: name.to_owned(),
+            name: name.to_owned(),
+            detail: detail.map(str::to_owned),
+            paths,
+            removal: Removal::Trash { root },
+            safety,
+        }
+    }
 }
 
 fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
@@ -37,6 +58,7 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         _ => home.join(".cache"),
     };
 
+    // Homebrew download cache + optional `brew cleanup --prune=all` for old Cellar kegs
     if let Some(cache) = cache {
         let brew = match platform {
             PlatformKind::Macos => Some(cache.join("Homebrew")),
@@ -44,17 +66,35 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
             PlatformKind::Windows => None,
         };
         if let Some(brew) = brew {
+            let root = brew.parent().map(Path::to_path_buf).unwrap_or_default();
+            stores.push(Store::trash(
+                "homebrew",
+                None,
+                root,
+                vec![brew],
+                SafetyLevel::Safe,
+            ));
+        }
+    }
+    if environment.tools.get(Tool::Brew).is_some() {
+        let cellar_candidates = [
+            PathBuf::from("/opt/homebrew/Cellar"),
+            PathBuf::from("/usr/local/Cellar"),
+            home.join(".linuxbrew/Cellar"),
+        ];
+        if let Some(cellar) = cellar_candidates.into_iter().find(|p| p.is_dir()) {
             stores.push(Store {
-                name: "homebrew",
-                removal: Removal::Trash {
-                    root: brew.parent().map(Path::to_path_buf).unwrap_or_default(),
-                },
-                paths: vec![brew],
+                id_suffix: "homebrew_cellar".to_owned(),
+                name: "homebrew_cellar".to_owned(),
+                detail: Some("Old Homebrew Cellar kegs & stale downloads".to_owned()),
+                paths: vec![cellar],
+                removal: Removal::Command(CommandOp::BrewCleanup),
                 safety: SafetyLevel::Safe,
             });
         }
     }
 
+    // npm
     let (npm_root, npm_cache) = match platform {
         PlatformKind::Windows => {
             let root = local.map(|local| local.join("npm-cache"));
@@ -66,40 +106,352 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         ),
     };
     if let (Some(root), Some(path)) = (npm_root, npm_cache) {
-        stores.push(Store {
-            name: "npm",
-            paths: vec![path],
-            removal: Removal::Trash { root },
-            safety: SafetyLevel::Safe,
-        });
+        stores.push(Store::trash(
+            "npm",
+            None,
+            root,
+            vec![path],
+            SafetyLevel::Safe,
+        ));
     }
 
+    // Yarn (v1 + Berry)
+    let yarn_paths: Vec<(PathBuf, PathBuf)> = match platform {
+        PlatformKind::Macos => vec![
+            (
+                cache
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| home.join("Library/Caches")),
+                cache
+                    .map(|c| c.join("Yarn"))
+                    .unwrap_or_else(|| home.join("Library/Caches/Yarn")),
+            ),
+            (home.join(".yarn/berry"), home.join(".yarn/berry/cache")),
+        ],
+        PlatformKind::Linux => vec![
+            (xdg_cache.clone(), xdg_cache.join("yarn")),
+            (home.join(".yarn/berry"), home.join(".yarn/berry/cache")),
+        ],
+        PlatformKind::Windows => local
+            .map(|l| vec![(l.join("Yarn"), l.join("Yarn/Cache"))])
+            .unwrap_or_default(),
+    };
+    for (idx, (root, path)) in yarn_paths.into_iter().enumerate() {
+        let name = if idx == 0 { "yarn" } else { "yarn_berry" };
+        stores.push(Store::trash(
+            name,
+            Some(if idx == 0 {
+                "Yarn package cache"
+            } else {
+                "Yarn Berry global cache"
+            }),
+            root,
+            vec![path],
+            SafetyLevel::Safe,
+        ));
+    }
+
+    // Bun
+    stores.push(Store::trash(
+        "bun",
+        Some("Bun package install cache"),
+        home.join(".bun/install"),
+        vec![home.join(".bun/install/cache")],
+        SafetyLevel::Safe,
+    ));
+
+    // Deno
+    let deno = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("deno")),
+        PlatformKind::Linux => Some(xdg_cache.join("deno")),
+        PlatformKind::Windows => local.map(|l| l.join("deno")),
+    };
+    if let Some(deno) = deno {
+        let root = deno.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "deno",
+            Some("Deno compiled module & dependency cache"),
+            root,
+            vec![deno],
+            SafetyLevel::Safe,
+        ));
+    }
+
+    // pip
     let pip = match platform {
         PlatformKind::Macos => cache.map(|cache| cache.join("pip")),
         PlatformKind::Linux => Some(xdg_cache.join("pip")),
         PlatformKind::Windows => local.map(|local| local.join("pip").join("Cache")),
     };
     if let Some(pip) = pip {
-        stores.push(Store {
-            name: "pip",
-            removal: Removal::Trash {
-                root: pip.parent().map(Path::to_path_buf).unwrap_or_default(),
-            },
-            paths: vec![pip],
-            safety: SafetyLevel::Safe,
-        });
+        let root = pip.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "pip",
+            None,
+            root,
+            vec![pip],
+            SafetyLevel::Safe,
+        ));
     }
 
+    // Poetry & Pipenv
+    let poetry = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("pypoetry")),
+        PlatformKind::Linux => Some(xdg_cache.join("pypoetry")),
+        PlatformKind::Windows => local.map(|l| l.join("pypoetry/Cache")),
+    };
+    if let Some(poetry) = poetry {
+        let root = poetry.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "poetry",
+            Some("Poetry package cache"),
+            root,
+            vec![poetry],
+            SafetyLevel::Safe,
+        ));
+    }
+    let pipenv = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("pipenv")),
+        PlatformKind::Linux => Some(xdg_cache.join("pipenv")),
+        PlatformKind::Windows => local.map(|l| l.join("pipenv/pipenv/Cache")),
+    };
+    if let Some(pipenv) = pipenv {
+        let root = pipenv.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "pipenv",
+            Some("Pipenv dependency cache"),
+            root,
+            vec![pipenv],
+            SafetyLevel::Safe,
+        ));
+    }
+
+    // Cargo registry cache
     if let Some(cargo) = environment.cargo_home.as_deref() {
         let registry = cargo.join("registry");
-        stores.push(Store {
-            name: "cargo",
-            paths: vec![registry.join("cache"), registry.join("src")],
-            removal: Removal::Trash { root: registry },
-            safety: SafetyLevel::Safe,
-        });
+        stores.push(Store::trash(
+            "cargo",
+            None,
+            registry.clone(),
+            vec![registry.join("cache"), registry.join("src")],
+            SafetyLevel::Safe,
+        ));
     }
 
+    // Rustup downloads/tmp + individual toolchains
+    let rustup_home = home.join(".rustup");
+    if rustup_home.is_dir() {
+        stores.push(Store::trash(
+            "rustup_downloads",
+            Some("Rustup temporary downloads"),
+            rustup_home.clone(),
+            vec![rustup_home.join("downloads"), rustup_home.join("tmp")],
+            SafetyLevel::Safe,
+        ));
+        if environment.tools.get(Tool::Rustup).is_some() {
+            let toolchains_dir = rustup_home.join("toolchains");
+            for tc_dir in child_dirs(&toolchains_dir) {
+                let tc_name = file_name(&tc_dir);
+                if tc_name.is_empty() || tc_name.starts_with("stable") {
+                    continue;
+                }
+                stores.push(Store {
+                    id_suffix: format!("rustup_toolchain:{tc_name}"),
+                    name: format!("Rustup toolchain · {tc_name}"),
+                    detail: Some("Installed non-stable Rust toolchain".to_owned()),
+                    paths: vec![tc_dir],
+                    removal: Removal::Command(CommandOp::RustupToolchainUninstall {
+                        toolchain: tc_name,
+                    }),
+                    safety: SafetyLevel::Review,
+                });
+            }
+        }
+    }
+
+    // Gradle & Maven
+    let gradle = home.join(".gradle");
+    stores.push(Store::trash(
+        "gradle",
+        Some("Gradle build & wrapper caches"),
+        gradle.clone(),
+        vec![gradle.join("caches"), gradle.join("wrapper").join("dists")],
+        SafetyLevel::Safe,
+    ));
+    let m2 = home.join(".m2");
+    stores.push(Store::trash(
+        "maven",
+        Some("Maven local artifact repository (~/.m2/repository)"),
+        m2.clone(),
+        vec![m2.join("repository")],
+        SafetyLevel::Review,
+    ));
+
+    // Go (GOCACHE + GOMODCACHE)
+    let go_build = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("go-build")),
+        PlatformKind::Linux => Some(xdg_cache.join("go-build")),
+        PlatformKind::Windows => local.map(|l| l.join("go-build")),
+    };
+    if let Some(go_build) = go_build {
+        let root = go_build.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "go_build",
+            Some("Go compiler build cache (GOCACHE)"),
+            root,
+            vec![go_build],
+            SafetyLevel::Safe,
+        ));
+    }
+    stores.push(Store::trash(
+        "go_mod",
+        Some("Go module download cache (GOMODCACHE)"),
+        home.join("go/pkg/mod"),
+        vec![home.join("go/pkg/mod/cache")],
+        SafetyLevel::Safe,
+    ));
+
+    // Android SDK system-images & AVDs
+    let android_sdk = match platform {
+        PlatformKind::Macos => home.join("Library/Android/sdk"),
+        PlatformKind::Linux => home.join("Android/Sdk"),
+        PlatformKind::Windows => local
+            .map(|l| l.join("Android/Sdk"))
+            .unwrap_or_else(|| home.join("AppData/Local/Android/Sdk")),
+    };
+    stores.push(Store::trash(
+        "android_sdk_images",
+        Some("Android Emulator system images"),
+        android_sdk.clone(),
+        vec![android_sdk.join("system-images")],
+        SafetyLevel::Review,
+    ));
+    let dot_android = home.join(".android");
+    stores.push(Store::trash(
+        "android_avd",
+        Some("Android Virtual Devices & cache"),
+        dot_android.clone(),
+        vec![dot_android.join("avd"), dot_android.join("cache")],
+        SafetyLevel::Review,
+    ));
+
+    // Flutter / Pub, NuGet, Composer, Gem/Bundler
+    stores.push(Store::trash(
+        "flutter_pub",
+        Some("Dart & Flutter Pub cache (~/.pub-cache)"),
+        home.to_path_buf(),
+        vec![home.join(".pub-cache")],
+        SafetyLevel::Safe,
+    ));
+    stores.push(Store::trash(
+        "nuget",
+        Some(".NET NuGet global package cache"),
+        home.join(".nuget"),
+        vec![home.join(".nuget/packages")],
+        SafetyLevel::Safe,
+    ));
+    let composer = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("composer")),
+        PlatformKind::Linux => Some(xdg_cache.join("composer")),
+        PlatformKind::Windows => local.map(|l| l.join("Composer")),
+    };
+    if let Some(composer) = composer {
+        let root = composer.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "composer",
+            Some("PHP Composer package cache"),
+            root,
+            vec![composer],
+            SafetyLevel::Safe,
+        ));
+    }
+    stores.push(Store::trash(
+        "bundler_gem",
+        Some("Ruby Bundler & Gem caches"),
+        home.to_path_buf(),
+        vec![home.join(".bundle/cache"), home.join(".gem/cache")],
+        SafetyLevel::Safe,
+    ));
+
+    // Browser automation binaries: Playwright, Puppeteer, Cypress
+    let playwright = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("ms-playwright")),
+        PlatformKind::Linux => Some(xdg_cache.join("ms-playwright")),
+        PlatformKind::Windows => local.map(|l| l.join("ms-playwright")),
+    };
+    if let Some(playwright) = playwright {
+        let root = playwright
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        stores.push(Store::trash(
+            "playwright",
+            Some("Playwright downloaded browser binaries"),
+            root,
+            vec![playwright],
+            SafetyLevel::Safe,
+        ));
+    }
+    stores.push(Store::trash(
+        "puppeteer",
+        Some("Puppeteer downloaded Chrome binaries"),
+        home.join(".cache"),
+        vec![home.join(".cache/puppeteer")],
+        SafetyLevel::Safe,
+    ));
+    let cypress = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("Cypress")),
+        PlatformKind::Linux => Some(xdg_cache.join("Cypress")),
+        PlatformKind::Windows => local.map(|l| l.join("Cypress/Cache")),
+    };
+    if let Some(cypress) = cypress {
+        let root = cypress.parent().map(Path::to_path_buf).unwrap_or_default();
+        stores.push(Store::trash(
+            "cypress",
+            Some("Cypress binary cache"),
+            root,
+            vec![cypress],
+            SafetyLevel::Safe,
+        ));
+    }
+
+    // JetBrains & VSCode caches
+    let jetbrains = match platform {
+        PlatformKind::Macos => cache.map(|c| c.join("JetBrains")),
+        PlatformKind::Linux => Some(xdg_cache.join("JetBrains")),
+        PlatformKind::Windows => local.map(|l| l.join("JetBrains")),
+    };
+    if let Some(jetbrains) = jetbrains {
+        let root = jetbrains
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        stores.push(Store::trash(
+            "jetbrains",
+            Some("JetBrains IDE indexes & build caches"),
+            root,
+            vec![jetbrains],
+            SafetyLevel::Safe,
+        ));
+    }
+    let vscode_root = match platform {
+        PlatformKind::Macos => home.join("Library/Application Support/Code"),
+        PlatformKind::Linux => home.join(".config/Code"),
+        PlatformKind::Windows => home.join("AppData/Roaming/Code"),
+    };
+    stores.push(Store::trash(
+        "vscode_cache",
+        Some("VS Code extension installers & web caches"),
+        vscode_root.clone(),
+        vec![
+            vscode_root.join("CachedExtensionVSIXs"),
+            vscode_root.join("Cache"),
+            vscode_root.join("CachedData"),
+        ],
+        SafetyLevel::Safe,
+    ));
+
+    // pnpm
     if environment.tools.get(Tool::Pnpm).is_some() {
         let store = match platform {
             PlatformKind::Macos => Some(home.join("Library").join("pnpm").join("store")),
@@ -110,7 +462,9 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         };
         if let Some(store) = store {
             stores.push(Store {
-                name: "pnpm",
+                id_suffix: "pnpm".to_owned(),
+                name: "pnpm".to_owned(),
+                detail: None,
                 paths: vec![store],
                 removal: Removal::Command(CommandOp::PnpmStorePrune),
                 safety: SafetyLevel::Safe,
@@ -118,6 +472,7 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         }
     }
 
+    // uv
     if environment.tools.get(Tool::Uv).is_some() {
         let uv = environment.uv_cache_dir.clone().or_else(|| match platform {
             PlatformKind::Windows => local
@@ -127,7 +482,9 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         });
         if let Some(uv) = uv {
             stores.push(Store {
-                name: "uv",
+                id_suffix: "uv".to_owned(),
+                name: "uv".to_owned(),
+                detail: None,
                 paths: vec![uv],
                 removal: Removal::Command(CommandOp::UvCachePrune),
                 safety: SafetyLevel::Review,
@@ -135,6 +492,7 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         }
     }
 
+    // Conda / Mamba / Micromamba
     let conda_program = environment
         .tools
         .get(Tool::Conda)
@@ -184,7 +542,9 @@ fn stores(environment: &RuntimeEnvironment) -> Vec<Store> {
         }
         let pkgs = super::dedupe(pkgs);
         stores.push(Store {
-            name: "conda",
+            id_suffix: "conda".to_owned(),
+            name: "conda".to_owned(),
+            detail: None,
             paths: pkgs,
             removal: Removal::Command(CommandOp::CondaClean { program }),
             safety: SafetyLevel::Review,
@@ -228,7 +588,7 @@ pub(crate) fn probe_packages(environment: &RuntimeEnvironment) -> ProbeOutput {
         if !measuring && bytes == 0 {
             continue;
         }
-        let id = format!("pkg:{}", store.name);
+        let id = format!("pkg:{}", store.id_suffix);
         let (command, op) = match store.removal {
             Removal::Trash { root } => (
                 None,
@@ -250,8 +610,8 @@ pub(crate) fn probe_packages(environment: &RuntimeEnvironment) -> ProbeOutput {
             id: id.clone(),
             runtime: RuntimeKind::PackageManager,
             kind: RuntimeItemKind::PackageCache,
-            name: store.name.to_owned(),
-            detail: None,
+            name: store.name,
+            detail: store.detail,
             bytes,
             measuring,
             shared_bytes: 0,
@@ -314,6 +674,55 @@ mod tests {
         let cargo = result.item("pkg:cargo").expect("cargo");
         assert!(cargo.bytes >= 8192);
         assert!(result.item("pkg:pnpm").is_none(), "pnpm needs its binary");
+    }
+
+    #[test]
+    fn expanded_package_managers_and_dev_caches_are_probed() {
+        let dir = TempDir::new("pkg-expanded");
+        write_file(&dir.path().join(".bun/install/cache/pkg.tgz"), 4096);
+        write_file(&dir.path().join(".gradle/caches/modules-2/a.jar"), 4096);
+        write_file(&dir.path().join(".m2/repository/org/a.jar"), 4096);
+        write_file(&dir.path().join(".pub-cache/hosted/pub.dev/a"), 4096);
+        write_file(&dir.path().join(".nuget/packages/a/1.0/a.nupkg"), 4096);
+        write_file(
+            &dir.path().join("Library/Caches/ms-playwright/chromium"),
+            4096,
+        );
+        write_file(
+            &dir.path().join("Library/Caches/JetBrains/IntelliJ/idx"),
+            4096,
+        );
+        write_file(
+            &dir.path()
+                .join("Library/Application Support/Code/CachedExtensionVSIXs/ext"),
+            4096,
+        );
+        write_file(
+            &dir.path()
+                .join(".rustup/toolchains/nightly-aarch64-apple-darwin/bin/rustc"),
+            8192,
+        );
+
+        let mut env = RuntimeEnvironment::for_test(
+            PlatformKind::Macos,
+            dir.path(),
+            ScriptedRunner::new(Vec::new()),
+        );
+        env.tools = ToolPaths::default().with(Tool::Rustup, "/Users/me/.cargo/bin/rustup");
+        let result = probe(&env);
+        for id in [
+            "pkg:bun",
+            "pkg:gradle",
+            "pkg:maven",
+            "pkg:flutter_pub",
+            "pkg:nuget",
+            "pkg:playwright",
+            "pkg:jetbrains",
+            "pkg:vscode_cache",
+            "pkg:rustup_toolchain:nightly-aarch64-apple-darwin",
+        ] {
+            assert!(result.item(id).is_some(), "missing {id}");
+        }
     }
 
     #[test]

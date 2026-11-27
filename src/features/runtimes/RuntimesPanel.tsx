@@ -64,8 +64,17 @@ const aiRuntimes: RuntimeKind[] = [
   "lm_studio",
   "hugging_face",
   "comfy_ui",
+  "local_ai",
 ];
-const containerRuntimes: RuntimeKind[] = ["docker", "podman"];
+const containerRuntimes: RuntimeKind[] = [
+  "docker",
+  "podman",
+  "orb_stack",
+  "colima",
+  "lima",
+  "rancher_desktop",
+  "wsl2",
+];
 const sdkRuntimes: RuntimeKind[] = ["xcode", "package_manager"];
 
 type ModelSort = "size" | "recent";
@@ -79,15 +88,28 @@ export function itemTitle(item: RuntimeItem, t: TFunction): string {
   switch (item.kind) {
     case "model":
     case "dataset":
+    case "ai_engine":
+    case "image_item":
+    case "container_item":
+    case "volume_item":
+    case "vm_disk":
+    case "simulator_device":
+    case "xcode_previews":
+    case "xcode_cache":
+    case "device_support":
       return item.name;
+    case "derived_data":
+      return item.name === "DerivedData"
+        ? t("runtimes.kind.derived_data")
+        : item.name;
+    case "archives":
+      return item.name === "Archives" ? t("runtimes.kind.archives") : item.name;
     case "package_cache":
       return t(`runtimes.package.${item.name}`, { defaultValue: item.name });
     case "simulator_runtime":
       return t("runtimes.kind.simulator_runtime", { name: item.name });
-    case "device_support":
-      return item.name;
     default:
-      return t(`runtimes.kind.${item.kind}`);
+      return t(`runtimes.kind.${item.kind}`, { defaultValue: item.name });
   }
 }
 

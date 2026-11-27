@@ -232,6 +232,8 @@ fn main() {
             commands::runtimes_probe,
             commands::runtimes_plan,
             commands::runtimes_execute,
+            commands::runtimes_sweep_projects,
+            commands::runtimes_clean_project_artifacts,
             commands::coverage_get,
             debloat::debloat_overview,
             debloat::debloat_plan,

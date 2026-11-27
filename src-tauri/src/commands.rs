@@ -49,6 +49,9 @@ use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
 use dustbunny_core::remote::rclone;
 use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
+use dustbunny_core::runtimes::projects::{
+    ProjectSweepResult, clean_project_artifacts, default_project_roots, sweep_project_artifacts,
+};
 use dustbunny_core::runtimes::{
     RuntimeEnvironment, RuntimeExecuteResult, RuntimeGroup, RuntimePlan, RuntimeProbe, SizeMode,
 };
@@ -3813,6 +3816,75 @@ pub async fn quick_look(app: AppHandle, paths: Vec<String>, index: usize) -> Api
             message: "Quick Look is available on macOS only".to_owned(),
         })
     }
+}
+
+#[tauri::command]
+pub async fn runtimes_sweep_projects(roots: Option<Vec<String>>) -> ApiResult<ProjectSweepResult> {
+    off_thread("sweep project artifacts", move || {
+        let search_roots: Vec<PathBuf> = match roots {
+            Some(list) if !list.is_empty() => list
+                .into_iter()
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .collect(),
+            _ => {
+                let home = dustbunny_core::volumes::home_dir()
+                    .ok_or_else(|| ApiError::from("cannot resolve home directory".to_owned()))?;
+                default_project_roots(&home)
+            }
+        };
+        Ok(sweep_project_artifacts(&search_roots))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn runtimes_clean_project_artifacts(
+    app: AppHandle,
+    paths: Vec<String>,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("clean project artifacts", move || {
+        let state = app.state::<AppState>();
+        let home = dustbunny_core::volumes::home_dir()
+            .ok_or_else(|| ApiError::from("cannot resolve home directory".to_owned()))?;
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let target_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let result = clean_project_artifacts(
+            &target_paths,
+            &[home],
+            mode,
+            confirmed,
+            &state.store.paths.root,
+            &user_protected,
+        )
+        .map_err(ApiError::from)?;
+        if result.removed > 0 {
+            let mode_str = if mode == DeleteMode::Permanent {
+                "permanent"
+            } else {
+                "trash"
+            };
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                mode_str,
+                "project_artifacts",
+                result.removed,
+                result.failed,
+                result.bytes,
+                &result.finished_at,
+            );
+            state.invalidate_cleanup_caches();
+        }
+        Ok(result)
+    })
+    .await
 }
 
 #[tauri::command]
