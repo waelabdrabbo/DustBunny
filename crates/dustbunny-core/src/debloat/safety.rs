@@ -346,13 +346,41 @@ pub fn operation_problem(tweak: &Tweak) -> Option<String> {
                 protected_windows_task(&op.path, &op.name)
             }
             WindowsOperation::Startup(op) => {
-                if !valid_registry_component(&op.key) || op.value_name.is_empty() {
-                    return Some("Invalid startup entry.".to_owned());
-                }
                 if tweak.preset.is_some() {
                     return Some("Startup entries are never part of a preset.".to_owned());
                 }
-                protected_windows_registry(op.hive, &op.key, &op.value_name)
+                match op.kind {
+                    super::types::StartupKind::Registry => {
+                        if !valid_registry_component(&op.key) || op.value_name.is_empty() {
+                            return Some("Invalid startup entry.".to_owned());
+                        }
+                        protected_windows_registry(op.hive, &op.key, &op.value_name)
+                    }
+                    super::types::StartupKind::Folder => {
+                        let Some(folder_path) = op.folder_path.as_deref() else {
+                            return Some("Missing startup folder item path.".to_owned());
+                        };
+                        if folder_path.is_empty()
+                            || folder_path.contains("..")
+                            || folder_path.chars().any(char::is_control)
+                            || !folder_path.to_ascii_lowercase().contains("\\startup\\")
+                        {
+                            return Some("Invalid startup folder path.".to_owned());
+                        }
+                        None
+                    }
+                }
+            }
+            WindowsOperation::PowerPlan(op) => {
+                let valid = op.scheme_guid.len() == 36
+                    && op.scheme_guid.bytes().enumerate().all(|(i, b)| match i {
+                        8 | 13 | 18 | 23 => b == b'-',
+                        _ => b.is_ascii_hexdigit(),
+                    });
+                if !valid {
+                    return Some("Invalid Windows power plan GUID.".to_owned());
+                }
+                None
             }
         },
         (Operation::MacOs(_), _) => Some("macOS operation in a non-macOS catalog.".to_owned()),
@@ -370,10 +398,11 @@ pub fn expected_admin(tweak: &Tweak) -> bool {
         Operation::Windows(WindowsOperation::Registry { values }) => values
             .iter()
             .any(|spec| spec.hive == RegistryHive::LocalMachine),
-        Operation::Windows(WindowsOperation::Appx(_)) => false,
+        Operation::Windows(WindowsOperation::Appx(op)) => op.remove_provisioned,
         Operation::Windows(WindowsOperation::Service(_)) => true,
         Operation::Windows(WindowsOperation::ScheduledTask(_)) => true,
         Operation::Windows(WindowsOperation::Startup(op)) => op.hive == RegistryHive::LocalMachine,
+        Operation::Windows(WindowsOperation::PowerPlan(_)) => false,
     }
 }
 

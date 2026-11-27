@@ -1416,6 +1416,8 @@
     "targetsLabel": "أهداف النظام",
     "dryRunAction": "تشغيل تجريبي",
     "dryRunSummaryTitle": "معاينة التشغيل التجريبي (لم تُكتب تغييرات)",
+    "restorePointTitle": "إنشاء نقطة استعادة لنظام Windows أولاً",
+    "restorePointBody": "يحفظ نقطة استعادة قبل تطبيق تغييرات الجهاز. يتطلب صلاحية المسؤول وتفعيل حماية النظام.",
     "relaunchExplorer": "إعادة تشغيل المستكشف",
     "relaunchFinderDock": "إعادة تشغيل Finder وDock",
     "exportProfile": "تصدير ملف التعريف",

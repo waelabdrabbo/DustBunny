@@ -289,6 +289,10 @@ pub enum MacOperation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppxOp {
     pub package: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winget_id: Option<String>,
+    #[serde(default)]
+    pub remove_provisioned: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -304,11 +308,28 @@ pub struct ScheduledTaskOp {
     pub name: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupKind {
+    #[default]
+    Registry,
+    Folder,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StartupOp {
     pub hive: RegistryHive,
     pub key: String,
     pub value_name: String,
+    #[serde(default)]
+    pub kind: StartupKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PowerPlanOp {
+    pub scheme_guid: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -319,6 +340,7 @@ pub enum WindowsOperation {
     Service(ServiceOp),
     ScheduledTask(ScheduledTaskOp),
     Startup(StartupOp),
+    PowerPlan(PowerPlanOp),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -357,13 +379,20 @@ impl Operation {
                 WindowsOperation::ScheduledTask(op) => {
                     vec![format!("Task: {}{}", op.path, op.name)]
                 }
-                WindowsOperation::Startup(op) => {
-                    vec![format!(
+                WindowsOperation::Startup(op) => match op.kind {
+                    StartupKind::Registry => vec![format!(
                         "Startup: {}\\{} [{}]",
                         op.hive.short(),
                         op.key,
                         op.value_name
-                    )]
+                    )],
+                    StartupKind::Folder => vec![format!(
+                        "Startup folder: {}",
+                        op.folder_path.as_deref().unwrap_or(&op.value_name)
+                    )],
+                },
+                WindowsOperation::PowerPlan(op) => {
+                    vec![format!("powercfg /setactive {}", op.scheme_guid)]
                 }
             },
         }
@@ -575,6 +604,9 @@ pub enum CapturedState {
         value: Option<String>,
         kind: Option<String>,
     },
+    WinPowerPlan {
+        active_guid: Option<String>,
+    },
 }
 
 fn registry_value_matches(spec: &RegistryValueSpec, state: &RegistryValueState) -> bool {
@@ -638,6 +670,14 @@ impl CapturedState {
                 }
             }
             Self::WinStartup { exists, .. } => Some(*exists),
+            Self::WinPowerPlan { active_guid } => {
+                let Operation::Windows(WindowsOperation::PowerPlan(op)) = &tweak.operation else {
+                    return None;
+                };
+                active_guid
+                    .as_deref()
+                    .map(|current| current.eq_ignore_ascii_case(&op.scheme_guid))
+            }
         }
     }
 
@@ -723,6 +763,13 @@ impl CapturedState {
                     "Starts with Windows".to_owned()
                 } else {
                     "Off".to_owned()
+                }
+            }
+            Self::WinPowerPlan { .. } => {
+                if self.enabled(tweak) == Some(true) {
+                    "Enabled".to_owned()
+                } else {
+                    "Default".to_owned()
                 }
             }
         }

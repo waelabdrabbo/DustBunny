@@ -379,9 +379,19 @@ export const api = {
     invoke<import("./types").DebloatPlan>("debloat_plan", {
       request: { selection },
     }),
-  debloatApply: (token: string, consent: boolean, dryRun: boolean) =>
+  debloatApply: (
+    token: string,
+    consent: boolean,
+    dryRun: boolean,
+    createRestorePoint?: boolean,
+  ) =>
     invoke<import("./types").DebloatHistoryRecord>("debloat_apply", {
-      request: { token, consent, dry_run: dryRun },
+      request: {
+        token,
+        consent,
+        dry_run: dryRun,
+        ...(createRestorePoint ? { create_restore_point: true } : {}),
+      },
     }),
   debloatHistory: () =>
     invoke<import("./types").DebloatHistoryRecord[]>("debloat_history"),

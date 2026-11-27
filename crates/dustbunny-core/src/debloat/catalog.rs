@@ -5,8 +5,8 @@ use super::catalog_windows;
 use super::safety::{expected_admin, validate_catalog};
 use super::types::{
     AppxOp, Catalog, CategoryDef, DefaultsOp, LaunchdDomain, LaunchdOp, MacOperation, Operation,
-    RegistryData, RegistryHive, RegistryValueSpec, RegistryWrite, ScheduledTaskOp, ServiceOp,
-    TargetPlatform, Tweak, WindowsOperation,
+    PowerPlanOp, RegistryData, RegistryHive, RegistryValueSpec, RegistryWrite, ScheduledTaskOp,
+    ServiceOp, TargetPlatform, Tweak, WindowsOperation,
 };
 
 pub(crate) fn launchd(label: &str) -> Operation {
@@ -31,9 +31,17 @@ pub(crate) fn registry(values: Vec<RegistryValueSpec>) -> Operation {
     Operation::Windows(WindowsOperation::Registry { values })
 }
 
-pub(crate) fn appx(package: &str) -> Operation {
+pub(crate) fn appx(package: &str, winget_id: Option<&str>) -> Operation {
     Operation::Windows(WindowsOperation::Appx(AppxOp {
         package: package.to_owned(),
+        winget_id: winget_id.map(str::to_owned),
+        remove_provisioned: false,
+    }))
+}
+
+pub(crate) fn power_plan(scheme_guid: &str) -> Operation {
+    Operation::Windows(WindowsOperation::PowerPlan(PowerPlanOp {
+        scheme_guid: scheme_guid.to_owned(),
     }))
 }
 

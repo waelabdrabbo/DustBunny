@@ -36,6 +36,8 @@ pub struct ScanOptions {
     pub include_hidden: bool,
     pub cross_filesystems: bool,
     pub follow_symlinks: bool,
+    #[serde(default)]
+    pub use_mft: bool,
     pub exclude_patterns: Vec<String>,
     pub exclude_app_data: bool,
     pub workers: usize,
@@ -48,6 +50,7 @@ impl Default for ScanOptions {
             include_hidden: true,
             cross_filesystems: false,
             follow_symlinks: false,
+            use_mft: false,
             exclude_patterns: Vec::new(),
             exclude_app_data: true,
             workers: default_workers(),
@@ -444,6 +447,12 @@ where
 {
     if prepared.remote.is_some() {
         return crate::remote::run(prepared, on_progress);
+    }
+    #[cfg(windows)]
+    if prepared.options.use_mft
+        && let Some(outcome) = crate::dir_win::try_scan_mft(prepared, &mut on_progress)
+    {
+        return Ok(outcome);
     }
     let started = Instant::now();
     let mut accumulator = ScanAccumulator::new();
@@ -1127,8 +1136,41 @@ fn read_directory(
     {
         return;
     }
+    #[cfg(windows)]
+    if read_directory_win_fast(job, context, listing) {
+        let _ = buffer;
+        return;
+    }
     let _ = buffer;
     read_directory_std(job, context, listing);
+}
+
+#[cfg(windows)]
+fn read_directory_win_fast(job: &Job, context: &WorkerContext, listing: &mut DirListing) -> bool {
+    let result = crate::dir_win::read_dir_win_fast(&job.path, |name, meta| {
+        if context.cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut candidate = Candidate::new(&job.path, name);
+        if excluded(job, context, listing, &mut candidate) {
+            return true;
+        }
+        admit(job, context, listing, candidate, meta);
+        true
+    });
+    match result {
+        Ok(()) => true,
+        Err(err) => {
+            if err.kind() == std::io::ErrorKind::PermissionDenied
+                || err.kind() == std::io::ErrorKind::NotFound
+            {
+                listing.directory_failed(&job.path, &err);
+                true
+            } else {
+                false
+            }
+        }
+    }
 }
 
 /// Returns `false` when the filesystem cannot list in bulk and nothing was
@@ -1219,6 +1261,12 @@ fn read_directory_std(job: &Job, context: &WorkerContext, listing: &mut DirListi
         }
         match entry.metadata() {
             Ok(metadata) => {
+                #[cfg(windows)]
+                let meta = {
+                    let path = candidate.path().clone();
+                    EntryMeta::from_metadata_at(&candidate.name, &path, &metadata)
+                };
+                #[cfg(not(windows))]
                 let meta = EntryMeta::from_metadata(&candidate.name, &metadata);
                 admit(job, context, listing, candidate, meta);
             }

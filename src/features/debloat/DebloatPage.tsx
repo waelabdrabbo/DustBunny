@@ -129,6 +129,7 @@ export default function DebloatPage() {
   const [plan, setPlan] = useState<DebloatPlan | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [createRestorePoint, setCreateRestorePoint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dryRunBusy, setDryRunBusy] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<DebloatHistoryRecord | null>(
@@ -419,10 +420,13 @@ export default function DebloatPage() {
     setApplyError(null);
     setProgress(null);
     try {
-      const record = await api.debloatApply(plan.token, consent, false);
+      const record = createRestorePoint
+        ? await api.debloatApply(plan.token, consent, false, true)
+        : await api.debloatApply(plan.token, consent, false);
       setReviewOpen(false);
       setPlan(null);
       setConsent(false);
+      setCreateRestorePoint(false);
       setSelection({});
       if (isInBackground()) {
         void signalBackgroundCompletion(t("debloat.applyComplete"));
@@ -1382,11 +1386,13 @@ export default function DebloatPage() {
         open={reviewOpen}
         plan={plan}
         consent={consent}
+        createRestorePoint={createRestorePoint}
         busy={busy}
         dryRunBusy={dryRunBusy}
         dryRunResult={dryRunResult}
         error={applyError}
         onConsentChange={setConsent}
+        onCreateRestorePointChange={setCreateRestorePoint}
         onClose={closeReview}
         onDryRun={() => void runDryRun()}
         onApply={() => void applyPlan()}

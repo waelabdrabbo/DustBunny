@@ -56,14 +56,27 @@ pub fn entry_kind(file_type: FileType) -> EntryKind {
     }
 }
 
+const WIN_ATTR_DIRECTORY: u32 = 0x0010;
+const WIN_ATTR_OFFLINE: u32 = 0x1000;
+const WIN_ATTR_REPARSE_POINT: u32 = 0x0400;
+const WIN_ATTR_UNPINNED: u32 = 0x0010_0000;
+const WIN_ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
+const WIN_ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+pub fn is_windows_reparse_dir(attrs: u32) -> bool {
+    attrs & WIN_ATTR_REPARSE_POINT != 0 && attrs & WIN_ATTR_DIRECTORY != 0
+}
+
+pub fn is_windows_cloud_placeholder(attrs: u32) -> bool {
+    attrs & (WIN_ATTR_RECALL_ON_DATA_ACCESS | WIN_ATTR_RECALL_ON_OPEN | WIN_ATTR_OFFLINE) != 0
+        || (attrs & WIN_ATTR_REPARSE_POINT != 0 && attrs & WIN_ATTR_UNPINNED != 0)
+}
+
 pub fn entry_kind_from_metadata(metadata: &Metadata) -> EntryKind {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        let attrs = metadata.file_attributes();
-        if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        if is_windows_reparse_dir(metadata.file_attributes()) {
             return EntryKind::Symlink;
         }
     }
@@ -99,15 +112,97 @@ pub fn sized_meta(metadata: &Metadata, _path: &Path) -> SizedMeta {
 }
 
 #[cfg(windows)]
+pub(crate) fn windows_file_accounting(
+    path: &Path,
+    logical: u64,
+) -> (u64, u64, Option<FileIdentity>) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_STANDARD_INFO, FileStandardInfo, GetCompressedFileSizeW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, INVALID_FILE_SIZE, OPEN_EXISTING,
+    };
+
+    if path.as_os_str().is_empty() {
+        return (logical, 1, None);
+    }
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    let mut allocated = logical;
+    let mut nlink = 1u64;
+    let mut identity = None;
+    if handle != INVALID_HANDLE_VALUE {
+        let mut std_info: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileStandardInfo,
+                (&raw mut std_info).cast(),
+                std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        if ok != 0 {
+            if std_info.AllocationSize >= 0 {
+                allocated = std_info.AllocationSize as u64;
+            }
+            nlink = u64::from(std_info.NumberOfLinks).max(1);
+        }
+        let mut bhfi: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(handle, &raw mut bhfi) } != 0 {
+            nlink = u64::from(bhfi.nNumberOfLinks).max(nlink);
+            if nlink > 1 {
+                let inode =
+                    ((u64::from(bhfi.nFileIndexHigh)) << 32) | u64::from(bhfi.nFileIndexLow);
+                identity = Some(FileIdentity {
+                    device: u64::from(bhfi.dwVolumeSerialNumber),
+                    inode,
+                });
+            }
+        }
+        unsafe {
+            CloseHandle(handle);
+        }
+    } else {
+        let mut high = 0u32;
+        let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &raw mut high) };
+        if low != INVALID_FILE_SIZE || std::io::Error::last_os_error().raw_os_error() == Some(0) {
+            allocated = ((u64::from(high)) << 32) | u64::from(low);
+        }
+    }
+    (allocated, nlink, identity)
+}
+
+#[cfg(windows)]
 pub fn sized_meta(metadata: &Metadata, path: &Path) -> SizedMeta {
     use std::os::windows::fs::MetadataExt;
 
-    let _ = path;
+    let size = metadata.file_size();
+    let (allocated, nlink, identity) = if is_windows_cloud_placeholder(metadata.file_attributes()) {
+        (0, 1, None)
+    } else {
+        windows_file_accounting(path, size)
+    };
     SizedMeta {
-        size: metadata.file_size(),
-        allocated: metadata.file_size(),
-        identity: None,
-        nlink: 1,
+        size,
+        allocated,
+        identity,
+        nlink,
         flags: 0,
     }
 }
@@ -128,8 +223,12 @@ pub struct EntryMeta {
 
 impl EntryMeta {
     pub fn from_metadata(name: &[u8], metadata: &Metadata) -> Self {
+        Self::from_metadata_at(name, Path::new(""), metadata)
+    }
+
+    pub fn from_metadata_at(name: &[u8], path: &Path, metadata: &Metadata) -> Self {
         let kind = entry_kind_from_metadata(metadata);
-        let sized = sized_meta(metadata, Path::new(""));
+        let sized = sized_meta(metadata, path);
         let directory = kind == EntryKind::Directory;
         Self {
             kind,
@@ -181,7 +280,13 @@ pub fn is_cloud_placeholder(metadata: &Metadata) -> bool {
     metadata.st_flags() & SF_DATALESS != 0
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn is_cloud_placeholder(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    is_windows_cloud_placeholder(metadata.file_attributes())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn is_cloud_placeholder(_metadata: &Metadata) -> bool {
     false
 }
@@ -217,8 +322,33 @@ pub fn mount_usage(path: &Path) -> Option<MountUsage> {
 }
 
 #[cfg(windows)]
-pub fn mount_usage(_path: &Path) -> Option<MountUsage> {
-    None
+pub fn mount_usage(path: &Path) -> Option<MountUsage> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_available = 0u64;
+    let mut total_bytes = 0u64;
+    let mut total_free = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &raw mut free_available,
+            &raw mut total_bytes,
+            &raw mut total_free,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some(MountUsage {
+        total_bytes,
+        used_bytes: total_bytes.saturating_sub(total_free),
+    })
 }
 
 /// Bytes one APFS volume has allocated.
@@ -299,6 +429,21 @@ mod tests {
         let sized = sized_meta(&meta, &file);
         assert_eq!(sized.size, 5);
         assert_eq!(entry_kind(meta.file_type()), EntryKind::File);
+    }
+
+    #[test]
+    fn classifies_windows_placeholder_and_reparse_attributes() {
+        assert!(is_windows_cloud_placeholder(WIN_ATTR_RECALL_ON_DATA_ACCESS));
+        assert!(is_windows_cloud_placeholder(WIN_ATTR_RECALL_ON_OPEN));
+        assert!(is_windows_cloud_placeholder(WIN_ATTR_OFFLINE));
+        assert!(is_windows_cloud_placeholder(
+            WIN_ATTR_REPARSE_POINT | WIN_ATTR_UNPINNED
+        ));
+        assert!(!is_windows_cloud_placeholder(0x0020));
+        assert!(is_windows_reparse_dir(
+            WIN_ATTR_REPARSE_POINT | WIN_ATTR_DIRECTORY
+        ));
+        assert!(!is_windows_reparse_dir(WIN_ATTR_DIRECTORY));
     }
 
     fn tempdir() -> std::path::PathBuf {

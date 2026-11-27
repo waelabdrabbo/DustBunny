@@ -10,9 +10,9 @@ use super::plan::DebloatExecutor;
 use super::runner::{CommandOutput, SharedRunner};
 use super::types::{
     Availability, Capability, CapturedState, ExecutionItem, Operation, OsInfo, PlatformProgress,
-    ProbeResult, RegistryData, RegistryHive, RegistryValueSpec, RegistryValueState, RegistryWrite,
-    Restart, Risk, ScheduledTaskOp, ServiceOp, StepResult, TargetPlatform, Tweak, WindowsOperation,
-    version_supported,
+    PowerPlanOp, ProbeResult, RegistryData, RegistryHive, RegistryValueSpec, RegistryValueState,
+    RegistryWrite, Restart, Risk, ScheduledTaskOp, ServiceOp, StartupKind, StepResult,
+    TargetPlatform, Tweak, WindowsOperation, version_supported,
 };
 use crate::{Error, Result};
 use base64::Engine as _;
@@ -332,35 +332,63 @@ impl WindowsExecutor {
                 )
             })
             .collect();
-        let startup_by_key: HashMap<(String, String), &WindowsStartupProbe> = data
+        let startup_by_key: HashMap<(String, String, String), &WindowsStartupProbe> = data
             .startup
             .iter()
-            .map(|entry| (startup_key(&entry.hive, &entry.name), entry))
+            .map(|entry| {
+                (
+                    startup_key(
+                        &entry.hive,
+                        entry.key.as_deref().unwrap_or(RUN_KEY),
+                        &entry.name,
+                    ),
+                    entry,
+                )
+            })
             .collect();
 
-        // Startup entries are discovered, not hard-coded. A constant id makes
-        // them restorable after the value disappears from the registry.
         for entry in &data.startup {
-            if entry.name.trim().is_empty()
-                || entry.name.len() > 200
-                || !matches!(entry.kind.as_str(), "String" | "ExpandString")
-            {
+            if entry.name.trim().is_empty() || entry.name.len() > 200 {
+                continue;
+            }
+            if entry.disabled_by_approved {
+                continue;
+            }
+            let is_folder = entry.source.eq_ignore_ascii_case("folder");
+            if !is_folder && !matches!(entry.kind.as_str(), "String" | "ExpandString") {
                 continue;
             }
             let Ok(hive) = parse_hive(&entry.hive) else {
                 continue;
             };
-            let id = startup_id(hive, &entry.name);
+            let reg_key = entry.key.as_deref().unwrap_or(RUN_KEY);
+            let id = startup_id(hive, reg_key, &entry.name, is_folder);
+            let (kind, folder_path, description) = if is_folder {
+                (
+                    StartupKind::Folder,
+                    Some(entry.value.clone()),
+                    format!(
+                        "This shortcut sits in the Windows Startup folder: {}. Turning it off disables the shortcut by moving it aside so it can be restored.",
+                        entry.value
+                    ),
+                )
+            } else {
+                (
+                    StartupKind::Registry,
+                    None,
+                    format!(
+                        "This entry runs automatically when you sign in ({reg_key}): {}. Turning it off removes the value and keeps the exact command so it can be restored.",
+                        entry.value
+                    ),
+                )
+            };
             let tweak = Tweak {
                 id: id.clone(),
                 platform: TargetPlatform::Windows,
                 category: "startup".to_owned(),
                 name: entry.name.clone(),
                 summary: "Startup application".to_owned(),
-                description: format!(
-                    "This entry runs automatically when you sign in: {}. Turning it off removes the Run value and keeps the exact command so it can be restored.",
-                    entry.value
-                ),
+                description,
                 benefit: "A shorter sign-in and less background work.".to_owned(),
                 side_effect: "The app does not start automatically. Open it yourself when needed."
                     .to_owned(),
@@ -374,8 +402,10 @@ impl WindowsExecutor {
                 apply_enables: false,
                 operation: Operation::Windows(WindowsOperation::Startup(super::types::StartupOp {
                     hive,
-                    key: RUN_KEY.to_owned(),
+                    key: reg_key.to_owned(),
                     value_name: entry.name.clone(),
+                    kind,
+                    folder_path,
                 })),
             };
             catalog.upsert(tweak);
@@ -475,7 +505,9 @@ impl WindowsExecutor {
                     );
                 }
                 Operation::Windows(WindowsOperation::Startup(op)) => {
-                    let entry = startup_by_key.get(&startup_key(op.hive.short(), &op.value_name));
+                    let entry = startup_by_key
+                        .get(&startup_key(op.hive.short(), &op.key, &op.value_name))
+                        .filter(|entry| !entry.disabled_by_approved);
                     probe.states.insert(
                         tweak.id.clone(),
                         CapturedState::WinStartup {
@@ -487,6 +519,30 @@ impl WindowsExecutor {
                     probe
                         .availability
                         .insert(tweak.id.clone(), Availability::yes());
+                }
+                Operation::Windows(WindowsOperation::PowerPlan(_)) => {
+                    let active_guid = data
+                        .active_power_scheme
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    probe.states.insert(
+                        tweak.id.clone(),
+                        CapturedState::WinPowerPlan {
+                            active_guid: active_guid.clone(),
+                        },
+                    );
+                    probe.availability.insert(
+                        tweak.id.clone(),
+                        if active_guid.is_some() {
+                            Availability::yes()
+                        } else {
+                            Availability::no(
+                                "The active Windows power scheme could not be read.".to_owned(),
+                            )
+                        },
+                    );
                 }
                 Operation::MacOs(_) => {}
             }
@@ -671,6 +727,36 @@ impl DebloatExecutor for WindowsExecutor {
             })
             .collect())
     }
+
+    fn create_restore_point(&self, description: &str) -> Result<bool> {
+        let script = restore_point_script(description);
+        let admin = self.is_admin();
+        let output = self.run_script(&script, !admin)?;
+        if output.success {
+            Ok(true)
+        } else {
+            Err(Error::Io(std::io::Error::other(windows_failure_message(
+                &output,
+            ))))
+        }
+    }
+}
+
+fn restore_point_script(description: &str) -> String {
+    let clean = description
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(80)
+        .collect::<String>();
+    let label = if clean.trim().is_empty() {
+        "DustBunny Debloat"
+    } else {
+        clean.trim()
+    };
+    format!(
+        "$ErrorActionPreference = 'Stop'\nCheckpoint-Computer -Description {} -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop",
+        ps_quote(label)
+    )
 }
 
 fn windows_failure_message(output: &CommandOutput) -> String {
@@ -686,20 +772,40 @@ fn windows_failure_message(output: &CommandOutput) -> String {
     }
 }
 
-fn startup_key(hive: &str, name: &str) -> (String, String) {
-    (hive.to_ascii_uppercase(), name.to_ascii_lowercase())
+fn startup_key(hive: &str, key: &str, name: &str) -> (String, String, String) {
+    (
+        hive.to_ascii_uppercase(),
+        key.to_ascii_lowercase(),
+        name.to_ascii_lowercase(),
+    )
 }
 
-fn startup_id(hive: RegistryHive, name: &str) -> String {
+fn startup_id(hive: RegistryHive, key: &str, name: &str, is_folder: bool) -> String {
     let mut encoded = String::with_capacity(name.len() * 2);
     for byte in name.as_bytes() {
         encoded.push_str(&format!("{byte:02x}"));
     }
-    format!(
-        "win.startup.{}.{}",
-        hive.short().to_ascii_lowercase(),
-        encoded
-    )
+    let scope = if is_folder {
+        "folder"
+    } else if key.to_ascii_lowercase().ends_with("runonce") {
+        "runonce"
+    } else {
+        ""
+    };
+    if scope.is_empty() {
+        format!(
+            "win.startup.{}.{}",
+            hive.short().to_ascii_lowercase(),
+            encoded
+        )
+    } else {
+        format!(
+            "win.startup.{}.{}.{}",
+            hive.short().to_ascii_lowercase(),
+            scope,
+            encoded
+        )
+    }
 }
 
 fn parse_hive(value: &str) -> Result<RegistryHive> {
@@ -906,6 +1012,27 @@ fn startup_line(item: &ExecutionItem) -> String {
     let Operation::Windows(WindowsOperation::Startup(op)) = &item.tweak.operation else {
         return String::new();
     };
+    if op.kind == StartupKind::Folder {
+        let Some(orig_path) = op.folder_path.as_deref() else {
+            return restore_error_line("the startup folder item path is missing.");
+        };
+        let disabled_path = format!("{orig_path}.dustbunny-disabled");
+        return if item.desired_enabled {
+            format!(
+                "if (Test-Path {}) {{ Move-Item -LiteralPath {} -Destination {} -Force }}",
+                ps_quote(&disabled_path),
+                ps_quote(&disabled_path),
+                ps_quote(orig_path)
+            )
+        } else {
+            format!(
+                "if (Test-Path {}) {{ Move-Item -LiteralPath {} -Destination {} -Force }}",
+                ps_quote(orig_path),
+                ps_quote(orig_path),
+                ps_quote(&disabled_path)
+            )
+        };
+    }
     let path = format!("{}\\{}", op.hive.powershell(), op.key);
     if item.desired_enabled {
         match &item.restore_state {
@@ -949,6 +1076,24 @@ fn startup_line(item: &ExecutionItem) -> String {
     }
 }
 
+fn power_plan_line(op: &PowerPlanOp, restore: bool, before: &CapturedState) -> String {
+    let target = if restore {
+        match before {
+            CapturedState::WinPowerPlan {
+                active_guid: Some(guid),
+            } if !guid.trim().is_empty() => guid.trim().to_owned(),
+            _ => {
+                return restore_error_line(
+                    "the saved Windows power scheme GUID could not be read, so it was left untouched.",
+                );
+            }
+        }
+    } else {
+        op.scheme_guid.clone()
+    };
+    format!("& powercfg.exe /setactive {}", ps_quote(&target))
+}
+
 fn appx_line(item: &ExecutionItem) -> String {
     let Operation::Windows(WindowsOperation::Appx(op)) = &item.tweak.operation else {
         return String::new();
@@ -961,15 +1106,34 @@ fn appx_line(item: &ExecutionItem) -> String {
         let manifest = location
             .map(|location| format!("{location}\\AppxManifest.xml"))
             .unwrap_or_default();
+        let winget_fallback = match op.winget_id.as_deref() {
+            Some(id) if !id.is_empty() => format!(
+                "if (Get-Command winget -ErrorAction SilentlyContinue) {{ & winget install --id {} --source msstore --accept-package-agreements --accept-source-agreements --silent; if ($LASTEXITCODE -ne 0) {{ throw 'winget could not reinstall {}.' }} }} else {{ throw 'Package files are not available. Reinstall {} from Microsoft Store.' }}",
+                ps_quote(id),
+                ps_quote(&item.tweak.name),
+                ps_quote(&item.tweak.name)
+            ),
+            _ => format!(
+                "throw 'Package files are not available. Reinstall {} from Microsoft Store.'",
+                ps_quote(&item.tweak.name)
+            ),
+        };
         format!(
-            "$manifest = {}; if (-not $manifest -or -not (Test-Path $manifest)) {{ $p = Get-AppxPackage -AllUsers -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $p) {{ throw 'Package files are not available. Reinstall {} from Microsoft Store.' }}; $manifest = Join-Path $p.InstallLocation 'AppxManifest.xml' }}; Add-AppxPackage -DisableDevelopmentMode -Register $manifest -ErrorAction Stop",
+            "$manifest = {}; if (-not $manifest -or -not (Test-Path $manifest)) {{ $p = Get-AppxPackage -AllUsers -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) {{ $manifest = Join-Path $p.InstallLocation 'AppxManifest.xml' }} }}; if ($manifest -and (Test-Path $manifest)) {{ Add-AppxPackage -DisableDevelopmentMode -Register $manifest -ErrorAction Stop }} else {{ {winget_fallback} }}",
             ps_quote(&manifest),
             ps_quote(&op.package),
-            ps_quote(&item.tweak.name)
         )
     } else {
+        let provisioned = if op.remove_provisioned {
+            format!(
+                "; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -eq {} }} | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null",
+                ps_quote(&op.package)
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "$p = Get-AppxPackage -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) {{ Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop }}",
+            "$p = Get-AppxPackage -Name {} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) {{ Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop }}{provisioned}",
             ps_quote(&op.package)
         )
     }
@@ -1021,8 +1185,13 @@ fn apply_script_filtered(
                     }
                 }
             }
-            Operation::Windows(WindowsOperation::Appx(_)) => {
-                if scope != Some(ScriptScope::Admin) {
+            Operation::Windows(WindowsOperation::Appx(op)) => {
+                let matches_scope = match scope {
+                    None => true,
+                    Some(ScriptScope::User) => !op.remove_provisioned,
+                    Some(ScriptScope::Admin) => op.remove_provisioned,
+                };
+                if matches_scope {
                     body.push(appx_line(item));
                 }
             }
@@ -1044,6 +1213,11 @@ fn apply_script_filtered(
                 };
                 if matches_scope {
                     body.push(startup_line(item));
+                }
+            }
+            Operation::Windows(WindowsOperation::PowerPlan(op)) => {
+                if scope != Some(ScriptScope::Admin) {
+                    body.push(power_plan_line(op, item.restore, &item.restore_state));
                 }
             }
             Operation::MacOs(_) => {}
@@ -1101,7 +1275,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             ps_quote(&spec.name)
         ));
     }
-    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  $raw = if ($null -ne $regKey) { $regKey.GetValue($spec.name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { $null }\n  if ($null -eq $regKey -or $null -eq $raw) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($spec.name)\n    $data = switch ($kind) {\n      'DWord' { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0) }\n      'QWord' { [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$raw), 0) }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
+    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  $valName = if ($spec.name -eq '(Default)') { '' } else { $spec.name }\n  $raw = if ($null -ne $regKey) { $regKey.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { $null }\n  if ($null -eq $regKey -or $null -eq $raw) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($valName)\n    $data = switch ($kind) {\n      'DWord' { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0) }\n      'QWord' { [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$raw), 0) }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
     script.push_str("$appxNames = @(");
     script.push_str(
         &appx_names
@@ -1129,9 +1303,9 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
         ));
     }
     script.push_str(")\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
-    script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $key = $hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n  $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n  if ($null -ne $regKey) {\n    foreach ($valueName in $regKey.GetValueNames()) {\n      if ([string]::IsNullOrEmpty($valueName)) { continue }\n      $kind = [string]$regKey.GetValueKind($valueName)\n      $startup.Add(@{ hive=$hive; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind })\n    }\n  }\n}\n");
+    script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $approvedMap = @{}\n  $approvedKey = Get-Item -Path ($hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run') -ErrorAction SilentlyContinue\n  if ($null -ne $approvedKey) {\n    foreach ($v in $approvedKey.GetValueNames()) {\n      $b = $approvedKey.GetValue($v, $null)\n      if ($b -is [byte[]] -and $b.Length -gt 0 -and ($b[0] -eq 3 -or $b[0] -eq 7)) { $approvedMap[$v.ToLowerInvariant()] = $true }\n    }\n  }\n  foreach ($sub in @('Software\\Microsoft\\Windows\\CurrentVersion\\Run','Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce')) {\n    $key = $hive + ':\\' + $sub\n    $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n    if ($null -ne $regKey) {\n      foreach ($valueName in $regKey.GetValueNames()) {\n        if ([string]::IsNullOrEmpty($valueName)) { continue }\n        $kind = [string]$regKey.GetValueKind($valueName)\n        $disabled = $approvedMap.ContainsKey($valueName.ToLowerInvariant())\n        $startup.Add(@{ hive=$hive; key=$sub; source='registry'; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind; disabled_by_approved=$disabled })\n      }\n    }\n  }\n}\nforeach ($pair in @(@('HKCU',[Environment]::GetFolderPath('Startup')), @('HKLM',[Environment]::GetFolderPath('CommonStartup')))) {\n  $dir = $pair[1]\n  if ($dir -and (Test-Path $dir)) {\n    foreach ($file in (Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {\n      if ($file.Name -like '*.dustbunny-disabled' -or $file.Name -ieq 'desktop.ini') { continue }\n      $startup.Add(@{ hive=$pair[0]; key='StartupFolder'; source='folder'; name=[string]$file.BaseName; value=[string]$file.FullName; kind='Folder'; disabled_by_approved=$false })\n    }\n  }\n}\n$activeScheme = $null\n$schemeOut = (& powercfg.exe /getactivescheme 2>$null | Out-String)\nif ($schemeOut -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { $activeScheme = $Matches[1] }\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
-    script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
+    script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; active_power_scheme=$activeScheme; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
     script
 }
 
@@ -1146,6 +1320,8 @@ struct WindowsProbe {
     winget: bool,
     #[serde(default)]
     arch: Option<String>,
+    #[serde(default)]
+    active_power_scheme: Option<String>,
     #[serde(default)]
     registry: Vec<WindowsRegistryProbe>,
     #[serde(default)]
@@ -1223,11 +1399,17 @@ struct WindowsStartupProbe {
     #[serde(default)]
     hive: String,
     #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     value: String,
     #[serde(default)]
     kind: String,
+    #[serde(default)]
+    disabled_by_approved: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1721,8 +1903,8 @@ mod tests {
     #[test]
     fn unsupported_build_has_no_tweaks() {
         let mut data: WindowsProbe = serde_json::from_str(&probe_json()).unwrap();
-        data.os.build = "19045".to_owned();
-        data.os.display = "22H2".to_owned();
+        data.os.build = "18363".to_owned();
+        data.os.display = "1909".to_owned();
         data.os.ubr = Some(0);
         let runner = TestRunner::new(vec![ok(&serde_json::to_string(&data).unwrap())]);
         let root = temp_root();
@@ -1737,6 +1919,93 @@ mod tests {
                 .all(|availability| !availability.available)
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn windows_10_19045_is_supported_and_gates_windows_11_tweaks() {
+        let mut data: WindowsProbe = serde_json::from_str(&probe_json()).unwrap();
+        data.os.build = "19045".to_owned();
+        data.os.display = "22H2".to_owned();
+        data.os.ubr = Some(4046);
+        data.active_power_scheme = Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_owned());
+        data.startup.push(WindowsStartupProbe {
+            hive: "HKCU".to_owned(),
+            key: Some("StartupFolder".to_owned()),
+            source: "folder".to_owned(),
+            name: "MyTool".to_owned(),
+            value: r"C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\MyTool.lnk".to_owned(),
+            kind: "Folder".to_owned(),
+            disabled_by_approved: false,
+        });
+        let runner = TestRunner::new(vec![ok(&serde_json::to_string(&data).unwrap())]);
+        let root = temp_root();
+        let executor = WindowsExecutor::new(Arc::clone(&runner) as SharedRunner, root.clone());
+        let mut catalog = catalog_for(TargetPlatform::Windows);
+        let probe = executor.probe(&mut catalog).unwrap();
+        assert!(probe.os.supported);
+        assert_eq!(probe.os.name, "Windows 10 22H2");
+        assert!(
+            !probe
+                .availability_for("win.start.classic-context-menu")
+                .available
+        );
+        assert!(
+            probe
+                .availability_for("win.features.power-plan-high-performance")
+                .available
+        );
+        assert!(catalog.tweaks.iter().any(|t| t.id.contains("folder")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_point_and_winget_and_power_plan_scripts_are_well_formed() {
+        let rp = restore_point_script("DustBunny Debloat");
+        assert!(rp.contains("Checkpoint-Computer"));
+        assert!(rp.contains("MODIFY_SETTINGS"));
+
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let clipchamp = catalog.tweak("win.bloat.clipchamp").unwrap().clone();
+        let restore_item = ExecutionItem {
+            tweak: clipchamp,
+            before_state: CapturedState::WinAppx(crate::debloat::types::WinAppxState {
+                installed: false,
+                install_location: None,
+                package_full_name: None,
+            }),
+            restore_state: CapturedState::WinAppx(crate::debloat::types::WinAppxState {
+                installed: true,
+                install_location: None,
+                package_full_name: None,
+            }),
+            desired_enabled: true,
+            restore: true,
+        };
+        let appx_restore = appx_line(&restore_item);
+        assert!(appx_restore.contains("winget install --id '9P1J8S7CCWWT'"));
+
+        let pp = catalog
+            .tweak("win.features.power-plan-high-performance")
+            .unwrap();
+        let Operation::Windows(WindowsOperation::PowerPlan(op)) = &pp.operation else {
+            panic!("expected power plan op");
+        };
+        let apply_pp = power_plan_line(
+            op,
+            false,
+            &CapturedState::WinPowerPlan {
+                active_guid: Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_owned()),
+            },
+        );
+        assert!(apply_pp.contains("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"));
+        let restore_pp = power_plan_line(
+            op,
+            true,
+            &CapturedState::WinPowerPlan {
+                active_guid: Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_owned()),
+            },
+        );
+        assert!(restore_pp.contains("381b4222-f694-41f0-9685-ff5bb260df2e"));
     }
 
     #[test]

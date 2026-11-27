@@ -1312,6 +1312,31 @@ pub fn thumbnail_data_url(path: &Path, max_px: u32) -> Result<String> {
     ))
 }
 
+pub fn rgba_to_png_data_url(width: u32, height: u32, rgba: Vec<u8>, max_px: u32) -> Result<String> {
+    use base64::Engine as _;
+
+    let buffer = image::RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| Error::internal("invalid RGBA image buffer dimensions"))?;
+    let image = image::DynamicImage::ImageRgba8(buffer);
+    let max_px = max_px.clamp(THUMBNAIL_MIN_PX, THUMBNAIL_MAX_PX);
+    let resized = if width <= max_px && height <= max_px {
+        image
+    } else {
+        image.thumbnail(max_px, max_px)
+    };
+    let mut bytes = Vec::new();
+    resized
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .map_err(image_error)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

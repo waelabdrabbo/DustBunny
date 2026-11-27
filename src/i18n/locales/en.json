@@ -1304,6 +1304,8 @@
     "targetsLabel": "System targets",
     "dryRunAction": "Dry run",
     "dryRunSummaryTitle": "Dry-run preview (no changes written)",
+    "restorePointTitle": "Create a Windows System Restore point first",
+    "restorePointBody": "Saves a Windows restore point before applying machine changes. Requires administrator approval and System Protection enabled.",
     "relaunchExplorer": "Restart Explorer",
     "relaunchFinderDock": "Relaunch Finder & Dock",
     "exportProfile": "Export profile",

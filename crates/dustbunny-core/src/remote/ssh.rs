@@ -475,43 +475,59 @@ async fn authenticate_agent(
 ) -> std::result::Result<(), Failure> {
     #[cfg(windows)]
     {
-        let _ = (session, request);
-        Err(Failure::AuthFailed(
-            "SSH agent authentication is not available on Windows; use a private key or password"
-                .into(),
-        ))
+        const OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+        match AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await {
+            Ok(agent) => authenticate_with_agent(session, request, agent).await,
+            Err(pipe_err) => match AgentClient::connect_pageant().await {
+                Ok(agent) => authenticate_with_agent(session, request, agent).await,
+                Err(pageant_err) => Err(Failure::AuthFailed(format!(
+                    "no Windows SSH agent is available (OpenSSH pipe: {pipe_err}; Pageant: {pageant_err})"
+                ))),
+            },
+        }
     }
     #[cfg(unix)]
     {
-        let mut agent = AgentClient::connect_env()
+        let agent = AgentClient::connect_env()
             .await
             .map_err(|err| Failure::AuthFailed(format!("no SSH agent is available: {err}")))?;
-        let identities = agent
-            .request_identities()
-            .await
-            .map_err(|err| Failure::AuthFailed(format!("the SSH agent did not answer: {err}")))?;
-        let hash = session
-            .best_supported_rsa_hash()
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-        for identity in identities {
-            let AgentIdentity::PublicKey { key, .. } = identity else {
-                continue;
-            };
-            match session
-                .authenticate_publickey_with(&request.user, key, hash, &mut agent)
-                .await
-            {
-                Ok(result) if result.success() => return Ok(()),
-                Ok(_) | Err(_) => continue,
-            }
-        }
-        Err(Failure::AuthFailed(
-            "the SSH agent had no key the server accepted".into(),
-        ))
+        authenticate_with_agent(session, request, agent).await
     }
+}
+
+async fn authenticate_with_agent<S>(
+    session: &mut Handle<Client>,
+    request: &SshRequest,
+    mut agent: AgentClient<S>,
+) -> std::result::Result<(), Failure>
+where
+    S: russh::keys::agent::client::AgentStream + Send + Unpin + 'static,
+{
+    let identities = agent
+        .request_identities()
+        .await
+        .map_err(|err| Failure::AuthFailed(format!("the SSH agent did not answer: {err}")))?;
+    let hash = session
+        .best_supported_rsa_hash()
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    for identity in identities {
+        let AgentIdentity::PublicKey { key, .. } = identity else {
+            continue;
+        };
+        match session
+            .authenticate_publickey_with(&request.user, key, hash, &mut agent)
+            .await
+        {
+            Ok(result) if result.success() => return Ok(()),
+            Ok(_) | Err(_) => continue,
+        }
+    }
+    Err(Failure::AuthFailed(
+        "the SSH agent had no key the server accepted".into(),
+    ))
 }
 
 pub(crate) fn run<F>(prepared: &PreparedScan, on_progress: F) -> Result<ScanOutcome>

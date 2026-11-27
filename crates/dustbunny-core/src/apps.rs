@@ -10,7 +10,7 @@
 
 use crate::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
-    delete_paths_permanently, trash_paths, validate_path_for_cleanup,
+    delete_paths_permanently, trash_paths, validate_app_uninstall_path,
 };
 use crate::cleanup_env::{KnownDirs, PlatformKind, path_is_under};
 use crate::error::{Error, Result};
@@ -97,6 +97,12 @@ pub struct InstalledAppRecord {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cask_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uninstall_string: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_uninstall_string: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_key: Option<String>,
     pub last_used: Option<i64>,
     pub bundle_bytes: u64,
     pub data_bytes: u64,
@@ -293,6 +299,9 @@ struct AppCatalogEntry {
     source: String,
     folder_names: Vec<String>,
     icon_hint: Option<String>,
+    uninstall_string: Option<String>,
+    quiet_uninstall_string: Option<String>,
+    registry_key: Option<String>,
 }
 
 /// The platform roots and metadata catalogs an application inventory is read
@@ -315,6 +324,8 @@ pub struct AppEnvironment {
     data_local: Option<PathBuf>,
     state: Option<PathBuf>,
     program_data: Option<PathBuf>,
+    start_menu_dirs: Vec<PathBuf>,
+    desktop_dir: Option<PathBuf>,
     catalog: Vec<AppCatalogEntry>,
     running: RunningApps,
     last_used: HashMap<String, i64>,
@@ -338,6 +349,8 @@ impl Default for AppEnvironment {
             data_local: None,
             state: None,
             program_data: None,
+            start_menu_dirs: Vec::new(),
+            desktop_dir: None,
             catalog: Vec::new(),
             running: RunningApps::default(),
             last_used: HashMap::new(),
@@ -419,12 +432,18 @@ impl AppEnvironment {
                 }
             }
             PlatformKind::Windows => {
-                for root in [&self.config, &self.data_local, &self.program_data]
-                    .into_iter()
-                    .flatten()
+                for root in [
+                    &self.config,
+                    &self.data_local,
+                    &self.program_data,
+                    &self.desktop_dir,
+                ]
+                .into_iter()
+                .flatten()
                 {
                     roots.push(root.clone());
                 }
+                roots.extend(self.start_menu_dirs.iter().cloned());
             }
         }
         roots.retain(|root| !root.as_os_str().is_empty());
@@ -667,6 +686,15 @@ pub fn execute_app_action(
     if mode == DeleteMode::Permanent && !confirmed {
         return Err(Error::safety("permanent deletion was not confirmed"));
     }
+    #[cfg(windows)]
+    let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
+        run_windows_native_uninstall(app)
+    } else {
+        false
+    };
+    #[cfg(not(windows))]
+    let native_uninstalled = false;
+
     let roots = action_roots(environment, plan);
     let mut items = Vec::with_capacity(plan.items.len());
     for item in &plan.items {
@@ -678,7 +706,7 @@ pub fn execute_app_action(
                 if !path.exists() {
                     continue;
                 }
-                validate_path_for_cleanup(&path, &roots, data_dir)?;
+                validate_app_uninstall_path(&path, &roots, data_dir)?;
                 let metadata = std::fs::symlink_metadata(&path).ok();
                 items.push(CleanupPlanItem {
                     node_id: 0,
@@ -693,7 +721,10 @@ pub fn execute_app_action(
             continue;
         }
         let path = plan_item_path(item);
-        validate_path_for_cleanup(&path, &roots, data_dir)?;
+        if native_uninstalled && !path.exists() {
+            continue;
+        }
+        validate_app_uninstall_path(&path, &roots, data_dir)?;
         items.push(CleanupPlanItem {
             node_id: 0,
             path: item.path.clone(),
@@ -722,10 +753,217 @@ pub fn execute_app_action(
     if !pref_domains.is_empty() {
         flush_cfprefsd(&pref_domains);
     }
+    #[cfg(windows)]
+    if plan.mode == AppActionMode::Uninstall {
+        cleanup_windows_registry_remnants(app);
+    }
     if let Err(err) = append_action_journal(data_dir, plan, mode, &result) {
         tracing::warn!(?err, "cannot write app action journal entry");
     }
     Ok(result)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsUninstallCommand {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+/// Parse a Windows registry `QuietUninstallString` or `UninstallString` into an
+/// executable path and argument vector without invoking `cmd.exe`. Rejects
+/// strings containing shell metacharacters.
+pub fn parse_windows_uninstall_command(
+    quiet: Option<&str>,
+    standard: Option<&str>,
+) -> Option<WindowsUninstallCommand> {
+    let (raw, is_quiet) = match quiet.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(q) => (q, true),
+        None => (standard.map(str::trim).filter(|s| !s.is_empty())?, false),
+    };
+    if raw
+        .bytes()
+        .any(|b| matches!(b, b'&' | b'|' | b';' | b'>' | b'<' | b'`' | b'\r' | b'\n'))
+    {
+        return None;
+    }
+
+    let (program, rest) = split_windows_command_head(raw)?;
+    let mut args = split_windows_args(rest);
+
+    let prog_lower = program
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&program)
+        .to_ascii_lowercase();
+    if prog_lower == "msiexec" || prog_lower == "msiexec.exe" {
+        for arg in &mut args {
+            let upper = arg.to_ascii_uppercase();
+            if upper == "/I" || upper == "-I" {
+                *arg = "/X".to_owned();
+            } else if let Some(rest_guid) = upper.strip_prefix("/I{") {
+                *arg = format!("/X{{{}", &arg[3..3 + rest_guid.len()]);
+            }
+        }
+        if !args
+            .iter()
+            .any(|arg| arg.to_ascii_lowercase().starts_with("/q"))
+        {
+            args.push("/qn".to_owned());
+        }
+        if !args
+            .iter()
+            .any(|arg| arg.eq_ignore_ascii_case("/norestart"))
+        {
+            args.push("/norestart".to_owned());
+        }
+    } else if !is_quiet && args.is_empty() {
+        let lower_prog = program.to_ascii_lowercase();
+        if lower_prog.ends_with("unins000.exe") || lower_prog.ends_with("unins001.exe") {
+            args.push("/VERYSILENT".to_owned());
+            args.push("/NORESTART".to_owned());
+        }
+    }
+
+    Some(WindowsUninstallCommand { program, args })
+}
+
+fn split_windows_command_head(raw: &str) -> Option<(String, &str)> {
+    let trimmed = raw.trim();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        let end = after_quote.find('"')?;
+        let program = after_quote[..end].trim();
+        if program.is_empty() {
+            return None;
+        }
+        return Some((program.to_owned(), after_quote[end + 1..].trim()));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(pos) = lower.find(".exe") {
+        let end = pos + 4;
+        if end == trimmed.len() || trimmed.as_bytes()[end].is_ascii_whitespace() {
+            return Some((trimmed[..end].trim().to_owned(), trimmed[end..].trim()));
+        }
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let program = parts.next()?.trim();
+    if program.is_empty() {
+        return None;
+    }
+    Some((program.to_owned(), parts.next().unwrap_or("").trim()))
+}
+
+fn split_windows_args(rest: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in rest.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
+/// Candidate `HKCU\Software\...` / `HKLM\Software\...` registry keys to clean
+/// after uninstalling a Windows application. Generic vendor names are skipped.
+pub fn windows_registry_remnant_keys(app: &InstalledAppRecord) -> Vec<String> {
+    const GENERIC_VENDORS: &[&str] = &[
+        "microsoft",
+        "microsoft corporation",
+        "windows",
+        "system",
+        "default",
+        "unknown",
+    ];
+    let name = app.name.trim();
+    if name.len() < 3 || name.contains(['\\', '/', '"', '\0']) {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    if let Some(publisher) = app.publisher.as_deref().map(str::trim)
+        && publisher.len() >= 3
+        && !publisher.contains(['\\', '/', '"', '\0'])
+        && !GENERIC_VENDORS
+            .iter()
+            .any(|v| publisher.eq_ignore_ascii_case(v))
+    {
+        keys.push(format!(r"HKCU\Software\{publisher}\{name}"));
+        keys.push(format!(r"HKLM\Software\{publisher}\{name}"));
+    }
+    if !GENERIC_VENDORS.iter().any(|v| name.eq_ignore_ascii_case(v)) {
+        keys.push(format!(r"HKCU\Software\{name}"));
+    }
+    keys
+}
+
+#[cfg(windows)]
+fn run_windows_native_uninstall(app: &InstalledAppRecord) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if app.source == "msix" {
+        let family = app.id.trim();
+        if family.is_empty()
+            || !family
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return false;
+        }
+        let escaped = family.replace('\'', "''");
+        let script = format!(
+            "Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object {{ $_.PackageFamilyName -eq '{escaped}' -or $_.Name -eq '{escaped}' }} | Remove-AppxPackage -ErrorAction SilentlyContinue"
+        );
+        let mut command = std::process::Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        command.creation_flags(CREATE_NO_WINDOW);
+        return command
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+    }
+    if app.source == "win_installer" {
+        let Some(cmd) = parse_windows_uninstall_command(
+            app.quiet_uninstall_string.as_deref(),
+            app.uninstall_string.as_deref(),
+        ) else {
+            return false;
+        };
+        let mut command = std::process::Command::new(&cmd.program);
+        command.args(&cmd.args);
+        return command
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+    }
+    false
+}
+
+#[cfg(windows)]
+fn cleanup_windows_registry_remnants(app: &InstalledAppRecord) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    for key in windows_registry_remnant_keys(app) {
+        let mut query = std::process::Command::new("reg.exe");
+        query.args(["query", &key]);
+        query.creation_flags(CREATE_NO_WINDOW);
+        if query.output().is_ok_and(|out| out.status.success()) {
+            let mut del = std::process::Command::new("reg.exe");
+            del.args(["delete", &key, "/f"]);
+            del.creation_flags(CREATE_NO_WINDOW);
+            let _ = del.status();
+        }
+    }
 }
 
 pub fn preference_domains(items: &[AppPlanItem]) -> Vec<String> {
@@ -1110,6 +1348,27 @@ fn discover_windows_host(environment: &mut AppEnvironment) {
     if environment.program_data.is_none() {
         environment.program_data = std::env::var_os("ProgramData").map(PathBuf::from);
     }
+    if let Some(roaming) = environment.config.as_deref() {
+        environment.start_menu_dirs.push(
+            roaming
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+    if let Some(program_data) = environment.program_data.as_deref() {
+        environment.start_menu_dirs.push(
+            program_data
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+    if let Some(home) = environment.home.as_deref() {
+        environment.desktop_dir = Some(home.join("Desktop"));
+    }
     environment.catalog = windows_registry_catalog();
 }
 
@@ -1224,6 +1483,9 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             install_path: bundle.path.display().to_string(),
             source,
             cask_name,
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            registry_key: None,
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -1894,6 +2156,12 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
                 }
             }
         }
+        collect_windows_shortcuts(
+            &entry.folder_names,
+            &environment.start_menu_dirs,
+            environment.desktop_dir.as_deref(),
+            &mut artifacts,
+        );
         records.push(InstalledAppRecord {
             id: entry.id.clone(),
             name: entry.name.clone(),
@@ -1902,6 +2170,9 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
             install_path: entry.install_path.clone(),
             source: entry.source.clone(),
             cask_name: None,
+            uninstall_string: entry.uninstall_string.clone(),
+            quiet_uninstall_string: entry.quiet_uninstall_string.clone(),
+            registry_key: entry.registry_key.clone(),
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -1951,6 +2222,9 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
                 install_path: package.display().to_string(),
                 source: "msix".to_owned(),
                 cask_name: None,
+                uninstall_string: None,
+                quiet_uninstall_string: None,
+                registry_key: None,
                 last_used: None,
                 bundle_bytes: 0,
                 data_bytes: 0,
@@ -1965,6 +2239,71 @@ fn collect_windows_records(environment: &AppEnvironment) -> Vec<InstalledAppReco
         }
     }
     records
+}
+
+fn collect_windows_shortcuts(
+    names: &[String],
+    start_menu_dirs: &[PathBuf],
+    desktop_dir: Option<&Path>,
+    artifacts: &mut Vec<AppArtifact>,
+) {
+    if names.is_empty() {
+        return;
+    }
+    let mut scan_dir = |dir: &Path, recurse: bool| {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if meta.is_dir() {
+                if recurse {
+                    if names
+                        .iter()
+                        .any(|candidate| file_name.eq_ignore_ascii_case(candidate))
+                    {
+                        push_artifact(artifacts, path, AppArtifactKind::Other, Vec::new());
+                    } else if let Ok(sub) = std::fs::read_dir(&path) {
+                        for item in sub.flatten() {
+                            let sub_path = item.path();
+                            if sub_path
+                                .extension()
+                                .and_then(OsStr::to_str)
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+                                && let Some(stem) = sub_path.file_stem().and_then(OsStr::to_str)
+                                && names.iter().any(|c| stem.eq_ignore_ascii_case(c))
+                            {
+                                push_artifact(
+                                    artifacts,
+                                    sub_path,
+                                    AppArtifactKind::Other,
+                                    Vec::new(),
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if path
+                .extension()
+                .and_then(OsStr::to_str)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+                && let Some(stem) = path.file_stem().and_then(OsStr::to_str)
+                && names.iter().any(|c| stem.eq_ignore_ascii_case(c))
+            {
+                push_artifact(artifacts, path, AppArtifactKind::Other, Vec::new());
+            }
+        }
+    };
+    for dir in start_menu_dirs {
+        scan_dir(dir, true);
+    }
+    if let Some(desktop) = desktop_dir {
+        scan_dir(desktop, false);
+    }
 }
 
 fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord> {
@@ -2100,6 +2439,9 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             install_path,
             source: app.source,
             cask_name: None,
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            registry_key: None,
             last_used: None,
             bundle_bytes: 0,
             data_bytes: 0,
@@ -2585,6 +2927,7 @@ pub struct RegistryApp {
     pub publisher: Option<String>,
     pub install_location: Option<String>,
     pub uninstall_string: Option<String>,
+    pub quiet_uninstall_string: Option<String>,
     pub display_icon: Option<String>,
 }
 
@@ -2622,6 +2965,7 @@ pub fn parse_registry_uninstall_output(text: &str) -> Vec<RegistryApp> {
             "publisher" => app.publisher = Some(value),
             "installlocation" => app.install_location = Some(value),
             "uninstallstring" => app.uninstall_string = Some(value),
+            "quietuninstallstring" => app.quiet_uninstall_string = Some(value),
             "displayicon" => app.display_icon = Some(value),
             _ => continue,
         }
@@ -2770,6 +3114,9 @@ fn windows_registry_catalog() -> Vec<AppCatalogEntry> {
                 source: "win_installer".to_owned(),
                 folder_names: installer_folder_names(&app),
                 icon_hint: app.display_icon.clone(),
+                uninstall_string: app.uninstall_string.clone(),
+                quiet_uninstall_string: app.quiet_uninstall_string.clone(),
+                registry_key: Some(app.key.clone()),
             });
         }
     }
@@ -4029,6 +4376,11 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
                 source: "win_installer".to_owned(),
                 folder_names: vec!["Acme Editor".to_owned()],
                 icon_hint: None,
+                uninstall_string: Some(
+                    r#""C:\Program Files\Acme Editor\uninstall.exe""#.to_owned(),
+                ),
+                quiet_uninstall_string: None,
+                registry_key: Some("HKEY_LOCAL_MACHINE\\Software\\Acme".to_owned()),
             }],
             ..AppEnvironment::default()
         };
@@ -4321,5 +4673,85 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
             unmeasured: false,
         }]);
         assert_eq!(domains, vec!["com.acme.app".to_owned()]);
+    }
+
+    #[test]
+    fn parses_windows_uninstall_commands_and_rejects_shell_injection() {
+        let msi = parse_windows_uninstall_command(
+            None,
+            Some("MsiExec.exe /I{11111111-1111-1111-1111-111111111111}"),
+        )
+        .expect("msi");
+        assert_eq!(msi.program, "MsiExec.exe");
+        assert!(
+            msi.args
+                .contains(&"/X{11111111-1111-1111-1111-111111111111}".to_owned())
+        );
+        assert!(msi.args.contains(&"/qn".to_owned()));
+        assert!(msi.args.contains(&"/norestart".to_owned()));
+
+        let quiet = parse_windows_uninstall_command(
+            Some(r#""C:\Program Files\Acme\unins000.exe" /SILENT"#),
+            Some(r#""C:\Program Files\Acme\unins000.exe""#),
+        )
+        .expect("quiet");
+        assert_eq!(quiet.program, r"C:\Program Files\Acme\unins000.exe");
+        assert_eq!(quiet.args, vec!["/SILENT".to_owned()]);
+
+        let unquoted = parse_windows_uninstall_command(
+            None,
+            Some(r"C:\Program Files\Acme App\uninstall.exe /S"),
+        )
+        .expect("unquoted");
+        assert_eq!(unquoted.program, r"C:\Program Files\Acme App\uninstall.exe");
+        assert_eq!(unquoted.args, vec!["/S".to_owned()]);
+
+        assert!(parse_windows_uninstall_command(None, Some(r"uninstall.exe & calc.exe")).is_none());
+        assert!(parse_windows_uninstall_command(None, Some(r"uninstall.exe | cmd")).is_none());
+    }
+
+    #[test]
+    fn discovers_windows_shortcuts_and_safe_registry_remnants() {
+        let dir = TempDir::new("win-shortcuts");
+        let start_menu = dir.join(&["StartMenu"]);
+        let desktop = dir.join(&["Desktop"]);
+        let install = dir.join(&["Install", "Acme Editor"]);
+        write_dir(&install);
+        write_file(&start_menu.join("Acme Editor.lnk"), 512);
+        write_file(&desktop.join("Acme Editor.lnk"), 512);
+        write_file(&desktop.join("Other App.lnk"), 512);
+
+        let environment = AppEnvironment {
+            platform: PlatformKind::Windows,
+            start_menu_dirs: vec![start_menu],
+            desktop_dir: Some(desktop),
+            catalog: vec![AppCatalogEntry {
+                id: "acme".to_owned(),
+                name: "Acme Editor".to_owned(),
+                version: None,
+                publisher: Some("Acme Corp".to_owned()),
+                install_path: install.display().to_string(),
+                source: "win_installer".to_owned(),
+                folder_names: vec!["Acme Editor".to_owned()],
+                icon_hint: None,
+                uninstall_string: None,
+                quiet_uninstall_string: None,
+                registry_key: None,
+            }],
+            ..AppEnvironment::default()
+        };
+        let records = list_apps_with(&environment);
+        assert_eq!(records.len(), 1);
+        let shortcuts: Vec<&AppArtifact> = records[0]
+            .artifacts
+            .iter()
+            .filter(|a| a.kind == AppArtifactKind::Other)
+            .collect();
+        assert_eq!(shortcuts.len(), 2);
+
+        let remnants = windows_registry_remnant_keys(&records[0]);
+        assert!(remnants.contains(&r"HKCU\Software\Acme Corp\Acme Editor".to_owned()));
+        assert!(remnants.contains(&r"HKLM\Software\Acme Corp\Acme Editor".to_owned()));
+        assert!(remnants.contains(&r"HKCU\Software\Acme Editor".to_owned()));
     }
 }

@@ -6,8 +6,8 @@
 //! are never touched.
 
 use super::catalog::{
-    appx, category, delete_value, finalize, registry, scheduled_task, service, set_binary,
-    set_dword, set_string, tweak,
+    appx, category, delete_value, finalize, power_plan, registry, scheduled_task, service,
+    set_binary, set_dword, set_string, tweak,
 };
 use super::types::{Catalog, PresetTier, RegistryHive, Restart, Risk, TargetPlatform};
 
@@ -28,6 +28,7 @@ const INPUT_PERSONALIZATION: &str = "Software\\Microsoft\\InputPersonalization";
 struct BloatApp {
     id: &'static str,
     package: &'static str,
+    winget_id: Option<&'static str>,
     name: &'static str,
     summary: &'static str,
 }
@@ -36,116 +37,233 @@ const BLOAT_APPS: &[BloatApp] = &[
     BloatApp {
         id: "win.bloat.clipchamp",
         package: "Clipchamp.Clipchamp",
+        winget_id: Some("9P1J8S7CCWWT"),
         name: "Clipchamp video editor",
         summary: "Removes the Clipchamp video editor that ships with Windows 11.",
     },
     BloatApp {
         id: "win.bloat.3d-builder",
         package: "Microsoft.3DBuilder",
+        winget_id: Some("9WZDNCRFJ3T6"),
         name: "3D Builder",
         summary: "Removes the 3D Builder modeling app.",
     },
     BloatApp {
         id: "win.bloat.solitaire",
         package: "Microsoft.MicrosoftSolitaireCollection",
+        winget_id: Some("9WZDNCRFHWD2"),
         name: "Solitaire Collection",
         summary: "Removes the bundled Solitaire game and its sponsored content.",
     },
     BloatApp {
         id: "win.bloat.news",
         package: "Microsoft.BingNews",
+        winget_id: Some("9WZDNCRFHVFW"),
         name: "Microsoft News",
         summary: "Removes the MSN News app.",
     },
     BloatApp {
         id: "win.bloat.weather",
         package: "Microsoft.BingWeather",
+        winget_id: Some("9WZDNCRFJ3Q2"),
         name: "MSN Weather",
         summary: "Removes the MSN Weather app.",
     },
     BloatApp {
         id: "win.bloat.sports",
         package: "Microsoft.BingSports",
+        winget_id: Some("9WZDNCRFHVH4"),
         name: "MSN Sports",
         summary: "Removes the MSN Sports app.",
     },
     BloatApp {
+        id: "win.bloat.finance",
+        package: "Microsoft.BingFinance",
+        winget_id: Some("9WZDNCRFHV4V"),
+        name: "MSN Money",
+        summary: "Removes the MSN Money / Finance app.",
+    },
+    BloatApp {
         id: "win.bloat.tips",
         package: "Microsoft.Getstarted",
+        winget_id: None,
         name: "Tips",
         summary: "Removes the Tips app and its suggestion feed.",
     },
     BloatApp {
+        id: "win.bloat.get-help",
+        package: "Microsoft.GetHelp",
+        winget_id: Some("9PKDZBMV1H3T"),
+        name: "Get Help",
+        summary: "Removes the bundled Get Help support app.",
+    },
+    BloatApp {
         id: "win.bloat.feedback-hub",
         package: "Microsoft.WindowsFeedbackHub",
+        winget_id: Some("9NBLGGH4R32N"),
         name: "Feedback Hub",
         summary: "Removes the Feedback Hub app.",
     },
     BloatApp {
         id: "win.bloat.maps",
         package: "Microsoft.WindowsMaps",
+        winget_id: Some("9WZDNCRDTBVB"),
         name: "Windows Maps",
         summary: "Removes the Windows Maps app.",
     },
     BloatApp {
         id: "win.bloat.teams-consumer",
         package: "MicrosoftTeams",
+        winget_id: None,
         name: "Teams (consumer)",
         summary: "Removes the consumer Teams app that is pinned for new accounts.",
     },
     BloatApp {
         id: "win.bloat.skype",
         package: "Microsoft.SkypeApp",
+        winget_id: Some("9WZDNCRFJ364"),
         name: "Skype",
         summary: "Removes the bundled Skype app.",
     },
     BloatApp {
         id: "win.bloat.power-automate",
         package: "Microsoft.PowerAutomateDesktop",
+        winget_id: Some("9NFTCH6J7FHV"),
         name: "Power Automate",
         summary: "Removes the Power Automate desktop app.",
     },
     BloatApp {
         id: "win.bloat.todo",
         package: "Microsoft.Todos",
+        winget_id: Some("9NBLGGH5R558"),
         name: "Microsoft To Do",
         summary: "Removes the Microsoft To Do app.",
     },
     BloatApp {
         id: "win.bloat.mixed-reality",
         package: "Microsoft.MixedReality.Portal",
+        winget_id: Some("9NG1H8B3ZC7M"),
         name: "Mixed Reality Portal",
         summary: "Removes the Mixed Reality Portal preview app.",
     },
     BloatApp {
         id: "win.bloat.print-3d",
         package: "Microsoft.Print3D",
+        winget_id: None,
         name: "Print 3D",
         summary: "Removes the Print 3D app.",
     },
     BloatApp {
         id: "win.bloat.one-connect",
         package: "Microsoft.OneConnect",
+        winget_id: None,
         name: "OneConnect",
         summary: "Removes the OneConnect mobile data app.",
     },
     BloatApp {
         id: "win.bloat.office-hub",
         package: "Microsoft.MicrosoftOfficeHub",
+        winget_id: Some("9WZDNCRD29V9"),
         name: "Microsoft Office hub",
         summary: "Removes the Office hub that advertises Microsoft 365.",
     },
     BloatApp {
         id: "win.bloat.ai-hub",
         package: "Microsoft.Windows.AIHub",
+        winget_id: None,
         name: "Windows AI Hub",
         summary: "Removes the Windows AI Hub preview app.",
     },
     BloatApp {
         id: "win.bloat.cortana",
         package: "Microsoft.549981C3F5F10",
+        winget_id: None,
         name: "Cortana",
         summary: "Removes the legacy Cortana app.",
+    },
+    BloatApp {
+        id: "win.bloat.xbox-app",
+        package: "Microsoft.GamingApp",
+        winget_id: Some("9MV0B5HZVK9Z"),
+        name: "Xbox app",
+        summary: "Removes the bundled Xbox PC gaming app.",
+    },
+    BloatApp {
+        id: "win.bloat.xbox-game-bar",
+        package: "Microsoft.XboxGamingOverlay",
+        winget_id: Some("9NZKPSTSNW4P"),
+        name: "Xbox Game Bar",
+        summary: "Removes the Xbox Game Bar overlay app.",
+    },
+    BloatApp {
+        id: "win.bloat.xbox-speech",
+        package: "Microsoft.XboxSpeechToTextOverlay",
+        winget_id: None,
+        name: "Xbox Speech To Text Overlay",
+        summary: "Removes the Xbox Speech To Text Overlay component.",
+    },
+    BloatApp {
+        id: "win.bloat.your-phone",
+        package: "Microsoft.YourPhone",
+        winget_id: Some("9NMPJ99VJBWV"),
+        name: "Phone Link",
+        summary: "Removes the Phone Link companion app.",
+    },
+    BloatApp {
+        id: "win.bloat.people",
+        package: "Microsoft.People",
+        winget_id: None,
+        name: "Microsoft People",
+        summary: "Removes the legacy Microsoft People contacts app.",
+    },
+    BloatApp {
+        id: "win.bloat.zune-video",
+        package: "Microsoft.ZuneVideo",
+        winget_id: Some("9WZDNCRFJ3P2"),
+        name: "Movies & TV",
+        summary: "Removes the bundled Movies & TV app.",
+    },
+    BloatApp {
+        id: "win.bloat.zune-music",
+        package: "Microsoft.ZuneMusic",
+        winget_id: Some("9WZDNCRFJ3PT"),
+        name: "Media Player",
+        summary: "Removes the bundled Windows Media Player / Groove app.",
+    },
+    BloatApp {
+        id: "win.bloat.sound-recorder",
+        package: "Microsoft.WindowsSoundRecorder",
+        winget_id: Some("9WZDNCRFHWKN"),
+        name: "Sound Recorder",
+        summary: "Removes the bundled Sound Recorder app.",
+    },
+    BloatApp {
+        id: "win.bloat.alarms",
+        package: "Microsoft.WindowsAlarms",
+        winget_id: Some("9WZDNCRFJ3PR"),
+        name: "Clock",
+        summary: "Removes the bundled Alarms & Clock app.",
+    },
+    BloatApp {
+        id: "win.bloat.sticky-notes",
+        package: "Microsoft.MicrosoftStickyNotes",
+        winget_id: Some("9NBLGGH4QGHW"),
+        name: "Sticky Notes",
+        summary: "Removes the bundled Sticky Notes app.",
+    },
+    BloatApp {
+        id: "win.bloat.mail-calendar",
+        package: "Microsoft.WindowsCommunicationsApps",
+        winget_id: None,
+        name: "Mail and Calendar",
+        summary: "Removes the legacy Mail and Calendar app.",
+    },
+    BloatApp {
+        id: "win.bloat.outlook-new",
+        package: "Microsoft.OutlookForWindows",
+        winget_id: Some("9NRX63209R7B"),
+        name: "Outlook (new)",
+        summary: "Removes the web-based Outlook for Windows app.",
     },
 ];
 
@@ -210,7 +328,7 @@ pub fn catalog() -> Catalog {
             Risk::Medium,
             None,
             Restart::None,
-            appx(app.package)
+            appx(app.package, app.winget_id)
         );
         item.consent_required = true;
         tweaks.push(item);
@@ -1164,6 +1282,24 @@ pub fn catalog() -> Catalog {
             set_dword(HKCU, EXPLORER_ADVANCED, "EnableSnapAssistFlyout", 0),
         ])
     ));
+    tweaks.push(tweak!(
+        "win.start.classic-context-menu",
+        "start_taskbar",
+        "Classic right-click context menu",
+        "Restores the full classic Explorer context menu on Windows 11.",
+        "Windows 11 hides many shell actions behind 'Show more options'. Creating the classic CLSID override restores the full context menu immediately.",
+        "Full right-click menu in one click.",
+        "Replaces the compact Windows 11 context menu until restored.",
+        Risk::Low,
+        None,
+        Restart::Explorer,
+        registry(vec![set_string(
+            HKCU,
+            "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",
+            "(Default)",
+            "",
+        )])
+    ));
 
     // Privacy-related settings
     tweaks.push(tweak!(
@@ -1365,12 +1501,59 @@ pub fn catalog() -> Catalog {
             0,
         )])
     ));
+    tweaks.push(tweak!(
+        "win.features.onedrive-sync",
+        "windows_features",
+        "OneDrive integration",
+        "Disables OneDrive file sync policy and hides OneDrive from Explorer's sidebar.",
+        "Stops Windows from syncing files with OneDrive by policy and unpins the OneDrive entry from File Explorer's navigation pane without deleting local files.",
+        "No background OneDrive syncing or Explorer sidebar clutter.",
+        "OneDrive cloud sync stops working until this change is restored.",
+        Risk::High,
+        None,
+        Restart::LogOut,
+        registry(vec![
+            set_dword(
+                HKLM,
+                "SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive",
+                "DisableFileSyncNGSC",
+                1,
+            ),
+            set_dword(
+                HKCU,
+                "Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}",
+                "System.IsPinnedToNameSpaceTree",
+                0,
+            ),
+        ])
+    ));
+    tweaks.push(tweak!(
+        "win.features.power-plan-high-performance",
+        "windows_features",
+        "High Performance power plan",
+        "Switches Windows to the High Performance power plan.",
+        "Activates the built-in High Performance power scheme with powercfg and stores your previous scheme GUID so restoring returns to the exact prior plan.",
+        "More responsive CPU frequency scaling on plugged-in desktops and workstations.",
+        "Uses more battery power on laptops until restored.",
+        Risk::Low,
+        None,
+        Restart::None,
+        power_plan("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
+    ));
 
     for tweak in &mut tweaks {
         if tweak.risk == Risk::High {
             tweak.consent_required = true;
         }
         match tweak.id.as_str() {
+            "win.start.taskbar-left"
+            | "win.start.widgets"
+            | "win.start.hide-chat"
+            | "win.start.snap-layouts"
+            | "win.start.classic-context-menu"
+            | "win.bloat.clipchamp"
+            | "win.bloat.teams-consumer"
+            | "win.bloat.ai-hub" => tweak.min_version = Some(22000),
             "win.ai.copilot"
             | "win.ai.edge-features"
             | "win.ai.paint"
@@ -1383,8 +1566,10 @@ pub fn catalog() -> Catalog {
                 tweak.min_version = Some(26100);
             }
             "win.start.end-task" => tweak.min_version = Some(22631),
-            "win.start.hide-chat" => tweak.max_version = Some(22621),
             _ => {}
+        }
+        if tweak.id == "win.start.hide-chat" {
+            tweak.max_version = Some(22621);
         }
         if matches!(
             tweak.id.as_str(),
@@ -1393,6 +1578,8 @@ pub fn catalog() -> Catalog {
                 | "win.start.last-active-click"
                 | "win.start.file-extensions"
                 | "win.start.hidden-files"
+                | "win.start.classic-context-menu"
+                | "win.features.power-plan-high-performance"
         ) {
             tweak.apply_enables = true;
         }

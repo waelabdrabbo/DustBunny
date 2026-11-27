@@ -24,11 +24,13 @@ interface Props {
   open: boolean;
   plan: DebloatPlan | null;
   consent: boolean;
+  createRestorePoint?: boolean;
   busy: boolean;
   dryRunBusy?: boolean;
   dryRunResult?: DebloatHistoryRecord | null;
   error: string | null;
   onConsentChange: (value: boolean) => void;
+  onCreateRestorePointChange?: (value: boolean) => void;
   onClose: () => void;
   onDryRun?: () => void;
   onApply: () => void;
@@ -38,11 +40,13 @@ export default function DebloatReviewDialog({
   open,
   plan,
   consent,
+  createRestorePoint = false,
   busy,
   dryRunBusy = false,
   dryRunResult = null,
   error,
   onConsentChange,
+  onCreateRestorePointChange,
   onClose,
   onDryRun,
   onApply,
@@ -183,6 +187,24 @@ export default function DebloatReviewDialog({
                   ))}
                 </ul>
               </details>
+            ) : null}
+
+            {shownPlan.platform === "windows" &&
+            shownPlan.changes.length > 0 &&
+            onCreateRestorePointChange ? (
+              <label className="debloat-consent">
+                <Checkbox
+                  checked={createRestorePoint}
+                  disabled={busy}
+                  onChange={(event) =>
+                    onCreateRestorePointChange(event.target.checked)
+                  }
+                />
+                <span>
+                  <strong>{t("debloat.restorePointTitle")}</strong>
+                  <span>{t("debloat.restorePointBody")}</span>
+                </span>
+              </label>
             ) : null}
 
             {shownPlan.requires_consent ? (

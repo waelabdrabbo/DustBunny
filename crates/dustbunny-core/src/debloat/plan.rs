@@ -25,6 +25,9 @@ pub trait DebloatExecutor: Send + Sync {
         dry_run: bool,
         progress: &mut dyn FnMut(PlatformProgress),
     ) -> Result<Vec<StepResult>>;
+    fn create_restore_point(&self, _description: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 fn can_enable_without_baseline(tweak: &Tweak) -> bool {
@@ -233,6 +236,9 @@ fn after_label(tweak: &Tweak, enabled: bool) -> String {
             "Off"
         }
         .to_owned(),
+        Operation::Windows(WindowsOperation::PowerPlan(_)) => {
+            if enabled { "Enabled" } else { "Default" }.to_owned()
+        }
     }
 }
 
@@ -1199,6 +1205,9 @@ mod tests {
                     value: Some("C:\\App.exe".to_owned()),
                     kind: Some("String".to_owned()),
                 },
+                Operation::Windows(WindowsOperation::PowerPlan(_)) => CapturedState::WinPowerPlan {
+                    active_guid: Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_owned()),
+                },
             }
         }
 
@@ -1346,6 +1355,15 @@ mod tests {
                                 exists: false,
                                 value: None,
                                 kind: None,
+                            }
+                        }
+                    }
+                    Operation::Windows(WindowsOperation::PowerPlan(op)) => {
+                        if item.restore {
+                            item.restore_state.clone()
+                        } else {
+                            CapturedState::WinPowerPlan {
+                                active_guid: Some(op.scheme_guid.clone()),
                             }
                         }
                     }

@@ -78,6 +78,8 @@ pub struct ApplyRequest {
     pub consent: bool,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub create_restore_point: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,10 +216,20 @@ pub async fn debloat_apply(
             });
         };
         let store = DebloatStore::open(&root)?;
+        let mut restore_point_warning: Option<String> = None;
+        if !request.dry_run && request.create_restore_point {
+            match executor.create_restore_point("DustBunny Debloat") {
+                Ok(_) => {}
+                Err(err) => {
+                    restore_point_warning =
+                        Some(format!("Could not create a System Restore point: {err}"));
+                }
+            }
+        }
         let mut emit = |update: ProgressUpdate| {
             let _ = progress_app.emit("debloat-progress", update);
         };
-        let result = debloat::apply_selection(
+        let mut result = debloat::apply_selection(
             executor.as_ref(),
             &store,
             &selection,
@@ -226,6 +238,9 @@ pub async fn debloat_apply(
             &probe_run,
             &mut emit,
         )?;
+        if let Some(warning) = restore_point_warning {
+            result.record.warnings.push(warning);
+        }
         Ok(result.record)
     })
     .await;

@@ -1423,6 +1423,70 @@ pub fn validate_path_for_cleanup_with_protected(
     data_dir: &Path,
     user_protected: &[PathBuf],
 ) -> Result<()> {
+    validate_path_for_cleanup_inner(path, scan_roots, data_dir, user_protected, false)
+}
+
+/// Validate a target path belonging to an approved application uninstall or
+/// reset plan. Keeps OS and root directories protected while allowing specific
+/// application subdirectories under `C:\Program Files`, `C:\Program Files (x86)`,
+/// and `C:\ProgramData` on Windows.
+pub fn validate_app_uninstall_path(
+    path: &Path,
+    scan_roots: &[PathBuf],
+    data_dir: &Path,
+) -> Result<()> {
+    validate_path_for_cleanup_inner(path, scan_roots, data_dir, &[], true)
+}
+
+pub fn is_allowed_windows_app_subpath(path: &Path) -> bool {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let trimmed = raw.trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'/' {
+        return false;
+    }
+    let rest = &lower[3..];
+    const ALLOWED_BASES: &[&str] = &["program files/", "program files (x86)/", "programdata/"];
+    const BLOCKED_SUBDIRS: &[&str] = &[
+        "common files",
+        "windowsapps",
+        "windows defender",
+        "windows mail",
+        "windows media player",
+        "windows nt",
+        "windows photo viewer",
+        "windows portable devices",
+        "windows sidebar",
+        "windowspowershell",
+        "internet explorer",
+        "microsoft",
+        "modifiablewindowsapps",
+        "uninstall information",
+        "package cache",
+        "windows",
+        "application data",
+        "start menu",
+    ];
+    for base in ALLOWED_BASES {
+        if let Some(after) = rest.strip_prefix(base) {
+            let first = after.split('/').next().unwrap_or("");
+            if first.is_empty() || first == "." || first == ".." {
+                return false;
+            }
+            return !BLOCKED_SUBDIRS.contains(&first);
+        }
+    }
+    false
+}
+
+fn validate_path_for_cleanup_inner(
+    path: &Path,
+    scan_roots: &[PathBuf],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+    allow_windows_app_subpath: bool,
+) -> Result<()> {
     let resolved = resolve_cleanup_target(path)?;
     let data_norm = canonicalize_best_effort(data_dir);
     if path_is_under(&resolved, &data_norm) || path_is_under(&data_norm, &resolved) {
@@ -1477,6 +1541,9 @@ pub fn validate_path_for_cleanup_with_protected(
         if (is_root && resolved == Path::new("/"))
             || (!is_root && path_is_under(&resolved, protected))
         {
+            if allow_windows_app_subpath && is_allowed_windows_app_subpath(&resolved) {
+                continue;
+            }
             return Err(Error::safety(format!(
                 "{} is a protected system location",
                 path.display()
@@ -3179,5 +3246,36 @@ mod tests {
         let cat_scan = scan_tree_for_cleanup(&fixture.tree, "scan", &env_cat);
         assert!(item(&cat_scan, "Xcode.dmg").is_none());
         assert!(item(&cat_scan, "Setup.msi").is_none());
+    }
+
+    #[test]
+    fn windows_app_uninstall_carveout_allows_app_subdirs_and_blocks_system_roots() {
+        assert!(is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files\Acme Editor"
+        )));
+        assert!(is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files (x86)\Legacy Tool\bin"
+        )));
+        assert!(is_allowed_windows_app_subpath(Path::new(
+            r"D:\ProgramData\Acme"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files (x86)"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files\Common Files\System"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\Program Files\WindowsApps\Foo"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\Windows\System32\foo.dll"
+        )));
+        assert!(!is_allowed_windows_app_subpath(Path::new(
+            r"C:\ProgramData"
+        )));
     }
 }

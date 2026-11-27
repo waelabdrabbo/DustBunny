@@ -416,6 +416,38 @@ pub fn parse_vssadmin_used_shadow_storage(output: &str) -> Option<u64> {
     found.then_some(total)
 }
 
+/// Parse locale-independent JSON output from
+/// `Get-CimInstance -ClassName Win32_ShadowStorage | Select-Object UsedSpace,AllocatedSpace | ConvertTo-Json -Compress`.
+pub fn parse_wmi_shadow_storage_json(output: &str) -> Option<u64> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let entries: Vec<&serde_json::Value> = match &value {
+        serde_json::Value::Array(items) => items.iter().collect(),
+        serde_json::Value::Object(_) => vec![&value],
+        _ => return None,
+    };
+    let mut total = 0u64;
+    let mut found = false;
+    for entry in entries {
+        let bytes = entry
+            .get("UsedSpace")
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| {
+                entry
+                    .get("AllocatedSpace")
+                    .and_then(serde_json::Value::as_u64)
+            });
+        if let Some(bytes) = bytes {
+            total = total.saturating_add(bytes);
+            found = true;
+        }
+    }
+    found.then_some(total)
+}
+
 fn parse_windows_size(text: &str) -> Option<u64> {
     let text = text.split('(').next()?.trim();
     let mut fields = text.split_whitespace();
@@ -653,7 +685,7 @@ mod linux {
 
 #[cfg(windows)]
 mod windows {
-    use super::{SnapshotProbe, parse_vssadmin_used_shadow_storage};
+    use super::{SnapshotProbe, parse_vssadmin_used_shadow_storage, parse_wmi_shadow_storage_json};
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -680,18 +712,76 @@ mod windows {
         let mut total = 0u64;
         let mut found = false;
         for name in ["hiberfil.sys", "pagefile.sys", "swapfile.sys"] {
-            let Ok(metadata) = std::fs::metadata(format!("{drive}\\{name}")) else {
-                continue;
-            };
-            if metadata.is_file() {
-                total = total.saturating_add(metadata.len());
+            let full = format!("{drive}\\{name}");
+            let size = find_file_size(&full).or_else(|| {
+                std::fs::metadata(&full)
+                    .ok()
+                    .filter(|meta| meta.is_file())
+                    .map(|meta| meta.len())
+            });
+            if let Some(bytes) = size {
+                total = total.saturating_add(bytes);
                 found = true;
             }
         }
         found.then_some(total)
     }
 
+    /// Query file size from the parent directory entry without opening the file,
+    /// avoiding `ERROR_SHARING_VIOLATION` on locked `pagefile.sys`/`hiberfil.sys`.
+    fn find_file_size(path: &str) -> Option<u64> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
+        };
+
+        let wide: Vec<u16> = OsStr::new(path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+        let handle = unsafe { FindFirstFileW(wide.as_ptr(), &raw mut data) };
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        unsafe {
+            FindClose(handle);
+        }
+        if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return None;
+        }
+        Some(((u64::from(data.nFileSizeHigh)) << 32) | u64::from(data.nFileSizeLow))
+    }
+
     fn shadow_storage_bytes() -> Option<u64> {
+        if let Some(bytes) = wmi_shadow_storage_bytes() {
+            return Some(bytes);
+        }
+        vssadmin_shadow_storage_bytes()
+    }
+
+    fn wmi_shadow_storage_bytes() -> Option<u64> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let mut command = Command::new("powershell.exe");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue | Select-Object UsedSpace,AllocatedSpace | ConvertTo-Json -Compress",
+        ]);
+        command.creation_flags(CREATE_NO_WINDOW);
+        let output = command.output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_wmi_shadow_storage_json(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn vssadmin_shadow_storage_bytes() -> Option<u64> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -958,6 +1048,24 @@ ID 257 gen 31 top level 256 path @/snapshots/home\n";
             parse_vssadmin_used_shadow_storage("   Used Shadow Copy Storage space: \n"),
             None
         );
+    }
+
+    #[test]
+    fn wmi_shadow_storage_json_handles_single_object_and_array() {
+        assert_eq!(
+            parse_wmi_shadow_storage_json(
+                r#"{"UsedSpace":1073741824,"AllocatedSpace":2147483648}"#
+            ),
+            Some(1_073_741_824)
+        );
+        assert_eq!(
+            parse_wmi_shadow_storage_json(
+                r#"[{"UsedSpace":500,"AllocatedSpace":1000},{"AllocatedSpace":250}]"#
+            ),
+            Some(750)
+        );
+        assert_eq!(parse_wmi_shadow_storage_json(""), None);
+        assert_eq!(parse_wmi_shadow_storage_json("null"), None);
     }
 
     #[test]

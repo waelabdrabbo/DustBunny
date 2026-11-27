@@ -7,7 +7,8 @@
 use super::types::{Capability, OsInfo, TargetPlatform};
 
 pub const MIN_MACOS_MAJOR: u32 = 13;
-pub const MIN_WINDOWS_BUILD: u32 = 22000;
+pub const MIN_WINDOWS_BUILD: u32 = 19041;
+pub const MIN_WINDOWS_11_BUILD: u32 = 22000;
 
 pub fn parse_version(value: &str) -> Option<(u32, u32, u32)> {
     let mut parts = value.trim().split('.');
@@ -46,7 +47,7 @@ pub fn windows_support(build: u32) -> (bool, Option<String>) {
         return (
             false,
             Some(format!(
-                "Windows build {build} is not Windows 11. DustBunny's Windows catalog needs build {MIN_WINDOWS_BUILD} or later."
+                "Windows build {build} is older than Windows 10 (build {MIN_WINDOWS_BUILD}). DustBunny's Windows catalog needs build {MIN_WINDOWS_BUILD} or later."
             )),
         );
     }
@@ -54,7 +55,7 @@ pub fn windows_support(build: u32) -> (bool, Option<String>) {
 }
 
 pub fn windows_name(build: u32, display_version: &str) -> String {
-    let family = if build >= MIN_WINDOWS_BUILD {
+    let family = if build >= MIN_WINDOWS_11_BUILD {
         "Windows 11"
     } else {
         "Windows 10"
@@ -84,14 +85,14 @@ pub fn unsupported_info() -> OsInfo {
         build: String::new(),
         arch: arch.to_owned(),
         note: Some(
-            "System optimization is available on macOS 13 or later and Windows 11. No changes are offered on this system."
+            "System optimization is available on macOS 13 or later and Windows 10/11 (build 19041+). No changes are offered on this system."
                 .to_owned(),
         ),
         capabilities: vec![Capability {
             id: "platform".to_owned(),
             label: "Supported platform".to_owned(),
             available: false,
-            detail: "DustBunny system optimization supports macOS and Windows 11.".to_owned(),
+            detail: "DustBunny system optimization supports macOS and Windows 10/11.".to_owned(),
             protected: false,
         }],
     }
@@ -118,9 +119,11 @@ mod tests {
 
     #[test]
     fn windows_support_boundary() {
+        assert!(windows_support(19041).0);
+        assert!(windows_support(19045).0);
         assert!(windows_support(22000).0);
         assert!(windows_support(26100).0);
-        assert!(!windows_support(19045).0);
+        assert!(!windows_support(18363).0);
         assert_eq!(windows_name(26100, "24H2"), "Windows 11 24H2");
         assert_eq!(windows_name(19045, "22H2"), "Windows 10 22H2");
     }
