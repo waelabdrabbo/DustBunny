@@ -335,8 +335,11 @@ export default function ScanPage() {
     );
   }, [coverageReport.data, chartMetric, t]);
 
+  const listView = viewMode === "table" || viewMode === "columns";
   const layoutGroupBy =
-    rightPane === "types" && activeExt === null ? "extension" : null;
+    rightPane === "types" && activeExt === null && !listView
+      ? "extension"
+      : null;
 
   const layout = useQuery({
     queryKey: [
@@ -801,17 +804,12 @@ export default function ScanPage() {
     return filterLayoutTree(base, chartFilterExpr, chartMetric, nowSec);
   }, [chartFocus, focusDisplay, chartFilterExpr, chartMetric, nowSec]);
   const displayChartNode = filteredChart?.node ?? chartFocus ?? focusDisplay;
-  const listView = viewMode === "table" || viewMode === "columns";
   const listMatches = useFilterMatches(
     scanId ?? "",
     (chartFocus ?? focusDisplay)?.id ?? null,
     chartFilterExpr,
     chartMetric,
-    listView &&
-      rightPane === "items" &&
-      activeExt === null &&
-      groupStack.length === 0 &&
-      !hiddenFocus,
+    listView && groupStack.length === 0 && !hiddenFocus,
   );
 
   if (!scanId) return null;
@@ -933,7 +931,7 @@ export default function ScanPage() {
     setGroupStack([]);
     setFocusId(id);
   };
-  const inspectorHidden = listView && rightPane === "items" && !hiddenFocus;
+  const inspectorHidden = listView && !hiddenFocus;
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
   const atVolumeRoot = !hiddenFocus && ancestors.length === 0;
@@ -1622,12 +1620,14 @@ export default function ScanPage() {
                 ) : listView ? (
                   <ScanListView
                     view={viewMode === "table" ? "table" : "columns"}
+                    pane={rightPane}
                     scanId={scanId}
                     root={
                       listMatches.rows
                         ? (chartFocus ?? displayChartNode)
                         : displayChartNode
                     }
+                    focusId={focusId}
                     metric={chartMetric}
                     locale={locale}
                     readOnly={remote || readOnlyVolume}

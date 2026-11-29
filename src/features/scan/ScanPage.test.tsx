@@ -105,6 +105,32 @@ vi.mock("@/lib/api", async (importOriginal) => {
         has_more: false,
         rows: [],
       }),
+      scanExtensions: async () => ({
+        focus_id: 1,
+        total_allocated: 2048,
+        total_logical: 2048,
+        total_files: 1,
+        entries: [
+          {
+            ext: "dmg",
+            file_type: "binary",
+            allocated: 2048,
+            logical: 2048,
+            files: 1,
+          },
+        ],
+        truncated: false,
+      }),
+      scanExtensionFiles: async () => ({
+        focus_id: 1,
+        ext: "dmg",
+        total: 1,
+        total_allocated: 2048,
+        total_logical: 2048,
+        offset: 0,
+        has_more: false,
+        rows: [],
+      }),
     },
   };
 });
@@ -1061,5 +1087,39 @@ describe("ScanPage read-only volumes", () => {
       await screen.findByRole("button", { name: "Scan again" }),
     ).toBeInTheDocument();
     expect(feed.cleanupCalls).toBe(0);
+  });
+});
+
+describe("ScanPage list views", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    localStorage.clear();
+    layoutGate.pending.clear();
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+  });
+
+  it("hides the side pane for Table and Types", async () => {
+    renderScanPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Table" }));
+    fireEvent.click(screen.getByRole("button", { name: "Types" }));
+
+    expect(document.querySelector(".explorer-body")).toHaveClass("is-solo");
+    expect(document.querySelector(".explorer-body .inspector")).toBeNull();
+    expect(
+      screen.queryByRole("complementary", { name: "Extensions" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Extensions" }),
+    ).toBeInTheDocument();
   });
 });

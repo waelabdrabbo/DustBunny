@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import {
@@ -15,7 +21,7 @@ import i18n from "@/i18n";
 import { runCommand } from "@/lib/commands";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
-import type { LayoutNode, NodeRow } from "@/lib/types";
+import type { ExtensionFileRow, LayoutNode, NodeRow } from "@/lib/types";
 import type { ListSort, ListSortField } from "./listItems";
 import ScanListView from "./ScanListView";
 import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
@@ -23,6 +29,8 @@ import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
 const apiMock = vi.hoisted(() => ({
   scanChildren: vi.fn(),
   scanNode: vi.fn(),
+  scanExtensions: vi.fn(),
+  scanExtensionFiles: vi.fn(),
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
 }));
@@ -100,6 +108,68 @@ const rootListing: NodeRow[] = [
   listedRow(node(5, "tiny.log", 200)),
 ];
 
+function extensionFile(
+  id: number,
+  name: string,
+  bytes: number,
+): ExtensionFileRow {
+  return {
+    id,
+    parent_id: root.id,
+    name,
+    path: `/fixture/Downloads/${name}`,
+    size: bytes,
+    allocated: bytes,
+    mtime: 1_700_000_000,
+    file_type: "binary",
+  };
+}
+
+const dmgFiles: ExtensionFileRow[] = [
+  extensionFile(101, "installer.dmg", 20_000),
+  extensionFile(102, "tool.dmg", 15_000),
+  extensionFile(103, "spare.dmg", 15_000),
+  extensionFile(104, "old.dmg", 10_000),
+  extensionFile(105, "tiny.dmg", 10_000),
+];
+
+const looseFiles: ExtensionFileRow[] = [
+  {
+    ...extensionFile(201, "README", 20_000),
+    path: "/fixture/README",
+    file_type: "document",
+  },
+  {
+    ...extensionFile(202, "LICENSE", 10_000),
+    path: "/fixture/LICENSE",
+    file_type: "document",
+  },
+];
+
+const extensionStats = {
+  focus_id: root.id,
+  total_allocated: 100_000,
+  total_logical: 100_000,
+  total_files: 7,
+  entries: [
+    {
+      ext: "dmg",
+      file_type: "binary",
+      allocated: 70_000,
+      logical: 70_000,
+      files: 5,
+    },
+    {
+      ext: "",
+      file_type: "other",
+      allocated: 30_000,
+      logical: 30_000,
+      files: 2,
+    },
+  ],
+  truncated: false,
+};
+
 function renderList(
   view: "table" | "columns",
   options: {
@@ -111,6 +181,8 @@ function renderList(
     sort?: ListSort;
     onToggleSort?: (field: ListSortField) => void;
     matches?: NodeRow[] | null;
+    pane?: "items" | "types";
+    focusId?: number | null;
   } = {},
 ) {
   const client = new QueryClient({
@@ -123,8 +195,10 @@ function renderList(
       <MemoryRouter>
         <ScanListView
           view={view}
+          pane={options.pane ?? "items"}
           scanId="scan-1"
           root={options.root ?? root}
+          focusId={options.focusId ?? null}
           metric="allocated"
           locale="en"
           readOnly={options.readOnly ?? false}
@@ -191,6 +265,33 @@ beforeEach(async () => {
   useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   apiMock.scanChildren.mockReset();
   apiMock.scanNode.mockReset();
+  apiMock.scanExtensions.mockReset();
+  apiMock.scanExtensions.mockResolvedValue(extensionStats);
+  apiMock.scanExtensionFiles.mockReset();
+  apiMock.scanExtensionFiles.mockImplementation(
+    async (
+      _scan: string,
+      _focus: number | null,
+      ext: string,
+      _sort: string,
+      _metric: string,
+      offset: number,
+    ) => {
+      const all = ext === "dmg" ? dmgFiles : looseFiles;
+      const rows = all.slice(offset, offset + 2);
+      const bytes = all.reduce((sum, row) => sum + row.allocated, 0);
+      return {
+        focus_id: root.id,
+        ext,
+        total: all.length,
+        total_allocated: bytes,
+        total_logical: bytes,
+        offset,
+        has_more: offset + rows.length < all.length,
+        rows,
+      };
+    },
+  );
   apiMock.scanChildren.mockImplementation(
     async (_scan: string, id: number, _sort: string, offset: number) => {
       const all = id === root.id ? rootListing : [nested];
@@ -447,4 +548,155 @@ describe("ScanListView filter matches", () => {
       expect(tray).toHaveTextContent("1 item");
     },
   );
+
+  it("falls back to the flat matches in the types list", async () => {
+    renderList("table", { pane: "types", matches: [shallow, deep] });
+
+    expect(tableRow("deep.log")).toHaveTextContent("/fixture/a/b/c");
+    expect(tableRow("top.log")).toBeInTheDocument();
+    expect(document.querySelector('[data-name=".dmg"]')).toBeNull();
+    expect(apiMock.scanExtensions).not.toHaveBeenCalled();
+  });
+});
+
+describe("ScanListView types", () => {
+  async function expandDmg(user: ReturnType<typeof userEvent.setup>) {
+    await waitFor(() => expect(tableRow(".dmg")).toBeInTheDocument());
+    await user.click(
+      within(tableRow(".dmg")).getByRole("button", { name: "Expand" }),
+    );
+    await waitFor(() => expect(tableRow("installer.dmg")).toBeInTheDocument());
+  }
+
+  it("lists one row per extension with its files, size, and share", async () => {
+    const user = userEvent.setup();
+    renderList("table", { pane: "types" });
+
+    await waitFor(() => expect(tableRow(".dmg")).toBeInTheDocument());
+    expect(tableRow(".dmg")).toHaveTextContent("70 KB");
+    expect(tableRow(".dmg")).toHaveTextContent("5");
+    expect(tableRow(".dmg")).toHaveTextContent("70%");
+    expect(tableRow("(no extension)")).toHaveTextContent("30 KB");
+    expect(apiMock.scanExtensions).toHaveBeenCalledWith(
+      "scan-1",
+      null,
+      "allocated",
+      500,
+    );
+
+    await user.click(tableRow(".dmg"));
+    expect(tableRow(".dmg")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("loads every page of an expanded extension's files", async () => {
+    const user = userEvent.setup();
+    renderList("table", { pane: "types" });
+    await expandDmg(user);
+
+    expect(await screen.findByText("tiny.dmg")).toBeInTheDocument();
+    expect(tableRow("installer.dmg")).toHaveTextContent("/fixture/Downloads");
+    expect(apiMock.scanExtensionFiles).toHaveBeenCalledWith(
+      "scan-1",
+      null,
+      "dmg",
+      "size",
+      "allocated",
+      0,
+      500,
+    );
+    expect(apiMock.scanExtensionFiles).toHaveBeenCalledWith(
+      "scan-1",
+      null,
+      "dmg",
+      "size",
+      "allocated",
+      2,
+      500,
+    );
+    expect(apiMock.scanExtensionFiles).toHaveBeenCalledWith(
+      "scan-1",
+      null,
+      "dmg",
+      "size",
+      "allocated",
+      4,
+      500,
+    );
+  });
+
+  it("gives an extension's files the row menu and Delete to the tray", async () => {
+    const user = userEvent.setup();
+    const { tray } = renderList("table", { pane: "types" });
+    await expandDmg(user);
+
+    fireEvent.contextMenu(tableRow("installer.dmg"));
+    expect(
+      await screen.findByRole("menuitem", { name: "Move to Trash" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(tableRow("tool.dmg"));
+    tableRow("tool.dmg").focus();
+    await user.keyboard("{Delete}");
+
+    expect(tray).toHaveTextContent("1 item");
+  });
+
+  it("offers no menu or file actions on an extension row", async () => {
+    const user = userEvent.setup();
+    const { tray } = renderList("table", { pane: "types" });
+    await waitFor(() => expect(tableRow(".dmg")).toBeInTheDocument());
+
+    fireEvent.contextMenu(tableRow(".dmg"));
+
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+    expect(screen.queryByText("Move to Trash")).not.toBeInTheDocument();
+    await user.click(tableRow(".dmg"));
+    expect(tableRow(".dmg")).toHaveAttribute("aria-selected", "true");
+
+    tableRow(".dmg").focus();
+    await user.keyboard("{Delete}");
+    expect(tray).not.toHaveTextContent("1 item");
+  });
+
+  it("publishes an extension's file rows to the menu-bar commands", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    renderList("table", { pane: "types" });
+    await expandDmg(user);
+
+    await user.click(tableRow("tool.dmg"));
+    runCommand("copy-path");
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("/fixture/Downloads/tool.dmg"),
+    );
+  });
+
+  it("opens an extension's files in the second column", async () => {
+    const user = userEvent.setup();
+    renderList("columns", { pane: "types" });
+
+    await user.click(await screen.findByRole("button", { name: /^\.dmg/ }));
+
+    expect(
+      await screen.findByRole("button", { name: /installer\.dmg/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^\(no extension\)/ }),
+    ).toBeInTheDocument();
+    expect(apiMock.scanExtensionFiles).toHaveBeenCalledWith(
+      "scan-1",
+      null,
+      "dmg",
+      "size",
+      "allocated",
+      0,
+      500,
+    );
+  });
 });

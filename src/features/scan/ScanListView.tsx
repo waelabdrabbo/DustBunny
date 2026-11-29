@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
 import ContextMenu from "@/components/ContextMenu";
 import Select from "@/components/Select";
+import ExtensionListView from "./ExtensionListView";
 import type { ListSort, ListSortField } from "./listItems";
 import MillerColumnsView from "./MillerColumnsView";
 import ScanTableView from "./ScanTableView";
@@ -49,8 +50,10 @@ export interface ListKit {
 
 interface Props {
   view: "table" | "columns";
+  pane: "items" | "types";
   scanId: string;
   root: LayoutNode;
+  focusId: number | null;
   metric: ChartMetric;
   locale: string;
   readOnly: boolean;
@@ -102,8 +105,10 @@ const NO_ROWS = (): NodeRow[] => [];
  */
 export default function ScanListView({
   view,
+  pane,
   scanId,
   root,
+  focusId,
   metric,
   locale,
   readOnly,
@@ -198,7 +203,19 @@ export default function ScanListView({
           data-carrying={carry.carrying ? "true" : undefined}
           onContextMenu={onHostContextMenu}
         >
-          {view === "table" || matches ? (
+          {pane === "types" && !matches ? (
+            <ExtensionListView
+              view={view}
+              scanId={scanId}
+              focusId={focusId}
+              metric={metric}
+              locale={locale}
+              hoveredId={hoveredId}
+              onHoverId={onHoverId}
+              onSelectionIdsChange={onSelectionIdsChange}
+              kit={kit}
+            />
+          ) : view === "table" || matches ? (
             <ScanTableView
               matches={matches}
               scanId={scanId}

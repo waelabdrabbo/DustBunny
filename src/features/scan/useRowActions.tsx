@@ -196,6 +196,10 @@ export function useRowActions({
   const invalidateTree = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
     void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
+    void queryClient.invalidateQueries({ queryKey: ["extensions", scanId] });
+    void queryClient.invalidateQueries({
+      queryKey: ["extensionFiles", scanId],
+    });
   }, [queryClient, scanId]);
 
   const evictCloud = useCallback(

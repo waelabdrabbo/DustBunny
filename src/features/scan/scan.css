@@ -149,6 +149,11 @@
   user-select: none;
 }
 
+.scan-ext-state {
+  padding-block: var(--space-3);
+  padding-inline: var(--space-3);
+}
+
 .miller-item.is-hovered {
   background: var(--surface);
 }
