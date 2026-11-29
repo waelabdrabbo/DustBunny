@@ -84,8 +84,8 @@ import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector from "./Inspector";
-import MillerColumnsView from "./MillerColumnsView";
-import ScanTableView from "./ScanTableView";
+import ScanListView, { ListSortSelect } from "./ScanListView";
+import { useFilterMatches, useListSort } from "./listItems";
 import SearchField from "@/components/SearchField";
 import ProgressBar from "@/components/ProgressBar";
 import SplitResizer from "@/components/SplitResizer";
@@ -134,6 +134,7 @@ export default function ScanPage() {
   const [viewMode, setViewMode] = useState<
     "sunburst" | "treemap" | "table" | "columns"
   >(chart);
+  const listSort = useListSort();
   const [chartFilterExpr, setChartFilterExpr] = useState("");
   const [hintDismissed, setHintDismissed] = useState(false);
   const [focusId, setFocusId] = useState<number | null>(null);
@@ -800,6 +801,18 @@ export default function ScanPage() {
     return filterLayoutTree(base, chartFilterExpr, chartMetric, nowSec);
   }, [chartFocus, focusDisplay, chartFilterExpr, chartMetric, nowSec]);
   const displayChartNode = filteredChart?.node ?? chartFocus ?? focusDisplay;
+  const listView = viewMode === "table" || viewMode === "columns";
+  const listMatches = useFilterMatches(
+    scanId ?? "",
+    (chartFocus ?? focusDisplay)?.id ?? null,
+    chartFilterExpr,
+    chartMetric,
+    listView &&
+      rightPane === "items" &&
+      activeExt === null &&
+      groupStack.length === 0 &&
+      !hiddenFocus,
+  );
 
   if (!scanId) return null;
 
@@ -920,6 +933,7 @@ export default function ScanPage() {
     setGroupStack([]);
     setFocusId(id);
   };
+  const inspectorHidden = listView && rightPane === "items" && !hiddenFocus;
   const statusLabel = t(`scan.${data.status}`);
   const coverage = data.coverage_summary;
   const atVolumeRoot = !hiddenFocus && ancestors.length === 0;
@@ -1302,6 +1316,8 @@ export default function ScanPage() {
                 setViewMode(next);
                 if (next === "sunburst" || next === "treemap") {
                   setChart(next);
+                } else {
+                  setGroupStack([]);
                 }
               }}
               options={[
@@ -1430,7 +1446,11 @@ export default function ScanPage() {
         </div>
 
         <div
-          className={cn("explorer-body", resizingInspector && "is-resizing")}
+          className={cn(
+            "explorer-body",
+            resizingInspector && "is-resizing",
+            inspectorHidden && "is-solo",
+          )}
           style={
             { "--inspector-width": `${inspectorWidth}px` } as CSSProperties
           }
@@ -1515,7 +1535,22 @@ export default function ScanPage() {
                   placeholder={t("chart.filterPlaceholder")}
                   clearLabel={t("common.clear")}
                 />
-                {filteredChart?.active ? (
+                {listMatches.total !== null ? (
+                  <span className="chart-filter-badge">
+                    {listMatches.truncated
+                      ? t("chart.filterLargest", {
+                          shown: formatCount(
+                            listMatches.rows?.length ?? 0,
+                            locale,
+                          ),
+                          total: formatCount(listMatches.total, locale),
+                        })
+                      : t("chart.filterMatches", {
+                          count: listMatches.total,
+                          formatted: formatCount(listMatches.total, locale),
+                        })}
+                  </span>
+                ) : filteredChart?.active ? (
                   <span className="chart-filter-badge">
                     {t("chart.filterMatches", {
                       count: filteredChart.matchedCount,
@@ -1525,6 +1560,12 @@ export default function ScanPage() {
                       ),
                     })}
                   </span>
+                ) : null}
+                {listView ? (
+                  <ListSortSelect
+                    sort={listSort.sort}
+                    onChange={listSort.chooseField}
+                  />
                 ) : null}
               </div>
             ) : null}
@@ -1564,7 +1605,11 @@ export default function ScanPage() {
                 />
               ) : null}
               {layout.data && displayChartNode ? (
-                displayChartNode.children.length === 0 ? (
+                (
+                  listMatches.rows
+                    ? listMatches.rows.length === 0
+                    : displayChartNode.children.length === 0
+                ) ? (
                   <EmptyState
                     className="chart-empty"
                     icon={BroomIcon}
@@ -1574,28 +1619,34 @@ export default function ScanPage() {
                         : t("chart.empty")
                     }
                   />
-                ) : viewMode === "table" ? (
-                  <ScanTableView
-                    root={displayChartNode}
+                ) : listView ? (
+                  <ScanListView
+                    view={viewMode === "table" ? "table" : "columns"}
+                    scanId={scanId}
+                    root={
+                      listMatches.rows
+                        ? (chartFocus ?? displayChartNode)
+                        : displayChartNode
+                    }
                     metric={chartMetric}
                     locale={locale}
-                    selectedIds={selectedIdSet}
+                    readOnly={remote || readOnlyVolume}
+                    filterActive={Boolean(filteredChart?.active)}
                     hoveredId={hoveredNodeId}
                     onHoverId={setHoveredNodeId}
-                    onSelect={handleChartSelect}
+                    onSelectionIdsChange={setSelectedIds}
                     onFocus={focusChartNode}
-                  />
-                ) : viewMode === "columns" ? (
-                  <MillerColumnsView
-                    scanId={scanId}
-                    root={displayChartNode}
-                    metric={chartMetric}
-                    locale={locale}
-                    filterActive={Boolean(filteredChart?.active)}
-                    selectedIds={selectedIdSet}
-                    onHoverId={setHoveredNodeId}
-                    onSelect={handleChartSelect}
-                    onFocus={focusChartNode}
+                    onReveal={reveal}
+                    sort={listSort.sort}
+                    onToggleSort={listSort.toggleField}
+                    matches={listMatches.rows}
+                    complete={
+                      rightPane === "items" &&
+                      activeExt === null &&
+                      groupStack.length === 0 &&
+                      !filteredChart?.active
+                    }
+                    trayContainer={trayHost}
                   />
                 ) : viewMode === "sunburst" ? (
                   <SunburstCanvas
@@ -1731,7 +1782,7 @@ export default function ScanPage() {
               </div>
             </footer>
           </section>
-          {focusDisplay ? (
+          {focusDisplay && !inspectorHidden ? (
             <>
               <SplitResizer
                 width={inspectorWidth}

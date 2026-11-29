@@ -330,7 +330,9 @@
     "filterPlaceholder": "Filter: *.log, >100mb, <30d, -*.tmp",
     "filterMatches_one": "{{formatted}} match",
     "filterMatches_other": "{{formatted}} matches",
-    "filterEmpty": "No items match this filter"
+    "filterEmpty": "No items match this filter",
+    "filterLargest": "Largest {{shown}} of {{total}} matches",
+    "location": "Location"
   },
   "inspector": {
     "resize": "Resize details panel",

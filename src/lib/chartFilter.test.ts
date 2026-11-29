@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { filterLayoutTree, parseChartFilter } from "./chartFilter";
+import {
+  filterLayoutTree,
+  parseChartFilter,
+  toScanFilterClauses,
+} from "./chartFilter";
 import type { LayoutNode } from "./types";
 
 const NOW = 1_750_000_000;
@@ -111,5 +115,20 @@ describe("chartFilter", () => {
     const res = filterLayoutTree(sampleTree, "   ", "allocated", NOW);
     expect(res.active).toBe(false);
     expect(res.node).toBe(sampleTree);
+  });
+});
+
+describe("toScanFilterClauses", () => {
+  it("keeps each glob as typed and converts sizes and ages", () => {
+    expect(toScanFilterClauses("*.log >100mb <30d -*.tmp")).toEqual([
+      { kind: "glob", negated: false, pattern: "*.log" },
+      { kind: "size", negated: false, op: ">", bytes: 100 * 1024 ** 2 },
+      { kind: "age", negated: false, op: "<", seconds: 30 * 86_400 },
+      { kind: "glob", negated: true, pattern: "*.tmp" },
+    ]);
+  });
+
+  it("is empty for a blank filter", () => {
+    expect(toScanFilterClauses("   ")).toEqual([]);
   });
 });

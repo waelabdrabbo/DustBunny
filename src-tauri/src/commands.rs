@@ -3593,6 +3593,39 @@ pub async fn search_scan(
 }
 
 #[tauri::command]
+pub async fn scan_filter(
+    app: AppHandle,
+    scan_id: String,
+    node: NodeId,
+    clauses: Vec<dustbunny_core::filter::FilterClause>,
+    metric: dustbunny_core::filter::FilterMetric,
+    limit: Option<usize>,
+) -> ApiResult<dustbunny_core::filter::FilterResponse> {
+    off_thread("scan filter", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        Ok(dustbunny_core::filter::filter_subtree(
+            &tree,
+            node,
+            &clauses,
+            metric,
+            now,
+            limit.unwrap_or(2_000).clamp(1, 5_000),
+            view.is_remote(),
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn coverage_get(app: AppHandle, scan_id: String) -> ApiResult<CoverageReport> {
     off_thread("coverage read", move || {
         let state = app.state::<AppState>();

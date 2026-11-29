@@ -191,6 +191,20 @@ export const api = {
     }),
   exportChartPng: (destPath: string, pngBase64: string) =>
     invoke<number>("export_chart_png", { destPath, pngBase64 }),
+  scanFilter: (
+    scanId: string,
+    node: number,
+    clauses: import("./types").ScanFilterClause[],
+    metric: import("./types").ChartMetric,
+    limit?: number,
+  ) =>
+    invoke<import("./types").ScanFilterResponse>("scan_filter", {
+      scanId,
+      node,
+      clauses,
+      metric,
+      limit,
+    }),
   searchScan: (scanId: string, query: string, limit = 100) =>
     invoke<import("./types").SearchResponse>("search_scan", {
       scanId,

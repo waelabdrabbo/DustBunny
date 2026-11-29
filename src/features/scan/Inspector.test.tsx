@@ -16,6 +16,7 @@ import { useAppStore } from "@/lib/store";
 import { useConfirmStore } from "@/lib/confirm";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Inspector from "./Inspector";
+import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
 
 const apiMock = vi.hoisted(() => ({
   scanChildren: vi.fn(),
@@ -189,6 +190,7 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
   useConfirmStore.setState({ request: null, resolve: null });
   useAppStore.setState({ toasts: [] });
+  useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   apiMock.scanChildren.mockReset();
   apiMock.cleanupPreview.mockReset();
   apiMock.cleanupExecute.mockReset();

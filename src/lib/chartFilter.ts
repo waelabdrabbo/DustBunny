@@ -1,9 +1,11 @@
-import type { ChartMetric, LayoutNode } from "./types";
+import type { ChartMetric, LayoutNode, ScanFilterClause } from "./types";
 
 export interface FilterClause {
   negated: boolean;
   kind: "glob" | "size" | "age";
   pattern?: RegExp;
+  /** The glob as typed, without its negation prefix. */
+  source?: string;
   op?: ">" | ">=" | "<" | "<=";
   value?: number;
 }
@@ -127,6 +129,7 @@ export function parseChartFilter(expression: string): ParsedChartFilter {
       negated,
       kind: "glob",
       pattern: globToRegExp(token),
+      source: token,
     });
   }
 
@@ -277,4 +280,35 @@ export function filterLayoutTree(
     matchedCount,
     active: true,
   };
+}
+
+/** The parsed filter in the form the backend's subtree filter takes. */
+export function toScanFilterClauses(expression: string): ScanFilterClause[] {
+  return parseChartFilter(expression).clauses.flatMap(
+    (clause): ScanFilterClause[] => {
+      if (clause.kind === "glob") {
+        return clause.source
+          ? [{ kind: "glob", negated: clause.negated, pattern: clause.source }]
+          : [];
+      }
+      if (clause.op === undefined || clause.value === undefined) return [];
+      return clause.kind === "size"
+        ? [
+            {
+              kind: "size",
+              negated: clause.negated,
+              op: clause.op,
+              bytes: Math.round(clause.value),
+            },
+          ]
+        : [
+            {
+              kind: "age",
+              negated: clause.negated,
+              op: clause.op,
+              seconds: Math.round(clause.value),
+            },
+          ];
+    },
+  );
 }

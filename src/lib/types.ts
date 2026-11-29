@@ -395,6 +395,19 @@ export interface SearchHit {
   score: number;
 }
 
+export type FilterCompareOp = ">" | ">=" | "<" | "<=";
+
+export type ScanFilterClause =
+  | { kind: "glob"; negated: boolean; pattern: string }
+  | { kind: "size"; negated: boolean; op: FilterCompareOp; bytes: number }
+  | { kind: "age"; negated: boolean; op: FilterCompareOp; seconds: number };
+
+export interface ScanFilterResponse {
+  hits: SearchHit[];
+  total_matched: number;
+  truncated: boolean;
+}
+
 export interface SearchResponse {
   query: string;
   hits: SearchHit[];

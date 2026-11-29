@@ -2,7 +2,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,38 +10,25 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   CaretRightIcon,
-  EyeIcon,
   FileIcon,
   FolderIcon,
   LinkIcon,
-  MagnifyingGlassIcon,
   SortAscendingIcon,
   StackIcon,
-  TrashIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatPercent, percentOf } from "@/lib/format";
-import type {
-  ChartMetric,
-  DeleteMode,
-  LayoutNode,
-  NodeRow,
-  SortKey,
-} from "@/lib/types";
+import type { ChartMetric, LayoutNode, NodeRow, SortKey } from "@/lib/types";
 import { useListNavigation } from "@/hooks/useListNavigation";
-import { copyPath, copyPaths } from "@/lib/clipboard";
-import { registerCommand } from "@/lib/commands";
-import { confirmDestructive } from "@/lib/confirm";
 import { matchesModifier } from "@/lib/platform";
-import { canQuickLook, previewPaths } from "@/lib/quickLook";
+import { canQuickLook } from "@/lib/quickLook";
 import {
   EMPTY_SELECTION,
   effectiveIds,
@@ -51,13 +37,9 @@ import {
   type SelectMode,
   type SelectionState,
 } from "@/lib/selection";
-import { useRevealLabel } from "@/lib/useNativeLabels";
-import { useScanActions } from "@/lib/scan-actions";
 import { useAppStore } from "@/lib/store";
-import { useStartScan } from "./useStartScan";
-import Button from "@/components/Button";
-import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
-import ReclaimDialog, { type ReclaimDialogMode } from "./ReclaimDialog";
+import type { ContextMenuEntry } from "@/components/ContextMenu";
+import ContextMenu from "@/components/ContextMenu";
 import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import Toolbar from "@/components/Toolbar";
@@ -69,6 +51,11 @@ import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
 import LoadingState from "@/components/LoadingState";
 import SizeFigure from "@/components/SizeFigure";
 import RowMark from "@/components/RowMark";
+import TrashTray from "./TrashTray";
+import { useQueuedRows, useTrashQueue } from "./trashQueue";
+import { rowBytes, useRowActions, useRowCommands } from "./useRowActions";
+import { useRowCarry } from "./useRowCarry";
+
 interface Props {
   scanId: string;
   focus: LayoutNode;
@@ -111,41 +98,6 @@ interface Props {
 }
 
 type SortOption = "size" | "name" | "mtime";
-
-const rowBytes = (row: NodeRow, metric: ChartMetric) =>
-  metric === "logical" ? row.size : row.allocated;
-
-/** How far the pointer travels before a press becomes a carried row. */
-const CARRY_INTENT = 8;
-
-type Carry = { rows: NodeRow[] };
-
-type Queue = {
-  /** The scan the collected rows belong to, persisted across folders. */
-  scanId: string;
-  rows: NodeRow[];
-};
-
-const EMPTY_QUEUE: NodeRow[] = [];
-type TrayActionMode = DeleteMode | ReclaimDialogMode;
-
-function isCloudSyncPath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return (
-    lower.includes("/library/mobile documents/") ||
-    lower.includes("\\onedrive") ||
-    lower.includes("/onedrive")
-  );
-}
-
-type Press = {
-  /** The rows that travel together: the selection, or the pressed row alone. */
-  rows: NodeRow[];
-  pointerId: number;
-  x: number;
-  y: number;
-  active: boolean;
-};
 
 type ItemProps = { tabIndex?: number; onFocus?: () => void };
 
@@ -227,26 +179,8 @@ export default function Inspector({
   useEffect(() => {
     setFilterText("");
   }, [scope]);
-  const [queue, setQueue] = useState<Queue>({ scanId: "", rows: EMPTY_QUEUE });
-  const queued = queue.scanId === scanId ? queue.rows : EMPTY_QUEUE;
-  const [trayModeOverride, setTrayModeOverride] =
-    useState<TrayActionMode | null>(null);
-  const [reclaimDialog, setReclaimDialog] = useState<{
-    open: boolean;
-    mode: ReclaimDialogMode;
-    rows: NodeRow[];
-  }>({ open: false, mode: "offload", rows: [] });
-  const [carry, setCarry] = useState<Carry | null>(null);
-  const [overTray, setOverTray] = useState(false);
-  const press = useRef<Press | null>(null);
-  const overTrayRef = useRef(false);
-  const suppressClick = useRef(0);
-  const ghostRef = useRef<HTMLDivElement>(null);
-  const trayRef = useRef<HTMLDivElement>(null);
-  const point = useRef({ x: 0, y: 0 });
-  const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
-  const { scan } = useStartScan();
+  const queued = useQueuedRows(scanId);
+  const addQueued = useTrashQueue((state) => state.add);
   const children = useQuery({
     queryKey: [
       "children",
@@ -282,7 +216,6 @@ export default function Inspector({
       : metric === "logical"
         ? focus.size
         : focus.allocated) || 1;
-  const revealLabel = useRevealLabel();
   const droppedToken = useRef(0);
   const platform = useAppStore((state) => state.platform);
   const { containerRef, onKeyDown, getItemProps, activeIndex } =
@@ -291,6 +224,19 @@ export default function Inspector({
       roving: true,
     });
   const hasHiddenRow = Boolean(hiddenSpace);
+  const actions = useRowActions({
+    scanId,
+    metric,
+    locale,
+    readOnly,
+    onFocus,
+    onReveal,
+  });
+  const queueRows = useCallback(
+    (rows: NodeRow[]) => addQueued(scanId, rows),
+    [addQueued, scanId],
+  );
+  const carry = useRowCarry(".child-main", queueRows);
 
   useEffect(() => {
     if (!onFitCountChange) return;
@@ -322,14 +268,6 @@ export default function Inspector({
     () => new Set(queued.map((row) => row.id)),
     [queued],
   );
-  const carriedIds = useMemo(
-    () => new Set((carry?.rows ?? EMPTY_QUEUE).map((row) => row.id)),
-    [carry],
-  );
-  const queuedBytes = queued.reduce(
-    (sum, row) => sum + rowBytes(row, metric),
-    0,
-  );
 
   const rows = children.data?.rows;
   const order = useMemo(() => (rows ?? []).map((row) => row.id), [rows]);
@@ -345,6 +283,15 @@ export default function Inspector({
     () => effectiveIds(selection, order, focusedId),
     [selection, order, focusedId],
   );
+  const pickRows = useCallback(
+    (ids: readonly number[]) =>
+      ids
+        .map((id) => rowsById.get(id))
+        .filter((row): row is NodeRow => Boolean(row)),
+    [rowsById],
+  );
+  const actedRows = useCallback(() => pickRows(actedIds), [actedIds, pickRows]);
+  useRowCommands(actions, order.length > 0, actedRows);
 
   useEffect(() => {
     setSelection(EMPTY_SELECTION);
@@ -394,13 +341,7 @@ export default function Inspector({
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [selection.ids.length]);
 
-  const activateRow = useCallback(
-    (row: NodeRow) => {
-      if (row.is_dir) onFocus(row.id);
-      else if (!readOnly) onReveal(row.path);
-    },
-    [onFocus, onReveal, readOnly],
-  );
+  const { activate: activateRow, preview } = actions;
 
   const selectRowWith = useCallback(
     (row: NodeRow, mode: SelectMode) => {
@@ -408,78 +349,6 @@ export default function Inspector({
     },
     [order],
   );
-
-  const copyRows = useCallback(
-    async (ids: number[]) => {
-      const picked = ids
-        .map((id) => rowsById.get(id))
-        .filter((row): row is NodeRow => Boolean(row));
-      if (picked.length === 0) return;
-      const written = await copyPaths(picked.map((row) => row.path));
-      if (!written) return;
-      toast({
-        title:
-          picked.length === 1
-            ? t("common.pathCopied")
-            : t("common.pathsCopied", { count: picked.length }),
-        message: picked.length === 1 ? picked[0]!.name : undefined,
-        tone: "success",
-      });
-    },
-    [rowsById, t, toast],
-  );
-
-  const previewRow = useCallback(
-    (row: NodeRow, group?: number[]) => {
-      const ids = group?.includes(row.id) ? group : [row.id];
-      const items = ids
-        .map((id) => rowsById.get(id))
-        .filter((item): item is NodeRow => item !== undefined);
-      if (items.length === 0) return;
-      const index = Math.max(
-        items.findIndex((item) => item.id === row.id),
-        0,
-      );
-      void previewPaths(
-        items.map((item) => item.path),
-        index,
-      ).catch((error) =>
-        toast({
-          title: t("errors.generic"),
-          message: errorMessage(error),
-          tone: "danger",
-        }),
-      );
-    },
-    [rowsById, t, toast],
-  );
-
-  const queueRows = useCallback(
-    (ids: number[]) => {
-      setQueue((current) => {
-        const existing = current.scanId === scanId ? current.rows : EMPTY_QUEUE;
-        const additions = ids
-          .map((id) => rowsById.get(id))
-          .filter((row): row is NodeRow => Boolean(row))
-          .filter((row) => !existing.some((item) => item.id === row.id));
-        if (additions.length === 0) return current;
-        return { scanId, rows: [...existing, ...additions] };
-      });
-    },
-    [rowsById, scanId],
-  );
-
-  const setRowActions = useScanActions((state) => state.setRows);
-  const actedRef = useRef<number[]>([]);
-
-  useEffect(() => {
-    actedRef.current = actedIds;
-  }, [actedIds]);
-
-  useEffect(() => {
-    setRowActions(order.length > 0, readOnly);
-    return () => setRowActions(false, readOnly);
-  }, [order.length, readOnly, setRowActions]);
 
   const handleListKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -508,12 +377,12 @@ export default function Inspector({
       if (event.key === " " && !mod && !event.altKey) {
         if (!row || readOnly || !canQuickLook()) return;
         event.preventDefault();
-        previewRow(row);
+        void preview([row]);
         return;
       }
       if (event.key === "Delete" && !readOnly && actedIds.length > 0) {
         event.preventDefault();
-        queueRows(actedIds);
+        queueRows(pickRows(actedIds));
       }
     },
     [
@@ -521,8 +390,9 @@ export default function Inspector({
       actedIds,
       focusedId,
       onKeyDown,
+      pickRows,
       platform,
-      previewRow,
+      preview,
       queueRows,
       readOnly,
       rowsById,
@@ -530,26 +400,10 @@ export default function Inspector({
     ],
   );
 
-  useLayoutEffect(() => {
-    const ghost = ghostRef.current;
-    if (!ghost) return;
-    ghost.style.left = `${point.current.x}px`;
-    ghost.style.top = `${point.current.y}px`;
-  }, [carry]);
-
-  // Browser delivery of `pointerover` can trail the pointer by a frame, so the
-  // release also asks the tray's box where it landed.
-  const releaseLandsOnTray = useCallback((x: number, y: number) => {
-    if (overTrayRef.current) return true;
-    const box = trayRef.current?.getBoundingClientRect();
-    if (!box) return false;
-    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-  }, []);
-
   useEffect(() => {
     if (!chartDrop || chartDrop.token === droppedToken.current) return;
     droppedToken.current = chartDrop.token;
-    const box = trayRef.current?.getBoundingClientRect();
+    const box = carry.trayRef.current?.getBoundingClientRect();
     if (
       !box ||
       chartDrop.x < box.left ||
@@ -563,7 +417,7 @@ export default function Inspector({
     const staged: NodeRow = existingRow ?? {
       id: chartDrop.id,
       name: chartDrop.name,
-      path: chartDrop.name,
+      path: "",
       kind: chartDrop.is_dir ? "dir" : "file",
       size: chartDrop.bytes,
       allocated: chartDrop.bytes,
@@ -572,274 +426,20 @@ export default function Inspector({
       flags: 0,
       is_dir: chartDrop.is_dir,
     };
-    setQueue((current) => {
-      const existing = current.scanId === scanId ? current.rows : EMPTY_QUEUE;
-      if (existing.some((item) => item.id === staged.id)) return current;
-      return { scanId, rows: [...existing, staged] };
-    });
-  }, [chartDrop, rowsById, scanId]);
+    queueRows([staged]);
+  }, [carry.trayRef, chartDrop, queueRows, rowsById]);
 
+  const { grab } = carry;
   const grabRow = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
-      if (event.button !== 0 || event.pointerType === "touch") return;
-      const group = actedIds.includes(row.id)
-        ? actedIds
-            .map((id) => rowsById.get(id))
-            .filter((item): item is NodeRow => Boolean(item))
-        : [row];
-      press.current = {
-        rows: group,
-        pointerId: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        active: false,
-      };
+      grab(event, actedIds.includes(row.id) ? pickRows(actedIds) : [row]);
     },
-    [actedIds, rowsById],
+    [actedIds, grab, pickRows],
   );
-
-  useEffect(() => {
-    const drop = () => {
-      press.current = null;
-      overTrayRef.current = false;
-      setCarry(null);
-      setOverTray(false);
-    };
-    const move = (event: PointerEvent) => {
-      const current = press.current;
-      if (!current || current.pointerId !== event.pointerId) return;
-      if (!current.active) {
-        if (
-          Math.hypot(event.clientX - current.x, event.clientY - current.y) <
-          CARRY_INTENT
-        ) {
-          return;
-        }
-        current.active = true;
-        setCarry({ rows: current.rows });
-      }
-      event.preventDefault();
-      point.current = { x: event.clientX, y: event.clientY };
-      const ghost = ghostRef.current;
-      if (!ghost) return;
-      ghost.style.left = `${event.clientX}px`;
-      ghost.style.top = `${event.clientY}px`;
-    };
-    const release = (event: PointerEvent) => {
-      const current = press.current;
-      if (!current || current.pointerId !== event.pointerId) return;
-      const carried = current.active;
-      const droppedOnTray =
-        carried && releaseLandsOnTray(event.clientX, event.clientY);
-      drop();
-      if (!carried) return;
-      suppressClick.current = performance.now() + 300;
-      if (droppedOnTray) queueRows(current.rows.map((row) => row.id));
-    };
-    const cancel = (event: KeyboardEvent | PointerEvent) => {
-      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-      if (press.current?.active) {
-        suppressClick.current = performance.now() + 300;
-      }
-      drop();
-    };
-    const swallowClick = (event: MouseEvent) => {
-      if (performance.now() >= suppressClick.current) return;
-      const target = event.target;
-      if (!(target instanceof Element) || !target.closest(".child-main"))
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    // Tracked on the window: the row stops receiving the pointer as soon as a
-    // carry leaves it, and the release has to end the gesture either way.
-    window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", cancel);
-    window.addEventListener("blur", drop);
-    window.addEventListener("click", swallowClick, true);
-    return () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", cancel);
-      window.removeEventListener("blur", drop);
-      window.removeEventListener("click", swallowClick, true);
-    };
-  }, [queueRows, releaseLandsOnTray]);
-
-  const deleteMode = useAppStore((state) => state.deleteMode);
-  const trayMode: TrayActionMode = trayModeOverride ?? deleteMode;
-
-  const evictCloudRow = async (row: NodeRow) => {
-    try {
-      const result = await api.reclaimEvictCloud(scanId, [row.id]);
-      useAppStore.getState().toast({
-        title: t("reclaim.evictDoneTitle"),
-        message:
-          result.warnings.length > 0
-            ? result.warnings[0]!
-            : t("reclaim.reclaimedSummary", {
-                size: formatBytes(result.bytes_reclaimed, locale),
-              }),
-        tone: result.warnings.length > 0 ? "neutral" : "success",
-      });
-      await queryClient.invalidateQueries({ queryKey: ["children", scanId] });
-      await queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
-    } catch (error) {
-      useAppStore.getState().toast({
-        title: t("reclaim.evictFailed"),
-        message: errorMessage(error),
-        tone: "danger",
-      });
-    }
-  };
-
-  const trash = useMutation({
-    mutationFn: async ({
-      rows,
-      mode,
-    }: {
-      rows: NodeRow[];
-      mode: DeleteMode;
-    }) => {
-      const plan = await api.cleanupPreview(
-        scanId,
-        rows.map((row) => ({
-          node_id: row.id,
-          category: "manual" as const,
-          safety: "review" as const,
-        })),
-      );
-      if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, mode, true);
-    },
-    onSuccess: (result, { rows, mode }) => {
-      const first = rows[0];
-      const permanent = mode === "permanent";
-      if (result.failed > 0) {
-        toast({
-          title: t("errors.generic"),
-          message: result.errors[0]?.message ?? first?.path ?? "",
-          tone: "danger",
-        });
-      } else {
-        toast({
-          title: t(permanent ? "inspector.deleted" : "inspector.trashed"),
-          message:
-            rows.length === 1
-              ? (first?.name ?? "")
-              : t(
-                  permanent ? "inspector.deletedMany" : "inspector.trashedMany",
-                  { count: rows.length },
-                ),
-          tone: "success",
-        });
-      }
-      setQueue((current) => ({
-        scanId,
-        rows: current.rows.filter(
-          (item) => !rows.some((row) => row.id === item.id),
-        ),
-      }));
-      void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["history"] });
-    },
-    onError: (error) => {
-      toast({
-        title: t("errors.generic"),
-        message: errorMessage(error),
-        tone: "danger",
-      });
-    },
-  });
-
-  const trashMutate = trash.mutate;
-  const trashPending = trash.isPending;
-
-  const requestTrash = useCallback(
-    async (rows: NodeRow[], modeOverride?: DeleteMode) => {
-      if (trashPending || rows.length === 0) return;
-      const mode = modeOverride ?? deleteMode;
-      const permanent = mode === "permanent";
-      const returnFocus =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      const only = rows.length === 1 ? rows[0] : null;
-      const confirmed = await confirmDestructive({
-        title: t(permanent ? "inspector.deleteTitle" : "inspector.trashTitle"),
-        message: only
-          ? t(
-              permanent
-                ? only.is_dir
-                  ? "inspector.deleteFolderBody"
-                  : "inspector.deleteBody"
-                : only.is_dir
-                  ? "inspector.trashFolderBody"
-                  : "inspector.trashBody",
-              {
-                name: only.name,
-                size: formatBytes(rowBytes(only, metric), locale),
-              },
-            )
-          : t(
-              permanent
-                ? "inspector.deleteManyBody"
-                : "inspector.trashManyBody",
-              {
-                count: rows.length,
-                size: formatBytes(
-                  rows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
-                  locale,
-                ),
-              },
-            ),
-        okLabel: t(permanent ? "inspector.delete" : "inspector.trash"),
-        cancelLabel: t("common.cancel"),
-        tone: permanent ? "danger" : undefined,
-        returnFocus,
-      });
-      if (confirmed) trashMutate({ rows, mode });
-    },
-    [deleteMode, locale, metric, t, trashMutate, trashPending],
-  );
-
-  useEffect(() => {
-    const disposers = [
-      registerCommand("quick-look", () => {
-        const first = actedRef.current[0];
-        const row = first === undefined ? undefined : rowsById.get(first);
-        if (row && !readOnly && canQuickLook())
-          previewRow(row, actedRef.current);
-      }),
-      registerCommand("reveal", () => {
-        const first = actedRef.current[0];
-        const row = first === undefined ? undefined : rowsById.get(first);
-        if (row && !readOnly) onReveal(row.path);
-      }),
-      registerCommand("copy-path", () => {
-        void copyRows(actedRef.current);
-      }),
-      registerCommand("move-to-trash", () => {
-        if (readOnly) return;
-        const picked = actedRef.current
-          .map((id) => rowsById.get(id))
-          .filter((row): row is NodeRow => Boolean(row));
-        if (picked.length > 0) void requestTrash(picked);
-      }),
-    ];
-    return () => disposers.forEach((dispose) => dispose());
-  }, [copyRows, onReveal, previewRow, readOnly, requestTrash, rowsById]);
 
   return (
     <aside
-      className={cn("inspector", carry && "is-carrying")}
+      className={cn("inspector", carry.carrying && "is-carrying")}
       aria-label={t("inspector.children")}
     >
       <Toolbar variant="inline" className="inspector-toolbar">
@@ -889,118 +489,36 @@ export default function Inspector({
         {children.isError ? (
           <p className="form-error">{errorMessage(children.error)}</p>
         ) : null}
-        {(rows ?? []).map((row, index) => {
-          const fraction = percentOf(rowBytes(row, metric), total);
-          const selected = selectedSet.has(row.id);
-          const menuItems: ContextMenuEntry[] = [];
-          if (!readOnly) {
-            menuItems.push(
-              {
-                label: t("common.open"),
-                onSelect: () => activateRow(row),
-              },
-              {
-                label: revealLabel,
-                onSelect: () => onReveal(row.path),
-              },
-            );
-            if (canQuickLook()) {
-              menuItems.push({
-                label: t("common.quickLook"),
-                icon: <EyeIcon size={14} />,
-                onSelect: () => previewRow(row),
-              });
+        {(rows ?? []).map((row, index) => (
+          <ChildRow
+            key={row.id}
+            row={row}
+            bytes={rowBytes(row, metric)}
+            itemProps={getItemProps(index)}
+            fraction={percentOf(rowBytes(row, metric), total)}
+            locale={locale}
+            menuItems={actions.menuFor(row)}
+            selected={selectedSet.has(row.id)}
+            chartHovered={hoveredId === row.id}
+            swatch={swatchById?.get(row.id)}
+            onHover={
+              onHoverId
+                ? (hovering) => onHoverId(hovering ? row.id : null)
+                : undefined
             }
-          }
-          menuItems.push({
-            label: t("shortcuts.copyPath"),
-            onSelect: () => void copyPath(row.path),
-          });
-          if (row.is_dir) {
-            menuItems.push({
-              label: t("search.inFolder"),
-              icon: <MagnifyingGlassIcon size={14} />,
-              onSelect: () => {
-                const store = useAppStore.getState();
-                store.openSearchInFolder(row.path);
-              },
-            });
-            if (!readOnly) {
-              menuItems.push({
-                label: t("home.scanFolder"),
-                onSelect: () => scan([row.path]),
-              });
+            onSelect={(mode) => selectRowWith(row, mode)}
+            onActivate={() => activateRow(row)}
+            stage={
+              readOnly
+                ? undefined
+                : {
+                    queued: queuedIds.has(row.id),
+                    carried: carry.carriedIds.has(row.id),
+                    onGrab: (event) => grabRow(event, row),
+                  }
             }
-          }
-          if (!readOnly) {
-            menuItems.push(
-              { separator: true },
-              {
-                label: t("reclaim.moveToFolderMenu"),
-                onSelect: () =>
-                  setReclaimDialog({
-                    open: true,
-                    mode: "offload",
-                    rows: [row],
-                  }),
-              },
-              {
-                label: t("reclaim.compressMenu"),
-                onSelect: () =>
-                  setReclaimDialog({
-                    open: true,
-                    mode: "archive",
-                    rows: [row],
-                  }),
-              },
-              ...(isCloudSyncPath(row.path)
-                ? [
-                    {
-                      label: t("reclaim.evictCloudMenu"),
-                      onSelect: () => void evictCloudRow(row),
-                    },
-                  ]
-                : []),
-              { separator: true },
-              {
-                label: t("inspector.trash"),
-                icon: <TrashIcon size={14} />,
-                danger: true,
-                onSelect: () => void requestTrash([row]),
-              },
-            );
-          }
-          return (
-            <ChildRow
-              key={row.id}
-              row={row}
-              bytes={rowBytes(row, metric)}
-              itemProps={getItemProps(index)}
-              fraction={fraction}
-              locale={locale}
-              menuItems={menuItems}
-              selected={selected}
-              chartHovered={hoveredId === row.id}
-              swatch={swatchById?.get(row.id)}
-              onHover={
-                onHoverId
-                  ? (hovering) => onHoverId(hovering ? row.id : null)
-                  : undefined
-              }
-              onSelect={(mode) => selectRowWith(row, mode)}
-              onActivate={() => activateRow(row)}
-              stage={
-                readOnly
-                  ? undefined
-                  : {
-                      queued: queuedIds.has(row.id),
-                      carried: carriedIds.has(row.id),
-                      onGrab: (event) => grabRow(event, row),
-                    }
-              }
-            />
-          );
-        })}
+          />
+        ))}
         {children.data &&
         children.data.rows.length === 0 &&
         !children.isLoading ? (
@@ -1089,152 +607,21 @@ export default function Inspector({
         ) : null}
       </div>
 
-      {readOnly
-        ? null
-        : (() => {
-            const trayNode = (
-              <div
-                ref={trayRef}
-                className={cn(
-                  "inspector-tray",
-                  trayContainer && "is-floating",
-                  queued.length > 0 && "is-filled",
-                  (carry || chartCarrying) && "is-ready",
-                  ((carry && overTray) || chartOverTray) && "is-over",
-                )}
-                aria-live="polite"
-                onPointerOver={() => {
-                  overTrayRef.current = true;
-                  setOverTray(true);
-                }}
-                onPointerOut={(event) => {
-                  if (
-                    event.currentTarget.contains(event.relatedTarget as Node)
-                  ) {
-                    return;
-                  }
-                  overTrayRef.current = false;
-                  setOverTray(false);
-                }}
-              >
-                {queued.length === 0 ? (
-                  <p className="inspector-tray-hint">
-                    <span>{t("inspector.dropHint")}</span>
-                  </p>
-                ) : (
-                  <>
-                    <div className="inspector-tray-figure">
-                      <strong>
-                        {queued.length === 1
-                          ? t("inspector.queuedOne")
-                          : t("inspector.queuedMany", { count: queued.length })}
-                      </strong>
-                      <span>{formatBytes(queuedBytes, locale)}</span>
-                    </div>
-                    <div className="inspector-tray-actions">
-                      <Select
-                        className="compact"
-                        value={trayMode}
-                        onValueChange={(value) =>
-                          setTrayModeOverride(value as TrayActionMode)
-                        }
-                        aria-label={t("inspector.collectorMode")}
-                        options={[
-                          { value: "trash", label: t("cleanup.modeTrash") },
-                          {
-                            value: "permanent",
-                            label: t("cleanup.modePermanent"),
-                          },
-                          {
-                            value: "offload",
-                            label: t("reclaim.moveToFolderMenu"),
-                          },
-                          {
-                            value: "archive",
-                            label: t("reclaim.compressMenu"),
-                          },
-                        ]}
-                      />
-                      <TextButton
-                        type="button"
-                        onClick={() => setQueue({ scanId, rows: EMPTY_QUEUE })}
-                        disabled={trash.isPending}
-                      >
-                        {t("common.clear")}
-                      </TextButton>
-                      <Button
-                        size="sm"
-                        variant={
-                          trayMode === "offload" || trayMode === "archive"
-                            ? "primary"
-                            : "danger"
-                        }
-                        loading={trash.isPending}
-                        onClick={() => {
-                          if (
-                            trayMode === "offload" ||
-                            trayMode === "archive"
-                          ) {
-                            setReclaimDialog({
-                              open: true,
-                              mode: trayMode,
-                              rows: queued,
-                            });
-                          } else {
-                            void requestTrash(queued, trayMode);
-                          }
-                        }}
-                      >
-                        {t(
-                          trayMode === "offload"
-                            ? "reclaim.offloadAction"
-                            : trayMode === "archive"
-                              ? "reclaim.archiveAction"
-                              : trayMode === "permanent"
-                                ? "inspector.delete"
-                                : "inspector.trash",
-                        )}
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-            return trayContainer
-              ? createPortal(trayNode, trayContainer)
-              : trayNode;
-          })()}
-      {carry ? (
-        <div className="carry-ghost" ref={ghostRef} aria-hidden="true">
-          {carry.rows[0]?.is_dir ? (
-            <FolderIcon size={14} />
-          ) : (
-            <FileIcon size={14} />
-          )}
-          <span dir="auto">
-            {carry.rows.length === 1
-              ? carry.rows[0]?.name
-              : t("inspector.queuedMany", { count: carry.rows.length })}
-          </span>
-        </div>
-      ) : null}
-      <ReclaimDialog
-        open={reclaimDialog.open}
-        onOpenChange={(open) => setReclaimDialog((prev) => ({ ...prev, open }))}
-        mode={reclaimDialog.mode}
-        scanId={scanId}
-        rows={reclaimDialog.rows}
-        readOnly={readOnly}
-        onCompleted={(result) => {
-          if (result.trashed_originals) {
-            setQueue({ scanId, rows: EMPTY_QUEUE });
-          }
-          void queryClient.invalidateQueries({
-            queryKey: ["children", scanId],
-          });
-          void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
-        }}
-      />
+      {readOnly ? null : (
+        <TrashTray
+          scanId={scanId}
+          metric={metric}
+          locale={locale}
+          actions={actions}
+          trayRef={carry.trayRef}
+          ready={carry.carrying || chartCarrying}
+          over={(carry.carrying && carry.overTray) || chartOverTray}
+          container={trayContainer}
+          {...carry.trayHandlers}
+        />
+      )}
+      {carry.ghost}
+      {actions.reclaimDialog}
     </aside>
   );
 }

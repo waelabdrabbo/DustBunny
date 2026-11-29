@@ -347,6 +347,8 @@
     "filterMatches_one": "تطابق واحد ({{formatted}})",
     "filterMatches_other": "{{formatted}} تطابق",
     "filterEmpty": "لا توجد عناصر تطابق هذه التصفية",
+    "filterLargest": "أكبر {{shown}} من {{total}} تطابق",
+    "location": "الموقع",
     "filterMatches_zero": "لا توجد تطابقات",
     "filterMatches_two": "تطابقان ({{formatted}})",
     "filterMatches_few": "{{formatted}} تطابقات",

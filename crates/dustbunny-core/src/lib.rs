@@ -22,6 +22,7 @@ pub mod duplicates;
 pub mod error;
 pub mod export;
 pub mod filetypes;
+pub mod filter;
 pub mod index;
 pub mod macos_extensions;
 pub mod paths;

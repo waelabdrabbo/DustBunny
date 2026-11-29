@@ -1,8 +1,21 @@
-import { useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
-import { FileIcon, FolderIcon } from "@phosphor-icons/react";
+import {
+  FileIcon,
+  FolderIcon,
+  LinkIcon,
+  WarningCircleIcon,
+} from "@phosphor-icons/react";
 import { DisclosureChevron } from "@/components/Disclosure";
+import { useListNavigation } from "@/hooks/useListNavigation";
+import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import {
   cn,
   formatBytes,
@@ -11,217 +24,402 @@ import {
   formatRelative,
   percentOf,
 } from "@/lib/format";
-import type { ChartMetric, LayoutNode } from "@/lib/types";
+import { matchesModifier } from "@/lib/platform";
+import { canQuickLook } from "@/lib/quickLook";
+import { effectiveIds } from "@/lib/selection";
+import { useAppStore } from "@/lib/store";
+import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
+import {
+  childItems,
+  itemNode,
+  selectModeFor,
+  sortRows,
+  useFolderPages,
+  useRowSelection,
+  type ListItem,
+  type ListSortField,
+} from "./listItems";
+import type { ListKit } from "./ScanListView";
+import { layoutRow, rowBytes } from "./useRowActions";
 
-type TableSortField = "size" | "name" | "items" | "mtime";
-
-interface FlatRow {
-  node: LayoutNode;
+interface FlatItem {
+  item: ListItem;
   depth: number;
-  parentValue: number;
-  hasChildren: boolean;
 }
 
 export interface ScanTableViewProps {
+  scanId: string;
   root: LayoutNode;
   metric: ChartMetric;
   locale: string;
-  selectedIds: Set<number>;
+  filterActive: boolean;
   hoveredId: number | null;
   onHoverId: (id: number | null) => void;
-  onSelect: (id: number | null) => void;
+  onSelectionIdsChange: (ids: number[]) => void;
   onFocus: (id: number) => void;
+  kit: ListKit;
+  /** Flat filter matches, listed with their location instead of the tree. */
+  matches?: NodeRow[] | null;
 }
 
-function nodeBytes(node: LayoutNode, metric: ChartMetric): number {
-  return metric === "logical" ? node.size : node.allocated;
-}
-
-function sortNodes(
-  nodes: LayoutNode[],
-  field: TableSortField,
-  desc: boolean,
-  metric: ChartMetric,
-): LayoutNode[] {
-  const sorted = [...nodes];
-  const dir = desc ? -1 : 1;
-  sorted.sort((a, b) => {
-    switch (field) {
-      case "name":
-        return dir * a.name.localeCompare(b.name);
-      case "items":
-        return dir * (a.file_count - b.file_count);
-      case "mtime":
-        return dir * (a.mtime - b.mtime);
-      case "size":
-      default:
-        return dir * (nodeBytes(a, metric) - nodeBytes(b, metric));
-    }
-  });
-  return sorted;
-}
+const ROW_SELECTOR = ".pro-table-row";
 
 export default function ScanTableView({
+  scanId,
   root,
   metric,
   locale,
-  selectedIds,
+  filterActive,
   hoveredId,
   onHoverId,
-  onSelect,
+  onSelectionIdsChange,
   onFocus,
+  kit,
+  matches = null,
 }: ScanTableViewProps) {
   const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const platform = useAppStore((state) => state.platform);
+  const resetKey = `${scanId}:${root.id}:${filterActive}`;
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  const [sortField, setSortField] = useState<TableSortField>("size");
-  const [sortDesc, setSortDesc] = useState(true);
+  const { sort, toggleSort } = kit;
+  const { pages, load } = useFolderPages(
+    scanId,
+    metric,
+    resetKey,
+    kit.complete ? root.id : null,
+  );
 
-  const rootTotal = Math.max(1, nodeBytes(root, metric));
+  useEffect(() => {
+    setExpanded(new Set());
+  }, [resetKey]);
 
-  const rows = useMemo<FlatRow[]>(() => {
-    const out: FlatRow[] = [];
+  const rootTotal = Math.max(1, rowBytes(layoutRow(root), metric));
+
+  const flat = useMemo<FlatItem[]>(() => {
+    if (matches) {
+      return sortRows(matches, sort, metric).map((row) => ({
+        depth: 0,
+        item: {
+          kind: "row",
+          key: `match:${row.id}`,
+          row,
+          node: null,
+          parentId: root.id,
+          actionable: true,
+          expandable: false,
+        },
+      }));
+    }
+    const out: FlatItem[] = [];
     const walk = (parent: LayoutNode, depth: number) => {
-      const parentVal = Math.max(1, nodeBytes(parent, metric));
-      const children = sortNodes(
-        parent.children.filter((c) => !c.is_other && c.id >= 0),
-        sortField,
-        sortDesc,
-        metric,
-      );
-      for (const child of children) {
-        const hasChildren = child.is_dir && child.children.length > 0;
-        out.push({ node: child, depth, parentValue: parentVal, hasChildren });
-        if (hasChildren && expanded.has(child.id)) {
-          walk(child, depth + 1);
+      const items = childItems(parent, pages.get(parent.id), metric, sort, {
+        top: depth === 0,
+        filterActive,
+      });
+      for (const item of items) {
+        out.push({ item, depth });
+        if (
+          item.kind === "row" &&
+          item.expandable &&
+          expanded.has(item.row.id)
+        ) {
+          walk(itemNode(item), depth + 1);
         }
       }
     };
     walk(root, 0);
     return out;
-  }, [root, metric, sortField, sortDesc, expanded]);
+  }, [matches, root, pages, metric, sort, filterActive, expanded]);
+
+  const rowsById = useMemo(() => {
+    const map = new Map<number, ListItem & { kind: "row" }>();
+    for (const { item } of flat) {
+      if (item.kind === "row") map.set(item.row.id, item);
+    }
+    return map;
+  }, [flat]);
+  const order = useMemo(
+    () =>
+      flat.flatMap(({ item }) =>
+        item.kind === "row" && item.actionable ? [item.row.id] : [],
+      ),
+    [flat],
+  );
+  const { selection, selected, select, clear } = useRowSelection(
+    order,
+    ROW_SELECTOR,
+    onSelectionIdsChange,
+  );
+
+  const { containerRef, onKeyDown, getItemProps, activeIndex } =
+    useListNavigation<HTMLDivElement>({
+      itemSelector: ROW_SELECTOR,
+      roving: true,
+      count: flat.length,
+      onActivate: (index) => virtualizer.scrollToIndex(index),
+    });
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollRef.current,
+    count: flat.length,
+    getScrollElement: () => containerRef.current,
     estimateSize: () => 36,
     overscan: 12,
   });
 
-  const toggleSort = (field: TableSortField) => {
-    if (sortField === field) {
-      setSortDesc((prev) => !prev);
-    } else {
-      setSortField(field);
-      setSortDesc(field !== "name");
+  const focused = flat[Math.min(activeIndex, flat.length - 1)]?.item;
+  const focusedRowId =
+    focused?.kind === "row" && focused.actionable ? focused.row.id : undefined;
+  const actedRows = useMemo(
+    () =>
+      effectiveIds(selection, order, focusedRowId)
+        .map((id) => rowsById.get(id)?.row)
+        .filter((row): row is NodeRow => Boolean(row)),
+    [focusedRowId, order, rowsById, selection],
+  );
+  const { setActed } = kit;
+  useEffect(() => {
+    setActed(() => actedRows);
+  }, [actedRows, setActed]);
+
+  const setOpen = useCallback(
+    (item: ListItem & { kind: "row" }, open: boolean) => {
+      if (open) load(item.row.id);
+      setExpanded((prev) => {
+        if (prev.has(item.row.id) === open) return prev;
+        const next = new Set(prev);
+        if (open) next.add(item.row.id);
+        else next.delete(item.row.id);
+        return next;
+      });
+    },
+    [load],
+  );
+
+  const activate = (item: ListItem) => {
+    if (item.kind === "hidden") onFocus(HIDDEN_NODE_ID);
+    else if (item.actionable) kit.actions.activate(item.row);
+    else onFocus(item.row.id);
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    onKeyDown(event);
+    if (event.defaultPrevented) return;
+    const mod = matchesModifier(event, platform);
+    if (event.key === "Escape" && selection.ids.length > 0) {
+      event.preventDefault();
+      clear();
+      return;
+    }
+    const onRow =
+      event.target instanceof Element &&
+      Boolean(event.target.closest(ROW_SELECTOR));
+    if (!onRow || !focused) return;
+    if (event.key === "Enter" && !mod && !event.altKey) {
+      event.preventDefault();
+      activate(focused);
+      return;
+    }
+    if (focused.kind !== "row") return;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      const opening =
+        (event.key === "ArrowRight") !==
+        (document.documentElement.dir === "rtl");
+      if (!focused.expandable) return;
+      event.preventDefault();
+      setOpen(focused, opening);
+      return;
+    }
+    if (!focused.actionable || kit.readOnly) return;
+    if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
+      event.preventDefault();
+      void kit.actions.preview([focused.row]);
+      return;
+    }
+    if (event.key === "Delete" && actedRows.length > 0) {
+      event.preventDefault();
+      kit.queue(actedRows);
     }
   };
 
-  const toggleExpand = (id: number) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const sortIndicator = (field: TableSortField) =>
-    sortField === field ? (sortDesc ? " ↓" : " ↑") : "";
+  const sortIndicator = (field: ListSortField) =>
+    sort.field === field ? (sort.desc ? " ↓" : " ↑") : "";
+  const ariaSort = (field: ListSortField) =>
+    sort.field === field ? (sort.desc ? "descending" : "ascending") : "none";
 
   return (
     <div
-      className="pro-table-view"
+      className={cn("pro-table-view", matches && "has-location")}
       role="treegrid"
       aria-label={t("chart.tableView")}
+      aria-multiselectable="true"
     >
       <div className="pro-table-head" role="row">
-        <button
-          type="button"
+        <span
           className="pro-table-col is-name"
-          onClick={() => toggleSort("name")}
+          role="columnheader"
+          aria-sort={ariaSort("name")}
         >
-          {t("inspector.name")}
-          {sortIndicator("name")}
-        </button>
-        <button
-          type="button"
+          <button type="button" onClick={() => toggleSort("name")}>
+            {t("inspector.name")}
+            {sortIndicator("name")}
+          </button>
+        </span>
+        {matches ? (
+          <span className="pro-table-col is-location" role="columnheader">
+            {t("chart.location")}
+          </span>
+        ) : null}
+        <span
           className="pro-table-col is-size"
-          onClick={() => toggleSort("size")}
+          role="columnheader"
+          aria-sort={ariaSort("size")}
         >
-          {metric === "logical" ? t("chart.logical") : t("chart.allocated")}
-          {sortIndicator("size")}
-        </button>
-        <span className="pro-table-col is-share">{t("inspector.share")}</span>
-        <button
-          type="button"
+          <button type="button" onClick={() => toggleSort("size")}>
+            {metric === "logical" ? t("chart.logical") : t("chart.allocated")}
+            {sortIndicator("size")}
+          </button>
+        </span>
+        <span className="pro-table-col is-share" role="columnheader">
+          {t("inspector.share")}
+        </span>
+        <span
           className="pro-table-col is-items"
-          onClick={() => toggleSort("items")}
+          role="columnheader"
+          aria-sort={ariaSort("items")}
         >
-          {t("history.files")}
-          {sortIndicator("items")}
-        </button>
-        <button
-          type="button"
+          <button type="button" onClick={() => toggleSort("items")}>
+            {t("history.files")}
+            {sortIndicator("items")}
+          </button>
+        </span>
+        <span
           className="pro-table-col is-mtime"
-          onClick={() => toggleSort("mtime")}
+          role="columnheader"
+          aria-sort={ariaSort("mtime")}
         >
-          {t("inspector.modified")}
-          {sortIndicator("mtime")}
-        </button>
+          <button type="button" onClick={() => toggleSort("mtime")}>
+            {t("inspector.modified")}
+            {sortIndicator("mtime")}
+          </button>
+        </span>
       </div>
-      <div className="pro-table-scroll" ref={scrollRef}>
+      <div
+        className="pro-table-scroll"
+        ref={containerRef}
+        onKeyDown={handleKeyDown}
+      >
         <div
           className="pro-table-body"
           style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
         >
           {virtualizer.getVirtualItems().map((vRow) => {
-            const item = rows[vRow.index]!;
-            const { node, depth, hasChildren } = item;
-            const bytes = nodeBytes(node, metric);
+            const { item, depth } = flat[vRow.index]!;
+            const itemProps = getItemProps(vRow.index);
+            const indent = { paddingInlineStart: `${12 + depth * 18}px` };
+            const position = { transform: `translateY(${vRow.start}px)` };
+
+            if (item.kind !== "row") {
+              const label = t("coverage.hiddenTitle");
+              return (
+                <div
+                  key={item.key}
+                  role="row"
+                  aria-level={depth + 1}
+                  data-index={vRow.index}
+                  data-name={label}
+                  className="pro-table-row is-summary is-hidden-space"
+                  style={position}
+                  onClick={() => activate(item)}
+                  {...itemProps}
+                >
+                  <div className="pro-table-cell is-name" style={indent}>
+                    <span
+                      className="pro-table-twist-spacer"
+                      aria-hidden="true"
+                    />
+                    <WarningCircleIcon size={14} className="pro-table-icon" />
+                    <span className="pro-table-name">{label}</span>
+                  </div>
+                  <div className="pro-table-cell is-size">
+                    <strong>{formatBytes(item.bytes, locale)}</strong>
+                  </div>
+                  <div className="pro-table-cell is-share">
+                    {formatPercent(percentOf(item.bytes, rootTotal), locale)}
+                  </div>
+                  <div className="pro-table-cell is-items" />
+                  <div className="pro-table-cell is-mtime" />
+                </div>
+              );
+            }
+
+            const { row, expandable, actionable } = item;
+            const bytes = rowBytes(row, metric);
             const share = percentOf(bytes, rootTotal);
-            const isExpanded = expanded.has(node.id);
-            const isSelected = selectedIds.has(node.id);
-            const isHovered = hoveredId === node.id;
+            const isExpanded = expandable && expanded.has(row.id);
+            const isSelected = selected.has(row.id);
+            const Icon = row.is_dir
+              ? FolderIcon
+              : row.kind === "symlink"
+                ? LinkIcon
+                : FileIcon;
 
             return (
               <div
-                key={node.id}
+                key={item.key}
                 role="row"
                 aria-level={depth + 1}
-                aria-expanded={hasChildren ? isExpanded : undefined}
+                aria-expanded={expandable ? isExpanded : undefined}
                 aria-selected={isSelected}
+                aria-keyshortcuts={
+                  actionable && !kit.readOnly ? "Delete" : undefined
+                }
+                data-index={vRow.index}
+                data-name={row.name}
                 className={cn(
                   "pro-table-row",
                   isSelected && "is-selected",
-                  isHovered && "is-hovered",
+                  hoveredId === row.id && "is-hovered",
+                  kit.queuedIds.has(row.id) && "is-queued",
+                  kit.carriedIds.has(row.id) && "is-carried",
                 )}
-                style={{
-                  transform: `translateY(${vRow.start}px)`,
-                }}
-                onMouseEnter={() => onHoverId(node.id)}
+                style={position}
+                onMouseEnter={() => onHoverId(row.id)}
                 onMouseLeave={() => onHoverId(null)}
-                onClick={() => onSelect(node.id)}
-                onDoubleClick={() => {
-                  if (node.is_dir) onFocus(node.id);
+                onPointerDown={(event) => {
+                  if (!actionable || kit.readOnly) return;
+                  kit.grab(
+                    event,
+                    actedRows.some((acted) => acted.id === row.id)
+                      ? actedRows
+                      : [row],
+                  );
                 }}
+                onClick={(event) => {
+                  if (actionable) select(row.id, selectModeFor(event));
+                }}
+                onDoubleClick={() => activate(item)}
+                onContextMenu={() => {
+                  if (!actionable) return;
+                  if (!isSelected) select(row.id, "replace");
+                  kit.menuFor(row);
+                }}
+                {...itemProps}
               >
-                <div
-                  className="pro-table-cell is-name"
-                  style={{ paddingInlineStart: `${12 + depth * 18}px` }}
-                >
-                  {hasChildren ? (
+                <div className="pro-table-cell is-name" style={indent}>
+                  {expandable ? (
                     <button
                       type="button"
                       className="pro-table-twist"
+                      tabIndex={-1}
                       aria-label={
                         isExpanded ? t("common.collapse") : t("common.expand")
                       }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleExpand(node.id);
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setOpen(item, !isExpanded);
                       }}
+                      onDoubleClick={(event) => event.stopPropagation()}
                     >
                       <DisclosureChevron
                         open={isExpanded}
@@ -235,15 +433,18 @@ export default function ScanTableView({
                       aria-hidden="true"
                     />
                   )}
-                  {node.is_dir ? (
-                    <FolderIcon size={14} className="pro-table-icon" />
-                  ) : (
-                    <FileIcon size={14} className="pro-table-icon" />
-                  )}
+                  <Icon size={14} className="pro-table-icon" />
                   <span className="pro-table-name" dir="auto">
-                    {node.name}
+                    {row.name}
                   </span>
                 </div>
+                {matches ? (
+                  <div className="pro-table-cell is-location">
+                    <span className="pro-table-name" dir="auto">
+                      {parentPath(row.path)}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="pro-table-cell is-size">
                   <span className="pro-table-bar-wrap">
                     <span
@@ -257,12 +458,12 @@ export default function ScanTableView({
                   {formatPercent(share, locale)}
                 </div>
                 <div className="pro-table-cell is-items">
-                  {node.is_dir ? formatCount(node.file_count, locale) : "—"}
+                  {row.is_dir ? formatCount(row.file_count, locale) : "—"}
                 </div>
                 <div className="pro-table-cell is-mtime">
-                  {node.mtime > 0
+                  {row.mtime > 0
                     ? formatRelative(
-                        new Date(node.mtime * 1000).toISOString(),
+                        new Date(row.mtime * 1000).toISOString(),
                         locale,
                       )
                     : "—"}
@@ -274,4 +475,9 @@ export default function ScanTableView({
       </div>
     </div>
   );
+}
+
+function parentPath(path: string): string {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return cut > 0 ? path.slice(0, cut) : path;
 }

@@ -197,6 +197,7 @@ fn main() {
             commands::comparison_export,
             commands::export_chart_png,
             commands::search_scan,
+            commands::scan_filter,
             commands::cleanup_scan,
             commands::cleanup_last_summary,
             commands::cleanup_activity,
