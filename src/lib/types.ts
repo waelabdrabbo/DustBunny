@@ -422,6 +422,7 @@ export interface ChildrenPage {
   scan_id: string;
   node_id: number;
   total: number;
+  total_bytes: number | null;
   offset: number;
   limit: number;
   has_more: boolean;

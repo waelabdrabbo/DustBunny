@@ -38,7 +38,10 @@ vi.mock("@/charts/SunburstCanvas", () => ({
       ) : null}
       <span data-testid="chart-children">
         {focus.children
-          .map((child) => `${child.name}:${child.allocated}`)
+          .map(
+            (child) =>
+              `${child.is_other ? `more-${child.other_count}` : child.name}:${child.allocated}`,
+          )
           .join("|")}
       </span>
       {focus.children.map((child) => (
@@ -63,7 +66,11 @@ const nodeMock = vi.hoisted(() => ({
   revealPath: vi.fn(),
 }));
 
-const childrenMock = vi.hoisted(() => ({ rows: [] as NodeRow[] }));
+const childrenMock = vi.hoisted(() => ({
+  rows: [] as NodeRow[],
+  total: null as number | null,
+  totalBytes: null as number | null,
+}));
 
 const layoutGate = vi.hoisted(() => ({
   pending: new Map<number | null, Promise<LayoutResponse>>(),
@@ -102,7 +109,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanChildren: async () => ({
         scan_id: "scan-1",
         node_id: 1,
-        total: childrenMock.rows.length,
+        total: childrenMock.total ?? childrenMock.rows.length,
+        total_bytes: childrenMock.totalBytes,
         offset: 0,
         limit: 120,
         has_more: false,
@@ -111,7 +119,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanChildrenFiltered: async () => ({
         scan_id: "scan-1",
         node_id: 1,
-        total: childrenMock.rows.length,
+        total: childrenMock.total ?? childrenMock.rows.length,
+        total_bytes: childrenMock.totalBytes,
         offset: 0,
         limit: 120,
         has_more: false,
@@ -522,6 +531,8 @@ describe("ScanPage filter", () => {
     feed.layout = layout;
     layoutGate.pending.clear();
     childrenMock.rows = [];
+    childrenMock.total = null;
+    childrenMock.totalBytes = null;
     useAppStore.setState({ chart: "sunburst", chartMetric: "allocated" });
   });
 
@@ -578,6 +589,72 @@ describe("ScanPage filter", () => {
     await waitFor(() =>
       expect(document.querySelector(".chart-filter-bar")).not.toBeNull(),
     );
+  });
+
+  it("folds the matches the capped listing hides into a remainder slice", async () => {
+    const matchRow = (id: number): NodeRow => ({
+      id,
+      name: `match-${id}`,
+      path: `/fixture/match-${id}`,
+      kind: "file",
+      size: 1000,
+      allocated: 1000,
+      mtime: 1_700_000_000,
+      file_count: 1,
+      flags: 0,
+      is_dir: false,
+    });
+    childrenMock.rows = [
+      matchRow(101),
+      matchRow(102),
+      matchRow(103),
+      matchRow(104),
+    ];
+    childrenMock.total = 6;
+    childrenMock.totalBytes = 6000;
+    renderScanPage();
+
+    fireEvent.change(
+      await screen.findByPlaceholderText(/Filter this folder/i),
+      { target: { value: "match" } },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("chart-children")).toHaveTextContent(
+        "match-101:1000|match-102:1000|more-4:4000",
+      ),
+    );
+  });
+});
+
+describe("ScanPage toolbar", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    childrenMock.rows = [];
+    childrenMock.total = null;
+    childrenMock.totalBytes = null;
+    useAppStore.setState({ chart: "sunburst", chartMetric: "allocated" });
+  });
+
+  it("keeps the chart export beside the folder search", async () => {
+    renderScanPage();
+
+    const search = await screen.findByRole("button", { name: "Search here" });
+    const save = await screen.findByRole("button", {
+      name: "Save chart as PNG",
+    });
+
+    expect(search.nextElementSibling).toBe(save);
   });
 });
 

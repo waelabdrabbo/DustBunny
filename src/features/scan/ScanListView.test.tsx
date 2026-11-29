@@ -300,6 +300,7 @@ beforeEach(async () => {
         scan_id: "scan-1",
         node_id: id,
         total: all.length,
+        total_bytes: null,
         offset,
         limit: 500,
         has_more: offset + rows.length < all.length,

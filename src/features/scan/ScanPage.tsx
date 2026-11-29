@@ -25,8 +25,10 @@ import {
 } from "@/charts/lenses";
 import {
   buildExtensionGroupLayoutNode,
+  buildFilteredRowsNode,
   buildGroupLayoutNode,
   groupPageLimit,
+  type FilteredRemainder,
   type MoreGroupFrame,
 } from "@/lib/moreGroup";
 import {
@@ -138,6 +140,14 @@ export default function ScanPage() {
   const [chartFilterExpr, setChartFilterExpr] = useState("");
   const [panelFilter, setPanelFilter] = useState("");
   const [panelRows, setPanelRows] = useState<NodeRow[]>([]);
+  const [panelMore, setPanelMore] = useState<FilteredRemainder | null>(null);
+  const handlePanelRows = useCallback(
+    (rows: NodeRow[], remainder: FilteredRemainder | null) => {
+      setPanelRows(rows);
+      setPanelMore(remainder);
+    },
+    [],
+  );
   const [hintDismissed, setHintDismissed] = useState(false);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
@@ -810,21 +820,9 @@ export default function ScanPage() {
     if (listView || rightPane !== "items" || hiddenFocus) return null;
     if (groupStack.length > 0) return null;
     if (activeChartFilter.trim() === "" || !focusDisplay) return null;
-    const rows = panelRows.filter((row) => row.id >= 0);
-    if (rows.length === 0) return null;
+    if (!panelMore && panelRows.length === 0) return null;
     const base = filteredChart?.node ?? focusDisplay;
-    const known = new Set(base.children.map((child) => child.id));
-    const extras = rows.filter((row) => !known.has(row.id)).map(rowLayoutNode);
-    if (extras.length === 0) return base;
-    const children = [...base.children, ...extras];
-    return {
-      ...base,
-      size: children.reduce((sum, node) => sum + node.size, 0),
-      allocated: children.reduce((sum, node) => sum + node.allocated, 0),
-      file_count: children.reduce((sum, node) => sum + node.file_count, 0),
-      dir_count: children.filter((node) => node.is_dir).length,
-      children,
-    };
+    return buildFilteredRowsNode(base, panelRows, panelMore);
   }, [
     listView,
     rightPane,
@@ -832,6 +830,7 @@ export default function ScanPage() {
     groupStack.length,
     activeChartFilter,
     focusDisplay,
+    panelMore,
     panelRows,
     filteredChart,
   ]);
@@ -1331,6 +1330,65 @@ export default function ScanPage() {
                 <MagnifyingGlassIcon aria-hidden="true" />
               </IconButton>
             ) : null}
+            {layout.data && focusDisplay && focusDisplay.children.length > 0 ? (
+              <IconButton
+                type="button"
+                label={t("chart.exportPng")}
+                onClick={() => {
+                  const stage = document.querySelector(".chart-stage");
+                  const source = stage?.querySelector("canvas");
+                  if (!source) return;
+                  const out = document.createElement("canvas");
+                  out.width = source.width;
+                  out.height = source.height;
+                  const ctx = out.getContext("2d");
+                  if (!ctx) return;
+                  const bg =
+                    getComputedStyle(document.documentElement)
+                      .getPropertyValue("--surface")
+                      .trim() || (theme === "light" ? "#ffffff" : "#15181e");
+                  ctx.fillStyle = bg;
+                  ctx.fillRect(0, 0, out.width, out.height);
+                  ctx.drawImage(source, 0, 0);
+                  const dataUrl = out.toDataURL("image/png");
+                  const stem = (focusDisplay.name || "dustbunny")
+                    .replace(/[^\w.-]+/g, "-")
+                    .replace(/^-|-$/g, "");
+                  void (async () => {
+                    try {
+                      const destPath = await api.pickSaveFile(
+                        t("chart.exportPng"),
+                        `${stem || "dustbunny"}-${chart}.png`,
+                        "png",
+                      );
+                      if (!destPath) return;
+                      const written = await api.exportChartPng(
+                        destPath,
+                        dataUrl,
+                      );
+                      toast({
+                        title: t("chart.exportPngSuccess"),
+                        message: formatBytes(written, locale),
+                        tone: "success",
+                        action: {
+                          label: revealLabel,
+                          onClick: () =>
+                            void api.revealPath(destPath).catch(() => {}),
+                        },
+                      });
+                    } catch (err) {
+                      toast({
+                        title: t("errors.generic"),
+                        message: errorMessage(err),
+                        tone: "danger",
+                      });
+                    }
+                  })();
+                }}
+              >
+                <CameraIcon size={15} />
+              </IconButton>
+            ) : null}
             {canStepUp ? (
               <IconButton
                 type="button"
@@ -1414,65 +1472,6 @@ export default function ScanPage() {
                 { value: "types", label: t("extensions.typesTab") },
               ]}
             />
-            {layout.data && focusDisplay && focusDisplay.children.length > 0 ? (
-              <IconButton
-                type="button"
-                label={t("chart.exportPng")}
-                onClick={() => {
-                  const stage = document.querySelector(".chart-stage");
-                  const source = stage?.querySelector("canvas");
-                  if (!source) return;
-                  const out = document.createElement("canvas");
-                  out.width = source.width;
-                  out.height = source.height;
-                  const ctx = out.getContext("2d");
-                  if (!ctx) return;
-                  const bg =
-                    getComputedStyle(document.documentElement)
-                      .getPropertyValue("--surface")
-                      .trim() || (theme === "light" ? "#ffffff" : "#15181e");
-                  ctx.fillStyle = bg;
-                  ctx.fillRect(0, 0, out.width, out.height);
-                  ctx.drawImage(source, 0, 0);
-                  const dataUrl = out.toDataURL("image/png");
-                  const stem = (focusDisplay.name || "dustbunny")
-                    .replace(/[^\w.-]+/g, "-")
-                    .replace(/^-|-$/g, "");
-                  void (async () => {
-                    try {
-                      const destPath = await api.pickSaveFile(
-                        t("chart.exportPng"),
-                        `${stem || "dustbunny"}-${chart}.png`,
-                        "png",
-                      );
-                      if (!destPath) return;
-                      const written = await api.exportChartPng(
-                        destPath,
-                        dataUrl,
-                      );
-                      toast({
-                        title: t("chart.exportPngSuccess"),
-                        message: formatBytes(written, locale),
-                        tone: "success",
-                        action: {
-                          label: revealLabel,
-                          onClick: () =>
-                            void api.revealPath(destPath).catch(() => {}),
-                        },
-                      });
-                    } catch (err) {
-                      toast({
-                        title: t("errors.generic"),
-                        message: errorMessage(err),
-                        tone: "danger",
-                      });
-                    }
-                  })();
-                }}
-              >
-                <CameraIcon size={15} />
-              </IconButton>
-            ) : null}
           </div>
         </div>
 
@@ -1912,7 +1911,7 @@ export default function ScanPage() {
                   externalSelection={chartSelection}
                   onSelectionIdsChange={setSelectedIds}
                   onFilterChange={setPanelFilter}
-                  onRowsChange={setPanelRows}
+                  onRowsChange={handlePanelRows}
                   swatchById={swatchById}
                   chartCarrying={Boolean(chartCarry)}
                   chartOverTray={chartOverTray}
@@ -2025,25 +2024,6 @@ export default function ScanPage() {
       />
     </Page>
   );
-}
-
-/** A chart child built from a folder row, for the filtered chart. */
-function rowLayoutNode(row: NodeRow): LayoutNode {
-  return {
-    id: row.id,
-    name: row.name,
-    kind: row.kind,
-    size: row.size,
-    allocated: row.allocated,
-    mtime: row.mtime,
-    file_count: row.file_count,
-    dir_count: 0,
-    flags: row.flags,
-    is_dir: row.is_dir,
-    is_other: false,
-    other_count: 0,
-    children: [],
-  };
 }
 
 function Total({

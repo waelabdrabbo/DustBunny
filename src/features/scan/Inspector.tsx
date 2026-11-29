@@ -47,7 +47,12 @@ import Toolbar from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 import TextButton from "@/components/TextButton";
 
-import { DEFAULT_INSPECTOR_ROW_HEIGHT, fitItemCount } from "@/lib/moreGroup";
+import {
+  DEFAULT_INSPECTOR_ROW_HEIGHT,
+  FILTER_MORE_NODE_ID,
+  fitItemCount,
+  type FilteredRemainder,
+} from "@/lib/moreGroup";
 import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
 import LoadingState from "@/components/LoadingState";
 import SizeFigure from "@/components/SizeFigure";
@@ -71,8 +76,8 @@ interface Props {
   onSelectionIdsChange?: (ids: number[]) => void;
   /** Reports the filter text, so the chart narrows to the same items. */
   onFilterChange?: (value: string) => void;
-  /** Reports the rows on screen, so a filtered chart can use the whole match set. */
-  onRowsChange?: (rows: NodeRow[]) => void;
+  /** Reports the fetched rows and the matches the capped listing hides. */
+  onRowsChange?: (rows: NodeRow[], remainder: FilteredRemainder | null) => void;
   swatchById?: ReadonlyMap<number, string>;
   chartCarrying?: boolean;
   chartOverTray?: boolean;
@@ -172,6 +177,7 @@ export default function Inspector({
   const trimmedFilter = filterText.trim();
   const [settledFilter, setSettledFilter] = useState("");
   const [limit, setLimit] = useState(120);
+  const [showAllMatches, setShowAllMatches] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setSettledFilter(filterText), 180);
     return () => window.clearTimeout(timer);
@@ -196,7 +202,11 @@ export default function Inspector({
   const scope = `${scanId}:${queryNodeId}`;
   useEffect(() => {
     setFilterText("");
+    setShowAllMatches(false);
   }, [scope]);
+  useEffect(() => {
+    setShowAllMatches(false);
+  }, [filterText]);
   useEffect(() => {
     onFilterChange?.(filterText);
   }, [filterText, onFilterChange]);
@@ -233,10 +243,6 @@ export default function Inspector({
           ),
     staleTime: 3_000,
   });
-  const childRows = children.data?.rows;
-  useEffect(() => {
-    onRowsChange?.(childRows ?? []);
-  }, [childRows, onRowsChange]);
   const total =
     (sliced
       ? pageSlice!.totalBytes
@@ -297,11 +303,51 @@ export default function Inspector({
   );
 
   const rows = children.data?.rows;
-  const order = useMemo(() => (rows ?? []).map((row) => row.id), [rows]);
-  const rowsById = useMemo(
-    () => new Map((rows ?? []).map((row) => [row.id, row])),
-    [rows],
+  const filterCap =
+    filtering && pageSlice ? Math.max(1, pageSlice.limit) : null;
+  const visibleRows = useMemo(() => {
+    const all = rows ?? [];
+    return filterCap !== null && !showAllMatches
+      ? all.slice(0, filterCap)
+      : all;
+  }, [rows, filterCap, showAllMatches]);
+  const matchedBytes = children.data?.total_bytes ?? null;
+  const shownBytes = useMemo(
+    () => visibleRows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
+    [visibleRows, metric],
   );
+  const hiddenMatches =
+    filterCap !== null && matchedBytes !== null && children.data
+      ? Math.max(0, children.data.total - visibleRows.length)
+      : 0;
+  const hiddenBytes =
+    matchedBytes === null ? 0 : Math.max(0, matchedBytes - shownBytes);
+  const filterCapped = filtering && !showAllMatches && hiddenMatches > 0;
+  const hiddenIds = useMemo(
+    () =>
+      filterCapped
+        ? (rows ?? []).slice(filterCap ?? 0).map((row) => row.id)
+        : [],
+    [filterCapped, filterCap, rows],
+  );
+  useEffect(() => {
+    onRowsChange?.(
+      rows ?? [],
+      filterCapped
+        ? { ids: hiddenIds, count: hiddenMatches, bytes: hiddenBytes }
+        : null,
+    );
+  }, [rows, filterCapped, hiddenIds, hiddenMatches, hiddenBytes, onRowsChange]);
+  const order = useMemo(() => visibleRows.map((row) => row.id), [visibleRows]);
+  const rowsById = useMemo(
+    () => new Map(visibleRows.map((row) => [row.id, row])),
+    [visibleRows],
+  );
+  const revealMatches = useCallback(() => {
+    setShowAllMatches(true);
+    const totalMatches = children.data?.total ?? 0;
+    if (totalMatches > limit) setLimit(totalMatches);
+  }, [children.data?.total, limit]);
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const selectedSet = useMemo(() => new Set(selection.ids), [selection.ids]);
   const externalSelectionToken = useRef(0);
@@ -505,7 +551,7 @@ export default function Inspector({
       </div>
 
       <div
-        className={cn("child-list", sliced && "is-sliced")}
+        className={cn("child-list", (sliced || filterCapped) && "is-sliced")}
         role="list"
         ref={containerRef}
         onKeyDown={handleListKeyDown}
@@ -516,7 +562,7 @@ export default function Inspector({
         {children.isError ? (
           <p className="form-error">{errorMessage(children.error)}</p>
         ) : null}
-        {(rows ?? []).map((row, index) => (
+        {visibleRows.map((row, index) => (
           <ChildRow
             key={row.id}
             row={row}
@@ -553,7 +599,7 @@ export default function Inspector({
             {filtering ? t("chart.filterEmpty") : t("inspector.noChildren")}
           </div>
         ) : null}
-        {!sliced && children.data?.has_more ? (
+        {!sliced && !filterCapped && children.data?.has_more ? (
           <TextButton
             type="button"
             className="show-more"
@@ -563,51 +609,37 @@ export default function Inspector({
           </TextButton>
         ) : null}
         {sliced && pageSlice?.moreGroup ? (
-          <div
-            className={cn(
-              "child-row is-more-group",
-              hoveredId === pageSlice.moreGroup.id && "is-chart-hovered",
-            )}
-            style={
-              pageSlice.moreColor
-                ? ({ "--row-swatch": pageSlice.moreColor } as CSSProperties)
+          <MoreRow
+            count={pageSlice.moreGroup.count}
+            bytes={pageSlice.moreGroup.bytes}
+            total={total}
+            locale={locale}
+            color={pageSlice.moreColor}
+            hovered={hoveredId === pageSlice.moreGroup.id}
+            onHover={
+              onHoverId
+                ? (hovering) =>
+                    onHoverId(hovering ? pageSlice.moreGroup!.id : null)
                 : undefined
             }
-            role="listitem"
-            onPointerEnter={() => onHoverId?.(pageSlice.moreGroup!.id)}
-            onPointerLeave={() => onHoverId?.(null)}
-          >
-            <button
-              type="button"
-              className="child-main is-folder"
-              onClick={pageSlice.moreGroup.onOpen}
-            >
-              <RowMark className="child-icon" tile>
-                <StackIcon size={15} />
-              </RowMark>
-              <span className="child-copy">
-                <span className="child-name">
-                  {t("chart.otherShort", { count: pageSlice.moreGroup.count })}
-                </span>
-              </span>
-              <SizeFigure
-                className="child-figures"
-                value={formatBytes(pageSlice.moreGroup.bytes, locale)}
-                caption={formatPercent(
-                  percentOf(pageSlice.moreGroup.bytes, total),
-                  locale,
-                )}
-              />
-              <CaretRightIcon size={14} className="rtl-flip child-chevron" />
-              <span
-                className="child-bar"
-                style={{
-                  inlineSize: `${Math.max(1.5, percentOf(pageSlice.moreGroup.bytes, total) * 100)}%`,
-                  backgroundColor: pageSlice.moreColor,
-                }}
-              />
-            </button>
-          </div>
+            onOpen={pageSlice.moreGroup.onOpen}
+          />
+        ) : null}
+        {filterCapped ? (
+          <MoreRow
+            count={hiddenMatches}
+            bytes={hiddenBytes}
+            total={total}
+            locale={locale}
+            color={pageSlice?.moreColor}
+            hovered={hoveredId === FILTER_MORE_NODE_ID}
+            onHover={
+              onHoverId
+                ? (hovering) => onHoverId(hovering ? FILTER_MORE_NODE_ID : null)
+                : undefined
+            }
+            onOpen={revealMatches}
+          />
         ) : null}
         {hiddenSpace ? (
           <div className="child-row is-hidden-space" role="listitem">
@@ -652,6 +684,62 @@ export default function Inspector({
       {carry.ghost}
       {actions.reclaimDialog}
     </aside>
+  );
+}
+
+interface MoreRowProps {
+  count: number;
+  bytes: number;
+  total: number;
+  locale: string;
+  color?: string;
+  hovered?: boolean;
+  onHover?: (hovering: boolean) => void;
+  onOpen: () => void;
+}
+
+function MoreRow({
+  count,
+  bytes,
+  total,
+  locale,
+  color,
+  hovered = false,
+  onHover,
+  onOpen,
+}: MoreRowProps) {
+  const { t } = useTranslation();
+  const fraction = percentOf(bytes, total);
+  return (
+    <div
+      className={cn("child-row is-more-group", hovered && "is-chart-hovered")}
+      style={color ? ({ "--row-swatch": color } as CSSProperties) : undefined}
+      role="listitem"
+      onPointerEnter={onHover ? () => onHover(true) : undefined}
+      onPointerLeave={onHover ? () => onHover(false) : undefined}
+    >
+      <button type="button" className="child-main is-folder" onClick={onOpen}>
+        <RowMark className="child-icon" tile>
+          <StackIcon size={15} />
+        </RowMark>
+        <span className="child-copy">
+          <span className="child-name">{t("chart.otherShort", { count })}</span>
+        </span>
+        <SizeFigure
+          className="child-figures"
+          value={formatBytes(bytes, locale)}
+          caption={formatPercent(fraction, locale)}
+        />
+        <CaretRightIcon size={14} className="rtl-flip child-chevron" />
+        <span
+          className="child-bar"
+          style={{
+            inlineSize: `${Math.max(1.5, fraction * 100)}%`,
+            backgroundColor: color,
+          }}
+        />
+      </button>
+    </div>
   );
 }
 

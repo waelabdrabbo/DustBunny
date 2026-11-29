@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { NodeRow } from "./types";
+import type { LayoutNode, NodeRow } from "./types";
 import {
+  FILTER_MORE_NODE_ID,
   buildExtensionGroupLayoutNode,
+  buildFilteredRowsNode,
   buildGroupLayoutNode,
   fitItemCount,
   groupPageLimit,
@@ -19,6 +21,24 @@ function makeRow(id: number, bytes: number, isDir = false): NodeRow {
     file_count: isDir ? 2 : 0,
     flags: 0,
     is_dir: isDir,
+  };
+}
+
+function makeNode(id: number, bytes: number): LayoutNode {
+  return {
+    id,
+    name: `node-${id}`,
+    kind: "file",
+    size: bytes,
+    allocated: bytes,
+    mtime: 1_700_000_000,
+    file_count: 1,
+    dir_count: 0,
+    flags: 0,
+    is_dir: false,
+    is_other: false,
+    other_count: 0,
+    children: [],
   };
 }
 
@@ -55,6 +75,48 @@ describe("buildGroupLayoutNode", () => {
 
     expect(node.children).toHaveLength(2);
     expect(node.children.some((child) => child.is_other)).toBe(false);
+  });
+});
+
+describe("buildFilteredRowsNode", () => {
+  const base: LayoutNode = {
+    ...makeNode(1, 0),
+    name: "fixture",
+    is_dir: true,
+    children: [makeNode(10, 1000), makeNode(11, 500)],
+  };
+
+  it("adds the matching rows the layout never listed", () => {
+    const node = buildFilteredRowsNode(
+      base,
+      [makeRow(10, 1000), makeRow(12, 300)],
+      null,
+    );
+
+    expect(node.children.map((child) => child.id)).toEqual([10, 11, 12]);
+    expect(node.allocated).toBe(1800);
+  });
+
+  it("replaces the rows the capped listing hides with one remainder slice", () => {
+    const node = buildFilteredRowsNode(
+      base,
+      [makeRow(10, 1000), makeRow(11, 500), makeRow(12, 300)],
+      { ids: [11, 12], count: 4, bytes: 700 },
+    );
+
+    expect(node.children.map((child) => child.id)).toEqual([
+      10,
+      FILTER_MORE_NODE_ID,
+    ]);
+    const fold = node.children[1]!;
+    expect(fold.is_other).toBe(true);
+    expect(fold.other_count).toBe(4);
+    expect(fold.allocated).toBe(700);
+    expect(node.allocated).toBe(1700);
+  });
+
+  it("leaves the base untouched when nothing was merged or folded", () => {
+    expect(buildFilteredRowsNode(base, [], null)).toBe(base);
   });
 });
 

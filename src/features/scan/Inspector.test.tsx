@@ -7,10 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { runCommand } from "@/lib/commands";
+import { FILTER_MORE_NODE_ID } from "@/lib/moreGroup";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
 import { useAppStore } from "@/lib/store";
 import { useConfirmStore } from "@/lib/confirm";
@@ -20,6 +22,7 @@ import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
 
 const apiMock = vi.hoisted(() => ({
   scanChildren: vi.fn(),
+  scanChildrenFiltered: vi.fn(),
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
   quickLook: vi.fn(),
@@ -91,15 +94,32 @@ const thirdRow: NodeRow = {
   is_dir: false,
 };
 
-function childrenPage(rows: NodeRow[]) {
+/** Six matching rows, largest first, for a capped filtered listing. */
+function matchingRows() {
+  return [6000, 5000, 4000, 3000, 2000, 1000].map((bytes, index) => ({
+    ...row,
+    id: 20 + index,
+    name: `match-${index}.log`,
+    path: `/fixture/match-${index}.log`,
+    size: bytes,
+    allocated: bytes,
+  }));
+}
+
+function childrenPage(
+  rows: NodeRow[],
+  overrides: Partial<{ total: number; total_bytes: number | null }> = {},
+) {
   return {
     scan_id: "scan-1",
     node_id: 1,
     total: rows.length,
+    total_bytes: null,
     offset: 0,
     limit: 120,
     has_more: false,
     rows,
+    ...overrides,
   };
 }
 
@@ -134,6 +154,11 @@ function inspectorTree(
     focus?: LayoutNode;
     onFocus?: () => void;
     onReveal?: () => void;
+    onHoverId?: (id: number | null) => void;
+    onRowsChange?: NonNullable<
+      ComponentProps<typeof Inspector>["onRowsChange"]
+    >;
+    pageSlice?: ComponentProps<typeof Inspector>["pageSlice"];
   } = {},
 ) {
   const {
@@ -144,6 +169,9 @@ function inspectorTree(
     focus: node = focus,
     onFocus = () => {},
     onReveal = () => {},
+    onHoverId,
+    onRowsChange,
+    pageSlice = null,
   } = options;
   return (
     <QueryClientProvider client={client}>
@@ -157,6 +185,9 @@ function inspectorTree(
           readOnly={readOnly}
           onFocus={onFocus}
           onReveal={onReveal}
+          onHoverId={onHoverId}
+          onRowsChange={onRowsChange}
+          pageSlice={pageSlice}
         />
         <ConfirmDialog />
       </MemoryRouter>
@@ -192,11 +223,13 @@ beforeEach(async () => {
   useAppStore.setState({ toasts: [] });
   useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   apiMock.scanChildren.mockReset();
+  apiMock.scanChildrenFiltered.mockReset();
   apiMock.cleanupPreview.mockReset();
   apiMock.cleanupExecute.mockReset();
   apiMock.quickLook.mockReset();
   apiMock.quickLook.mockResolvedValue(undefined);
   apiMock.scanChildren.mockResolvedValue(childrenPage([row]));
+  apiMock.scanChildrenFiltered.mockResolvedValue(childrenPage([row]));
   apiMock.cleanupPreview.mockResolvedValue({
     token: "plan-1",
     scan_id: "scan-1",
@@ -412,6 +445,124 @@ describe("Inspector", () => {
       0,
       120,
     );
+  });
+
+  it("caps filtered matches at the chart row count with a more row", async () => {
+    const user = userEvent.setup();
+    const matches = matchingRows();
+    apiMock.scanChildrenFiltered.mockResolvedValue(
+      childrenPage(matches, { total: matches.length, total_bytes: 21_000 }),
+    );
+    renderInspectorWith({
+      pageSlice: {
+        nodeId: 1,
+        offset: 0,
+        limit: 2,
+        totalBytes: 100 * 1024,
+        moreGroup: null,
+      },
+    });
+
+    await screen.findByRole("button", { name: /Screen_Studio\.dmg/ });
+    await user.type(
+      screen.getByPlaceholderText(/Filter this folder/i),
+      "match",
+    );
+
+    const more = await screen.findByRole("button", { name: /4 more/i });
+    expect(
+      document.querySelectorAll(".child-row:not(.is-more-group)"),
+    ).toHaveLength(2);
+    expect(more).toHaveTextContent("10 KB");
+
+    await user.click(more);
+
+    await waitFor(() => {
+      expect(document.querySelectorAll(".child-row")).toHaveLength(
+        matches.length,
+      );
+    });
+    expect(screen.queryByRole("button", { name: /4 more/i })).toBeNull();
+  });
+
+  it("caps filtered matches again once the filter changes", async () => {
+    const user = userEvent.setup();
+    const matches = matchingRows();
+    apiMock.scanChildrenFiltered.mockResolvedValue(
+      childrenPage(matches, { total: matches.length, total_bytes: 21_000 }),
+    );
+    renderInspectorWith({
+      pageSlice: {
+        nodeId: 1,
+        offset: 0,
+        limit: 2,
+        totalBytes: 100 * 1024,
+        moreGroup: null,
+      },
+    });
+
+    const input = screen.getByPlaceholderText(/Filter this folder/i);
+    await user.type(input, "match");
+    const more = await screen.findByRole("button", { name: /4 more/i });
+    await user.click(more);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /4 more/i })).toBeNull();
+    });
+
+    await user.clear(input);
+    await user.type(input, "other");
+
+    expect(
+      await screen.findByRole("button", { name: /4 more/i }),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelectorAll(".child-row:not(.is-more-group)"),
+    ).toHaveLength(2);
+  });
+
+  it("reports the matches the cap hides to the chart", async () => {
+    const user = userEvent.setup();
+    const matches = matchingRows();
+    const onRowsChange = vi.fn();
+    const onHoverId = vi.fn();
+    apiMock.scanChildrenFiltered.mockResolvedValue(
+      childrenPage(matches, { total: matches.length, total_bytes: 21_000 }),
+    );
+    renderInspectorWith({
+      onRowsChange,
+      onHoverId,
+      pageSlice: {
+        nodeId: 1,
+        offset: 0,
+        limit: 2,
+        totalBytes: 100 * 1024,
+        moreGroup: null,
+      },
+    });
+
+    await user.type(
+      screen.getByPlaceholderText(/Filter this folder/i),
+      "match",
+    );
+    const more = await screen.findByRole("button", { name: /4 more/i });
+
+    await waitFor(() => {
+      expect(onRowsChange).toHaveBeenLastCalledWith(matches, {
+        ids: [22, 23, 24, 25],
+        count: 4,
+        bytes: 10_000,
+      });
+    });
+
+    await user.hover(more);
+    expect(onHoverId).toHaveBeenCalledWith(FILTER_MORE_NODE_ID);
+    await user.unhover(more);
+    expect(onHoverId).toHaveBeenCalledWith(null);
+
+    await user.click(more);
+    await waitFor(() => {
+      expect(onRowsChange).toHaveBeenLastCalledWith(matches, null);
+    });
   });
 
   it("queues a row dropped on the tray, then trashes it after asking", async () => {

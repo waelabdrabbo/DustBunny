@@ -251,6 +251,8 @@ pub struct ChildrenPage {
     pub scan_id: String,
     pub node_id: NodeId,
     pub total: usize,
+    /// Metric bytes across every match `total` counts; set for filtered pages.
+    pub total_bytes: Option<u64>,
     pub offset: usize,
     pub limit: usize,
     pub has_more: bool,
@@ -2227,6 +2229,7 @@ fn children_page(
         scan_id: scan_id.to_owned(),
         node_id: node,
         total,
+        total_bytes: None,
         offset,
         limit,
         has_more: end < total,
@@ -2258,6 +2261,7 @@ fn children_page_by_clauses(
         dustbunny_core::filter::FilterMetric::Allocated => tree.nodes[id as usize].allocated,
         dustbunny_core::filter::FilterMetric::Logical => tree.nodes[id as usize].size,
     };
+    let total_bytes: u64 = ids.iter().map(|id| bytes(*id)).sum();
     match sort {
         ChildSort::NameAsc => {
             ids.sort_unstable_by_key(|id| tree.name(*id));
@@ -2280,6 +2284,7 @@ fn children_page_by_clauses(
         scan_id: scan_id.to_owned(),
         node_id: node,
         total,
+        total_bytes: Some(total_bytes),
         offset,
         limit,
         has_more: end < total,
@@ -5271,6 +5276,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(page.total, 20);
+        assert_eq!(page.total_bytes, None);
         assert_eq!(page.rows.len(), 5);
         assert_eq!(page.rows[0].name, "entry-19");
         assert!(page.has_more);
@@ -5332,6 +5338,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn filtered_children_page_sums_every_match() {
+        let (tree, root) = ranked_tree(20);
+        let page = children_page_by_clauses(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            Some(0),
+            Some(5),
+            &[dustbunny_core::filter::FilterClause::Glob {
+                negated: false,
+                pattern: "entry-1".to_owned(),
+            }],
+            dustbunny_core::filter::FilterMetric::Allocated,
+            1,
+            false,
+        )
+        .unwrap();
+        assert_eq!(page.total, 10);
+        assert_eq!(page.rows.len(), 5);
+        assert!(page.has_more);
+        let matched: u64 = (10..20).map(|index| (index as u64 + 1) * 100).sum();
+        assert_eq!(page.total_bytes, Some(matched));
     }
 
     #[test]

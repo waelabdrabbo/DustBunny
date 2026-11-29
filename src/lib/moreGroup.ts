@@ -4,6 +4,18 @@ export const DEFAULT_INSPECTOR_ROW_HEIGHT = 48;
 export const MIN_ADAPTIVE_ITEMS = 4;
 export const MAX_ADAPTIVE_ITEMS = 48;
 
+/** The filtered chart's remainder slice; it has no tree row of its own. */
+export const FILTER_MORE_NODE_ID = -3;
+
+export interface FilteredRemainder {
+  /** Fetched rows the capped listing hides. */
+  ids: readonly number[];
+  /** Every match the listing folds away, fetched or not. */
+  count: number;
+  /** Metric bytes of those matches. */
+  bytes: number;
+}
+
 export interface MoreGroupFrame {
   /** Starting index in the folder's metric-sorted children for this page. */
   offset: number;
@@ -34,6 +46,76 @@ export function fitItemCount(
 export function groupPageLimit(groupCount: number, totalSlots: number): number {
   const slots = Math.max(2, totalSlots);
   return groupCount > slots ? slots - 1 : slots;
+}
+
+/** A chart child built from a folder row, for the filtered chart. */
+export function rowLayoutNode(row: NodeRow): LayoutNode {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    size: row.size,
+    allocated: row.allocated,
+    mtime: row.mtime,
+    file_count: row.file_count,
+    dir_count: 0,
+    flags: row.flags,
+    is_dir: row.is_dir,
+    is_other: false,
+    other_count: 0,
+    children: [],
+  };
+}
+
+/**
+ * The filtered chart's root: the base layout's kept children plus any matching
+ * rows it never listed, with the rows the capped listing hides replaced by one
+ * remainder slice.
+ */
+export function buildFilteredRowsNode(
+  base: LayoutNode,
+  rows: readonly NodeRow[],
+  remainder: FilteredRemainder | null,
+): LayoutNode {
+  const known = new Set(base.children.map((child) => child.id));
+  const extras = rows
+    .filter((row) => row.id >= 0 && !known.has(row.id))
+    .map(rowLayoutNode);
+  const hidden = new Set(remainder?.ids ?? []);
+  const kept = [...base.children, ...extras].filter(
+    (child) => !hidden.has(child.id),
+  );
+  if (!remainder && extras.length === 0) return base;
+  const children =
+    remainder && remainder.count > 0
+      ? [...kept, buildFilterRemainderNode(remainder)]
+      : kept;
+  return {
+    ...base,
+    size: children.reduce((sum, node) => sum + node.size, 0),
+    allocated: children.reduce((sum, node) => sum + node.allocated, 0),
+    file_count: children.reduce((sum, node) => sum + node.file_count, 0),
+    dir_count: children.filter((node) => node.is_dir).length,
+    children,
+  };
+}
+
+function buildFilterRemainderNode(remainder: FilteredRemainder): LayoutNode {
+  return {
+    id: FILTER_MORE_NODE_ID,
+    name: "",
+    kind: "other",
+    size: remainder.bytes,
+    allocated: remainder.bytes,
+    mtime: 0,
+    file_count: remainder.count,
+    dir_count: 0,
+    flags: 0,
+    is_dir: false,
+    is_other: true,
+    other_count: remainder.count,
+    children: [],
+  };
 }
 
 export function buildGroupLayoutNode(
