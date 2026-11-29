@@ -21,6 +21,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
+import { scanShare, useSteadyShare } from "@/lib/progress";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -44,6 +45,7 @@ import {
 import { useAppStore } from "@/lib/store";
 import { usePresence } from "@/lib/usePresence";
 import SearchField from "@/components/SearchField";
+import ProgressBar from "@/components/ProgressBar";
 import Notice from "@/components/Notice";
 import Tag from "@/components/Tag";
 import { LiveMark } from "@/components/LiveMark";
@@ -279,6 +281,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   });
   const indexReady = index.data?.state === "ready";
   const indexBuilding = index.data?.state === "building";
+  const indexShare = useSteadyShare(
+    scanShare(index.data?.progress),
+    indexBuilding ? "building" : null,
+  );
   const indexSyncing = index.data?.live_state === "syncing";
   const indexTimestamp = indexFreshnessTimestamp(index.data);
 
@@ -590,7 +596,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
               <p>{t("search.indexBody")}</p>
               {indexBuilding && index.data?.progress ? (
                 <div className="index-build-progress">
-                  <div className="progress-sweep" />
+                  <ProgressBar
+                    value={indexShare ?? 0}
+                    label={t("search.indexBuildingTitle")}
+                  />
                   <span>
                     {t("search.indexProgress", {
                       files: formatCount(

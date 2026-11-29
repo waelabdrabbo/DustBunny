@@ -118,6 +118,12 @@ pub struct ScanProgress {
     pub allocated: u64,
     pub total_files: u32,
     pub total_dirs: u32,
+    /// Directories found but not listed yet.
+    #[serde(default)]
+    pub dirs_pending: u64,
+    /// Bytes the source reports in use, when it can say; zero otherwise.
+    #[serde(default)]
+    pub expected_bytes: u64,
 }
 
 impl Default for ScanProgress {
@@ -144,6 +150,8 @@ impl Default for ScanProgress {
             allocated: 0,
             total_files: 0,
             total_dirs: 0,
+            dirs_pending: 0,
+            expected_bytes: 0,
         }
     }
 }
@@ -553,6 +561,7 @@ where
 
     let mut canceled = false;
     while pending > 0 {
+        accumulator.progress.dirs_pending = pending;
         if prepared.is_canceled() {
             canceled = true;
             break;
@@ -727,6 +736,7 @@ where
             accumulator.last_emit = now;
         }
     }
+    accumulator.progress.dirs_pending = 0;
 
     drop(job_tx);
     drop(result_tx);
@@ -1727,6 +1737,7 @@ mod tests {
         assert_eq!(outcome.status, ScanStatus::Complete);
         assert_eq!(outcome.progress.files, 480);
         assert!(outcome.progress.dirs_visited >= 121);
+        assert_eq!(outcome.progress.dirs_pending, 0);
         let tree = prepared.tree.read().unwrap();
         assert!(tree.ensure_consistent());
         drop(tree);

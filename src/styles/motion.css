@@ -211,13 +211,6 @@
   margin-block-start: var(--space-2-5);
 }
 
-/* ---------- Progress and bars ---------- */
-
-.update-progress-track span,
-.debloat-progress-track span {
-  transition: inline-size var(--motion-layout) var(--ease-out);
-}
-
 /* ---------- Drag-and-drop overlay ---------- */
 
 .drop-overlay {

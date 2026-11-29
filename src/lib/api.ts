@@ -306,6 +306,10 @@ export const api = {
       keepRule,
       preferFolder,
     }),
+  duplicatesCached: (scanId: string) =>
+    invoke<import("./types").DuplicateScanResult | null>("duplicates_cached", {
+      scanId,
+    }),
   duplicatesCancel: (scanId: string) =>
     invoke<void>("duplicates_cancel", { scanId }),
   duplicatesDeduplicateZeroLoss: (
@@ -704,6 +708,15 @@ export function onReclaimProgress(
 ): Promise<() => void> {
   return listenEvent<import("./types").ReclaimProgress>(
     "reclaim-progress",
+    handler,
+  );
+}
+
+export function onDuplicatesProgress(
+  handler: (event: import("./types").DuplicateProgressEvent) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").DuplicateProgressEvent>(
+    "duplicates-progress",
     handler,
   );
 }

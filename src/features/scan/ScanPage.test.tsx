@@ -562,20 +562,25 @@ describe("ScanPage header", () => {
     expect(bar).not.toHaveClass("is-indeterminate");
     expect(bar).toHaveAttribute("aria-valuenow", "50");
     expect(
-      bar.querySelector<HTMLElement>(".scan-progress-fill")?.style.inlineSize,
+      bar.querySelector<HTMLElement>(".progress-bar-fill")?.style.inlineSize,
     ).toBe("50%");
   });
 
-  it("keeps the bar sweeping when the scan has no volume to measure", async () => {
-    feed.summary = makeSummary("scanning");
+  it("measures a folder scan by the directories it has listed", async () => {
+    const summary = makeSummary("scanning");
+    summary.progress = {
+      ...summary.progress!,
+      dirs_visited: 30,
+      dirs_pending: 10,
+    };
+    feed.summary = summary;
     feed.layout = makeLayout("scanning");
     renderScanPage();
 
     const bar = await screen.findByRole("progressbar", {
       name: "Scan progress",
     });
-    expect(bar).toHaveClass("is-indeterminate");
-    expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(bar).toHaveAttribute("aria-valuenow", "75");
   });
 
   it("names a volume root in the breadcrumb instead of a bare slash", async () => {

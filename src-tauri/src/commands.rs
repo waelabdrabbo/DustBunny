@@ -19,10 +19,10 @@ use dustbunny_core::automation::{
 };
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
-    CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel, apply_duplicates,
-    apply_structural_clutter, clear_summary, collect_duplicate_candidates_for_env,
-    delete_paths_permanently, find_duplicates, plan_from_nodes_with_protected, read_journal_page,
-    read_summary, scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
+    CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel,
+    apply_structural_clutter, clear_summary, delete_paths_permanently,
+    plan_from_nodes_with_protected, read_journal_page, read_summary,
+    scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
     validate_path_for_cleanup_with_protected, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
@@ -32,10 +32,10 @@ use dustbunny_core::domain_cleaners::{
     scan_domain_cleaners,
 };
 use dustbunny_core::duplicates::{
-    DeduplicateMode, DuplicateCandidates, DuplicateKeepRule, DuplicateScanResult,
-    SimilarMediaOptions, ZeroLossDeduplicateResult, apply_keep_rule, collect_candidates_for_env,
-    deduplicate_group_zero_loss, is_similar_extension, scan_groups_with_options,
-    structural_clutter, thumbnail_data_url,
+    DeduplicateMode, DuplicateCandidates, DuplicateKeepRule, DuplicatePhase, DuplicateProgress,
+    DuplicateScanResult, SimilarMediaOptions, ZeroLossDeduplicateResult, apply_keep_rule,
+    collect_candidates_for_env, deduplicate_group_zero_loss, is_similar_extension,
+    scan_groups_with_options, structural_clutter, thumbnail_data_url,
 };
 use dustbunny_core::export::{
     ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_comparison,
@@ -2417,10 +2417,9 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
         {
             return Ok(cached.scan.clone());
         }
-        let options = DuplicateOptions::default();
         let thresholds = CleanupThresholds::from_settings(&state.settings());
         let environment = state.cleanup_environment();
-        let (mut scan, candidates) = {
+        let scan = {
             let tree = view
                 .tree
                 .read()
@@ -2429,13 +2428,8 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
                 scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds);
             let clutter = structural_clutter(&tree);
             apply_structural_clutter(&tree, &mut scan, clutter, &environment);
-            (
-                scan,
-                collect_duplicate_candidates_for_env(&tree, options.min_bytes, &environment),
-            )
+            scan
         };
-        let duplicates = find_duplicates(candidates, &view.id, &options);
-        apply_duplicates(&mut scan, duplicates);
         let scope = view
             .meta
             .lock()
@@ -2513,6 +2507,31 @@ pub async fn duplicates_scan(
         let effective_similar =
             similar_options.unwrap_or_else(|| state.settings().similar_media_options);
         let prefer_prefix = prefer_folder.as_deref().map(Path::new);
+        let last_emit = Mutex::new(None::<(Instant, DuplicatePhase)>);
+        let emit_progress = |progress: DuplicateProgress| {
+            let Ok(mut last) = last_emit.lock() else {
+                return;
+            };
+            let finished = progress.total > 0 && progress.done >= progress.total;
+            let due = match *last {
+                Some((at, phase)) => {
+                    phase != progress.phase
+                        || finished
+                        || at.elapsed() >= Duration::from_millis(100)
+                }
+                None => true,
+            };
+            if due {
+                *last = Some((Instant::now(), progress.phase));
+                let _ = app.emit(
+                    "duplicates-progress",
+                    DuplicatesProgressEvent {
+                        scan_id: view.id.clone(),
+                        progress,
+                    },
+                );
+            }
+        };
         let result = scan_groups_with_options(
             &view.id,
             candidates,
@@ -2522,6 +2541,7 @@ pub async fn duplicates_scan(
             keep_rule,
             prefer_prefix,
             &cancel,
+            &emit_progress,
         );
         if let Ok(mut slot) = state.duplicates_scans.lock() {
             slot.insert(view.id.clone(), Arc::new(result.clone()));
@@ -2530,6 +2550,40 @@ pub async fn duplicates_scan(
             slot.insert(view.id.clone(), revision);
         }
         Ok(result)
+    })
+    .await
+}
+
+#[derive(Clone, Serialize)]
+struct DuplicatesProgressEvent {
+    scan_id: String,
+    #[serde(flatten)]
+    progress: DuplicateProgress,
+}
+
+/// The last duplicate search for a scan, while the scan has not changed since.
+#[tauri::command]
+pub async fn duplicates_cached(
+    app: AppHandle,
+    scan_id: String,
+) -> ApiResult<Option<DuplicateScanResult>> {
+    off_thread("duplicates cached", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let revision = view.revision();
+        let current = state
+            .duplicates_revisions
+            .lock()
+            .ok()
+            .and_then(|slot| slot.get(&view.id).copied());
+        if current != Some(revision) {
+            return Ok(None);
+        }
+        Ok(state
+            .duplicates_scans
+            .lock()
+            .ok()
+            .and_then(|slot| slot.get(&view.id).map(|result| (**result).clone())))
     })
     .await
 }
@@ -5614,6 +5668,8 @@ fn run_privileged_scan(
             allocated: loaded.tree.total_allocated,
             total_files: loaded.tree.total_files,
             total_dirs: loaded.tree.total_dirs,
+            dirs_pending: 0,
+            expected_bytes: 0,
         };
         {
             let mut tree = prepared

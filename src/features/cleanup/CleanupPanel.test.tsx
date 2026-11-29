@@ -16,6 +16,7 @@ import type {
   CleanupScan,
   DuplicateGroupDetail,
   DuplicateMember,
+  DuplicateProgressEvent,
   DuplicateScanResult,
   Settings,
 } from "@/lib/types";
@@ -36,6 +37,10 @@ const apiMock = vi.hoisted(() => ({
   duplicatesScan: vi.fn(),
   duplicatesApplyRule: vi.fn(),
   duplicatesCancel: vi.fn(),
+  duplicatesCached: vi.fn().mockResolvedValue(null),
+  onDuplicatesProgress: vi.fn(),
+  trashInfo: vi.fn(),
+  trashOverview: vi.fn(),
   mediaThumbnail: vi.fn(),
   pickFolder: vi.fn(),
 }));
@@ -44,6 +49,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
+    onDuplicatesProgress: apiMock.onDuplicatesProgress,
     api: {
       ...actual.api,
       cleanupScan: apiMock.cleanupScan,
@@ -59,6 +65,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
       duplicatesScan: apiMock.duplicatesScan,
       duplicatesApplyRule: apiMock.duplicatesApplyRule,
       duplicatesCancel: apiMock.duplicatesCancel,
+      duplicatesCached: apiMock.duplicatesCached,
+      trashInfo: apiMock.trashInfo,
+      trashOverview: apiMock.trashOverview,
       mediaThumbnail: apiMock.mediaThumbnail,
       pickFolder: apiMock.pickFolder,
     },
@@ -270,6 +279,8 @@ const plan: CleanupPlan = {
   warnings: [],
 };
 
+let progressHandler: ((event: DuplicateProgressEvent) => void) | null = null;
+
 function renderPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -330,12 +341,216 @@ describe("CleanupPanel", () => {
     apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesApplyRule.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesCancel.mockResolvedValue(undefined);
+    apiMock.duplicatesCached.mockResolvedValue(null);
+    apiMock.trashInfo.mockResolvedValue({
+      supported: false,
+      items: 0,
+      bytes: 0,
+      restricted: false,
+    });
+    apiMock.trashOverview.mockResolvedValue(null);
+    apiMock.onDuplicatesProgress.mockImplementation(
+      async (handler: (event: DuplicateProgressEvent) => void) => {
+        progressHandler = handler;
+        return () => {
+          progressHandler = null;
+        };
+      },
+    );
     apiMock.mediaThumbnail.mockResolvedValue("data:image/png;base64,AAAA");
     apiMock.pickFolder.mockResolvedValue(null);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("lists the Trash on its own, without the generic cleanup list", async () => {
+    const trashFolder = item({
+      node_id: 40,
+      category: "trash",
+      safety: "risky",
+      name: ".Trash",
+      path: "/Users/me/.Trash",
+      is_dir: true,
+      size: 2048,
+      allocated: 2048,
+    });
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "trash",
+            label: "Trash",
+            count: 1,
+            bytes: 2048,
+            safe_bytes: 0,
+          },
+        ],
+        items: [trashFolder],
+      }),
+    );
+    apiMock.trashInfo.mockResolvedValue({
+      supported: true,
+      items: 2,
+      bytes: 2048,
+      restricted: false,
+    });
+    apiMock.trashOverview.mockResolvedValue({
+      supported: true,
+      total_items: 2,
+      total_bytes: 2048,
+      restricted: false,
+      volumes: [],
+      entries: [
+        {
+          name: "report.pdf",
+          path: "/Users/me/.Trash/report.pdf",
+          path_b64: "cmVwb3J0",
+          original_path: "/Users/me/Documents/report.pdf",
+          volume_mount: "/",
+          volume_name: "Macintosh HD",
+          is_dir: false,
+          bytes: 1024,
+          deleted_at: 1_700_000_000,
+          is_external: false,
+        },
+        {
+          name: "Old project",
+          path: "/Users/me/.Trash/Old project",
+          path_b64: "b2xk",
+          volume_mount: "/",
+          volume_name: "Macintosh HD",
+          is_dir: true,
+          bytes: 1024,
+          is_external: false,
+        },
+      ],
+    });
+    renderPanel();
+
+    expect(await screen.findByText("report.pdf")).toBeInTheDocument();
+    expect(screen.getByText("Old project")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(2);
+    expect(
+      screen.getByRole("button", { name: "Empty Trash" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Items in Trash")).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/Search files/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Deselect all" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Select for cleanup .Trash"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("waits for the user to start the duplicate search", async () => {
+    renderPanel();
+    const rail = await screen.findByRole("button", {
+      name: /Duplicate files.*Not checked yet/,
+    });
+    fireEvent.click(rail);
+
+    const start = await screen.findByRole("button", {
+      name: "Find duplicates",
+    });
+    expect(apiMock.duplicatesScan).not.toHaveBeenCalled();
+
+    fireEvent.click(start);
+    expect(apiMock.duplicatesScan).toHaveBeenCalledWith(
+      "scan-1",
+      false,
+      "oldest",
+      null,
+    );
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Find duplicates" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows search progress in the panel and the rail", async () => {
+    let finish: ((value: DuplicateScanResult) => void) | undefined;
+    apiMock.duplicatesScan.mockImplementationOnce(
+      () =>
+        new Promise<DuplicateScanResult>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
+    await waitFor(() => expect(progressHandler).not.toBeNull());
+
+    act(() => {
+      progressHandler?.({
+        scan_id: "scan-1",
+        phase: "exact",
+        done: 250,
+        total: 1000,
+      });
+    });
+    const bars = await screen.findAllByRole("progressbar", {
+      name: "Duplicate search progress",
+    });
+    expect(bars).toHaveLength(2);
+    for (const bar of bars) expect(bar).toHaveAttribute("aria-valuenow", "25");
+    expect(
+      screen.getByText(
+        (_, node) =>
+          node?.classList.contains("duplicate-progress-count") === true &&
+          node.textContent?.replace(/[\u2066-\u2069]/g, "") ===
+            "Compared 250 of 1,000 files",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Duplicate files.*Comparing… 25%/ }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      progressHandler?.({
+        scan_id: "scan-1",
+        phase: "similar",
+        done: 30,
+        total: 40,
+      });
+    });
+    for (const bar of screen.getAllByRole("progressbar")) {
+      expect(bar).toHaveAttribute("aria-valuenow", "75");
+    }
+    expect(screen.getByText("Looking for similar photos…")).toBeInTheDocument();
+
+    await act(async () => {
+      finish?.(dResult([dGroup()]));
+    });
+    await waitFor(() =>
+      expect(screen.queryAllByRole("progressbar")).toHaveLength(0),
+    );
+  });
+
+  it("restores the last duplicate search without searching again", async () => {
+    apiMock.duplicatesCached.mockResolvedValue(dResult([dGroup()]));
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
+    ).toBeInTheDocument();
+    expect(apiMock.duplicatesScan).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Search again" }),
+    ).toBeInTheDocument();
   });
 
   it("selects the first rail category and leaves safe items unchecked by default", async () => {
@@ -422,6 +637,9 @@ describe("CleanupPanel", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
 
     const group = await screen.findByRole("button", {
       name: /archive-a\.mov.*2 copies/,
@@ -464,6 +682,9 @@ describe("CleanupPanel", () => {
     renderPanel();
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
     );
     fireEvent.click(
       await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
@@ -582,6 +803,9 @@ describe("CleanupPanel", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
 
     expect(
       await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
@@ -650,6 +874,9 @@ describe("CleanupPanel", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
     expect(
       await screen.findByText(/Duplicate scanning reached its size limit/),
     ).toBeInTheDocument();
@@ -659,6 +886,9 @@ describe("CleanupPanel", () => {
     renderPanel();
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
     );
     fireEvent.click(
       await screen.findByRole("button", { name: /archive-a\.mov.*2 copies/ }),
@@ -708,6 +938,9 @@ describe("CleanupPanel", () => {
     renderPanel();
     fireEvent.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
     );
     expect(
       await screen.findByText(/Duplicate scanning reached its size limit/),
@@ -811,6 +1044,9 @@ describe("CleanupPanel", () => {
     await user.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
+    await user.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
 
     const group = await screen.findByRole("button", {
       name: /archive-a\.mov.*2 copies/,
@@ -875,6 +1111,9 @@ describe("CleanupPanel", () => {
     await user.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
     );
+    await user.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
     await screen.findByRole("button", {
       name: /archive-a\.mov.*2 copies/,
     });
@@ -896,16 +1135,25 @@ describe("CleanupPanel", () => {
       },
     });
 
-    await user.click(screen.getByLabelText("Include similar photos"));
+    await user.click(screen.getByRole("button", { name: "Search options" }));
+    const options = await screen.findByRole("dialog", {
+      name: "Duplicate search options",
+    });
+    await user.click(
+      within(options).getByRole("switch", { name: "Include similar photos" }),
+    );
+    await user.click(within(options).getByRole("button", { name: "Apply" }));
     expect(apiMock.duplicatesScan).toHaveBeenLastCalledWith(
       "scan-1",
       true,
       "oldest",
       null,
+      expect.objectContaining({ algorithm: "d_hash", threshold_pct: 90 }),
     );
+    expect(screen.getByText("Similar photos")).toBeInTheDocument();
     expect(
-      await screen.findByText("Comparing duplicates…"),
-    ).toBeInTheDocument();
+      await screen.findAllByText("Comparing duplicates…"),
+    ).not.toHaveLength(0);
     expect(apiMock.settingsSet).toHaveBeenCalledWith(
       expect.objectContaining({ similar_media_enabled: true }),
     );
@@ -917,9 +1165,7 @@ describe("CleanupPanel", () => {
       resolveScan?.(similarResult);
     });
     await waitFor(() =>
-      expect(
-        screen.queryByText("Comparing duplicates…"),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryAllByText("Comparing duplicates…")).toHaveLength(0),
     );
     expect(
       screen.getByText(/similar-photo pass reached its budget/),
@@ -958,6 +1204,9 @@ describe("CleanupPanel", () => {
     renderPanel();
     await user.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
     );
     const firstGroup = await screen.findByRole("button", {
       name: /archive-a\.mov.*2 copies/,

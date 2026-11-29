@@ -48,6 +48,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { api, isTauri } from "@/lib/api";
+import { scanShare, useSteadyShare } from "@/lib/progress";
 import { filterLayoutTree } from "@/lib/chartFilter";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -86,6 +87,7 @@ import Inspector from "./Inspector";
 import MillerColumnsView from "./MillerColumnsView";
 import ScanTableView from "./ScanTableView";
 import SearchField from "@/components/SearchField";
+import ProgressBar from "@/components/ProgressBar";
 import SplitResizer from "@/components/SplitResizer";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
@@ -719,16 +721,19 @@ export default function ScanPage() {
   const volumeLabel = singleRoot?.is_volume_root
     ? volumeName(volumes.data, singleRoot.display_path)
     : undefined;
-  const scannedShare = useMemo(() => {
-    if (!progress || !singleRoot?.is_volume_root) return null;
+  const volumeUsedBytes = useMemo(() => {
+    if (!singleRoot?.is_volume_root) return null;
     const volume = volumes.data?.find(
       (entry) =>
         entry.id === singleRoot.volume_id ||
         entry.mount === singleRoot.display_path,
     );
-    if (!volume || volume.used_bytes <= 0) return null;
-    return Math.min(1, progress.allocated / volume.used_bytes);
-  }, [progress, singleRoot, volumes.data]);
+    return volume && volume.used_bytes > 0 ? volume.used_bytes : null;
+  }, [singleRoot, volumes.data]);
+  const scannedShare = useSteadyShare(
+    scanShare(progress, volumeUsedBytes),
+    scanId,
+  );
   const focusDisplay = useMemo(() => {
     if (!focus) return focus;
     let next =
@@ -1452,30 +1457,11 @@ export default function ScanPage() {
                     </strong>
                   </span>
                 </div>
-                <div
-                  className={cn(
-                    "scan-progress-bar",
-                    scannedShare === null && "is-indeterminate",
-                  )}
-                  role="progressbar"
-                  aria-label={t("scan.progress")}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={
-                    scannedShare === null
-                      ? undefined
-                      : Math.round(scannedShare * 100)
-                  }
-                >
-                  <span
-                    className="scan-progress-fill"
-                    style={
-                      scannedShare === null
-                        ? undefined
-                        : { inlineSize: `${scannedShare * 100}%` }
-                    }
-                  />
-                </div>
+                <ProgressBar
+                  className="scan-progress-bar"
+                  value={scannedShare ?? 0}
+                  label={t("scan.progress")}
+                />
                 <div className="scan-progress-figures">
                   <span>
                     {t("scan.filesScanned", {

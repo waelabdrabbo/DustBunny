@@ -27,6 +27,8 @@
   --negative-ink: #2a0d0b;
   --negative-soft: #2a1618;
   --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --hover-overlay: color-mix(in srgb, var(--text) 10%, transparent);
+  --press-overlay: color-mix(in srgb, var(--text) 15%, transparent);
   --warning: #ffa168;
   --warning-mark: var(--brand-orange);
   --info: #8db9f7;
@@ -144,6 +146,8 @@
   --negative-ink: #ffffff;
   --negative-soft: #fbe9e5;
   --row-hover: color-mix(in srgb, var(--brand-navy) 5%, transparent);
+  --hover-overlay: color-mix(in srgb, var(--brand-navy) 8%, transparent);
+  --press-overlay: color-mix(in srgb, var(--brand-navy) 12%, transparent);
   --warning: #94471a;
   --warning-mark: #d95c22;
   --info: #2b5ea8;
@@ -562,12 +566,12 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .text-button:hover:not(:disabled) {
-  background: var(--row-hover);
+  background: var(--hover-overlay);
   color: var(--text);
 }
 
 .text-button:active:not(:disabled) {
-  background: var(--active);
+  background: var(--press-overlay);
   color: var(--text);
 }
 
@@ -866,7 +870,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .button.ghost:hover:not(:disabled) {
-  background: var(--control-bg);
+  background: var(--hover-overlay);
   color: var(--text);
 }
 
@@ -876,7 +880,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .button.subtle:hover:not(:disabled) {
-  background: var(--control-bg);
+  background: var(--hover-overlay);
   color: var(--text);
 }
 
@@ -950,7 +954,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .icon-button:hover:not(:disabled) {
-  background: var(--control-bg);
+  background: var(--hover-overlay);
   color: var(--text);
 }
 
@@ -968,7 +972,10 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
   background: transparent;
 }
 
-.icon-button.borderless:hover:not(:disabled),
+.icon-button.borderless:hover:not(:disabled) {
+  background: var(--hover-overlay);
+}
+
 .recent-row:hover,
 .child-main:hover,
 .history-table-row:hover,
@@ -2288,10 +2295,6 @@ input[type="radio"]:active:not(:disabled) {
   background: var(--field-bg);
 }
 
-.root-row .icon-button:hover:not(:disabled) {
-  background: var(--active);
-}
-
 .root-path {
   flex: 1;
   min-width: 0;
@@ -2592,55 +2595,8 @@ input[type="radio"]:active:not(:disabled) {
   flex: 0 0 auto;
 }
 
-.progress-sweep {
-  position: relative;
-  overflow: hidden;
-  height: 2px;
-  margin-block: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--border);
-}
-
-.progress-sweep::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  inline-size: 40%;
-  border-radius: inherit;
-  background: var(--accent);
-  animation: sweep-slide 1.5s var(--ease-standard) infinite;
-}
-
-@keyframes sweep-slide {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(350%);
-  }
-}
-
 .scan-progress-bar {
-  position: relative;
-  overflow: hidden;
-  block-size: 4px;
   margin-block: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--track);
-}
-
-.scan-progress-fill {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: inline-size var(--motion-base) var(--ease-out);
-}
-
-.scan-progress-bar.is-indeterminate .scan-progress-fill {
-  inline-size: 40%;
-  animation: sweep-slide 1.5s var(--ease-standard) infinite;
 }
 
 .scan-progress-figures {
@@ -5231,7 +5187,7 @@ button.chip:hover svg {
   margin-block-start: var(--space-1);
 }
 
-.cleanup-scan-card .progress-sweep {
+.cleanup-scan-card .scan-progress-bar {
   margin-block: var(--space-0-5);
 }
 
@@ -5707,7 +5663,7 @@ button.chip:hover svg {
   margin-block-start: var(--space-2-5);
 }
 
-.index-build-progress span {
+.index-build-progress > span {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
@@ -5817,7 +5773,7 @@ button.chip:hover svg {
   gap: var(--space-2);
 }
 
-.index-build-status span {
+.index-build-status > span {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
@@ -5838,6 +5794,23 @@ button.chip:hover svg {
   flex: 0 1 auto;
   max-block-size: 100%;
   min-block-size: 0;
+}
+
+.progress-bar {
+  position: relative;
+  overflow: hidden;
+  block-size: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.progress-bar-fill {
+  display: block;
+  block-size: 100%;
+  inline-size: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: inline-size var(--motion-base) var(--ease-out);
 }
 
 .inline-loading {
@@ -5988,6 +5961,15 @@ button.chip:hover svg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cleanup-cat-progress {
+  align-self: stretch;
+  margin-block-start: var(--space-1);
+}
+
+.cleanup-cat:has(.cleanup-cat-progress) .cleanup-cat-copy {
+  flex: 1;
 }
 
 .cleanup-ledger {
@@ -7397,20 +7379,6 @@ button.chip:hover svg {
   font-variant-numeric: tabular-nums;
 }
 
-.update-progress-track {
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.update-progress-track span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: inherit;
-}
-
 .update-installed {
   display: flex;
   align-items: center;
@@ -7874,13 +7842,12 @@ button.chip:hover svg {
 
 .cleanup-trash-bar {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3-5);
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  margin-block-end: var(--space-2-5);
+  padding: var(--space-2) var(--space-4);
+  background: color-mix(in srgb, var(--surface-sunken) 35%, transparent);
 }
 
 .cleanup-trash-copy strong {
@@ -7929,26 +7896,38 @@ button.chip:hover svg {
   min-inline-size: 0;
 }
 
-.cleanup-duplicates-actions {
+.cleanup-duplicates-end {
   display: flex;
   align-items: center;
-  gap: var(--space-3-5);
+  gap: var(--space-1-5);
   margin-inline-start: auto;
 }
 
-.cleanup-similar-toggle {
-  display: inline-flex;
+.duplicate-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-pill);
-  color: var(--text-soft);
-  font-size: var(--fs-meta);
-  transition: background-color var(--motion-fast) var(--ease-standard);
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4) var(--space-4-5);
 }
 
-.cleanup-similar-toggle:hover {
-  background: var(--row-hover);
+.duplicate-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  grid-column: 1 / -1;
+  font-size: var(--fs-meta);
+}
+
+.duplicate-progress-count {
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.duplicate-start {
+  margin: var(--space-4) var(--space-4-5);
 }
 
 .duplicate-scan-status {
@@ -8176,11 +8155,19 @@ button.chip:hover svg {
 }
 
 .cleanup-rule-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12rem;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
   font-size: var(--fs-body);
+}
+
+.cleanup-rule-row > .select-trigger {
+  inline-size: 100%;
+}
+
+.cleanup-rule-row > .switch {
+  justify-self: end;
 }
 
 .cleanup-history-dialog {
@@ -9152,7 +9139,62 @@ button.chip:hover svg {
 }
 
 .trash-browser {
-  margin-block-end: var(--space-3);
+  padding-block: var(--space-2);
+}
+
+.trash-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.trash-section .section-heading {
+  padding-inline: var(--space-4);
+}
+
+.trash-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 52px;
+  padding: var(--space-1-5) var(--space-4);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.trash-row:hover {
+  background: var(--row-hover);
+}
+
+.trash-row-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.trash-row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--fs-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-row-path {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pro-cleanup-card {
@@ -9303,13 +9345,4 @@ button.chip:hover svg {
   gap: var(--space-3);
   padding: var(--space-1) var(--space-2);
   font-size: var(--fs-meta);
-}
-
-.cleanup-similar-options {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-  inline-size: 100%;
-  padding-block-start: var(--space-1);
 }

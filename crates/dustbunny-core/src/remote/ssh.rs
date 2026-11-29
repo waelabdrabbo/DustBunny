@@ -651,6 +651,7 @@ where
                 match result {
                     Ok(entries) => {
                         state.progress.dirs_visited = state.progress.dirs_visited.saturating_add(1);
+                        state.progress.dirs_pending = (queue.len() + in_flight.len()) as u64;
                         let has_globs = !globs.is_empty();
                         let trimmed_display = display.trim_end_matches('/');
                         let mut batch = Vec::with_capacity(entries.len());

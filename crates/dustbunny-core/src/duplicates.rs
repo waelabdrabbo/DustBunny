@@ -144,6 +144,52 @@ pub struct SimilarScanSummary {
     pub duration_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicatePhase {
+    Exact,
+    Similar,
+}
+
+/// How far a duplicate search has come. `total` is zero while the phase cannot
+/// say how much work remains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateProgress {
+    pub phase: DuplicatePhase,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// Counts similar-media files as the workers start them. The total begins as
+/// every raw candidate and shrinks to each filtered pool once it is known, so
+/// the share only moves forward.
+struct SimilarTracker<'a> {
+    progress: &'a (dyn Fn(DuplicateProgress) + Sync),
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl SimilarTracker<'_> {
+    fn settle(&self, raw: usize, pool: usize) {
+        self.total
+            .fetch_sub(raw.saturating_sub(pool) as u64, AtomicOrdering::Relaxed);
+        self.report(self.done.load(AtomicOrdering::Relaxed));
+    }
+
+    fn step(&self) {
+        let done = self.done.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+        self.report(done);
+    }
+
+    fn report(&self, done: u64) {
+        (self.progress)(DuplicateProgress {
+            phase: DuplicatePhase::Similar,
+            done,
+            total: self.total.load(AtomicOrdering::Relaxed).max(done),
+        });
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DuplicateScanResult {
     pub scan_id: String,
@@ -473,7 +519,7 @@ pub fn find_duplicates(
     scan_id: &str,
     options: &DuplicateOptions,
 ) -> DuplicateScan {
-    let pass = exact_groups(candidates, options, None, options.max_items);
+    let pass = exact_groups(candidates, options, None, options.max_items, &|_| {});
     let mut items = Vec::new();
     let mut truncated = pass.truncated;
     'groups: for group in &pass.groups {
@@ -563,6 +609,7 @@ pub fn scan_groups_from_candidates(
         keep_rule,
         prefer_prefix,
         cancel,
+        &|_| {},
     )
 }
 
@@ -576,9 +623,16 @@ pub fn scan_groups_with_options(
     keep_rule: DuplicateKeepRule,
     prefer_prefix: Option<&Path>,
     cancel: &AtomicBool,
+    progress: &(dyn Fn(DuplicateProgress) + Sync),
 ) -> DuplicateScanResult {
     let started = Instant::now();
-    let exact = exact_groups(candidates.exact, options, Some(cancel), options.max_items);
+    let exact = exact_groups(
+        candidates.exact,
+        options,
+        Some(cancel),
+        options.max_items,
+        progress,
+    );
     let mut groups = Vec::with_capacity(exact.groups.len());
     for group in &exact.groups {
         groups.push(exact_group_detail((groups.len() + 1) as u64, group));
@@ -603,6 +657,7 @@ pub fn scan_groups_with_options(
             &exact_excluded,
             similar_options,
             cancel,
+            progress,
         )
     } else {
         (
@@ -717,6 +772,8 @@ struct ExactPass {
     groups: Vec<Vec<DuplicateCandidate>>,
     truncated: bool,
     hashed_files: usize,
+    #[cfg(test)]
+    hashed_bytes: u64,
 }
 
 fn exact_groups(
@@ -724,6 +781,7 @@ fn exact_groups(
     options: &DuplicateOptions,
     cancel: Option<&AtomicBool>,
     max_groups: usize,
+    progress: &dyn Fn(DuplicateProgress),
 ) -> ExactPass {
     let mut by_size: HashMap<u64, Vec<DuplicateCandidate>> = HashMap::new();
     for candidate in candidates {
@@ -753,8 +811,22 @@ fn exact_groups(
     let mut truncated = false;
     let mut hashed_files = 0usize;
     let mut hashed_bytes = 0u64;
+    let total = size_groups
+        .iter()
+        .map(|(_, files)| files.len() as u64)
+        .sum();
+    let mut done = 0u64;
+    let report = |done: u64| {
+        progress(DuplicateProgress {
+            phase: DuplicatePhase::Exact,
+            done,
+            total,
+        })
+    };
 
     'groups: for (_, files) in size_groups {
+        report(done);
+        done += files.len() as u64;
         if matched.len() >= max_groups || canceled(cancel) {
             truncated = true;
             break;
@@ -765,12 +837,29 @@ fn exact_groups(
             break;
         }
         let file_size = files[0].size.max(1);
-        let candidates = without_hardlink_siblings(files);
+        let sampled = file_size > HEAD_SAMPLE_BYTES as u64;
+        let read_cost = if sampled {
+            2 * HEAD_SAMPLE_BYTES as u64
+        } else {
+            file_size
+        };
+        let affordable =
+            usize::try_from(options.max_bytes.saturating_sub(hashed_bytes) / read_cost)
+                .unwrap_or(usize::MAX);
+        if affordable < 2 {
+            truncated = true;
+            continue;
+        }
+        let mut candidates = without_hardlink_siblings(files);
         if candidates.len() < 2 {
             continue;
         }
+        if candidates.len() > affordable {
+            candidates.truncate(affordable);
+            truncated = true;
+        }
 
-        let to_hash: Vec<DuplicateCandidate> = if file_size > HEAD_SAMPLE_BYTES as u64 {
+        let to_hash: Vec<DuplicateCandidate> = if sampled {
             let (sample_hashes, sample_bytes, sample_canceled) =
                 parallel_head_tail_blake3(&candidates, file_size, cancel);
             hashed_bytes = hashed_bytes.saturating_add(sample_bytes);
@@ -844,10 +933,13 @@ fn exact_groups(
         }
     }
 
+    report(done);
     ExactPass {
         groups: matched,
         truncated,
         hashed_files,
+        #[cfg(test)]
+        hashed_bytes,
     }
 }
 
@@ -1377,8 +1469,26 @@ fn run_similar_media(
     exact_members: &HashSet<NodeId>,
     options: SimilarMediaOptions,
     cancel: &AtomicBool,
+    progress: &(dyn Fn(DuplicateProgress) + Sync),
 ) -> (Vec<SimilarCluster>, SimilarScanSummary) {
     let started = Instant::now();
+    let raw_total = image_candidates.len()
+        + if options.include_video {
+            video_candidates.len()
+        } else {
+            0
+        }
+        + if options.include_audio {
+            audio_candidates.len()
+        } else {
+            0
+        };
+    let tracker = SimilarTracker {
+        progress,
+        done: AtomicU64::new(0),
+        total: AtomicU64::new(raw_total as u64),
+    };
+    tracker.report(0);
     let max_distance = options.max_distance();
     let mut summary = SimilarScanSummary {
         enabled: true,
@@ -1402,6 +1512,7 @@ fn run_similar_media(
         options.algorithm,
         max_distance,
         cancel,
+        &tracker,
     );
     summary.scanned_images = img_scanned;
     summary.truncated |= img_trunc;
@@ -1414,6 +1525,7 @@ fn run_similar_media(
             options.algorithm,
             max_distance,
             cancel,
+            &tracker,
         );
         summary.scanned_videos = vid_scanned;
         summary.truncated |= vid_trunc;
@@ -1421,8 +1533,13 @@ fn run_similar_media(
     }
 
     if options.include_audio && !cancel.load(AtomicOrdering::Relaxed) {
-        let (aud_clusters, aud_scanned, aud_trunc) =
-            run_similar_audios(audio_candidates, exact_members, max_distance, cancel);
+        let (aud_clusters, aud_scanned, aud_trunc) = run_similar_audios(
+            audio_candidates,
+            exact_members,
+            max_distance,
+            cancel,
+            &tracker,
+        );
         summary.scanned_audios = aud_scanned;
         summary.truncated |= aud_trunc;
         all_clusters.extend(aud_clusters);
@@ -1475,7 +1592,9 @@ fn run_similar_images(
     algorithm: PerceptualHashAlgorithm,
     max_distance: u32,
     cancel: &AtomicBool,
+    tracker: &SimilarTracker<'_>,
 ) -> (Vec<SimilarCluster>, usize, bool) {
+    let raw = candidates.len();
     let (images, mut truncated) = filter_similar_pool(
         candidates,
         exact_members,
@@ -1484,6 +1603,7 @@ fn run_similar_images(
         is_similar_extension,
     );
     let count = images.len();
+    tracker.settle(raw, count);
     if count == 0 {
         return (Vec::new(), 0, truncated);
     }
@@ -1507,6 +1627,7 @@ fn run_similar_images(
                     let Some(candidate) = images.get(index) else {
                         break;
                     };
+                    tracker.step();
                     let cost = candidate.size.max(1);
                     let previous = read_bytes.fetch_add(cost, AtomicOrdering::Relaxed);
                     if previous.saturating_add(cost) > SIMILAR_MAX_BYTES {
@@ -1550,7 +1671,9 @@ fn run_similar_videos(
     algorithm: PerceptualHashAlgorithm,
     max_distance: u32,
     cancel: &AtomicBool,
+    tracker: &SimilarTracker<'_>,
 ) -> (Vec<SimilarCluster>, usize, bool) {
+    let raw = candidates.len();
     let (videos, mut truncated) = filter_similar_pool(
         candidates,
         exact_members,
@@ -1559,6 +1682,7 @@ fn run_similar_videos(
         is_video_extension,
     );
     let count = videos.len();
+    tracker.settle(raw, count);
     if count < 2 {
         return (Vec::new(), 0, truncated);
     }
@@ -1578,6 +1702,7 @@ fn run_similar_videos(
                     let Some(candidate) = videos.get(index) else {
                         break;
                     };
+                    tracker.step();
                     if let Ok((hash, dimensions)) = video_keyframe_hash(&candidate.path, algorithm)
                         && let Ok(mut slot) = results.lock()
                         && let Some(slot) = slot.get_mut(index)
@@ -1614,7 +1739,9 @@ fn run_similar_audios(
     exact_members: &HashSet<NodeId>,
     max_distance: u32,
     cancel: &AtomicBool,
+    tracker: &SimilarTracker<'_>,
 ) -> (Vec<SimilarCluster>, usize, bool) {
+    let raw = candidates.len();
     let (audios, truncated) = filter_similar_pool(
         candidates,
         exact_members,
@@ -1623,6 +1750,7 @@ fn run_similar_audios(
         is_audio_extension,
     );
     let count = audios.len();
+    tracker.settle(raw, count);
     if count < 2 {
         return (Vec::new(), 0, truncated);
     }
@@ -1642,6 +1770,7 @@ fn run_similar_audios(
                     let Some(candidate) = audios.get(index) else {
                         break;
                     };
+                    tracker.step();
                     if let Ok(hash) = audio_envelope_hash(&candidate.path)
                         && let Ok(mut slot) = results.lock()
                         && let Some(slot) = slot.get_mut(index)
@@ -2362,7 +2491,42 @@ fn node_path_is_protected(tree: &Tree, id: NodeId) -> bool {
 }
 
 fn is_broken_symlink(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok() && std::fs::metadata(path).is_err()
+    std::fs::metadata(path).is_err() && std::fs::symlink_metadata(path).is_ok()
+}
+
+fn broken_symlink_ids(tree: &Tree) -> HashSet<NodeId> {
+    let links: Vec<(NodeId, PathBuf)> = tree
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            let id = index as NodeId;
+            (node.kind == EntryKind::Symlink
+                && !node.dead
+                && id != tree.root_id
+                && !tree.is_root(id)
+                && !node_path_is_protected(tree, id))
+            .then(|| (id, tree.path(id)))
+        })
+        .collect();
+    let next = AtomicUsize::new(0);
+    let broken = Mutex::new(HashSet::new());
+    std::thread::scope(|scope| {
+        for _ in 0..similar_workers().min(links.len()) {
+            scope.spawn(|| {
+                let mut found = Vec::new();
+                while let Some((id, path)) = links.get(next.fetch_add(1, AtomicOrdering::Relaxed)) {
+                    if is_broken_symlink(path) {
+                        found.push(*id);
+                    }
+                }
+                if let Ok(mut guard) = broken.lock() {
+                    guard.extend(found);
+                }
+            });
+        }
+    });
+    broken.into_inner().unwrap_or_default()
 }
 
 /// Empty directories and dangling symlinks that are safe to surface. Package
@@ -2372,6 +2536,7 @@ pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
     let mut broken_symlinks = Vec::new();
     let mut bytes = 0u64;
     let mut truncated = false;
+    let broken = broken_symlink_ids(tree);
     for id in (0..tree.nodes.len() as NodeId).rev() {
         let node = &tree.nodes[id as usize];
         if node.dead || id == tree.root_id || tree.is_root(id) {
@@ -2379,19 +2544,16 @@ pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
         }
         match node.kind {
             EntryKind::Directory => {
-                if tree.child_count(id) != 0 {
+                if tree.child_count(id) != 0 || node_path_is_protected(tree, id) {
                     continue;
                 }
             }
             EntryKind::Symlink => {
-                if !is_broken_symlink(&tree.path(id)) {
+                if !broken.contains(&id) {
                     continue;
                 }
             }
             _ => continue,
-        }
-        if node_path_is_protected(tree, id) {
-            continue;
         }
         match node.kind {
             EntryKind::Directory => {
@@ -2489,6 +2651,76 @@ mod tests {
     use base64::Engine as _;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sample_reads_stay_within_the_byte_budget() {
+        let root = temp_root("dup-budget");
+        fs::create_dir_all(&root).unwrap();
+        let size = HEAD_SAMPLE_BYTES * 3;
+        let candidates: Vec<DuplicateCandidate> = (0..40)
+            .map(|index| {
+                let path = root.join(format!("copy-{index}.bin"));
+                fs::write(&path, vec![9u8; size]).unwrap();
+                DuplicateCandidate {
+                    node_id: index,
+                    name: format!("copy-{index}.bin"),
+                    path,
+                    size: size as u64,
+                    allocated: size as u64,
+                    mtime: 0,
+                }
+            })
+            .collect();
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_bytes: 10 * 2 * HEAD_SAMPLE_BYTES as u64,
+            ..DuplicateOptions::default()
+        };
+        let pass = exact_groups(candidates, &options, None, options.max_items, &|_| {});
+        assert!(pass.truncated);
+        assert!(pass.hashed_bytes <= options.max_bytes);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn exact_progress_counts_every_candidate_once() {
+        let root = temp_root("dup-progress");
+        fs::create_dir_all(&root).unwrap();
+        let candidates: Vec<DuplicateCandidate> = (0..6u32)
+            .map(|index| {
+                let size = 4096 * (1 + index as usize % 3);
+                let path = root.join(format!("file-{index}.bin"));
+                fs::write(&path, vec![index as u8 % 3; size]).unwrap();
+                DuplicateCandidate {
+                    node_id: index,
+                    name: format!("file-{index}.bin"),
+                    path,
+                    size: size as u64,
+                    allocated: size as u64,
+                    mtime: 0,
+                }
+            })
+            .collect();
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            ..DuplicateOptions::default()
+        };
+        let reports = std::cell::RefCell::new(Vec::new());
+        let pass = exact_groups(candidates, &options, None, options.max_items, &|event| {
+            reports.borrow_mut().push(event)
+        });
+        assert_eq!(pass.groups.len(), 3);
+        let reports = reports.into_inner();
+        assert!(
+            reports
+                .iter()
+                .all(|event| event.phase == DuplicatePhase::Exact)
+        );
+        assert!(reports.windows(2).all(|pair| pair[0].done <= pair[1].done));
+        let last = reports.last().unwrap();
+        assert_eq!((last.done, last.total), (6, 6));
+        let _ = fs::remove_dir_all(root);
+    }
 
     fn temp_root(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -3253,6 +3485,7 @@ mod tests {
             DuplicateKeepRule::Oldest,
             None,
             &cancel,
+            &|_| {},
         );
         assert_eq!(result.similar.scanned_audios, 2);
         assert!(

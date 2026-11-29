@@ -8,8 +8,15 @@ import type { CloudConnectEvent } from "@/lib/types";
 import { useHeldValue } from "@/lib/useHeldValue";
 
 import Button from "@/components/Button";
+import ProgressBar from "@/components/ProgressBar";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
+
+const CONNECT_STEPS: Record<string, number> = {
+  starting: 1 / 3,
+  authorizing: 2 / 3,
+  finished: 1,
+};
 interface Props {
   open: boolean;
   provider: string;
@@ -105,7 +112,10 @@ export default function CloudConnectDialog({
               <p className="cloud-connect-state">
                 {t(`connections.connectState.${state}`)}
               </p>
-              <div className="progress-sweep" />
+              <ProgressBar
+                value={CONNECT_STEPS[state] ?? 0}
+                label={t(`connections.connectState.${state}`)}
+              />
               {event?.url ? (
                 <Button
                   type="button"

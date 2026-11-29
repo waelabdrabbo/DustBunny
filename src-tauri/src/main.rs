@@ -211,6 +211,7 @@ fn main() {
             commands::reclaim_evict_cloud,
             commands::reclaim_cancel,
             commands::duplicates_scan,
+            commands::duplicates_cached,
             commands::duplicates_apply_rule,
             commands::duplicates_cancel,
             commands::duplicates_deduplicate_zero_loss,

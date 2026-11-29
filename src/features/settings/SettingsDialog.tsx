@@ -30,6 +30,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri, onUpdateProgress } from "@/lib/api";
+import { scanShare, useSteadyShare } from "@/lib/progress";
 import { copyPath } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
@@ -45,6 +46,7 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useHeldValue } from "@/lib/useHeldValue";
 import TextField from "@/components/TextField";
+import ProgressBar from "@/components/ProgressBar";
 import Select from "@/components/Select";
 import ScanSettingsFields from "@/features/scan/ScanSettingsFields";
 import { AccessSettings } from "@/features/access/AccessNotice";
@@ -180,6 +182,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     queryKey: ["indexStatus"],
     queryFn: api.indexStatus,
   });
+  const indexShare = useSteadyShare(
+    scanShare(indexStatus.data?.progress),
+    indexStatus.data?.state === "building" ? "building" : null,
+  );
   const shortcutStatus = useQuery({
     queryKey: ["shortcutStatus"],
     queryFn: api.shortcutStatus,
@@ -1535,7 +1541,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                   {indexStatus.data?.state === "building" &&
                   indexStatus.data.progress ? (
                     <div className="index-build-status">
-                      <div className="progress-sweep" />
+                      <ProgressBar
+                        value={indexShare ?? 0}
+                        label={t("search.indexBuildingTitle")}
+                      />
                       <span>
                         {t("settings.indexProgress", {
                           files: formatCount(
@@ -1713,15 +1722,14 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             : ""}
                         </span>
                       </div>
-                      <div className="update-progress-track">
-                        <span
-                          style={{
-                            inlineSize: updateProgress.total
-                              ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
-                              : "35%",
-                          }}
+                      {updateProgress.total ? (
+                        <ProgressBar
+                          value={
+                            updateProgress.downloaded / updateProgress.total
+                          }
+                          label={t("settings.downloading")}
                         />
-                      </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {updateState === "installed" ? (

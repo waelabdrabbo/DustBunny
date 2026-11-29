@@ -503,17 +503,3 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.reclaim-progress-track {
-  block-size: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
-  overflow: hidden;
-}
-
-.reclaim-progress-track span {
-  display: block;
-  block-size: 100%;
-  background: var(--accent);
-  transition: inline-size 120ms ease;
-}

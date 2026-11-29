@@ -74,6 +74,8 @@ const required = [
   "--negative-ink",
   "--negative-soft",
   "--row-hover",
+  "--hover-overlay",
+  "--press-overlay",
   "--warning",
   "--warning-mark",
   "--info",
@@ -167,6 +169,16 @@ describe("theme palette", () => {
         expect(ratio(tokens, "--accent-text", ground)).toBeGreaterThanOrEqual(
           4.5,
         );
+      }
+    },
+  );
+
+  it.each(["light", "dark"] as const)(
+    "draws %s control hovers as an overlay on whatever ground they sit on",
+    (name) => {
+      const tokens = themes[name];
+      for (const token of ["--hover-overlay", "--press-overlay"] as const) {
+        expect(value(tokens, token)).toMatch(/transparent\)$/);
       }
     },
   );

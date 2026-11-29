@@ -8,6 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "@/lib/errors";
+import { scanShare, useSteadyShare } from "@/lib/progress";
 import {
   compactPath,
   formatBytes,
@@ -25,6 +26,7 @@ import { useSmartCleanup } from "./useSmartCleanup";
 import AccessNotice from "@/features/access/AccessNotice";
 
 import BrandIllustration from "@/components/BrandIllustration";
+import ProgressBar from "@/components/ProgressBar";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
@@ -70,6 +72,7 @@ export default function CleanupPage() {
 
   const summary = scan.data;
   const progress = summary?.progress;
+  const share = useSteadyShare(scanShare(progress), scanId);
   const roots = summary?.roots.map((root) => root.display_path) ?? [];
   const rootPath = roots.join(", ");
   const singleRoot = roots.length === 1 ? roots[0] : undefined;
@@ -264,7 +267,11 @@ export default function CleanupPage() {
                 : ""}
             </span>
           </div>
-          <div className="progress-sweep" />
+          <ProgressBar
+            className="scan-progress-bar"
+            value={share ?? 0}
+            label={t("scan.progress")}
+          />
           {progress ? (
             <div className="scan-progress-figures">
               <span>

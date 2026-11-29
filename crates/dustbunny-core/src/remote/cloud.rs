@@ -16,6 +16,7 @@ use globset::{GlobSet, GlobSetBuilder};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,9 +41,23 @@ where
     })?;
     let about_bin = bin.clone();
     let about_remote = remote.clone();
+    let expected_bytes = Arc::new(AtomicU64::new(0));
+    let about_expected = Arc::clone(&expected_bytes);
     let about_handle = thread::Builder::new()
         .name("dustbunny-rclone-about".to_owned())
-        .spawn(move || rclone::about(&about_bin, &about_remote))
+        .spawn(move || {
+            let quota = rclone::about(&about_bin, &about_remote);
+            if let Some(quota) = &quota {
+                let used = quota.used.unwrap_or_else(|| {
+                    quota
+                        .total
+                        .unwrap_or(0)
+                        .saturating_sub(quota.free.unwrap_or(0))
+                });
+                about_expected.store(used, Ordering::Relaxed);
+            }
+            quota
+        })
         .ok();
     let args = rclone::scan_args_for(&remote, &path, provider.as_deref());
     let mut command = rclone::command(&bin);
@@ -148,6 +163,7 @@ where
                             let _ = child.kill();
                             break;
                         }
+                        state.progress.expected_bytes = expected_bytes.load(Ordering::Relaxed);
                         state.maybe_emit(prepared, &mut on_progress, false);
                     }
                 }
@@ -164,6 +180,7 @@ where
                     let _ = child.kill();
                     break;
                 }
+                state.progress.expected_bytes = expected_bytes.load(Ordering::Relaxed);
                 state.maybe_emit(prepared, &mut on_progress, false);
                 if last_item.elapsed() > Duration::from_secs(30)
                     && child.try_wait().ok().flatten().is_some()

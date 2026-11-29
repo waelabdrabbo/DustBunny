@@ -11,17 +11,19 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  ArrowClockwiseIcon,
   ArrowSquareOutIcon,
   CheckIcon,
   ClockCounterClockwiseIcon,
   DownloadSimpleIcon,
   FolderOpenIcon,
+  GearSixIcon,
   SlidersHorizontalIcon,
   WarningIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import { api, onDuplicatesProgress } from "@/lib/api";
 import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -67,6 +69,7 @@ import type {
   DuplicateGroupDetail,
   DuplicateKeepRule,
   DuplicateMember,
+  DuplicateProgressEvent,
   DuplicateScanResult,
   FileType,
   PerceptualHashAlgorithm,
@@ -74,7 +77,7 @@ import type {
 } from "@/lib/types";
 
 import Button from "@/components/Button";
-import Checkbox from "@/components/Checkbox";
+import Switch from "@/components/Switch";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
@@ -84,6 +87,7 @@ import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
 import InlineLoading from "@/components/InlineLoading";
+import ProgressBar from "@/components/ProgressBar";
 import Rail, { RailHead } from "@/components/Rail";
 import {
   DeleteModeField,
@@ -331,6 +335,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [cancelingDuplicates, setCancelingDuplicates] = useState(false);
   const [duplicateEpoch, setDuplicateEpoch] = useState(0);
+  const [duplicatesRequested, setDuplicatesRequested] = useState(false);
+  const [duplicateProgress, setDuplicateProgress] =
+    useState<DuplicateProgressEvent | null>(null);
+  const adoptedCachedDuplicates = useRef<string | null>(null);
   const duplicateRun = useRef(0);
   const cancelingDuplicateScan = useRef(false);
   const seededDuplicates = useRef(false);
@@ -358,6 +366,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryFn: api.trashInfo,
     enabled: category === "trash",
   });
+  const trashBrowsable =
+    category === "trash" && Boolean(trashInfo.data?.supported);
   const rawItems = cleanup.data?.items ?? NO_ITEMS;
   const items = useMemo(
     () =>
@@ -381,12 +391,30 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     );
   }, [cleanup.data]);
 
+  const duplicateExtraCount = useMemo(
+    () =>
+      (duplicateData?.groups ?? []).reduce(
+        (count, group) =>
+          count + group.members.filter((member) => !member.kept).length,
+        0,
+      ),
+    [duplicateData],
+  );
   const summaries = useMemo(() => {
     const map = new Map<CleanupCategory, CategorySummary>();
     for (const summary of cleanup.data?.categories ?? [])
       map.set(summary.category, summary);
+    if (!map.has("duplicates")) {
+      map.set("duplicates", {
+        category: "duplicates",
+        label: "",
+        count: duplicateExtraCount,
+        bytes: duplicateData?.reclaimed_bytes ?? 0,
+        safe_bytes: 0,
+      });
+    }
     return map;
-  }, [cleanup.data]);
+  }, [cleanup.data, duplicateData?.reclaimed_bytes, duplicateExtraCount]);
 
   // The backend lists only the redundant copies. Surface the copy it keeps as
   // a selectable row too, so a group can be reviewed as a whole and the user
@@ -935,6 +963,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       const run = ++duplicateRun.current;
       cancelingDuplicateScan.current = false;
       setCancelingDuplicates(false);
+      setDuplicatesRequested(true);
+      setDuplicateProgress(null);
       setDuplicateBusy("scan");
       setDuplicateError(null);
       try {
@@ -951,12 +981,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         cancelingDuplicateScan.current = false;
         setCancelingDuplicates(false);
         adoptDuplicateResult(result);
+        setDuplicateProgress(null);
         setDuplicateBusy(null);
       } catch (error) {
         if (run !== duplicateRun.current) return;
         const canceled = cancelingDuplicateScan.current;
         cancelingDuplicateScan.current = false;
         setCancelingDuplicates(false);
+        setDuplicateProgress(null);
         setDuplicateBusy(null);
         if (!canceled) setDuplicateError(errorMessage(error));
       }
@@ -964,16 +996,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [adoptDuplicateResult, scanId],
   );
 
-  const updateSimilarOptions = useCallback(
-    (patch: Partial<SimilarMediaOptions>) => {
-      const next = { ...similarOptions, ...patch };
-      setSimilarOptions(next);
-      if (includeSimilar) {
-        void runDuplicateScan(true, keepRule, preferFolder, next);
-      }
-    },
-    [includeSimilar, keepRule, preferFolder, runDuplicateScan, similarOptions],
-  );
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [draftSimilar, setDraftSimilar] = useState(false);
+  const [draftOptions, setDraftOptions] =
+    useState<SimilarMediaOptions>(similarOptions);
+
+  const openSearchOptions = useCallback(() => {
+    setDraftSimilar(includeSimilar);
+    setDraftOptions(similarOptions);
+    setOptionsOpen(true);
+  }, [includeSimilar, similarOptions]);
 
   const selectedExactGroups = useMemo(() => {
     const groups = duplicateData?.groups ?? [];
@@ -1098,11 +1130,12 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       const previous = keepRule;
       setKeepRule(rule);
       saveDuplicateSettings.mutate({ duplicate_keep_rule: rule });
-      void applyDuplicateRule(rule, preferFolder, previous);
+      if (duplicateData) void applyDuplicateRule(rule, preferFolder, previous);
     },
     [
       applyDuplicateRule,
       duplicateBusy,
+      duplicateData,
       keepRule,
       preferFolder,
       saveDuplicateSettings,
@@ -1114,36 +1147,52 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       const folder = await api.pickFolder(t("cleanup.preferFolderTitle"));
       if (!folder) return;
       setPreferFolder(folder);
-      if (!duplicateBusy) {
+      if (!duplicateBusy && duplicateData) {
         void applyDuplicateRule(keepRule, folder);
       }
     } catch (error) {
       setDuplicateError(errorMessage(error));
     }
-  }, [applyDuplicateRule, duplicateBusy, keepRule, t]);
+  }, [applyDuplicateRule, duplicateBusy, duplicateData, keepRule, t]);
 
   const clearPreferFolder = useCallback(() => {
     if (duplicateBusy) return;
     setPreferFolder(null);
-    void applyDuplicateRule(keepRule, null);
-  }, [applyDuplicateRule, duplicateBusy, keepRule]);
+    if (duplicateData) void applyDuplicateRule(keepRule, null);
+  }, [applyDuplicateRule, duplicateBusy, duplicateData, keepRule]);
 
-  const toggleIncludeSimilar = useCallback(
-    (next: boolean) => {
-      if (duplicateBusy || next === includeSimilar) return;
-      setIncludeSimilar(next);
-      saveDuplicateSettings.mutate({ similar_media_enabled: next });
-      void runDuplicateScan(next, keepRule, preferFolder);
-    },
-    [
-      duplicateBusy,
-      includeSimilar,
-      keepRule,
-      preferFolder,
-      runDuplicateScan,
-      saveDuplicateSettings,
-    ],
-  );
+  const applySearchOptions = useCallback(() => {
+    setOptionsOpen(false);
+    if (duplicateBusy) return;
+    const similarChanged = draftSimilar !== includeSimilar;
+    const optionsChanged =
+      JSON.stringify(draftOptions) !== JSON.stringify(similarOptions);
+    if (!similarChanged && !optionsChanged) return;
+    setIncludeSimilar(draftSimilar);
+    setSimilarOptions(draftOptions);
+    if (similarChanged) {
+      saveDuplicateSettings.mutate({ similar_media_enabled: draftSimilar });
+    }
+    if (duplicateData && (similarChanged || draftSimilar)) {
+      void runDuplicateScan(
+        draftSimilar,
+        keepRule,
+        preferFolder,
+        draftSimilar ? draftOptions : undefined,
+      );
+    }
+  }, [
+    draftOptions,
+    draftSimilar,
+    duplicateBusy,
+    duplicateData,
+    includeSimilar,
+    keepRule,
+    preferFolder,
+    runDuplicateScan,
+    saveDuplicateSettings,
+    similarOptions,
+  ]);
 
   const cancelDuplicateScan = useCallback(() => {
     if (duplicateBusy !== "scan" || cancelingDuplicates) return;
@@ -1180,27 +1229,91 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     setIncludeSimilar(settings.similar_media_enabled ?? false);
   }, [settingsQuery.data]);
 
+  const cachedDuplicates = useQuery({
+    queryKey: ["duplicatesCached", scanId],
+    queryFn: () => api.duplicatesCached(scanId),
+    enabled: Boolean(scanId),
+    staleTime: 0,
+  });
+
   useEffect(() => {
+    const cached = cachedDuplicates.data;
+    if (!cached || adoptedCachedDuplicates.current === scanId) return;
+    adoptedCachedDuplicates.current = scanId;
+    if (duplicateData || duplicateBusy) return;
+    setDuplicatesRequested(true);
+    adoptDuplicateResult(cached);
+  }, [
+    adoptDuplicateResult,
+    cachedDuplicates.data,
+    duplicateBusy,
+    duplicateData,
+    scanId,
+  ]);
+
+  useEffect(() => {
+    if (duplicateBusy !== "scan") return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void onDuplicatesProgress((event) => {
+      if (event.scan_id === scanId) setDuplicateProgress(event);
+    })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [duplicateBusy, scanId]);
+
+  const startDuplicateSearch = useCallback(() => {
+    if (duplicateBusy) return;
+    void runDuplicateScan(
+      includeSimilar,
+      keepRule,
+      preferFolder,
+      includeSimilar ? similarOptions : undefined,
+    );
+  }, [
+    duplicateBusy,
+    includeSimilar,
+    keepRule,
+    preferFolder,
+    runDuplicateScan,
+    similarOptions,
+  ]);
+
+  useEffect(() => {
+    if (duplicateEpoch === 0 || !duplicatesRequested) return;
     if (category !== "duplicates" || !cleanup.data) return;
-    if (!settingsQuery.isFetched) return;
     const key = `${scanId}:${duplicateEpoch}`;
     if (initialDuplicateScan.current === key) return;
     initialDuplicateScan.current = key;
-    const settings = settingsQuery.data;
-    void runDuplicateScan(
-      settings?.similar_media_enabled ?? false,
-      settings?.duplicate_keep_rule ?? "oldest",
-      null,
-    );
+    void runDuplicateScan(includeSimilar, keepRule, preferFolder);
   }, [
     category,
     cleanup.data,
     duplicateEpoch,
+    duplicatesRequested,
+    includeSimilar,
+    keepRule,
+    preferFolder,
     runDuplicateScan,
     scanId,
-    settingsQuery.data,
-    settingsQuery.isFetched,
   ]);
+
+  const duplicateShare =
+    duplicateProgress && duplicateProgress.total > 0
+      ? duplicateProgress.done / duplicateProgress.total
+      : 0;
+  const duplicatePhaseLabel = cancelingDuplicates
+    ? t("cleanup.cancelingDuplicates")
+    : duplicateProgress?.phase === "similar"
+      ? t("cleanup.duplicatesSimilarPhase")
+      : t("cleanup.duplicatesScanning");
 
   const emptyTrash = useMutation({
     mutationFn: () => api.trashEmpty(true),
@@ -1501,10 +1614,23 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     <span className="cleanup-cat-copy">
                       <strong>{label}</strong>
                       <small dir={value === "duplicates" ? undefined : "ltr"}>
-                        {value === "duplicates"
-                          ? `${t("cleanup.extraCount", { count: summary.count })} · ${formatBytes(summary.bytes, locale)}`
-                          : `${formatBytes(selectedForCategory, locale)} / ${formatBytes(summary.bytes, locale)}`}
+                        {value !== "duplicates"
+                          ? `${formatBytes(selectedForCategory, locale)} / ${formatBytes(summary.bytes, locale)}`
+                          : duplicateBusy === "scan"
+                            ? t("cleanup.duplicatesRailProgress", {
+                                percent: Math.floor(duplicateShare * 100),
+                              })
+                            : duplicateData
+                              ? `${t("cleanup.extraCount", { count: summary.count })} · ${formatBytes(summary.bytes, locale)}`
+                              : t("cleanup.duplicatesNotChecked")}
                       </small>
+                      {value === "duplicates" && duplicateBusy === "scan" ? (
+                        <ProgressBar
+                          className="cleanup-cat-progress"
+                          value={duplicateShare}
+                          label={t("cleanup.duplicatesSearching")}
+                        />
+                      ) : null}
                     </span>
                   </button>
                 );
@@ -1524,7 +1650,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               trashInfo.data?.supported &&
               !trashInfo.data.restricted &&
               !listFiltered ? null : (
-                <p>
+                <p hidden={category === "duplicates" && !duplicateData}>
                   {category === "duplicates"
                     ? `${t("cleanup.duplicateSummary", {
                         extras: visibleExtras.length,
@@ -1573,7 +1699,28 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   <DownloadSimpleIcon />
                 </IconButton>
               </div>
-              {category === "duplicates" ? null : (
+              {category === "duplicates" ? (
+                duplicateData ? (
+                  <div className="cleanup-ledger-actions">
+                    <TextButton
+                      type="button"
+                      disabled={
+                        allExtrasSelected || allDuplicateExtras.length === 0
+                      }
+                      onClick={selectAllDuplicateExtras}
+                    >
+                      {t("cleanup.selectAllExtras")}
+                    </TextButton>
+                    <TextButton
+                      type="button"
+                      disabled={duplicateSelectionCount === 0}
+                      onClick={clearDuplicateSelection}
+                    >
+                      {t("cleanup.clearSelection")}
+                    </TextButton>
+                  </div>
+                ) : null
+              ) : trashBrowsable ? null : (
                 <div className="cleanup-ledger-actions">
                   {selectTargetIds.length > 0 ? (
                     <TextButton
@@ -1684,132 +1831,43 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     </IconButton>
                   ) : null}
                 </div>
-                <div className="cleanup-duplicates-actions">
-                  <TextButton
-                    type="button"
-                    disabled={
-                      allExtrasSelected || allDuplicateExtras.length === 0
-                    }
-                    onClick={selectAllDuplicateExtras}
-                  >
-                    {t("cleanup.selectAllExtras")}
-                  </TextButton>
-                  <TextButton
-                    type="button"
-                    disabled={duplicateSelectionCount === 0}
-                    onClick={clearDuplicateSelection}
-                  >
-                    {t("cleanup.clearSelection")}
-                  </TextButton>
-                </div>
-                <label className="cleanup-similar-toggle">
-                  <Checkbox
-                    checked={includeSimilar}
-                    disabled={duplicateBusy !== null}
-                    onChange={(event) =>
-                      toggleIncludeSimilar(event.target.checked)
-                    }
-                    aria-label={t("cleanup.includeSimilar")}
-                  />
-                  <span>{t("cleanup.includeSimilar")}</span>
-                </label>
-                {selectedExactGroups.length > 0 ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    loading={zeroLossBusy}
-                    disabled={duplicateBusy !== null || zeroLossBusy}
-                    onClick={() => void runZeroLossDedup()}
-                  >
-                    {t("cleanup.zeroLossAction")}
-                  </Button>
-                ) : null}
-                {includeSimilar ? (
-                  <div className="cleanup-similar-options">
-                    <div className="cleanup-duplicates-field">
-                      <span>{t("cleanup.similarAlgoLabel")}</span>
-                      <Select
-                        className="compact"
-                        aria-label={t("cleanup.similarAlgoLabel")}
-                        value={similarOptions.algorithm}
-                        disabled={duplicateBusy !== null}
-                        onValueChange={(v) =>
-                          updateSimilarOptions({
-                            algorithm: v as PerceptualHashAlgorithm,
-                          })
-                        }
-                        options={[
-                          { value: "d_hash", label: "dHash" },
-                          { value: "p_hash", label: "pHash (DCT)" },
-                        ]}
-                      />
-                    </div>
-                    <div className="cleanup-duplicates-field">
-                      <span>{t("cleanup.similarThresholdLabel")}</span>
-                      <Select
-                        className="compact"
-                        aria-label={t("cleanup.similarThresholdLabel")}
-                        value={String(similarOptions.threshold_pct)}
-                        disabled={duplicateBusy !== null}
-                        onValueChange={(v) =>
-                          updateSimilarOptions({ threshold_pct: Number(v) })
-                        }
-                        options={[
-                          { value: "80", label: "80%" },
-                          { value: "85", label: "85%" },
-                          { value: "90", label: "90%" },
-                          { value: "95", label: "95%" },
-                        ]}
-                      />
-                    </div>
-                    <label className="cleanup-similar-toggle">
-                      <Checkbox
-                        checked={similarOptions.include_video}
-                        disabled={duplicateBusy !== null}
-                        onChange={(e) =>
-                          updateSimilarOptions({
-                            include_video: e.target.checked,
-                          })
-                        }
-                        aria-label={t("cleanup.similarVideos")}
-                      />
-                      <span>{t("cleanup.similarVideos")}</span>
-                    </label>
-                    <label className="cleanup-similar-toggle">
-                      <Checkbox
-                        checked={similarOptions.include_audio}
-                        disabled={duplicateBusy !== null}
-                        onChange={(e) =>
-                          updateSimilarOptions({
-                            include_audio: e.target.checked,
-                          })
-                        }
-                        aria-label={t("cleanup.similarAudio")}
-                      />
-                      <span>{t("cleanup.similarAudio")}</span>
-                    </label>
-                  </div>
-                ) : null}
-                {duplicateBusy === "scan" ? (
-                  <>
-                    <span className="duplicate-scan-status" role="status">
-                      <Spinner size={12} />
-                      {cancelingDuplicates
-                        ? t("cleanup.cancelingDuplicates")
-                        : t("cleanup.duplicatesScanning")}
-                    </span>
+                <div className="cleanup-duplicates-end">
+                  {includeSimilar ? (
+                    <Tag tone="quiet">{t("cleanup.similarOnTag")}</Tag>
+                  ) : null}
+                  {selectedExactGroups.length > 0 ? (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      disabled={cancelingDuplicates}
-                      onClick={cancelDuplicateScan}
+                      loading={zeroLossBusy}
+                      disabled={duplicateBusy !== null || zeroLossBusy}
+                      onClick={() => void runZeroLossDedup()}
                     >
-                      {t("common.cancel")}
+                      {t("cleanup.zeroLossAction")}
                     </Button>
-                  </>
-                ) : null}
+                  ) : null}
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("cleanup.duplicateOptions")}
+                    disabled={duplicateBusy !== null}
+                    onClick={openSearchOptions}
+                  >
+                    <GearSixIcon />
+                  </IconButton>
+                  {duplicateData ? (
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      label={t("cleanup.searchDuplicatesAgain")}
+                      disabled={duplicateBusy !== null}
+                      onClick={startDuplicateSearch}
+                    >
+                      <ArrowClockwiseIcon />
+                    </IconButton>
+                  ) : null}
+                </div>
                 {duplicateBusy === "rule" ? (
                   <span className="duplicate-scan-status" role="status">
                     <Spinner size={12} />
@@ -1817,6 +1875,56 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </span>
                 ) : null}
               </div>
+              {duplicateBusy === "scan" ? (
+                <div className="duplicate-progress">
+                  <div className="duplicate-progress-head">
+                    <span role="status">{duplicatePhaseLabel}</span>
+                    {duplicateProgress && duplicateProgress.total > 0 ? (
+                      <span className="duplicate-progress-count">
+                        {t(
+                          duplicateProgress.phase === "similar"
+                            ? "cleanup.duplicatesSimilarProgress"
+                            : "cleanup.duplicatesProgress",
+                          {
+                            done: formatCount(duplicateProgress.done, locale),
+                            total: formatCount(duplicateProgress.total, locale),
+                          },
+                        )}
+                      </span>
+                    ) : null}
+                  </div>
+                  <ProgressBar
+                    value={duplicateShare}
+                    label={t("cleanup.duplicatesSearching")}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="duplicate-progress-cancel"
+                    disabled={cancelingDuplicates}
+                    onClick={cancelDuplicateScan}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                </div>
+              ) : null}
+              {!duplicateData && duplicateBusy !== "scan" ? (
+                <EmptyState
+                  icon={categoryIcon.duplicates}
+                  size="large"
+                  level={3}
+                  className="duplicate-start"
+                  title={t("cleanup.findDuplicatesTitle")}
+                  body={t("cleanup.findDuplicatesBody")}
+                  action={{
+                    label: t("cleanup.findDuplicatesAction"),
+                    primary: true,
+                    disabled: duplicateBusy !== null,
+                    onClick: startDuplicateSearch,
+                  }}
+                />
+              ) : null}
               {duplicatesTruncated ? (
                 <Notice variant="note" className="cleanup-scan-note">
                   {t("cleanup.duplicatesPartial")}
@@ -1921,64 +2029,70 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </>
           ) : null}
 
-          <Toolbar className="cleanup-list-tools">
-            <SearchField
-              containerClassName="cleanup-search"
-              value={search}
-              onChange={setSearch}
-              placeholder={t("cleanup.searchPlaceholder")}
-              label={t("cleanup.searchPlaceholder")}
-              clearLabel={t("common.clear")}
-            />
-            {typeFilterChoices.length > 0 ? (
-              <SegmentedControl
-                className="cleanup-type-filter"
-                label={t("cleanup.filterLabel")}
-                value={typeFilter}
-                onChange={setTypeFilter}
-                options={typeFilterChoices.map((value) => ({
-                  value,
-                  label: t(`cleanup.${typeFilterKey[value]}`),
-                }))}
+          {(category === "duplicates" && !duplicateData) ||
+          trashBrowsable ? null : (
+            <Toolbar className="cleanup-list-tools">
+              <SearchField
+                containerClassName="cleanup-search"
+                value={search}
+                onChange={setSearch}
+                placeholder={t("cleanup.searchPlaceholder")}
+                label={t("cleanup.searchPlaceholder")}
+                clearLabel={t("common.clear")}
               />
-            ) : null}
-          </Toolbar>
+              {typeFilterChoices.length > 0 ? (
+                <SegmentedControl
+                  className="cleanup-type-filter"
+                  label={t("cleanup.filterLabel")}
+                  value={typeFilter}
+                  onChange={setTypeFilter}
+                  options={typeFilterChoices.map((value) => ({
+                    value,
+                    label: t(`cleanup.${typeFilterKey[value]}`),
+                  }))}
+                />
+              ) : null}
+            </Toolbar>
+          )}
 
           {category === "duplicates" ? (
-            <DuplicateGroupList
-              groups={visibleDuplicateGroups}
-              expandedGroups={expandedGroups}
-              selected={selected}
-              locale={locale}
-              truncated={duplicatesTruncated}
-              loading={
-                duplicateBusy === "scan" && duplicateGroupsForView.length === 0
-              }
-              resetKey={category}
-              emptyLabel={
-                listFiltered && hasCategoryItems
-                  ? t("cleanup.noMatches")
-                  : undefined
-              }
-              emptyAction={
-                listFiltered && hasCategoryItems
-                  ? {
-                      label: t("cleanup.clearFilters"),
-                      onClick: () => {
-                        setSearch("");
-                        setTypeFilter("all");
-                      },
-                    }
-                  : undefined
-              }
-              onToggleGroup={toggleGroup}
-              onToggleMember={toggle}
-              onKeep={keepDuplicateMember}
-              onReveal={reveal}
-              revealLabel={revealLabel}
-              menuItems={duplicateMenuItems}
-            />
-          ) : (
+            !duplicateData ? null : (
+              <DuplicateGroupList
+                groups={visibleDuplicateGroups}
+                expandedGroups={expandedGroups}
+                selected={selected}
+                locale={locale}
+                truncated={duplicatesTruncated}
+                loading={
+                  duplicateBusy === "scan" &&
+                  duplicateGroupsForView.length === 0
+                }
+                resetKey={category}
+                emptyLabel={
+                  listFiltered && hasCategoryItems
+                    ? t("cleanup.noMatches")
+                    : undefined
+                }
+                emptyAction={
+                  listFiltered && hasCategoryItems
+                    ? {
+                        label: t("cleanup.clearFilters"),
+                        onClick: () => {
+                          setSearch("");
+                          setTypeFilter("all");
+                        },
+                      }
+                    : undefined
+                }
+                onToggleGroup={toggleGroup}
+                onToggleMember={toggle}
+                onKeep={keepDuplicateMember}
+                onReveal={reveal}
+                revealLabel={revealLabel}
+                menuItems={duplicateMenuItems}
+              />
+            )
+          ) : trashBrowsable ? null : (
             <CleanupItemList
               rows={rows}
               selected={selected}
@@ -2226,6 +2340,103 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               variant="primary"
             >
               {t("cleanup.done")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
+      </Dialog.Root>
+
+      <Dialog.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
+        <DialogShell
+          title={t("cleanup.duplicateOptionsTitle")}
+          description={t("cleanup.duplicateOptionsSubtitle")}
+          className="cleanup-rules-dialog"
+        >
+          <div className="dialog-body cleanup-rules-body">
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.includeSimilar")}</span>
+              <Switch
+                aria-label={t("cleanup.includeSimilar")}
+                checked={draftSimilar}
+                onCheckedChange={setDraftSimilar}
+              />
+            </div>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.similarAlgoLabel")}</span>
+              <Select
+                aria-label={t("cleanup.similarAlgoLabel")}
+                value={draftOptions.algorithm}
+                disabled={!draftSimilar}
+                onValueChange={(value) =>
+                  setDraftOptions((current) => ({
+                    ...current,
+                    algorithm: value as PerceptualHashAlgorithm,
+                  }))
+                }
+                options={[
+                  { value: "d_hash", label: "dHash" },
+                  { value: "p_hash", label: "pHash (DCT)" },
+                ]}
+              />
+            </div>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.similarThresholdLabel")}</span>
+              <Select
+                aria-label={t("cleanup.similarThresholdLabel")}
+                value={String(draftOptions.threshold_pct)}
+                disabled={!draftSimilar}
+                onValueChange={(value) =>
+                  setDraftOptions((current) => ({
+                    ...current,
+                    threshold_pct: Number(value),
+                  }))
+                }
+                options={[
+                  { value: "80", label: "80%" },
+                  { value: "85", label: "85%" },
+                  { value: "90", label: "90%" },
+                  { value: "95", label: "95%" },
+                ]}
+              />
+            </div>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.similarVideos")}</span>
+              <Switch
+                aria-label={t("cleanup.similarVideos")}
+                checked={draftOptions.include_video}
+                disabled={!draftSimilar}
+                onCheckedChange={(checked) =>
+                  setDraftOptions((current) => ({
+                    ...current,
+                    include_video: checked,
+                  }))
+                }
+              />
+            </div>
+            <div className="cleanup-rule-row">
+              <span>{t("cleanup.similarAudio")}</span>
+              <Switch
+                aria-label={t("cleanup.similarAudio")}
+                checked={draftOptions.include_audio}
+                disabled={!draftSimilar}
+                onCheckedChange={(checked) =>
+                  setDraftOptions((current) => ({
+                    ...current,
+                    include_audio: checked,
+                  }))
+                }
+              />
+            </div>
+          </div>
+          <DialogActions>
+            <Button type="button" onClick={() => setOptionsOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={applySearchOptions}
+            >
+              {t("cleanup.applyOptions")}
             </Button>
           </DialogActions>
         </DialogShell>

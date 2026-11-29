@@ -8,7 +8,6 @@ import {
   CloudSlashIcon,
   CopyIcon,
   FolderOpenIcon,
-  GlobeIcon,
   HardDriveIcon,
   HardDrivesIcon,
   TerminalWindowIcon,
@@ -528,8 +527,10 @@ export default function RemoteScanDialog({
                 <>
                   <div className="cloud-missing">
                     <CloudSlashIcon size={22} aria-hidden="true" />
-                    <div>
-                      <p>{t("connections.rcloneMissing")}</p>
+                    <div className="cloud-missing-copy">
+                      <p className="cloud-missing-title">
+                        {t("connections.rcloneMissing")}
+                      </p>
                       <p className="field-hint">
                         {t("connections.rcloneInstallHint")}
                       </p>
@@ -543,28 +544,28 @@ export default function RemoteScanDialog({
                           {commandCopied ? <CheckIcon /> : <CopyIcon />}
                         </IconButton>
                       </div>
-                      <div className="connection-actions">
-                        <IconButton
-                          type="button"
-                          size="sm"
-                          label={t("connections.checkAgain")}
-                          onClick={() => void cloud.refetch()}
-                        >
-                          <ArrowsClockwiseIcon />
-                        </IconButton>
-                        <IconButton
-                          type="button"
-                          size="sm"
-                          label={t("connections.rcloneSite")}
-                          onClick={() =>
-                            void api
-                              .openUrl("https://rclone.org/install/")
-                              .catch((err) => setError(errorMessage(err)))
-                          }
-                        >
-                          <GlobeIcon />
-                        </IconButton>
-                      </div>
+                    </div>
+                    <div className="cloud-missing-actions">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void cloud.refetch()}
+                      >
+                        {t("connections.checkAgain")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          void api
+                            .openUrl("https://rclone.org/install/")
+                            .catch((err) => setError(errorMessage(err)))
+                        }
+                      >
+                        {t("connections.rcloneGuide")}
+                      </Button>
                     </div>
                   </div>
                   {cloud.data?.local_sync.length ? (

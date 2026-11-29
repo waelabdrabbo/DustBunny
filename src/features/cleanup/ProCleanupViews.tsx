@@ -8,6 +8,8 @@ import {
   ChatCircleDotsIcon,
   DeviceMobileIcon,
   EyeIcon,
+  FileIcon,
+  FolderIcon,
   FolderOpenIcon,
   GlobeIcon,
   HardDrivesIcon,
@@ -46,6 +48,7 @@ import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import RowMark from "@/components/RowMark";
+import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
 import SelectionBar from "@/components/SelectionBar";
@@ -517,30 +520,31 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
   return (
     <div className="trash-browser">
       {externalVolumes.length > 0 ? (
-        <section className="pro-cleanup-card">
-          <header className="pro-cleanup-card-head">
-            <div className="pro-cleanup-card-title">
-              <RowMark>
-                <HardDrivesIcon size={15} />
-              </RowMark>
-              <strong>{t("cleanup.externalTrashTitle")}</strong>
-            </div>
-          </header>
-          <div className="pro-cleanup-card-list">
+        <section className="trash-section">
+          <SectionHeading
+            level={3}
+            compact
+            title={t("cleanup.externalTrashTitle")}
+          />
+          <div className="trash-list">
             {externalVolumes.map((vol) => (
-              <div key={vol.volume_id} className="pro-cleanup-row">
-                <div className="pro-cleanup-row-copy">
-                  <div className="pro-cleanup-row-title">
-                    <span>{vol.volume_name}</span>
-                    <Tag tone="quiet">{vol.mount}</Tag>
-                  </div>
-                  <p className="pro-cleanup-row-detail">
-                    {t("cleanup.trashStats", {
-                      count: formatCount(vol.items, locale),
-                      size: formatBytes(vol.bytes, locale),
-                    })}
-                  </p>
+              <div key={vol.volume_id} className="trash-row">
+                <RowMark>
+                  <HardDrivesIcon size={15} />
+                </RowMark>
+                <div className="trash-row-copy">
+                  <span className="trash-row-name">{vol.volume_name}</span>
+                  <span className="trash-row-path" dir="ltr">
+                    {vol.mount}
+                  </span>
                 </div>
+                <SizeFigure
+                  value={formatBytes(vol.bytes, locale)}
+                  caption={t("cleanup.trashItemCount", {
+                    count: formatCount(vol.items, locale),
+                  })}
+                  size="sm"
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -573,65 +577,66 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
       ) : null}
 
       {data.entries.length > 0 ? (
-        <section className="pro-cleanup-card">
-          <header className="pro-cleanup-card-head">
-            <div className="pro-cleanup-card-title">
+        <div className="trash-list">
+          {data.entries.map((entry) => (
+            <div key={entry.path_b64} className="trash-row">
               <RowMark>
-                <TrashIcon size={15} />
+                {entry.is_dir ? (
+                  <FolderIcon size={15} />
+                ) : (
+                  <FileIcon size={15} />
+                )}
               </RowMark>
-              <strong>{t("cleanup.trashBrowserTitle")}</strong>
-            </div>
-            <SizeFigure
-              value={formatBytes(data.total_bytes, locale)}
-              size="sm"
-            />
-          </header>
-          <div className="pro-cleanup-card-list">
-            {data.entries.map((entry) => (
-              <div key={entry.path_b64} className="pro-cleanup-row">
-                <div className="pro-cleanup-row-copy">
-                  <div className="pro-cleanup-row-title">
-                    <span dir="auto">{entry.name}</span>
-                    {entry.is_external ? (
-                      <Tag tone="quiet">{entry.volume_name}</Tag>
-                    ) : null}
-                  </div>
-                  {entry.original_path ? (
-                    <p className="pro-cleanup-row-path" dir="ltr">
-                      {compactPath(entry.original_path, 72)}
-                    </p>
+              <div className="trash-row-copy">
+                <span className="trash-row-name" dir="auto">
+                  {entry.name}
+                  {entry.is_external ? (
+                    <Tag tone="quiet">{entry.volume_name}</Tag>
                   ) : null}
-                </div>
-                <SizeFigure
-                  value={formatBytes(entry.bytes, locale)}
-                  caption={
-                    entry.deleted_at
-                      ? formatRelative(
-                          new Date(entry.deleted_at * 1000).toISOString(),
-                          locale,
-                        )
-                      : undefined
-                  }
-                  size="sm"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={restoringPath === entry.path_b64}
-                  loading={restoringPath === entry.path_b64}
-                  onClick={() => {
-                    setRestoringPath(entry.path_b64);
-                    restore.mutate(entry.path_b64);
-                  }}
-                >
-                  {t("cleanup.trashRestore")}
-                </Button>
+                </span>
+                {entry.original_path ? (
+                  <span className="trash-row-path" dir="ltr">
+                    {compactPath(entry.original_path, 72)}
+                  </span>
+                ) : null}
               </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+              <SizeFigure
+                value={formatBytes(entry.bytes, locale)}
+                caption={
+                  entry.deleted_at
+                    ? formatRelative(
+                        new Date(entry.deleted_at * 1000).toISOString(),
+                        locale,
+                      )
+                    : undefined
+                }
+                size="sm"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={restoringPath === entry.path_b64}
+                loading={restoringPath === entry.path_b64}
+                onClick={() => {
+                  setRestoringPath(entry.path_b64);
+                  restore.mutate(entry.path_b64);
+                }}
+              >
+                {t("cleanup.trashRestore")}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : data.restricted ? null : (
+        <EmptyState
+          icon={TrashIcon}
+          size="large"
+          level={3}
+          title={t("cleanup.trashEmptyTitle")}
+          body={t("cleanup.trashEmptyBody")}
+        />
+      )}
     </div>
   );
 }

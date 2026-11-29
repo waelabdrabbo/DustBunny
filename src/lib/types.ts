@@ -139,6 +139,10 @@ export interface ScanProgress {
   allocated: number;
   total_files: number;
   total_dirs: number;
+  /** Directories found but not listed yet. */
+  dirs_pending?: number;
+  /** Bytes the source reports in use; zero when it cannot say. */
+  expected_bytes?: number;
 }
 
 export type RootSource = "local" | "ssh" | "cloud";
@@ -827,6 +831,16 @@ export interface DuplicateScanResult {
   truncated: boolean;
   similar: SimilarScanSummary;
   duration_ms: number;
+}
+
+export type DuplicatePhase = "exact" | "similar";
+
+/** `total` is zero while a phase cannot say how much work remains. */
+export interface DuplicateProgressEvent {
+  scan_id: string;
+  phase: DuplicatePhase;
+  done: number;
+  total: number;
 }
 
 export interface CategorySummary {

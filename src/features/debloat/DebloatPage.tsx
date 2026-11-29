@@ -16,6 +16,7 @@ import {
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import SearchField from "@/components/SearchField";
+import ProgressBar from "@/components/ProgressBar";
 import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import { api, isTauri, onDebloatProgress } from "@/lib/api";
@@ -1330,18 +1331,14 @@ export default function DebloatPage() {
                             : t("debloat.preparing")}
                         </span>
                       </div>
-                      <div
-                        className="debloat-progress-track"
-                        aria-hidden="true"
-                      >
-                        <span
-                          style={{
-                            inlineSize: progress
-                              ? `${Math.round(((progress.index + 1) / Math.max(progress.total, 1)) * 100)}%`
-                              : "8%",
-                          }}
-                        />
-                      </div>
+                      <ProgressBar
+                        value={
+                          progress
+                            ? (progress.index + 1) / Math.max(progress.total, 1)
+                            : 0
+                        }
+                        label={t("debloat.applying")}
+                      />
                       {progress?.message ? (
                         <p className="debloat-progress-message">
                           {progress.message}

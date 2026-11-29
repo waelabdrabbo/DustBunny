@@ -28,6 +28,7 @@ const apiMock = vi.hoisted(() => ({
   duplicatesScan: vi.fn(),
   duplicatesApplyRule: vi.fn(),
   duplicatesCancel: vi.fn(),
+  duplicatesCached: vi.fn().mockResolvedValue(null),
   mediaThumbnail: vi.fn(),
   pickFolder: vi.fn(),
 }));
@@ -419,6 +420,9 @@ describe("DuplicateGroupRow", () => {
 
     await user.click(
       await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
     );
 
     const heading = await screen.findByRole("button", {

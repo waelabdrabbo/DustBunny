@@ -666,21 +666,6 @@
   white-space: nowrap;
 }
 
-.debloat-progress-track {
-  overflow: hidden;
-  block-size: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
-}
-
-.debloat-progress-track span {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: inline-size var(--motion-layout) var(--ease-out);
-}
-
 .debloat-progress-message {
   color: var(--muted);
   font-size: var(--fs-meta);

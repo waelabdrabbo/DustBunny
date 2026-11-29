@@ -14,6 +14,7 @@ import type {
   VolumeInfo,
 } from "@/lib/types";
 import Button from "@/components/Button";
+import ProgressBar from "@/components/ProgressBar";
 import Checkbox from "@/components/Checkbox";
 import { ChipButton } from "@/components/Chip";
 import DialogActions from "@/components/DialogActions";
@@ -364,9 +365,14 @@ export default function ReclaimDialog({
               <span dir="ltr">{progress.current_path}</span>
               <span>{pct}%</span>
             </div>
-            <div className="reclaim-progress-track">
-              <span style={{ inlineSize: `${pct}%` }} />
-            </div>
+            <ProgressBar
+              value={pct / 100}
+              label={t(
+                mode === "offload"
+                  ? "reclaim.offloadTitle"
+                  : "reclaim.archiveTitle",
+              )}
+            />
           </div>
         ) : null}
 

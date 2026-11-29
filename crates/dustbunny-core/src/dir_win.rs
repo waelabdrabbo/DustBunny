@@ -712,6 +712,7 @@ pub(crate) fn try_scan_mft(
             0.0
         },
         current_path: String::new(),
+        ..Default::default()
     };
     if let Ok(mut slot) = prepared.progress.lock() {
         *slot = progress.clone();

@@ -1597,6 +1597,11 @@ export async function interactionsSuite(page) {
         found: true
       };
     })()`);
+    if (duplicateCategories.found) {
+      await page.waitForSelector(".duplicate-start button", 10000);
+      await page.click(".duplicate-start button");
+      await page.waitForSelector(".duplicate-group-main", 25000);
+    }
     await sleep(350);
     const duplicateGroup = await page.evaluate(`(function(){
       var group = document.querySelector('.cleanup-group-main');
@@ -6628,8 +6633,7 @@ export async function rtlSuite(page) {
       await page.click("#scan-tab-cleanup");
       await page.waitForSelector("#scan-panel-cleanup", 8000);
       await page.waitForSelector("[data-cleanup-category]", 10000);
-      await page.click('[data-cleanup-category="duplicates"]');
-      await page.waitForSelector(".duplicate-group-main", 25000);
+      await startDuplicateSearch(page);
       for (let attempt = 0; attempt < 3; attempt += 1) {
         await page.click(".duplicate-group-main");
         await sleep(400);
@@ -7127,6 +7131,53 @@ export async function volumesSuite(page) {
   return checks;
 }
 
+/** Resolve the background a stylesheet rule declares for `selector`, as it
+ * paints inside `host` under each theme. The harness cannot hold a real
+ * pointer over an element, so hover rules are read from the stylesheet. */
+const HOVER_FILLS = `function hoverFills(host, selectors) {
+  function find(rules, selector) {
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.selectorText && rule.selectorText.split(',').map(function(part){ return part.trim(); }).indexOf(selector) >= 0) {
+        var value = rule.style.getPropertyValue('background') || rule.style.getPropertyValue('background-color');
+        if (value) return value;
+      }
+      if (rule.cssRules) {
+        var nested = find(rule.cssRules, selector);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  }
+  function declared(selector) {
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      try {
+        var value = find(document.styleSheets[i].cssRules, selector);
+        if (value) return value;
+      } catch (error) {}
+    }
+    return null;
+  }
+  var root = document.documentElement;
+  var before = root.getAttribute('data-theme');
+  var out = {};
+  ['dark', 'light'].forEach(function(theme){
+    root.setAttribute('data-theme', theme);
+    out[theme] = {};
+    Object.keys(selectors).forEach(function(key){
+      var value = declared(selectors[key]);
+      var probe = document.createElement('span');
+      probe.style.background = value || 'transparent';
+      host.appendChild(probe);
+      out[theme][key] = { declared: value, painted: getComputedStyle(probe).backgroundColor };
+      probe.remove();
+    });
+  });
+  if (before === null) root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', before);
+  return out;
+}`;
+
 export async function connectionsSuite(page) {
   const checks = [];
   const settings = await appCommand(page, "settings_get");
@@ -7139,15 +7190,15 @@ export async function connectionsSuite(page) {
     await page.waitForSelector(".app-shell", 8000);
   }
   await goRoute(page, "#/", ".home-page");
-  await page.waitForSelector(".home-head .head-actions", 8000);
+  await page.waitForSelector(".home-page .home-start .start-card", 8000);
 
   const opened = await page.evaluate(`(function(){
-    var button = Array.prototype.find.call(
-      document.querySelectorAll('.home-head .head-actions button'),
-      function (item) { return item.textContent.trim() === 'Remote scans'; },
+    var card = Array.prototype.find.call(
+      document.querySelectorAll('.home-page .home-start .start-card'),
+      function (item) { return /remote location/i.test(item.textContent); },
     );
-    if (!button) return false;
-    button.click();
+    if (!card) return false;
+    card.click();
     return true;
   })()`);
   await sleep(450);
@@ -7189,7 +7240,7 @@ export async function connectionsSuite(page) {
   checks.push(
     check("remote-scan.opens-from-home", opened && state.dialog, {
       phase: 5,
-      expected: "Remote scans opens a dialog from the home header",
+      expected: "the remote location start card opens the Remote scans dialog",
       actual: { opened, dialog: state.dialog },
       selector: ".remote-scan-dialog",
       target: "src/features/home/HomePage.tsx",
@@ -7243,10 +7294,146 @@ export async function connectionsSuite(page) {
   );
 
   await page.evaluate(`(function(){
+    var tab = Array.prototype.find.call(
+      document.querySelectorAll('.remote-scan-dialog [role="tab"]'),
+      function (item) { return /cloud/i.test(item.textContent); },
+    );
+    if (tab) tab.setAttribute('data-probe-cloud-tab', '');
+  })()`);
+  await page.click(".remote-scan-dialog [data-probe-cloud-tab]");
+  await sleep(600);
+  await page
+    .waitForSelector(".cloud-missing, .cloud-connect-row", 8000)
+    .catch(() => {});
+  const missing = await page.evaluate(
+    `!!document.querySelector('.remote-scan-dialog .cloud-missing')`,
+  );
+  if (!missing) {
+    checks.push(
+      skipped("connections.rclone-layout", {
+        phase: 5,
+        expected: "rclone is missing, so the install notice shows",
+        target: "src/features/connections/RemoteScanDialog.tsx",
+      }),
+    );
+  } else {
+    const rclone = await page.evaluate(`(function(){
+      ${HOVER_FILLS}
+      var box = document.querySelector('.cloud-missing');
+      var title = box.querySelector('.cloud-missing-title').getBoundingClientRect();
+      var actions = Array.prototype.slice.call(box.querySelectorAll('.cloud-missing-actions button'));
+      var command = box.querySelector('.cloud-missing-command');
+      var copy = command.querySelector('.icon-button');
+      var commandBox = command.getBoundingClientRect();
+      var copyBox = copy.getBoundingClientRect();
+      return {
+        labels: actions.map(function(button){ return button.textContent.trim(); }),
+        actionsBesideTitle: actions.length > 0 && Math.abs(actions[0].getBoundingClientRect().top - title.top) <= 10,
+        actionsAtEnd: actions.length > 0 && box.getBoundingClientRect().right - actions[actions.length - 1].getBoundingClientRect().right <= 20,
+        copyInsideCommand: copyBox.left >= commandBox.left && copyBox.right <= commandBox.right,
+        fills: hoverFills(command, { button: '.icon-button:hover:not(:disabled)' }),
+        commandBackground: getComputedStyle(command).backgroundColor,
+        overflow: box.scrollWidth - box.clientWidth
+      };
+    })()`);
+    checks.push(
+      check(
+        "connections.rclone-layout",
+        rclone.labels.join("|") === "Check again|Install guide" &&
+          rclone.actionsBesideTitle &&
+          rclone.actionsAtEnd &&
+          rclone.copyInsideCommand &&
+          ["dark", "light"].every((theme) =>
+            /(\/\s*|,\s*)0?\.\d+\)$/.test(rclone.fills[theme].button.painted),
+          ) &&
+          rclone.overflow <= 0,
+        {
+          phase: 5,
+          expected:
+            "the rclone notice keeps worded actions beside its title, the copy button inside the command box, and a visible hover on that box",
+          actual: rclone,
+          selector: ".cloud-missing",
+          target: "src/features/connections/RemoteScanDialog.tsx",
+        },
+      ),
+    );
+  }
+  const sync = await page.evaluate(`(function(){
+    var local = document.querySelector('.remote-scan-dialog .cloud-local');
+    if (!local) return null;
+    var heading = local.querySelector('h3').getBoundingClientRect();
+    var list = local.querySelector('.cloud-remotes').getBoundingClientRect();
+    var rows = Array.prototype.slice.call(local.querySelectorAll('.cloud-remote-row'));
+    return rows.map(function(row){
+      var mark = row.querySelector('.row-mark').getBoundingClientRect();
+      var button = row.querySelector('.button').getBoundingClientRect();
+      return {
+        markInset: Math.round(mark.left - heading.left),
+        buttonInset: Math.round(list.right - button.right),
+        background: getComputedStyle(row).backgroundColor
+      };
+    });
+  })()`);
+  checks.push(
+    sync === null
+      ? skipped("connections.sync-rows-aligned", {
+          phase: 5,
+          expected: "a synced cloud folder is on disk",
+          target: "src/features/connections/RemoteScanDialog.tsx",
+        })
+      : check(
+          "connections.sync-rows-aligned",
+          sync.length > 0 &&
+            sync.every(
+              (row) =>
+                Math.abs(row.markInset) <= 1 &&
+                Math.abs(row.buttonInset) <= 1 &&
+                row.background === "rgba(0, 0, 0, 0)",
+            ),
+          {
+            phase: 5,
+            expected:
+              "synced folder rows line up with their heading and the list edge, without an invisible card",
+            actual: sync,
+            selector: ".cloud-remote-row",
+            target: "src/features/connections/connections.css",
+          },
+        ),
+  );
+
+  await page.evaluate(`(function(){
     var close = document.querySelector('.remote-scan-dialog .icon-button');
     if (close) close.click();
   })()`);
   await sleep(250);
+
+  await page.waitForSelector(".disk-volume .disk-scan", 8000);
+  const diskHover = await page.evaluate(`(function(){
+    ${HOVER_FILLS}
+    var row = document.querySelector('.disk-volume');
+    return hoverFills(row, {
+      row: '.disk-volume:hover',
+      button: '.icon-button:hover:not(:disabled)'
+    });
+  })()`);
+  checks.push(
+    check(
+      "controls.hover-on-tinted",
+      ["dark", "light"].every(
+        (theme) =>
+          /(\/\s*|,\s*)0?\.\d+\)$/.test(diskHover[theme].button.painted) &&
+          diskHover[theme].button.painted !== diskHover[theme].row.painted,
+      ),
+      {
+        phase: 5,
+        expected:
+          "a hovered action inside a hovered row draws its own overlay instead of the row's tone",
+        actual: diskHover,
+        selector: ".disk-volume .disk-scan",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
   return checks;
 }
 
@@ -9333,6 +9520,63 @@ export async function appsSuite(page) {
   return checks;
 }
 
+/**
+ * Open the duplicates category and start a search from its empty state,
+ * reporting what the start state and the running search drew.
+ */
+async function startDuplicateSearch(page) {
+  await page.click('[data-cleanup-category="duplicates"]');
+  await page.waitForSelector(".cleanup-duplicates-bar", 10000);
+  const before = await page.evaluate(`(function(){
+    var start = document.querySelector('.duplicate-start');
+    var button = start ? start.querySelector('button') : null;
+    var cat = document.querySelector('[data-cleanup-category="duplicates"]');
+    return {
+      start: !!start,
+      button: button ? button.textContent.trim() : null,
+      groups: document.querySelectorAll('.duplicate-group-main').length,
+      toolbar: !!document.querySelector('.cleanup-list-tools'),
+      caption: cat ? (cat.querySelector('small') || {}).textContent || '' : ''
+    };
+  })()`);
+  let during = null;
+  if (before.start) {
+    during = await page.evaluate(`(function(){
+      var button = document.querySelector('.duplicate-start button');
+      button.click();
+      return new Promise(function(resolve){
+        var seen = null;
+        var started = performance.now();
+        function sample(){
+          var block = document.querySelector('.duplicate-progress');
+          var railBar = document.querySelector('.cleanup-cat .progress-bar');
+          if (block && !seen) {
+            var bar = block.querySelector('.progress-bar');
+            var cancel = block.querySelector('.duplicate-progress-cancel');
+            var railCopy = railBar ? railBar.parentElement.getBoundingClientRect() : null;
+            var railBox = railBar ? railBar.getBoundingClientRect() : null;
+            seen = {
+              barWidth: bar ? Math.round(bar.getBoundingClientRect().width) : 0,
+              cancel: !!cancel,
+              railBar: !!railBar,
+              railBarFills: railBox && railCopy ? Math.abs(railBox.width - railCopy.width) <= 1 : false,
+              overflow: document.documentElement.scrollWidth - innerWidth
+            };
+          }
+          if (document.querySelector('.duplicate-group-main') || performance.now() - started > 25000) {
+            resolve({ progress: seen, groups: document.querySelectorAll('.duplicate-group-main').length });
+          } else {
+            setTimeout(sample, 16);
+          }
+        }
+        sample();
+      });
+    })()`);
+  }
+  await page.waitForSelector(".duplicate-group-main", 25000);
+  return { before, during };
+}
+
 export async function duplicatesSuite(page) {
   const checks = [];
   const seed = readSeed();
@@ -9351,9 +9595,41 @@ export async function duplicatesSuite(page) {
     await page.click("#scan-tab-cleanup");
     await page.waitForSelector("#scan-panel-cleanup", 8000);
     await page.waitForSelector("[data-cleanup-category]", 10000);
-    await page.click('[data-cleanup-category="duplicates"]');
-    await page.waitForSelector(".cleanup-duplicates-bar", 10000);
-    await page.waitForSelector(".duplicate-group-main", 25000);
+    const started = await startDuplicateSearch(page);
+    const progress = started.during?.progress ?? null;
+    const alreadySearched = !started.before.start && started.before.groups > 0;
+    checks.push(
+      alreadySearched
+        ? skipped("duplicates.start", {
+            phase: 5,
+            expected:
+              "a fresh app session; this one already holds a duplicate search",
+            target: "src/features/cleanup/CleanupPanel.tsx",
+          })
+        : check(
+            "duplicates.start",
+            started.before.start &&
+              started.before.button === "Find duplicates" &&
+              started.before.groups === 0 &&
+              !started.before.toolbar &&
+              started.before.caption === "Not checked yet" &&
+              (started.during?.groups ?? 0) >= 1 &&
+              (progress === null ||
+                (progress.barWidth > 100 &&
+                  progress.cancel &&
+                  progress.railBar &&
+                  progress.railBarFills &&
+                  progress.overflow <= 0)),
+            {
+              phase: 5,
+              expected:
+                "duplicates wait behind a Find duplicates action; a running search draws a full-width bar with Cancel in the panel and a bar across the rail row",
+              actual: started,
+              selector: ".duplicate-start, .duplicate-progress",
+              target: "src/features/cleanup/CleanupPanel.tsx",
+            },
+          ),
+    );
     await sleep(400);
 
     const toolbar = await page.evaluate(`(function(){
@@ -9365,7 +9641,14 @@ export async function duplicatesSuite(page) {
             return button.textContent.trim();
           })
         : [];
-      var similar = bar ? bar.querySelector('.cleanup-similar-toggle input') : null;
+      var options = bar ? bar.querySelector('button[aria-label="Search options"]') : null;
+      var rowTops = bar
+        ? Array.prototype.map.call(bar.children, function(child){
+            var rect = child.getBoundingClientRect();
+            return Math.round(rect.top + rect.height / 2);
+          })
+        : [];
+      var oneRow = rowTops.length > 0 && Math.max.apply(null, rowTops) - Math.min.apply(null, rowTops) <= 4;
       var keepLabel = bar ? bar.querySelector('.cleanup-duplicates-field > span') : null;
       var keepLines = 0;
       if (keepLabel) {
@@ -9382,7 +9665,8 @@ export async function duplicatesSuite(page) {
         active: cat ? cat.getAttribute('aria-pressed') === 'true' : false,
         comboboxes: comboboxes,
         labels: labels,
-        similar: similar ? similar.checked : null,
+        options: !!options,
+        oneRow: oneRow,
         groups: document.querySelectorAll('.duplicate-group-main').length,
         groupsOverflow: document.documentElement.scrollWidth - innerWidth
       };
@@ -9395,7 +9679,8 @@ export async function duplicatesSuite(page) {
           toolbar.comboboxes === 1 &&
           toolbar.groups >= 1 &&
           toolbar.labels.some((label) => label.length > 0) &&
-          toolbar.similar !== null &&
+          toolbar.options &&
+          toolbar.oneRow &&
           toolbar.keepLabelLines === 1 &&
           toolbar.groupsOverflow <= 0,
         {
@@ -9457,10 +9742,10 @@ export async function duplicatesSuite(page) {
       head.click();
       function tick(){
         offsets.push(Math.round(next.getBoundingClientRect().top - item.getBoundingClientRect().top));
-        if (performance.now() - start < 330) requestAnimationFrame(tick);
+        if (performance.now() - start < 330) setTimeout(tick, 16);
         else { head.click(); resolve({ headHeight: headHeight, offsets: offsets }); }
       }
-      requestAnimationFrame(tick);
+      setTimeout(tick, 16);
     })`);
     await sleep(400);
     checks.push(
@@ -9631,34 +9916,128 @@ export async function duplicatesSuite(page) {
       ),
     );
 
-    await page.click(".cleanup-similar-toggle input");
-    await sleep(900);
+    let dialogSelects = [];
+    const setSimilar = async (on) => {
+      await page.evaluate(`new Promise(function(resolve){
+        var started = Date.now();
+        (function wait(){
+          var idle = !document.querySelector('.duplicate-progress') &&
+            !document.querySelector('[role="dialog"]');
+          if (idle || Date.now() - started > 20000) resolve(idle);
+          else setTimeout(wait, 50);
+        })();
+      })`);
+      await page.click(
+        '.cleanup-duplicates-bar button[aria-label="Search options"]',
+      );
+      await page.waitForSelector('[role="dialog"] [role="switch"]', 5000);
+      await sleep(300);
+      dialogSelects = await page.evaluate(
+        `Array.prototype.map.call(document.querySelectorAll('[role="dialog"] .select-trigger'), function(el){ return Math.round(el.getBoundingClientRect().width); })`,
+      );
+      await page.evaluate(`(function(){
+        var toggle = document.querySelector('[role="dialog"] [role="switch"][aria-label="Include similar photos"]');
+        if ((toggle.getAttribute('aria-checked') === 'true') !== ${on}) toggle.click();
+        return true;
+      })()`);
+      await sleep(200);
+      await page.evaluate(`(function(){
+        var buttons = document.querySelectorAll('[role="dialog"] button');
+        for (var i = 0; i < buttons.length; i++) {
+          if (buttons[i].textContent.trim() === 'Apply') { buttons[i].click(); return true; }
+        }
+        return false;
+      })()`);
+      await page.waitForSelector(".duplicate-group-main", 25000);
+      await sleep(1200);
+    };
+    await setSimilar(true);
     const similar = await page.evaluate(`(function(){
-      var toggle = document.querySelector('.cleanup-similar-toggle input');
+      var bar = document.querySelector('.cleanup-duplicates-bar');
+      var tag = bar ? bar.querySelector('.tag') : null;
       var danger = document.querySelector('.cleanup-ledger .notice.danger');
-      var status = document.querySelector('.duplicate-scan-status');
       return {
-        checked: toggle ? toggle.checked : null,
+        dialogClosed: !document.querySelector('[role="dialog"]'),
+        tag: tag ? tag.textContent.trim() : null,
         danger: !!danger,
-        scanning: status ? status.textContent.trim() : null,
         groups: document.querySelectorAll('.duplicate-group-main').length
       };
     })()`);
     checks.push(
       check(
         "duplicates.similar-toggle",
-        similar.checked === true && !similar.danger && similar.groups >= 1,
+        similar.dialogClosed &&
+          similar.tag === "Similar photos" &&
+          dialogSelects.length === 2 &&
+          dialogSelects[0] === dialogSelects[1] &&
+          !similar.danger &&
+          similar.groups >= 1,
         {
           phase: 5,
           expected:
-            "include-similar enables the opt-in pass without errors and keeps the groups",
-          actual: similar,
-          selector: ".cleanup-similar-toggle",
+            "Search options turns on the similar-photo pass from a dialog, tags the header, and keeps the groups",
+          actual: { ...similar, dialogSelects },
+          selector: ".cleanup-duplicates-bar",
           target: "src/features/cleanup/CleanupPanel.tsx",
         },
       ),
     );
-    await page.click(".cleanup-similar-toggle input");
+    await setSimilar(false);
+
+    const hasTrash = await page.evaluate(
+      `!!document.querySelector('[data-cleanup-category="trash"]')`,
+    );
+    if (!hasTrash) {
+      checks.push(
+        skipped("cleanup.trash-flat", {
+          phase: 5,
+          expected: "the scan lists a Trash category",
+          target: "src/features/cleanup/ProCleanupViews.tsx",
+        }),
+      );
+    } else {
+      await page.click('[data-cleanup-category="trash"]');
+      await page.waitForSelector(".cleanup-trash-bar", 10000);
+      await sleep(600);
+      const trash = await page.evaluate(`(function(){
+        var ledger = document.querySelector('.cleanup-ledger');
+        var bar = document.querySelector('.cleanup-trash-bar');
+        var rows = Array.prototype.slice.call(document.querySelectorAll('.trash-row'));
+        var ledgerBox = ledger.getBoundingClientRect();
+        var barBox = bar.getBoundingClientRect();
+        return {
+          barSpans: Math.abs(barBox.width - ledgerBox.width) <= 1,
+          nestedCards: ledger.querySelectorAll('.pro-cleanup-card').length,
+          listTools: !!ledger.querySelector('.cleanup-list-tools'),
+          genericRows: ledger.querySelectorAll('.cleanup-item').length,
+          rows: rows.length,
+          marks: rows.filter(function(row){ return !!row.querySelector('.row-mark'); }).length,
+          rowsOverflow: rows.filter(function(row){ return row.scrollWidth > row.clientWidth + 1; }).length,
+          empty: !!ledger.querySelector('.trash-browser .empty-state'),
+          overflow: document.documentElement.scrollWidth - innerWidth
+        };
+      })()`);
+      checks.push(
+        check(
+          "cleanup.trash-flat",
+          trash.barSpans &&
+            trash.nestedCards === 0 &&
+            !trash.listTools &&
+            trash.genericRows === 0 &&
+            (trash.rows > 0 ? trash.marks === trash.rows : trash.empty) &&
+            trash.rowsOverflow === 0 &&
+            trash.overflow <= 0,
+          {
+            phase: 5,
+            expected:
+              "Trash is one band and a flat list of marked rows inside the ledger, with no nested card or generic cleanup list",
+            actual: trash,
+            selector: ".cleanup-trash-bar, .trash-row",
+            target: "src/features/cleanup/ProCleanupViews.tsx",
+          },
+        ),
+      );
+    }
   } catch (error) {
     checks.push(
       check("duplicates.error", false, {
