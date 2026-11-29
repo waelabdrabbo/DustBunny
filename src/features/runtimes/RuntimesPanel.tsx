@@ -36,9 +36,11 @@ import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
+import Notice from "@/components/Notice";
 import SearchField from "@/components/SearchField";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
+import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
@@ -212,13 +214,16 @@ function RuntimeRow({
             {item.command ? <CommandPreview command={item.command} /> : null}
           </span>
         </span>
-        <span className="runtimes-row-size">
-          {item.measuring ? (
-            <Spinner size={12} />
-          ) : (
-            formatBytes(item.bytes, locale)
-          )}
-        </span>
+        <SizeFigure
+          className="runtimes-row-size"
+          value={
+            item.measuring ? (
+              <Spinner size={12} />
+            ) : (
+              formatBytes(item.bytes, locale)
+            )
+          }
+        />
       </button>
       {item.path ? (
         <span className="runtimes-row-action">
@@ -235,16 +240,49 @@ function RuntimeRow({
   );
 }
 
+function StepOutputDisclosure({
+  label,
+  output,
+}: {
+  label: string;
+  output: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="runtimes-step-log">
+      <button
+        type="button"
+        className="runtimes-step-log-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <DisclosureChevron open={open} placement="leading" size={12} />
+        <span>{label}</span>
+      </button>
+      <Collapse open={open}>
+        <pre dir="ltr">
+          <code>{output}</code>
+        </pre>
+      </Collapse>
+    </div>
+  );
+}
+
 function GroupStatus({ group }: { group: RuntimeGroup }) {
   const { t } = useTranslation();
   if (group.status === "ready") return null;
   return (
-    <p className="runtimes-status" role="status">
-      <WarningIcon size={14} aria-hidden="true" />
+    <Notice
+      variant="note"
+      tone="warning"
+      icon={WarningIcon}
+      role="status"
+      className="runtimes-status"
+    >
       {t(`runtimes.status.${group.status}`, {
         runtime: t(`runtimes.runtime.${group.runtime}`),
       })}
-    </p>
+    </Notice>
   );
 }
 
@@ -694,17 +732,16 @@ function RuntimeReviewDialog({
                           </span>
                         )}
                         {stepOutputs[step.id] ? (
-                          <details className="runtimes-step-log">
-                            <summary>{t("runtimes.stepOutputLabel")}</summary>
-                            <pre dir="ltr">
-                              <code>{stepOutputs[step.id]}</code>
-                            </pre>
-                          </details>
+                          <StepOutputDisclosure
+                            label={t("runtimes.stepOutputLabel")}
+                            output={stepOutputs[step.id]!}
+                          />
                         ) : null}
                       </div>
-                      <span className="runtimes-row-size">
-                        {formatBytes(step.bytes, locale)}
-                      </span>
+                      <SizeFigure
+                        className="runtimes-row-size"
+                        value={formatBytes(step.bytes, locale)}
+                      />
                     </li>
                   ))}
                 </ol>

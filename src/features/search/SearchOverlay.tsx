@@ -44,7 +44,8 @@ import {
 import { useAppStore } from "@/lib/store";
 import { usePresence } from "@/lib/usePresence";
 import SearchField from "@/components/SearchField";
-import RetryAction from "@/components/RetryAction";
+import Notice from "@/components/Notice";
+import Tag from "@/components/Tag";
 import { LiveMark } from "@/components/LiveMark";
 import {
   clearRecentSearches,
@@ -668,32 +669,37 @@ function SearchOverlayContent({ open }: { open: boolean }) {
               </TextButton>
             </div>
             {isIndexStatusStale(index.data) ? (
-              <div className="search-index-stale" role="status">
-                <WarningIcon size={13} aria-hidden="true" />
-                <span>
-                  {index.data?.live_state === "out_of_sync"
-                    ? t("search.indexOutOfSync")
-                    : t("search.indexStale", {
-                        age: formatRelative(indexTimestamp, i18n.language),
-                      })}
-                </span>
-                <IconButton
-                  type="button"
-                  size="sm"
-                  label={t("search.refreshIndex")}
-                  aria-busy={refreshIndex.isPending || undefined}
-                  disabled={
-                    indexBuilding || indexSyncing || refreshIndex.isPending
-                  }
-                  onClick={() => refreshIndex.mutate()}
-                >
-                  {refreshIndex.isPending ? (
-                    <Spinner size={13} />
-                  ) : (
-                    <ArrowsClockwiseIcon />
-                  )}
-                </IconButton>
-              </div>
+              <Notice
+                variant="note"
+                tone="warning"
+                icon={WarningIcon}
+                role="status"
+                className="search-index-stale"
+                actions={
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("search.refreshIndex")}
+                    aria-busy={refreshIndex.isPending || undefined}
+                    disabled={
+                      indexBuilding || indexSyncing || refreshIndex.isPending
+                    }
+                    onClick={() => refreshIndex.mutate()}
+                  >
+                    {refreshIndex.isPending ? (
+                      <Spinner size={13} />
+                    ) : (
+                      <ArrowsClockwiseIcon />
+                    )}
+                  </IconButton>
+                }
+              >
+                {index.data?.live_state === "out_of_sync"
+                  ? t("search.indexOutOfSync")
+                  : t("search.indexStale", {
+                      age: formatRelative(indexTimestamp, i18n.language),
+                    })}
+              </Notice>
             ) : null}
           </>
         ) : null}
@@ -736,16 +742,17 @@ function SearchOverlayContent({ open }: { open: boolean }) {
                       <ActionIcon size={15} />
                     </RowMark>
                     <span className="search-command-label">{action.label}</span>
-                    <span className="search-command-tag">
+                    <Tag className="search-command-tag">
                       {t("search.actionBadge")}
-                    </span>
+                    </Tag>
                   </button>
                 );
               })
             ) : (
-              <div className="search-empty compact">
-                <p>{t("search.noResults")}</p>
-              </div>
+              <EmptyState
+                className="search-empty compact"
+                title={t("search.noResults")}
+              />
             )}
           </div>
         ) : null}
@@ -787,15 +794,14 @@ function SearchOverlayContent({ open }: { open: boolean }) {
                 </div>
                 <div className="search-recent-list">
                   {recent.map((item) => (
-                    <button
-                      type="button"
+                    <ChipButton
                       key={item.query}
                       className="search-recent-item"
                       onClick={() => applyRecent(item)}
                       dir="auto"
                     >
                       {item.query}
-                    </button>
+                    </ChipButton>
                   ))}
                 </div>
               </section>
@@ -803,15 +809,14 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             <div className="search-examples">
               <div>
                 {examples.map((example) => (
-                  <button
-                    type="button"
+                  <ChipButton
                     key={example}
                     className="search-example"
                     onClick={() => setQuery(example)}
                     dir="ltr"
                   >
                     {example}
-                  </button>
+                  </ChipButton>
                 ))}
               </div>
               <p className="search-syntax">{t("search.syntax")}</p>
@@ -851,13 +856,16 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         ) : null}
 
         {queryActive && search.isError ? (
-          <div className="search-empty compact" role="alert">
-            <p className="form-error">{errorMessage(search.error)}</p>
-            <RetryAction
-              label={t("common.retry")}
-              onClick={() => void search.refetch()}
-            />
-          </div>
+          <EmptyState
+            className="search-empty compact"
+            role="alert"
+            icon={WarningIcon}
+            title={errorMessage(search.error)}
+            action={{
+              label: t("common.retry"),
+              onClick: () => void search.refetch(),
+            }}
+          />
         ) : null}
 
         {queryActive && search.data ? (
@@ -944,15 +952,19 @@ function SearchOverlayContent({ open }: { open: boolean }) {
               );
             })}
             {hits.length === 0 && !search.isLoading ? (
-              <div className="search-empty compact">
-                <p>{t("search.noResults")}</p>
-                <span className="muted">{t("search.noResultsBody")}</span>
-                {source === "scan" && indexReady ? (
-                  <TextButton type="button" onClick={() => setSource("index")}>
-                    {t("search.allIndexedInstead")}
-                  </TextButton>
-                ) : null}
-              </div>
+              <EmptyState
+                className="search-empty compact"
+                title={t("search.noResults")}
+                body={t("search.noResultsBody")}
+                secondaryAction={
+                  source === "scan" && indexReady
+                    ? {
+                        label: t("search.allIndexedInstead"),
+                        onClick: () => setSource("index"),
+                      }
+                    : undefined
+                }
+              />
             ) : null}
           </div>
         ) : null}

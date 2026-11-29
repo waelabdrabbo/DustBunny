@@ -17,7 +17,6 @@ import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import { ChipButton } from "@/components/Chip";
 import DialogActions from "@/components/DialogActions";
-import DialogHeader from "@/components/DialogHeader";
 import DialogShell from "@/components/DialogShell";
 import Notice from "@/components/Notice";
 import { ReviewList, ReviewPath, ReviewRow } from "@/components/Review";
@@ -234,23 +233,20 @@ export default function ReclaimDialog({
         if (!running) onOpenChange(next);
       }}
     >
-      <DialogShell className="reclaim-dialog">
-        <DialogHeader
-          title={t(
-            mode === "offload"
-              ? "reclaim.offloadTitle"
-              : "reclaim.archiveTitle",
-          )}
-          description={t(
-            mode === "offload" ? "reclaim.offloadDesc" : "reclaim.archiveDesc",
-            {
-              count: rows.length,
-              formatted: formatCount(rows.length, locale),
-              size: formatBytes(totalBytes, locale),
-            },
-          )}
-        />
-
+      <DialogShell
+        className="reclaim-dialog"
+        title={t(
+          mode === "offload" ? "reclaim.offloadTitle" : "reclaim.archiveTitle",
+        )}
+        description={t(
+          mode === "offload" ? "reclaim.offloadDesc" : "reclaim.archiveDesc",
+          {
+            count: rows.length,
+            formatted: formatCount(rows.length, locale),
+            size: formatBytes(totalBytes, locale),
+          },
+        )}
+      >
         {readOnly ? (
           <Notice tone="warning" icon={WarningIcon}>
             {t("reclaim.readOnlyBlocked")}

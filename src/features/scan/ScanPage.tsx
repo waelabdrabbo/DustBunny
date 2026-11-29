@@ -96,9 +96,10 @@ import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
 import ExportDialog from "@/components/ExportDialog";
+import InlineLoading from "@/components/InlineLoading";
 import PageHeader from "@/components/PageHeader";
-import RetryAction from "@/components/RetryAction";
 import Tabs from "@/components/Tabs";
+import Toolbar from "@/components/Toolbar";
 import "./scan.css";
 
 import Button from "@/components/Button";
@@ -1560,31 +1561,33 @@ export default function ScanPage() {
                 </p>
               ) : null}
               {layout.isLoading ? (
-                <div className="chart-loading">
-                  <Spinner size={18} />
-                  {t("chart.loading")}
-                </div>
+                <InlineLoading
+                  className="chart-loading"
+                  label={t("chart.loading")}
+                />
               ) : null}
               {layout.isError ? (
-                <div className="chart-loading error">
-                  <WarningCircleIcon size={18} />
-                  {t("errors.layout")}
-                  <RetryAction
-                    label={t("common.retry")}
-                    onClick={() => layout.refetch()}
-                  />
-                </div>
+                <EmptyState
+                  className="chart-loading error"
+                  icon={WarningCircleIcon}
+                  title={t("errors.layout")}
+                  action={{
+                    label: t("common.retry"),
+                    onClick: () => void layout.refetch(),
+                  }}
+                />
               ) : null}
               {layout.data && displayChartNode ? (
                 displayChartNode.children.length === 0 ? (
-                  <div className="chart-empty">
-                    <BroomIcon size={22} />
-                    <h3>
-                      {filteredChart?.active
+                  <EmptyState
+                    className="chart-empty"
+                    icon={BroomIcon}
+                    title={
+                      filteredChart?.active
                         ? t("chart.filterEmpty")
-                        : t("chart.empty")}
-                    </h3>
-                  </div>
+                        : t("chart.empty")
+                    }
+                  />
                 ) : viewMode === "table" ? (
                   <ScanTableView
                     root={displayChartNode}
@@ -2020,12 +2023,12 @@ function HiddenInspector({
       className="inspector hidden-inspector"
       aria-label={t("coverage.hiddenTitle")}
     >
-      <div className="inspector-toolbar">
+      <Toolbar variant="inline" className="inspector-toolbar">
         <h3>{t("coverage.hiddenTitle")}</h3>
         <span className="section-count">
           {formatBytes(focus.allocated, locale)}
         </span>
-      </div>
+      </Toolbar>
       <div className="hidden-inspector-body">
         <p className="coverage-copy">{t("coverage.hiddenHint")}</p>
         <dl className="hidden-breakdown">

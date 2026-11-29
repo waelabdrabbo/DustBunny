@@ -60,6 +60,7 @@ import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import ReclaimDialog, { type ReclaimDialogMode } from "./ReclaimDialog";
 import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
+import Toolbar from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 import TextButton from "@/components/TextButton";
 
@@ -841,7 +842,7 @@ export default function Inspector({
       className={cn("inspector", carry && "is-carrying")}
       aria-label={t("inspector.children")}
     >
-      <div className="inspector-toolbar">
+      <Toolbar variant="inline" className="inspector-toolbar">
         <h3>{t("inspector.children")}</h3>
         <div className="inspector-sort">
           <Select
@@ -864,7 +865,7 @@ export default function Inspector({
             ]}
           />
         </div>
-      </div>
+      </Toolbar>
 
       <div className="inspector-filter">
         <SearchField

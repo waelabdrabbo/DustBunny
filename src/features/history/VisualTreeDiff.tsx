@@ -1,11 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  CaretDownIcon,
-  CaretRightIcon,
-  FileIcon,
-  FolderIcon,
-} from "@phosphor-icons/react";
+import { FileIcon, FolderIcon } from "@phosphor-icons/react";
+import { DisclosureChevron } from "@/components/Disclosure";
 import { cn, formatBytes, signedText } from "@/lib/format";
 import type { CatalogChange } from "@/lib/types";
 
@@ -198,16 +194,17 @@ export default function VisualTreeDiff({
                   <button
                     type="button"
                     className="tree-diff-twist"
+                    aria-expanded={!isCollapsed}
                     aria-label={
                       isCollapsed ? t("common.expand") : t("common.collapse")
                     }
                     onClick={() => toggle(node.key)}
                   >
-                    {isCollapsed ? (
-                      <CaretRightIcon size={12} className="rtl-flip" />
-                    ) : (
-                      <CaretDownIcon size={12} />
-                    )}
+                    <DisclosureChevron
+                      open={!isCollapsed}
+                      placement="leading"
+                      size={12}
+                    />
                   </button>
                 ) : (
                   <span className="tree-diff-twist-spacer" aria-hidden="true" />

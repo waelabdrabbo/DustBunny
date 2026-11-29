@@ -59,6 +59,8 @@ interface ReviewPathProps {
   display?: string;
   /** A sentence about the path; without it the tooltip shows the full path. */
   hint?: string;
+  /** Pass false inside a clickable row where a focusable tooltip trigger would clash. */
+  tooltip?: boolean;
   className?: string;
 }
 
@@ -67,8 +69,16 @@ export function ReviewPath({
   path,
   display,
   hint,
+  tooltip = true,
   className,
 }: ReviewPathProps) {
+  if (!tooltip) {
+    return (
+      <span className={cn("review-path", className)} dir="ltr">
+        {display ?? path}
+      </span>
+    );
+  }
   return (
     <Tooltip {...(hint ? { hint } : { value: path })}>
       <span className={cn("review-path", className)} dir="ltr" tabIndex={0}>

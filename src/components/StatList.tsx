@@ -8,6 +8,8 @@ export interface Stat {
   muted?: boolean;
   /** A quiet line under the value, e.g. what it changed from. */
   caption?: ReactNode;
+  /** Keeps paths and dimensions LTR inside RTL layouts. */
+  ltr?: boolean;
 }
 
 interface Props {
@@ -31,7 +33,12 @@ export default function StatList({
       {items.map((item) => (
         <div key={item.label}>
           <dt>{item.label}</dt>
-          <dd className={item.muted ? "is-muted" : undefined}>{item.value}</dd>
+          <dd
+            className={item.muted ? "is-muted" : undefined}
+            dir={item.ltr ? "ltr" : undefined}
+          >
+            {item.value}
+          </dd>
           {item.caption ? (
             <dd className="stat-list-caption">{item.caption}</dd>
           ) : null}

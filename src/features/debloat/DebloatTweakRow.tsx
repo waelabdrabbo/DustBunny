@@ -1,8 +1,6 @@
 import { memo, type MouseEvent } from "react";
 import {
   ArrowCounterClockwiseIcon,
-  CaretDownIcon,
-  CaretRightIcon,
   ShieldWarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -15,7 +13,10 @@ import {
 } from "@/lib/debloat";
 import type { DebloatTweak } from "@/lib/types";
 import Collapse from "@/components/Collapse";
+import { DisclosureChevron } from "@/components/Disclosure";
 import IconButton from "@/components/IconButton";
+import Notice from "@/components/Notice";
+import StatList from "@/components/StatList";
 import Switch from "@/components/Switch";
 import Tag, { type TagTone } from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
@@ -145,11 +146,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 }
                 onClick={onExpand}
               >
-                {expanded ? (
-                  <CaretDownIcon size={15} />
-                ) : (
-                  <CaretRightIcon size={15} />
-                )}
+                <DisclosureChevron open={expanded} placement="leading" />
               </IconButton>
             </div>
           </div>
@@ -158,16 +155,13 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
         <Collapse open={expanded} className="debloat-collapse">
           <div className="debloat-details" id={detailsId}>
             <p>{copy.description}</p>
-            <dl className="debloat-detail-grid">
-              <div>
-                <dt>{t("debloat.benefit")}</dt>
-                <dd>{copy.benefit}</dd>
-              </div>
-              <div>
-                <dt>{t("debloat.sideEffect")}</dt>
-                <dd>{copy.side_effect}</dd>
-              </div>
-            </dl>
+            <StatList
+              className="debloat-detail-grid"
+              items={[
+                { label: t("debloat.benefit"), value: copy.benefit },
+                { label: t("debloat.sideEffect"), value: copy.side_effect },
+              ]}
+            />
             {tweak.targets && tweak.targets.length > 0 ? (
               <div className="debloat-targets">
                 <span className="field-label">{t("debloat.targetsLabel")}</span>
@@ -184,28 +178,42 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               <p className="debloat-tweak-facts">{detailFacts}</p>
             ) : null}
             {tweak.partial ? (
-              <p className="debloat-note">
-                <ShieldWarningIcon size={14} aria-hidden="true" />
+              <Notice
+                variant="note"
+                icon={ShieldWarningIcon}
+                className="debloat-note"
+              >
                 {t("debloat.partialNote")}
-              </p>
+              </Notice>
             ) : null}
             {!tweak.available && tweak.unavailable_reason ? (
-              <p className="debloat-note warn">
-                <ShieldWarningIcon size={14} aria-hidden="true" />
+              <Notice
+                variant="note"
+                tone="warning"
+                icon={ShieldWarningIcon}
+                className="debloat-note warn"
+              >
                 {tweak.unavailable_reason}
-              </p>
+              </Notice>
             ) : null}
             {enableBlocked && tweak.enable_blocked_reason ? (
-              <p className="debloat-note warn">
-                <ShieldWarningIcon size={14} aria-hidden="true" />
+              <Notice
+                variant="note"
+                tone="warning"
+                icon={ShieldWarningIcon}
+                className="debloat-note warn"
+              >
                 {tweak.enable_blocked_reason}
-              </p>
+              </Notice>
             ) : null}
             {tweak.managed ? (
-              <p className="debloat-note">
-                <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
+              <Notice
+                variant="note"
+                icon={ArrowCounterClockwiseIcon}
+                className="debloat-note"
+              >
                 {t("debloat.managedNote")}
-              </p>
+              </Notice>
             ) : null}
           </div>
         </Collapse>

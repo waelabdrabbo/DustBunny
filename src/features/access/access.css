@@ -8,6 +8,19 @@
   line-height: 0;
 }
 
-.access-settings .access-status.is-denied {
-  color: var(--warning);
+.access-settings-row {
+  flex-wrap: wrap;
+  row-gap: var(--space-3);
+}
+
+.access-settings-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.access-settings-actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
 }

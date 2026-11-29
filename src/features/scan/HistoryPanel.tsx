@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { ClockIcon, ExportIcon, GitDiffIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
@@ -9,6 +9,7 @@ import { locationKey } from "@/lib/history";
 import CompareDetail from "@/features/history/CompareDetail";
 import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
+import EmptyState from "@/components/EmptyState";
 import ExportDialog from "@/components/ExportDialog";
 import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
@@ -102,11 +103,11 @@ export default function HistoryPanel({
               />
             ) : null}
             {!history.isLoading && !history.isError && runs.length === 0 ? (
-              <div className="empty-panel">
-                <ClockIcon size={20} />
-                <h3>{t("history.empty")}</h3>
-                <p>{t("history.emptyBody")}</p>
-              </div>
+              <EmptyState
+                icon={ClockIcon}
+                title={t("history.empty")}
+                body={t("history.emptyBody")}
+              />
             ) : null}
           </div>
         </section>
@@ -120,14 +121,16 @@ export default function HistoryPanel({
           ) : history.isError ? (
             <p className="form-error">{errorMessage(history.error)}</p>
           ) : !currentRun ? (
-            <PaneMessage
-              icon={<GitDiffIcon size={20} />}
-              text={t("history.currentNotRecorded")}
+            <EmptyState
+              className="pane-empty"
+              icon={GitDiffIcon}
+              title={t("history.currentNotRecorded")}
             />
           ) : others.length === 0 ? (
-            <PaneMessage
-              icon={<GitDiffIcon size={20} />}
-              text={t("history.noOtherRuns")}
+            <EmptyState
+              className="pane-empty"
+              icon={GitDiffIcon}
+              title={t("history.noOtherRuns")}
             />
           ) : selectedRun && ordered ? (
             <>
@@ -208,14 +211,5 @@ function RowBody({ scan, locale }: { scan: HistoryEntry; locale: string }) {
         caption={formatPercent(scan.coverage.scope_completeness, locale)}
       />
     </>
-  );
-}
-
-function PaneMessage({ icon, text }: { icon: ReactNode; text: string }) {
-  return (
-    <div className="empty-panel pane-empty">
-      {icon}
-      <h3>{text}</h3>
-    </div>
   );
 }

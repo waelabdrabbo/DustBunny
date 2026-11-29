@@ -1,12 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
-import {
-  CaretDownIcon,
-  CaretRightIcon,
-  FileIcon,
-  FolderIcon,
-} from "@phosphor-icons/react";
+import { FileIcon, FolderIcon } from "@phosphor-icons/react";
+import { DisclosureChevron } from "@/components/Disclosure";
 import {
   cn,
   formatBytes,
@@ -227,11 +223,11 @@ export default function ScanTableView({
                         toggleExpand(node.id);
                       }}
                     >
-                      {isExpanded ? (
-                        <CaretDownIcon size={12} />
-                      ) : (
-                        <CaretRightIcon size={12} className="rtl-flip" />
-                      )}
+                      <DisclosureChevron
+                        open={isExpanded}
+                        placement="leading"
+                        size={12}
+                      />
                     </button>
                   ) : (
                     <span

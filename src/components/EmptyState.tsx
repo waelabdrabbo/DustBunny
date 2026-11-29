@@ -31,6 +31,7 @@ interface Props {
   size?: "default" | "large";
   /** `card` stands in for a page's content; `placeholder` marks an empty slot. */
   surface?: "placeholder" | "card";
+  role?: "status" | "alert";
   className?: string;
 }
 
@@ -50,6 +51,7 @@ export default function EmptyState({
   level,
   size = "default",
   surface = "placeholder",
+  role,
   className,
 }: Props) {
   const resolvedLevel = level ?? (size === "large" ? 2 : 3);
@@ -62,7 +64,7 @@ export default function EmptyState({
         surface === "card" && "is-card",
         className,
       )}
-      role={busy ? "status" : undefined}
+      role={role ?? (busy ? "status" : undefined)}
     >
       {busy ? (
         <span className="empty-state-mark" aria-hidden="true">

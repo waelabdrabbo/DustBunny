@@ -29,7 +29,6 @@ import type {
 import AppIcon from "@/features/apps/AppIcon";
 import Button from "@/components/Button";
 import DialogActions from "@/components/DialogActions";
-import DialogHeader from "@/components/DialogHeader";
 import DialogShell from "@/components/DialogShell";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
@@ -753,11 +752,10 @@ export default function StartupItemsView({
       ) : null}
 
       <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
-        <DialogShell>
-          <DialogHeader
-            title={t("debloat.startup.reviewTitle")}
-            description={t("debloat.startup.reviewBody")}
-          />
+        <DialogShell
+          title={t("debloat.startup.reviewTitle")}
+          description={t("debloat.startup.reviewBody")}
+        >
           {plan?.requires_admin ? (
             <Notice tone="warning" icon={LockKeyIcon}>
               {t("debloat.startup.adminPromptNotice")}
@@ -808,11 +806,10 @@ export default function StartupItemsView({
       </Dialog.Root>
 
       <Dialog.Root open={trashOpen} onOpenChange={setTrashOpen}>
-        <DialogShell>
-          <DialogHeader
-            title={t("debloat.startup.cleanOrphansTitle")}
-            description={t("debloat.startup.cleanOrphansBody")}
-          />
+        <DialogShell
+          title={t("debloat.startup.cleanOrphansTitle")}
+          description={t("debloat.startup.cleanOrphansBody")}
+        >
           <ReviewList>
             {userOrphans.map((item) => (
               <ReviewRow

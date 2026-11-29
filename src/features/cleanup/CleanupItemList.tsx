@@ -18,6 +18,7 @@ import type { CleanupItem } from "@/lib/types";
 import { DisclosureChevron } from "@/components/Disclosure";
 import SizeFigure from "@/components/SizeFigure";
 import RowMark from "@/components/RowMark";
+import Tag from "@/components/Tag";
 
 export type CleanupListRow =
   | { kind: "item"; item: CleanupItem; nested?: boolean }
@@ -196,9 +197,9 @@ const GroupRow = memo(function GroupRow({
           <span className="cleanup-item-name" dir="auto">
             {row.name}
           </span>
-          <span className="cleanup-item-tag">
+          <Tag tone="quiet" className="cleanup-item-tag">
             {t("cleanup.groupCopies", { count: row.copies })}
-          </span>
+          </Tag>
         </span>
         <span className="cleanup-group-note">
           {t("cleanup.selectedCount", { count: row.selected })}
@@ -271,7 +272,8 @@ const CleanupRow = memo(function CleanupRow({
               </span>
               {item.duplicate ? (
                 <Tooltip hint={duplicateHint}>
-                  <span
+                  <Tag
+                    tone={item.duplicate.kept ? "live" : "quiet"}
                     className={cn(
                       "cleanup-item-tag",
                       item.duplicate.kept && "kept",
@@ -282,7 +284,7 @@ const CleanupRow = memo(function CleanupRow({
                         ? "cleanup.duplicateKeptBadge"
                         : "cleanup.duplicateExtraBadge",
                     )}
-                  </span>
+                  </Tag>
                 </Tooltip>
               ) : null}
             </span>
@@ -291,9 +293,9 @@ const CleanupRow = memo(function CleanupRow({
             </span>
           </span>
           {item.safety === "risky" ? (
-            <span className={cn("safety-pill", item.safety)}>
+            <Tag tone="danger" className={cn("safety-pill", item.safety)}>
               {t(`cleanup.${item.safety}`)}
-            </span>
+            </Tag>
           ) : null}
           <SizeFigure
             className="cleanup-item-figures"

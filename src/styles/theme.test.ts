@@ -98,6 +98,40 @@ describe("theme palette", () => {
     }
   });
 
+  it("never references an undeclared custom property in stylesheets", () => {
+    const stylesheets = [
+      "src/styles/app.css",
+      "src/styles/motion.css",
+      "src/styles/reset.css",
+      ...featureStylesheets(),
+    ];
+    const declared = new Set<string>([
+      "--inspector-width",
+      "--row-swatch",
+      "--radix-select-trigger-width",
+      "--radix-select-content-available-height",
+      "--radix-select-content-transform-origin",
+      "--radix-tooltip-content-transform-origin",
+    ]);
+    for (const file of stylesheets) {
+      const content = readFileSync(file, "utf8");
+      for (const match of content.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) {
+        if (match[1]) declared.add(match[1]);
+      }
+    }
+    const missing: string[] = [];
+    for (const file of stylesheets) {
+      const content = readFileSync(file, "utf8");
+      for (const match of content.matchAll(/var\((--[a-zA-Z0-9-]+)/g)) {
+        const token = match[1];
+        if (token && !declared.has(token)) {
+          missing.push(`${file}: ${token}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
   it("declares every light override in the dark block", () => {
     for (const token of Object.keys(light)) {
       expect(dark[token], token).toBeDefined();

@@ -29,6 +29,7 @@ import LoadingState from "@/components/LoadingState";
 import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import SelectionBar from "@/components/SelectionBar";
+import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
@@ -351,9 +352,10 @@ export default function ProjectArtifactsPanel() {
                           ) : null}
                         </span>
                       </span>
-                      <span className="runtimes-row-size">
-                        {formatBytes(item.bytes, locale)}
-                      </span>
+                      <SizeFigure
+                        className="runtimes-row-size"
+                        value={formatBytes(item.bytes, locale)}
+                      />
                     </button>
                     <span className="runtimes-row-action">
                       <IconButton

@@ -386,17 +386,15 @@ export default function RemoteScanDialog({
                 </FormField>
                 {form.method === "key" ? (
                   <>
-                    <FormField label={t("connections.keyPath")}>
-                      <div className="field-with-action">
-                        <input
-                          className="field"
-                          dir="ltr"
-                          value={form.keyPath}
-                          placeholder="~/.ssh/id_ed25519"
-                          onChange={(event) =>
-                            update("keyPath", event.target.value)
-                          }
-                        />
+                    <TextField
+                      label={t("connections.keyPath")}
+                      dir="ltr"
+                      value={form.keyPath}
+                      placeholder="~/.ssh/id_ed25519"
+                      onChange={(event) =>
+                        update("keyPath", event.target.value)
+                      }
+                      action={
                         <IconButton
                           type="button"
                           size="sm"
@@ -410,8 +408,8 @@ export default function RemoteScanDialog({
                         >
                           <FolderOpenIcon />
                         </IconButton>
-                      </div>
-                    </FormField>
+                      }
+                    />
                     <TextField
                       label={t("connections.passphrase")}
                       dir="ltr"
@@ -435,15 +433,13 @@ export default function RemoteScanDialog({
                     onChange={(event) => update("password", event.target.value)}
                   />
                 ) : null}
-                <FormField label={t("connections.folder")}>
-                  <div className="field-with-action">
-                    <input
-                      className="field"
-                      dir="ltr"
-                      placeholder={t("connections.folderPlaceholder")}
-                      value={form.root}
-                      onChange={(event) => update("root", event.target.value)}
-                    />
+                <TextField
+                  label={t("connections.folder")}
+                  dir="ltr"
+                  placeholder={t("connections.folderPlaceholder")}
+                  value={form.root}
+                  onChange={(event) => update("root", event.target.value)}
+                  action={
                     <IconButton
                       type="button"
                       size="sm"
@@ -452,8 +448,8 @@ export default function RemoteScanDialog({
                     >
                       <FolderOpenIcon />
                     </IconButton>
-                  </div>
-                </FormField>
+                  }
+                />
                 {challenge ? (
                   <div className="connection-challenge">
                     <TerminalWindowIcon size={18} aria-hidden="true" />

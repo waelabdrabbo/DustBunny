@@ -1,11 +1,4 @@
-import {
-  memo,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -51,6 +44,7 @@ import DialogActions from "@/components/DialogActions";
 import InlineLoading from "@/components/InlineLoading";
 import { DisclosureChevron } from "@/components/Disclosure";
 import SizeFigure from "@/components/SizeFigure";
+import StatList from "@/components/StatList";
 import RowMark from "@/components/RowMark";
 
 const THUMBNAIL_MAX_PX = 160;
@@ -364,9 +358,9 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
           <span className="cleanup-item-name" dir="auto">
             {kept?.name ?? t("cleanup.catDuplicates")}
           </span>
-          <span className="cleanup-item-tag">
+          <Tag tone="quiet" className="cleanup-item-tag">
             {t("cleanup.groupCopies", { count: copies })}
-          </span>
+          </Tag>
           <Tag
             tone={similarity === null ? "quiet" : "warning"}
             className="duplicate-match-pill"
@@ -393,23 +387,6 @@ export const DuplicateGroupRow = memo(function DuplicateGroupRow({
     </button>
   );
 });
-
-function CompareFact({
-  label,
-  children,
-  ltr = false,
-}: {
-  label: string;
-  children: ReactNode;
-  ltr?: boolean;
-}) {
-  return (
-    <div className="duplicate-compare-fact">
-      <dt>{label}</dt>
-      <dd dir={ltr ? "ltr" : undefined}>{children}</dd>
-    </div>
-  );
-}
 
 function CompareSide({
   label,
@@ -440,22 +417,35 @@ function CompareSide({
         <strong dir="auto">{member.name}</strong>
       </header>
       <DuplicateThumbnail member={member} size={26} className="is-large" />
-      <dl className="duplicate-compare-facts">
-        {member.dimensions ? (
-          <CompareFact label={t("cleanup.compareDimensions")} ltr>
-            {`${member.dimensions[0]}×${member.dimensions[1]}`}
-          </CompareFact>
-        ) : null}
-        <CompareFact label={t("cleanup.compareSize")}>
-          {formatBytes(member.allocated, locale)}
-        </CompareFact>
-        <CompareFact label={t("cleanup.compareModified")}>
-          {modified}
-        </CompareFact>
-        <CompareFact label={t("cleanup.comparePath")} ltr>
-          <span className="duplicate-compare-path">{member.path}</span>
-        </CompareFact>
-      </dl>
+      <StatList
+        className="duplicate-compare-facts"
+        items={[
+          ...(member.dimensions
+            ? [
+                {
+                  label: t("cleanup.compareDimensions"),
+                  value: `${member.dimensions[0]}×${member.dimensions[1]}`,
+                  ltr: true,
+                },
+              ]
+            : []),
+          {
+            label: t("cleanup.compareSize"),
+            value: formatBytes(member.allocated, locale),
+          },
+          {
+            label: t("cleanup.compareModified"),
+            value: modified,
+          },
+          {
+            label: t("cleanup.comparePath"),
+            value: (
+              <span className="duplicate-compare-path">{member.path}</span>
+            ),
+            ltr: true,
+          },
+        ]}
+      />
       <div className="duplicate-compare-actions">
         {canQuickLook() ? (
           <IconButton

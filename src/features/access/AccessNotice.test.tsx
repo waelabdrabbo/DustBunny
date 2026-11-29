@@ -187,11 +187,32 @@ describe("AccessSettings", () => {
   it("reports the status and can relaunch the app", async () => {
     renderSettings();
 
-    expect(await screen.findByText("Not granted")).toBeInTheDocument();
+    const status = await screen.findByText("Not granted");
+    expect(status).toHaveClass("tag", "warning");
+    expect(
+      screen.getByRole("button", { name: "Open System Settings" }),
+    ).toHaveClass("primary");
+    expect(
+      screen.getByRole("button", { name: "Check again" }),
+    ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "Relaunch DustBunny" }),
     );
     expect(feed.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a live status tag and filled controls once access is granted", async () => {
+    feed.access = { ...feed.access, full_disk_access: true };
+    renderSettings();
+
+    const status = await screen.findByText("Granted");
+    expect(status).toHaveClass("tag", "live");
+    expect(
+      screen.getByRole("button", { name: "Open System Settings" }),
+    ).not.toHaveClass("subtle");
+    expect(
+      screen.getByRole("button", { name: "Relaunch DustBunny" }),
+    ).not.toHaveClass("ghost");
   });
 
   it("is not part of the settings on other platforms", async () => {

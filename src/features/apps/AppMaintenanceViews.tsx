@@ -27,8 +27,10 @@ import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
+import { ReviewPath } from "@/components/Review";
 import SearchField from "@/components/SearchField";
 import SelectionBar from "@/components/SelectionBar";
+import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
@@ -257,9 +259,10 @@ export function OrphanedLeftoversView() {
                             </span>
                           </span>
                         </span>
-                        <span className="apps-maint-size">
-                          {formatBytes(group.total_bytes, locale)}
-                        </span>
+                        <SizeFigure
+                          className="apps-maint-size"
+                          value={formatBytes(group.total_bytes, locale)}
+                        />
                         <DisclosureChevron
                           className="apps-maint-group-chevron"
                           open={open}
@@ -281,9 +284,10 @@ export function OrphanedLeftoversView() {
                               />
                             </label>
                             <div className="apps-maint-row-copy">
-                              <span className="review-path" dir="ltr">
-                                {compactPath(item.path, 72)}
-                              </span>
+                              <ReviewPath
+                                path={item.path}
+                                display={compactPath(item.path, 72)}
+                              />
                               <Tag tone="quiet">{item.location}</Tag>
                             </div>
                             <span className="apps-maint-actions">
@@ -295,9 +299,10 @@ export function OrphanedLeftoversView() {
                                 <FolderOpenIcon size={14} />
                               </IconButton>
                             </span>
-                            <span className="apps-maint-size">
-                              {formatBytes(item.allocated, locale)}
-                            </span>
+                            <SizeFigure
+                              className="apps-maint-size"
+                              value={formatBytes(item.allocated, locale)}
+                            />
                           </li>
                         ))}
                       </ul>

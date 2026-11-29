@@ -19,8 +19,8 @@
 }
 
 .chart-filter-badge {
-  font-size: var(--text-xs);
-  color: var(--ink-muted);
+  font-size: var(--fs-micro);
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -41,8 +41,8 @@
   padding-inline: var(--space-3);
   padding-block: var(--space-2);
   background: var(--surface-raised);
-  font-size: var(--text-xs);
-  color: var(--ink-muted);
+  font-size: var(--fs-micro);
+  color: var(--muted);
 }
 
 .pro-table-col {
@@ -84,10 +84,10 @@
   align-items: center;
   gap: var(--space-2);
   padding-inline: var(--space-3);
-  font-size: var(--text-sm);
+  font-size: var(--fs-meta);
   cursor: pointer;
   border-radius: var(--radius-sm);
-  transition: background var(--dur-fast) var(--ease-standard);
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .pro-table-row:hover,
@@ -118,8 +118,8 @@
 .pro-table-cell.is-share,
 .pro-table-cell.is-items,
 .pro-table-cell.is-mtime {
-  color: var(--ink-muted);
-  font-size: var(--text-xs);
+  color: var(--muted);
+  font-size: var(--fs-micro);
 }
 
 .pro-table-twist {
@@ -130,15 +130,17 @@
   block-size: 18px;
   border: 0;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--muted);
   cursor: pointer;
   border-radius: var(--radius-xs);
-  transition: background var(--dur-fast) var(--ease-standard);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .pro-table-twist:hover {
   background: var(--surface-raised);
-  color: var(--ink);
+  color: var(--text);
 }
 
 .pro-table-twist-spacer {
@@ -148,7 +150,7 @@
 
 .pro-table-icon {
   flex-shrink: 0;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .pro-table-name {
@@ -202,13 +204,13 @@
   gap: var(--space-2);
   padding-inline: var(--space-3);
   padding-block: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--ink-muted);
+  font-size: var(--fs-micro);
+  color: var(--muted);
 }
 
 .miller-column-title {
   font-weight: 600;
-  color: var(--ink);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -231,8 +233,8 @@
 
 .miller-column-empty {
   padding: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--ink-muted);
+  font-size: var(--fs-micro);
+  color: var(--muted);
 }
 
 .miller-item {
@@ -246,13 +248,13 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--ink);
+  color: var(--text);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--fs-micro);
   text-align: start;
   cursor: pointer;
   overflow: hidden;
-  transition: background var(--dur-fast) var(--ease-standard);
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .compare-controls-row {
@@ -282,7 +284,7 @@
 
 .miller-item-icon {
   flex-shrink: 0;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .miller-item-name {
@@ -295,12 +297,12 @@
 .miller-item-size {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .miller-item-chevron {
   flex-shrink: 0;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .visual-tree-diff {
@@ -322,9 +324,9 @@
 }
 
 .tree-diff-header {
-  font-size: var(--text-xs);
+  font-size: var(--fs-micro);
   font-weight: 600;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .tree-diff-list {
@@ -339,15 +341,15 @@
 .tree-diff-row {
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
-  font-size: var(--text-xs);
+  font-size: var(--fs-micro);
 }
 
 .tree-diff-row.is-growth {
-  background: color-mix(in srgb, var(--danger) 8%, var(--surface-raised));
+  background: color-mix(in srgb, var(--negative) 8%, var(--surface-raised));
 }
 
 .tree-diff-row.is-shrink {
-  background: color-mix(in srgb, var(--ok) 8%, var(--surface-raised));
+  background: color-mix(in srgb, var(--positive) 8%, var(--surface-raised));
 }
 
 .tree-diff-cell {
@@ -370,8 +372,13 @@
   block-size: 16px;
   border: 0;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--muted);
   cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.tree-diff-twist:hover {
+  color: var(--text);
 }
 
 .tree-diff-twist-spacer {
@@ -381,7 +388,7 @@
 
 .tree-diff-icon {
   flex-shrink: 0;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .tree-diff-name {
@@ -406,29 +413,29 @@
 
 .tree-diff-bar.is-base,
 .tree-diff-bar.is-neutral {
-  background: var(--ink-muted);
+  background: var(--muted);
 }
 
 .tree-diff-bar.is-growth {
-  background: var(--danger);
+  background: var(--negative);
 }
 
 .tree-diff-bar.is-shrink {
-  background: var(--ok);
+  background: var(--positive);
 }
 
 .tree-diff-bytes {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-muted);
+  color: var(--muted);
 }
 
 .tree-diff-delta.is-growth {
-  color: var(--danger);
+  color: var(--negative);
 }
 
 .tree-diff-delta.is-shrink {
-  color: var(--ok);
+  color: var(--positive);
 }
 
 .reclaim-dialog {
@@ -472,7 +479,7 @@
   align-items: center;
   gap: var(--space-2);
   font-size: var(--fs-meta);
-  color: var(--ink);
+  color: var(--text);
   cursor: pointer;
 }
 

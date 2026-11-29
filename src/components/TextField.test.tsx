@@ -43,4 +43,29 @@ describe("TextField", () => {
 
     expect(screen.getByLabelText("Key")).toHaveClass("field", "danger");
   });
+
+  it("places a trailing action beside the input inside the same form row", () => {
+    render(
+      <TextField
+        label="Key path"
+        value=""
+        onChange={() => {}}
+        action={<button type="button">Browse</button>}
+      />,
+    );
+
+    const input = screen.getByLabelText("Key path");
+    expect(input.parentElement).toHaveClass("field-with-action");
+    expect(screen.getByRole("button", { name: "Browse" })).toBeInTheDocument();
+  });
+
+  it("supports an inline field whose label is only an accessible name", () => {
+    render(
+      <TextField label="Folder path" hideLabel value="/" onChange={() => {}} />,
+    );
+
+    const input = screen.getByLabelText("Folder path");
+    expect(input).toHaveClass("field");
+    expect(input.closest("label")).toBeNull();
+  });
 });

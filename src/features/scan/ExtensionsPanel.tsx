@@ -63,6 +63,7 @@ import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
 import LoadingState from "@/components/LoadingState";
 import SearchField from "@/components/SearchField";
+import Toolbar from "@/components/Toolbar";
 import Select from "@/components/Select";
 import TextButton from "@/components/TextButton";
 import Tooltip from "@/components/Tooltip";
@@ -729,7 +730,10 @@ function ExtensionsList({
       className="inspector extensions-panel"
       aria-label={t("extensions.title")}
     >
-      <div className="inspector-toolbar ext-controls-toolbar">
+      <Toolbar
+        variant="inline"
+        className="inspector-toolbar ext-controls-toolbar"
+      >
         <SearchField
           value={filter}
           onChange={setFilter}
@@ -758,7 +762,7 @@ function ExtensionsList({
             ]}
           />
         </div>
-      </div>
+      </Toolbar>
 
       {query.isLoading ? (
         <div className="child-list ext-list">
@@ -1318,7 +1322,10 @@ function ExtensionFilesInspector({
       className={cn("inspector extensions-panel", carrying && "is-carrying")}
       aria-label={`${t("extensions.title")} — ${extLabel}`}
     >
-      <div className="inspector-toolbar ext-controls-toolbar">
+      <Toolbar
+        variant="inline"
+        className="inspector-toolbar ext-controls-toolbar"
+      >
         <SearchField
           value={filter}
           onChange={setFilter}
@@ -1341,7 +1348,7 @@ function ExtensionFilesInspector({
             ]}
           />
         </div>
-      </div>
+      </Toolbar>
 
       {query.isLoading ? (
         <div className="child-list ext-list">

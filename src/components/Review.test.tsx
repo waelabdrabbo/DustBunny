@@ -40,6 +40,15 @@ describe("Review", () => {
     expect(screen.getByText("4 MB")).toBeInTheDocument();
   });
 
+  it("omits the focusable tooltip wrapper when tooltip is false", () => {
+    render(<ReviewPath path="/tmp/cache/a.bin" tooltip={false} />);
+
+    const path = screen.getByText("/tmp/cache/a.bin");
+    expect(path).toHaveAttribute("dir", "ltr");
+    expect(path).not.toHaveAttribute("tabindex");
+    expect(path).not.toHaveAttribute("data-state");
+  });
+
   it("offers a retry when the plan fails", async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();

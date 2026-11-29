@@ -33,17 +33,6 @@
   gap: var(--space-3-5);
 }
 
-.field-with-action {
-  display: flex;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-
-.field-with-action .field {
-  flex: 1;
-  min-inline-size: 0;
-}
-
 .narrow-field {
   max-inline-size: 110px;
 }
@@ -65,8 +54,17 @@
   background: var(--surface-sunken);
 }
 
+.connection-challenge > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
 .connection-challenge.danger {
   background: color-mix(in srgb, var(--negative) 10%, var(--surface-sunken));
+}
+
+.connection-challenge.danger > svg {
+  color: var(--negative);
 }
 
 .connection-challenge code {
@@ -88,6 +86,11 @@
   border: 0;
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
+}
+
+.cloud-missing > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
 }
 
 .cloud-missing code {
@@ -219,6 +222,16 @@
 
 .remote-dir-row:hover {
   background: var(--row-hover);
+}
+
+.remote-dir-row svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.remote-dir-row:hover svg {
+  color: var(--text);
 }
 
 .cloud-connect-dialog,

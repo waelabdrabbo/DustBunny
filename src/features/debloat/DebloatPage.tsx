@@ -3,8 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowCounterClockwiseIcon,
   ArrowsClockwiseIcon,
-  CaretDownIcon,
-  CaretRightIcon,
   CheckIcon,
   ClockCounterClockwiseIcon,
   DownloadSimpleIcon,
@@ -51,7 +49,9 @@ import type {
   DebloatTweak,
 } from "@/lib/types";
 import Button from "@/components/Button";
+import { ChipButton } from "@/components/Chip";
 import Collapse from "@/components/Collapse";
+import { DisclosureChevron } from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import PageFooter from "@/components/PageFooter";
@@ -1126,9 +1126,8 @@ export default function DebloatPage() {
                           preset.id.charAt(0).toUpperCase() +
                           preset.id.slice(1);
                         return (
-                          <button
+                          <ChipButton
                             key={preset.id}
-                            type="button"
                             className={cn(
                               "debloat-preset-chip",
                               active && "is-active",
@@ -1162,7 +1161,7 @@ export default function DebloatPage() {
                                 count: preset.available_count,
                               })}
                             </span>
-                          </button>
+                          </ChipButton>
                         );
                       })}
                     </div>
@@ -1284,11 +1283,11 @@ export default function DebloatPage() {
                                 setShowUnavailable((current) => !current)
                               }
                             >
-                              {unavailableExpanded ? (
-                                <CaretDownIcon size={14} aria-hidden="true" />
-                              ) : (
-                                <CaretRightIcon size={14} aria-hidden="true" />
-                              )}
+                              <DisclosureChevron
+                                open={unavailableExpanded}
+                                placement="leading"
+                                size={14}
+                              />
                               <span>
                                 {t("debloat.unavailableGroup", {
                                   count: unavailableVisible.length,

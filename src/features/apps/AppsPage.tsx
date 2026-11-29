@@ -241,9 +241,12 @@ function ArtifactRow({
         />
       </label>
       <div className="apps-artifact-copy">
-        <span className="review-path apps-artifact-path" dir="ltr">
-          {compactPath(artifact.path, 64)}
-        </span>
+        <ReviewPath
+          tooltip={false}
+          className="apps-artifact-path"
+          path={artifact.path}
+          display={compactPath(artifact.path, 64)}
+        />
         <span className="apps-artifact-marks">
           {artifact.safety === "risky" ? (
             <Tag tone="danger">{t("apps.safetyRisky")}</Tag>

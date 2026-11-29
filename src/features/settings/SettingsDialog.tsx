@@ -868,16 +868,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     />
                   </SettingsRow>
 
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <span className="settings-row-title">
-                        {t("settings.language")}
-                      </span>
-                      <p className="field-hint">
-                        {t("settings.languageHint")}{" "}
-                        {t("settings.localeFormatHint")}
-                      </p>
-                    </div>
+                  <SettingsRow
+                    title={t("settings.language")}
+                    hint={`${t("settings.languageHint")} ${t("settings.localeFormatHint")}`}
+                  >
                     <div className="settings-row-control settings-select-control">
                       <Select
                         value={draft.locale ?? "en"}
@@ -892,7 +886,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         }))}
                       />
                     </div>
-                  </div>
+                  </SettingsRow>
 
                   <SettingsRow
                     title={t("settings.defaultChart")}
@@ -935,23 +929,22 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     }
                   />
 
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <span className="settings-row-title">
-                        {t("settings.globalShortcutLabel")}
-                      </span>
-                      <p className="field-hint">
-                        {t("settings.globalShortcutHint")}
-                      </p>
-                      {shortcutStatus.data?.supported === false ? (
-                        <p className="field-hint">
-                          {t("settings.shortcutUnsupported")}
-                        </p>
-                      ) : null}
-                      {shortcutError ? (
-                        <p className="form-error">{shortcutError}</p>
-                      ) : null}
-                    </div>
+                  <SettingsRow
+                    title={t("settings.globalShortcutLabel")}
+                    hint={t("settings.globalShortcutHint")}
+                    note={
+                      <>
+                        {shortcutStatus.data?.supported === false ? (
+                          <p className="field-hint">
+                            {t("settings.shortcutUnsupported")}
+                          </p>
+                        ) : null}
+                        {shortcutError ? (
+                          <p className="form-error">{shortcutError}</p>
+                        ) : null}
+                      </>
+                    }
+                  >
                     <div className="settings-action-row">
                       <button
                         ref={shortcutRecorderRef}
@@ -994,7 +987,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         </Button>
                       ) : null}
                     </div>
-                  </div>
+                  </SettingsRow>
                 </SettingsGroup>
 
                 <SettingsGroup
@@ -1395,39 +1388,30 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                   </div>
                 </SettingsGroup>
 
-                <section
-                  className="settings-section danger-zone-section"
+                <SettingsGroup
+                  title={t("settings.dangerZoneTitle")}
                   id="danger"
+                  className="danger-zone-section"
                 >
-                  <div className="settings-section-head">
-                    <h4>{t("settings.dangerZoneTitle")}</h4>
-                  </div>
-                  <div className="settings-group-card">
-                    <div className="settings-row">
-                      <div className="settings-row-copy">
-                        <h4 className="settings-row-title">
-                          {t("settings.dangerZone")}
-                        </h4>
-                        <p className="field-hint">
-                          {t("settings.dangerDescription")}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        onClick={requestClearHistory}
-                        disabled={
-                          clearHistory.isPending ||
-                          (info.data?.snapshot_count ?? 0) === 0
-                        }
-                        variant="danger-ghost"
-                        size="sm"
-                        loading={clearHistory.isPending}
-                      >
-                        {t("settings.clearHistoryAction")}
-                      </Button>
-                    </div>
-                  </div>
-                </section>
+                  <SettingsRow
+                    title={t("settings.dangerZone")}
+                    hint={t("settings.dangerDescription")}
+                  >
+                    <Button
+                      type="button"
+                      onClick={requestClearHistory}
+                      disabled={
+                        clearHistory.isPending ||
+                        (info.data?.snapshot_count ?? 0) === 0
+                      }
+                      variant="danger-ghost"
+                      size="sm"
+                      loading={clearHistory.isPending}
+                    >
+                      {t("settings.clearHistoryAction")}
+                    </Button>
+                  </SettingsRow>
+                </SettingsGroup>
               </>
             ) : null}
 
@@ -1632,170 +1616,164 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
             ) : null}
 
             {activeTab === "about" ? (
-              <section className="settings-section about-section" id="about">
-                <div className="settings-section-head">
-                  <h4>{t("settings.aboutSection")}</h4>
-                </div>
-                <div className="settings-group-card">
-                  <div className="settings-row is-stacked">
-                    <div className="settings-row-head">
-                      <div className="about-identity">
-                        <img
-                          src={
-                            resolvedTheme === "light"
-                              ? "/app-mark-light.svg"
-                              : "/app-mark-dark.svg"
-                          }
-                          alt=""
-                          className="about-mark"
-                        />
-                        <div className="about-identity-copy">
-                          <strong>{t("app.name")}</strong>
-                          <p className="about-meta">
-                            <span>
-                              {t("settings.version")}{" "}
-                              <strong>{info.data?.version ?? "0.1.0"}</strong>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {t("settings.platform")}{" "}
-                              <strong>
-                                {info.data
-                                  ? `${info.data.platform} · ${info.data.arch}`
-                                  : "—"}
-                              </strong>
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-                      <IconButton
-                        type="button"
-                        size="sm"
-                        label={t("settings.checkUpdates")}
-                        aria-busy={updateState === "checking" || undefined}
-                        disabled={
-                          updateState === "checking" ||
-                          updateState === "downloading"
+              <SettingsGroup
+                title={t("settings.aboutSection")}
+                id="about"
+                className="about-section"
+                footer={<p className="card-note">{t("settings.privacy")}</p>}
+              >
+                <div className="settings-row is-stacked">
+                  <div className="settings-row-head">
+                    <div className="about-identity">
+                      <img
+                        src={
+                          resolvedTheme === "light"
+                            ? "/app-mark-light.svg"
+                            : "/app-mark-dark.svg"
                         }
-                        onClick={() => checkUpdate.mutate()}
-                      >
-                        {updateState === "checking" ? (
-                          <Spinner size={14} />
-                        ) : (
-                          <ArrowsClockwiseIcon />
-                        )}
-                      </IconButton>
-                    </div>
-
-                    {updateState === "upToDate" ? (
-                      <p className="update-note">
-                        <CheckIcon size={14} /> {t("settings.upToDate")}
-                      </p>
-                    ) : null}
-                    {updateState === "error" ? (
-                      <p className="form-error">
-                        {updateError ?? t("settings.updateError")}
-                      </p>
-                    ) : null}
-                    {updateState === "available" && updateInfo ? (
-                      <div className="update-available">
-                        <div>
-                          <Tag>{t("settings.updateAvailable")}</Tag>
-                          <strong>DustBunny {updateInfo.version}</strong>
-                          {updateInfo.body ? <p>{updateInfo.body}</p> : null}
-                        </div>
-                        <Button
-                          type="button"
-                          onClick={() => installUpdate.mutate()}
-                          variant="primary"
-                          size="sm"
-                        >
-                          {t("settings.updateNow")}
-                        </Button>
-                      </div>
-                    ) : null}
-                    {updateState === "downloading" ? (
-                      <div className="update-progress">
-                        <div className="update-progress-head">
-                          <span>{t("settings.downloading")}</span>
+                        alt=""
+                        className="about-mark"
+                      />
+                      <div className="about-identity-copy">
+                        <strong>{t("app.name")}</strong>
+                        <p className="about-meta">
                           <span>
-                            {formatBytes(
-                              updateProgress.downloaded,
-                              i18n.language,
-                            )}
-                            {updateProgress.total
-                              ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
-                              : ""}
+                            {t("settings.version")}{" "}
+                            <strong>{info.data?.version ?? "0.1.0"}</strong>
                           </span>
-                        </div>
-                        <div className="update-progress-track">
-                          <span
-                            style={{
-                              inlineSize: updateProgress.total
-                                ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
-                                : "35%",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ) : null}
-                    {updateState === "installed" ? (
-                      <div className="update-installed">
-                        <p>
-                          <CheckIcon size={14} /> {t("settings.installRestart")}
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t("settings.platform")}{" "}
+                            <strong>
+                              {info.data
+                                ? `${info.data.platform} · ${info.data.arch}`
+                                : "—"}
+                            </strong>
+                          </span>
                         </p>
-                        <Button
-                          type="button"
-                          onClick={() =>
-                            void api.updateRestart().catch((error) =>
-                              toast({
-                                title: t("errors.generic"),
-                                message: errorMessage(error),
-                                tone: "danger",
-                              }),
-                            )
-                          }
-                          variant="primary"
-                          size="sm"
-                        >
-                          {t("settings.restart")}
-                        </Button>
                       </div>
-                    ) : null}
+                    </div>
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      label={t("settings.checkUpdates")}
+                      aria-busy={updateState === "checking" || undefined}
+                      disabled={
+                        updateState === "checking" ||
+                        updateState === "downloading"
+                      }
+                      onClick={() => checkUpdate.mutate()}
+                    >
+                      {updateState === "checking" ? (
+                        <Spinner size={14} />
+                      ) : (
+                        <ArrowsClockwiseIcon />
+                      )}
+                    </IconButton>
                   </div>
 
-                  <ToggleRow
-                    title={t("settings.autoUpdate")}
-                    hint={t("settings.updateNote")}
-                    checked={draft.auto_update_check}
-                    onCheckedChange={(checked) =>
-                      update("auto_update_check", checked)
-                    }
-                  />
-
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <span className="settings-row-title">
-                        {t("settings.developedBy", { name: AUTHOR_NAME })}
-                      </span>
-                      <p className="field-hint">
-                        <span dir="ltr">{AUTHOR_GITHUB_DISPLAY}</span>
-                      </p>
-                    </div>
-                    <div className="settings-action-row">
-                      <IconButton
+                  {updateState === "upToDate" ? (
+                    <p className="update-note">
+                      <CheckIcon size={14} /> {t("settings.upToDate")}
+                    </p>
+                  ) : null}
+                  {updateState === "error" ? (
+                    <p className="form-error">
+                      {updateError ?? t("settings.updateError")}
+                    </p>
+                  ) : null}
+                  {updateState === "available" && updateInfo ? (
+                    <div className="update-available">
+                      <div>
+                        <Tag>{t("settings.updateAvailable")}</Tag>
+                        <strong>DustBunny {updateInfo.version}</strong>
+                        {updateInfo.body ? <p>{updateInfo.body}</p> : null}
+                      </div>
+                      <Button
                         type="button"
+                        onClick={() => installUpdate.mutate()}
+                        variant="primary"
                         size="sm"
-                        label={t("settings.githubProfile")}
-                        onClick={() => openExternalUrl(AUTHOR_GITHUB_URL)}
                       >
-                        <ArrowSquareOutIcon />
-                      </IconButton>
+                        {t("settings.updateNow")}
+                      </Button>
                     </div>
-                  </div>
+                  ) : null}
+                  {updateState === "downloading" ? (
+                    <div className="update-progress">
+                      <div className="update-progress-head">
+                        <span>{t("settings.downloading")}</span>
+                        <span>
+                          {formatBytes(
+                            updateProgress.downloaded,
+                            i18n.language,
+                          )}
+                          {updateProgress.total
+                            ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="update-progress-track">
+                        <span
+                          style={{
+                            inlineSize: updateProgress.total
+                              ? `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%`
+                              : "35%",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                  {updateState === "installed" ? (
+                    <div className="update-installed">
+                      <p>
+                        <CheckIcon size={14} /> {t("settings.installRestart")}
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() =>
+                          void api.updateRestart().catch((error) =>
+                            toast({
+                              title: t("errors.generic"),
+                              message: errorMessage(error),
+                              tone: "danger",
+                            }),
+                          )
+                        }
+                        variant="primary"
+                        size="sm"
+                      >
+                        {t("settings.restart")}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
-                <p className="card-note">{t("settings.privacy")}</p>
-              </section>
+
+                <ToggleRow
+                  title={t("settings.autoUpdate")}
+                  hint={t("settings.updateNote")}
+                  checked={draft.auto_update_check}
+                  onCheckedChange={(checked) =>
+                    update("auto_update_check", checked)
+                  }
+                />
+
+                <SettingsRow
+                  title={t("settings.developedBy", { name: AUTHOR_NAME })}
+                  hint={<span dir="ltr">{AUTHOR_GITHUB_DISPLAY}</span>}
+                >
+                  <div className="settings-action-row">
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      label={t("settings.githubProfile")}
+                      onClick={() => openExternalUrl(AUTHOR_GITHUB_URL)}
+                    >
+                      <ArrowSquareOutIcon />
+                    </IconButton>
+                  </div>
+                </SettingsRow>
+              </SettingsGroup>
             ) : null}
           </div>
         </div>

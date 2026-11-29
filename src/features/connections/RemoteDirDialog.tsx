@@ -7,6 +7,7 @@ import type { CloudDir, SshDir } from "@/lib/types";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
+import TextField from "@/components/TextField";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 interface Props {
@@ -70,12 +71,12 @@ export default function RemoteDirDialog({
                 <CaretUpIcon />
               </IconButton>
             ) : null}
-            <input
-              className="field"
+            <TextField
+              label={t("connections.folderPath")}
+              hideLabel
               dir="ltr"
               value={manual}
               placeholder="/"
-              aria-label={t("connections.folderPath")}
               onChange={(event) => setManual(event.target.value)}
             />
             <Button type="submit" variant="ghost" size="sm">

@@ -36,11 +36,11 @@ import type {
 
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
+import EmptyState from "@/components/EmptyState";
 import FormField from "@/components/FormField";
+import InlineLoading from "@/components/InlineLoading";
 import Notice from "@/components/Notice";
-import RetryAction from "@/components/RetryAction";
 import Select from "@/components/Select";
-import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SectionHeading from "@/components/SectionHeading";
@@ -175,22 +175,23 @@ export default function CoveragePanel({
 
   if (scanning || coverage.isLoading) {
     return (
-      <div className="tab-placeholder">
-        <Spinner size={18} />
-        <span>{t("coverage.unavailable")}</span>
-      </div>
+      <InlineLoading
+        className="tab-placeholder"
+        label={t("coverage.unavailable")}
+      />
     );
   }
   if (coverage.isError || !coverage.data) {
     return (
-      <div className="tab-placeholder danger">
-        <ShieldWarningIcon size={18} />
-        <span>{t("errors.coverage")}</span>
-        <RetryAction
-          label={t("common.retry")}
-          onClick={() => coverage.refetch()}
-        />
-      </div>
+      <EmptyState
+        className="tab-placeholder danger"
+        icon={ShieldWarningIcon}
+        title={t("errors.coverage")}
+        action={{
+          label: t("common.retry"),
+          onClick: () => void coverage.refetch(),
+        }}
+      />
     );
   }
 
@@ -477,9 +478,7 @@ export default function CoveragePanel({
                       {t("coverage.snapshotsListError")}
                     </p>
                   ) : snapshotsQuery.isLoading ? (
-                    <p className="coverage-copy">
-                      <Spinner size={14} /> {t("common.loading")}
-                    </p>
+                    <InlineLoading layout="row" label={t("common.loading")} />
                   ) : snapshotRows.length === 0 ? (
                     <p className="coverage-copy">
                       {t("coverage.snapshotsEmpty")}

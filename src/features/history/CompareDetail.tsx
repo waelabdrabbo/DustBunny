@@ -10,6 +10,7 @@ import {
 } from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
+import EmptyState from "@/components/EmptyState";
 import TextButton from "@/components/TextButton";
 import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -74,10 +75,11 @@ export default function CompareDetail({
 
   if (unchanged && trustworthy) {
     return (
-      <div className="empty-panel pane-empty">
-        <CheckCircleIcon size={22} />
-        <h3>{t("history.noChanges")}</h3>
-      </div>
+      <EmptyState
+        className="pane-empty"
+        icon={CheckCircleIcon}
+        title={t("history.noChanges")}
+      />
     );
   }
 

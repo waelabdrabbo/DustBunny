@@ -16,6 +16,7 @@ interface Props {
   children?: ReactNode;
   /** Trailing controls, right-aligned on banner and inline. */
   actions?: ReactNode;
+  role?: "status" | "alert";
   className?: string;
 }
 
@@ -32,6 +33,7 @@ export default function Notice({
   hint,
   children,
   actions,
+  role,
   className,
 }: Props) {
   const generatedId = useId();
@@ -42,6 +44,7 @@ export default function Notice({
     <section
       className={cn("notice", `notice-${variant}`, `is-${tone}`, className)}
       aria-labelledby={titleId}
+      role={role}
     >
       {Icon ? (
         <span className="notice-icon" aria-hidden="true">

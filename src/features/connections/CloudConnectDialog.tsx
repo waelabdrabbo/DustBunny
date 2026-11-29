@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, onCloudConnect } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -9,7 +8,6 @@ import type { CloudConnectEvent } from "@/lib/types";
 import { useHeldValue } from "@/lib/useHeldValue";
 
 import Button from "@/components/Button";
-import IconButton from "@/components/IconButton";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 interface Props {
@@ -91,11 +89,6 @@ export default function CloudConnectDialog({
           provider: providerLabel(shownProvider) || shownProvider,
         })}
         description={t("connections.browserHint")}
-        headerActions={
-          <IconButton onClick={cancel} label={t("common.close")}>
-            <XIcon size={18} />
-          </IconButton>
-        }
         className="cloud-connect-dialog"
       >
         <div

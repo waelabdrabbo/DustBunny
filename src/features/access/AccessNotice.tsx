@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowsClockwiseIcon,
   CheckCircleIcon,
-  ShieldCheckIcon,
   ShieldWarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -12,12 +11,14 @@ import { useAppStore } from "@/lib/store";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
-import TextButton from "@/components/TextButton";
 import Notice from "@/components/Notice";
+import { SettingsGroup, SettingsRow } from "@/components/Settings";
+import Spinner from "@/components/Spinner";
+import Tag from "@/components/Tag";
+import TextButton from "@/components/TextButton";
 
 import { useAccessStatus } from "./useAccessStatus";
 import "./access.css";
-import { SettingsGroup } from "@/components/Settings";
 
 const DISMISSED_KEY = "dustbunny.accessNoticeDismissedAt";
 const DISMISS_MS = 14 * 24 * 60 * 60 * 1000;
@@ -209,52 +210,58 @@ export function AccessSettings() {
 
   if (platform !== "macos") return null;
 
+  const statusTone =
+    state === true ? "live" : state === false ? "warning" : "quiet";
+
   return (
     <SettingsGroup
       title={t("access.settingsTitle")}
       id="access"
       className="access-settings"
     >
-      <div className="settings-row">
-        <div className="settings-row-copy">
-          <div className="settings-readonly">
-            <ShieldCheckIcon size={16} />
-            <div>
-              <span>{t("access.statusLabel")}</span>
-              <strong
-                className={
-                  state === false ? "access-status is-denied" : undefined
-                }
-              >
-                {label}
-              </strong>
-            </div>
-          </div>
-          <p className="field-hint">{t("access.relaunchHint")}</p>
-        </div>
-        <div className="settings-action-row">
+      <SettingsRow
+        className="access-settings-row"
+        title={
+          <span className="access-settings-title">
+            <span>{t("access.statusLabel")}</span>
+            <Tag tone={statusTone}>{label}</Tag>
+          </span>
+        }
+        hint={t("access.relaunchHint")}
+      >
+        <div className="settings-action-row access-settings-actions">
           <Button
             type="button"
             onClick={openSettings}
-            variant={state === false ? "primary" : "subtle"}
+            variant={state === false ? "primary" : "default"}
             size="sm"
           >
             {t("access.openSettings")}
           </Button>
           <Button
             type="button"
-            onClick={() => void status.refetch()}
-            disabled={status.isFetching}
-            variant="subtle"
+            onClick={relaunch}
+            variant={state === false ? "ghost" : "default"}
             size="sm"
           >
-            {t("access.checkAgain")}
-          </Button>
-          <Button type="button" onClick={relaunch} variant="ghost" size="sm">
             {t("access.relaunch")}
           </Button>
+          <IconButton
+            type="button"
+            size="sm"
+            label={t("access.checkAgain")}
+            aria-busy={status.isFetching || undefined}
+            disabled={status.isFetching}
+            onClick={() => void status.refetch()}
+          >
+            {status.isFetching ? (
+              <Spinner size={14} />
+            ) : (
+              <ArrowsClockwiseIcon />
+            )}
+          </IconButton>
         </div>
-      </div>
+      </SettingsRow>
     </SettingsGroup>
   );
 }

@@ -205,17 +205,13 @@ export default function RemoteReconnectDialog() {
             ) : null}
             {shownForm.method === "key" ? (
               <>
-                <FormField label={t("connections.keyPath")}>
-                  <div className="field-with-action">
-                    <input
-                      className="field"
-                      dir="ltr"
-                      placeholder="~/.ssh/id_ed25519"
-                      value={shownForm.keyPath}
-                      onChange={(event) =>
-                        update("keyPath", event.target.value)
-                      }
-                    />
+                <TextField
+                  label={t("connections.keyPath")}
+                  dir="ltr"
+                  placeholder="~/.ssh/id_ed25519"
+                  value={shownForm.keyPath}
+                  onChange={(event) => update("keyPath", event.target.value)}
+                  action={
                     <IconButton
                       type="button"
                       size="sm"
@@ -229,8 +225,8 @@ export default function RemoteReconnectDialog() {
                     >
                       <FolderOpenIcon />
                     </IconButton>
-                  </div>
-                </FormField>
+                  }
+                />
                 <TextField
                   label={t("connections.passphrase")}
                   dir="ltr"
