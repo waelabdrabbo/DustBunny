@@ -484,7 +484,7 @@ describe("RuntimesPanel", () => {
     );
   });
 
-  it("keeps the toolbar and refresh in the panel header above the scrollable sections", async () => {
+  it("keeps the toolbar and card title above the list scroller", async () => {
     apiMock.runtimesProbe.mockResolvedValue([
       {
         runtime: "xcode",
@@ -514,11 +514,27 @@ describe("RuntimesPanel", () => {
     expect(scroller).not.toBeNull();
     expect(scroller.contains(head)).toBe(false);
     expect(within(head).getByRole("button", { name: "Refresh" })).toBeTruthy();
-    expect(scroller.contains(heading)).toBe(true);
+    expect(scroller.contains(heading)).toBe(false);
     const list = screen.getByRole("region", {
       name: "SDKs and package caches",
     });
+    expect(scroller.contains(list)).toBe(true);
     expect(within(list).queryByRole("button", { name: "Refresh" })).toBeNull();
+  });
+
+  it("keeps the card title above the scroller across single and multi-section views", async () => {
+    const user = userEvent.setup();
+    const { container } = renderPanel();
+    const allHeading = await screen.findByRole("heading", {
+      name: i18n.t("runtimes.title"),
+    });
+    const scroller = container.querySelector(".runtimes-scroll") as HTMLElement;
+    expect(scroller.contains(allHeading)).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Local AI models" }));
+    const aiHeading = screen.getByRole("heading", {
+      name: "Local AI models",
+    });
+    expect(scroller.contains(aiHeading)).toBe(false);
   });
 
   it("shows a compact empty state when no runtimes are installed", async () => {

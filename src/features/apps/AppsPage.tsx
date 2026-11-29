@@ -70,6 +70,7 @@ import {
   OrphanedLeftoversView,
   SystemExtensionsView,
 } from "./AppMaintenanceViews";
+import AppIcon from "./AppIcon";
 import InlineLoading from "@/components/InlineLoading";
 import {
   DeleteModeField,
@@ -190,46 +191,6 @@ function pathsForMode(
   return paths;
 }
 
-function AppIcon({
-  appId,
-  size = "md",
-}: {
-  appId: string;
-  size?: "md" | "lg";
-}) {
-  const iconQuery = useQuery({
-    queryKey: ["appIcon", appId],
-    queryFn: () => api.appsIcon(appId, 64),
-    enabled: isTauri() && Boolean(appId),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: 30 * 60_000,
-    retry: false,
-  });
-  const src = iconQuery.data ?? null;
-  return (
-    <span
-      className={cn(
-        "apps-row-icon",
-        size === "lg" && "is-lg",
-        src && "has-image",
-      )}
-      aria-hidden="true"
-    >
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          className="apps-row-icon-img"
-          decoding="async"
-          draggable={false}
-        />
-      ) : (
-        <PackageIcon size={size === "lg" ? 20 : 18} />
-      )}
-    </span>
-  );
-}
-
 function ArtifactRow({
   artifact,
   checked,
@@ -305,11 +266,6 @@ function ArtifactRow({
           ) : null}
         </span>
       </div>
-      <span className="apps-artifact-size">
-        {artifact.unmeasured
-          ? t("apps.notMeasured")
-          : formatBytes(artifact.allocated, locale)}
-      </span>
       <span className="apps-artifact-actions">
         <IconButton
           size="sm"
@@ -327,6 +283,11 @@ function ArtifactRow({
             <EyeIcon />
           </IconButton>
         ) : null}
+      </span>
+      <span className="apps-artifact-size">
+        {artifact.unmeasured
+          ? t("apps.notMeasured")
+          : formatBytes(artifact.allocated, locale)}
       </span>
     </div>
   );

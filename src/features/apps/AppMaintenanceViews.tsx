@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
-import { compactPath, formatBytes, formatCount } from "@/lib/format";
+import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
@@ -24,17 +24,21 @@ import type {
 } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
+import Collapse from "@/components/Collapse";
 import DialogActions from "@/components/DialogActions";
 import DialogShell from "@/components/DialogShell";
+import { DisclosureChevron } from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
+import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import SearchField from "@/components/SearchField";
 import SelectionBar from "@/components/SelectionBar";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
+import AppIcon from "./AppIcon";
 
 const extensionKindKey: Record<SystemExtensionKind, string> = {
   login_item: "apps.extensionKindLoginItem",
@@ -49,6 +53,58 @@ const extensionKindKey: Record<SystemExtensionKind, string> = {
   app_extension: "apps.extensionKindApp",
 };
 
+function enclosingAppPath(raw?: string | null): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (cleaned.startsWith("file://")) {
+    try {
+      cleaned = decodeURIComponent(cleaned.slice("file://".length));
+    } catch {
+      cleaned = cleaned.slice("file://".length);
+    }
+  }
+  const match = cleaned.match(/^(.*?\.app)(?:\/|$)/i);
+  return match?.[1] ? match[1].replace(/\/+$/, "").toLowerCase() : null;
+}
+
+export function resolveExtensionAppId(
+  item: SystemExtensionItem,
+  apps: InstalledAppRecord[],
+): string | null {
+  if (apps.length === 0) return null;
+  const targetBundlePath =
+    enclosingAppPath(item.path) ?? enclosingAppPath(item.detail);
+  if (targetBundlePath) {
+    const byPath = apps.find(
+      (app) =>
+        app.install_path.replace(/\/+$/, "").toLowerCase() === targetBundlePath,
+    );
+    if (byPath) return byPath.id;
+  }
+  const bundleId = item.bundle_id?.trim().toLowerCase();
+  if (bundleId) {
+    const exact = apps.find((app) => app.id.toLowerCase() === bundleId);
+    if (exact) return exact.id;
+    let best: InstalledAppRecord | null = null;
+    for (const app of apps) {
+      const candidate = app.id.toLowerCase();
+      if (
+        bundleId.startsWith(`${candidate}.`) &&
+        (!best || candidate.length > best.id.length)
+      ) {
+        best = app;
+      }
+    }
+    if (best) return best.id;
+  }
+  if (item.kind === "login_item") {
+    const name = item.name.trim().toLowerCase();
+    const byName = apps.find((app) => app.name.trim().toLowerCase() === name);
+    if (byName) return byName.id;
+  }
+  return null;
+}
+
 export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -58,6 +114,7 @@ export function OrphanedLeftoversView() {
   const revealLabel = useRevealLabel();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const query = useQuery({
     queryKey: ["appsOrphanedLeftovers"],
@@ -134,6 +191,15 @@ export function OrphanedLeftoversView() {
     });
   };
 
+  const toggleExpanded = (id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const handleClean = async () => {
     if (selectedItems.length === 0) return;
     const ok = await confirmDestructive({
@@ -148,7 +214,11 @@ export function OrphanedLeftoversView() {
 
   return (
     <div className="apps-view">
-      <section className="apps-panel" aria-label={t("apps.viewLeftovers")}>
+      <section
+        className="apps-panel"
+        aria-label={t("apps.viewLeftovers")}
+        aria-busy={query.isPending || undefined}
+      >
         <Toolbar className="apps-toolbar">
           <SearchField
             containerClassName="cleanup-search"
@@ -169,24 +239,38 @@ export function OrphanedLeftoversView() {
         </Toolbar>
         <div className="apps-maint-scroll">
           {query.isPending ? (
-            <InlineLoading label={t("apps.measuring")} />
+            <LoadingState
+              className="apps-maint-skeleton"
+              rows={6}
+              label={t("apps.measuring")}
+            />
           ) : visible.length === 0 ? (
             <EmptyState
+              size="large"
               icon={PackageIcon}
               title={t("apps.leftoversEmpty")}
               body={t("apps.leftoversEmptyBody")}
             />
           ) : (
             <div className="apps-maint-list">
-              {visible.map((group) => {
+              {visible.map((group, index) => {
                 const groupPaths = group.items.map((i) => i.path);
                 const checkedCount = groupPaths.filter((p) =>
                   selected.has(p),
                 ).length;
+                const open =
+                  expanded.has(group.id) ||
+                  (Boolean(q) &&
+                    !group.name.toLowerCase().includes(q) &&
+                    !group.id.toLowerCase().includes(q));
+                const controlsId = `apps-leftover-${index}`;
                 return (
-                  <section className="apps-maint-group" key={group.id}>
+                  <div
+                    className={cn("apps-maint-group", open && "is-open")}
+                    key={group.id}
+                  >
                     <div className="apps-maint-group-head">
-                      <label className="apps-maint-check">
+                      <label className="apps-maint-group-check">
                         <Checkbox
                           checked={
                             checkedCount > 0 &&
@@ -199,46 +283,98 @@ export function OrphanedLeftoversView() {
                           aria-label={group.name}
                         />
                       </label>
-                      <div className="apps-maint-group-copy">
-                        <strong>{group.name}</strong>
-                        <span className="apps-maint-id" dir="ltr">
-                          {group.id}
+                      <button
+                        type="button"
+                        className="apps-maint-group-main"
+                        aria-expanded={open}
+                        aria-controls={controlsId}
+                        onClick={() => toggleExpanded(group.id)}
+                      >
+                        <span
+                          className="apps-maint-group-mark"
+                          aria-hidden="true"
+                        >
+                          <PackageIcon size={18} />
                         </span>
-                      </div>
-                      <span className="apps-maint-size">
-                        {formatBytes(group.total_bytes, locale)}
-                      </span>
-                    </div>
-                    <ul className="apps-maint-items">
-                      {group.items.map((item) => (
-                        <li className="apps-maint-row" key={item.path}>
-                          <label className="apps-maint-check">
-                            <Checkbox
-                              checked={selected.has(item.path)}
-                              onChange={() => togglePath(item.path)}
-                              aria-label={item.path}
-                            />
-                          </label>
-                          <div className="apps-maint-row-copy">
-                            <span className="review-path" dir="ltr">
-                              {compactPath(item.path, 72)}
-                            </span>
-                            <Tag tone="quiet">{item.location}</Tag>
-                          </div>
-                          <span className="apps-maint-size">
-                            {formatBytes(item.allocated, locale)}
+                        <span className="apps-maint-group-copy">
+                          <span className="apps-maint-group-title">
+                            <strong>{group.name}</strong>
+                            {checkedCount > 0 ? (
+                              <span className="apps-maint-group-selected">
+                                {t("runtimes.groupSelected", {
+                                  count: checkedCount,
+                                  formatted: formatCount(checkedCount, locale),
+                                })}
+                              </span>
+                            ) : null}
                           </span>
-                          <IconButton
-                            size="sm"
-                            label={revealLabel}
-                            onClick={() => void api.revealPath(item.path)}
-                          >
-                            <FolderOpenIcon size={14} />
-                          </IconButton>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
+                          <span className="apps-maint-group-subtitle">
+                            <span>
+                              {t("runtimes.groupItems", {
+                                count: group.items.length,
+                                formatted: formatCount(
+                                  group.items.length,
+                                  locale,
+                                ),
+                              })}
+                            </span>
+                            <span
+                              className="apps-maint-group-dot"
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span className="apps-maint-id" dir="ltr">
+                              {group.id}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="apps-maint-size">
+                          {formatBytes(group.total_bytes, locale)}
+                        </span>
+                        <DisclosureChevron
+                          className="apps-maint-group-chevron"
+                          open={open}
+                        />
+                      </button>
+                    </div>
+                    <Collapse open={open}>
+                      <ul
+                        className="apps-maint-items apps-maint-group-items"
+                        id={controlsId}
+                      >
+                        {group.items.map((item) => (
+                          <li className="apps-maint-row" key={item.path}>
+                            <label className="apps-maint-check">
+                              <Checkbox
+                                checked={selected.has(item.path)}
+                                onChange={() => togglePath(item.path)}
+                                aria-label={item.path}
+                              />
+                            </label>
+                            <div className="apps-maint-row-copy">
+                              <span className="review-path" dir="ltr">
+                                {compactPath(item.path, 72)}
+                              </span>
+                              <Tag tone="quiet">{item.location}</Tag>
+                            </div>
+                            <span className="apps-maint-actions">
+                              <IconButton
+                                size="sm"
+                                label={revealLabel}
+                                onClick={() => void api.revealPath(item.path)}
+                              >
+                                <FolderOpenIcon size={14} />
+                              </IconButton>
+                            </span>
+                            <span className="apps-maint-size">
+                              {formatBytes(item.allocated, locale)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </Collapse>
+                  </div>
                 );
               })}
             </div>
@@ -291,6 +427,13 @@ export function SystemExtensionsView() {
     queryFn: api.appsExtensionsList,
     staleTime: 60_000,
   });
+
+  const appsQuery = useQuery({
+    queryKey: ["apps"],
+    queryFn: () => api.appsList(),
+    staleTime: 60_000,
+  });
+  const installedApps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
 
   const toggleMutation = useMutation({
     mutationFn: (ext: SystemExtensionItem) =>
@@ -349,7 +492,11 @@ export function SystemExtensionsView() {
 
   return (
     <div className="apps-view">
-      <section className="apps-panel" aria-label={t("apps.viewExtensions")}>
+      <section
+        className="apps-panel"
+        aria-label={t("apps.viewExtensions")}
+        aria-busy={query.isPending || undefined}
+      >
         <Toolbar className="apps-toolbar">
           <SearchField
             containerClassName="cleanup-search"
@@ -370,9 +517,14 @@ export function SystemExtensionsView() {
         </Toolbar>
         <div className="apps-maint-scroll">
           {query.isPending ? (
-            <InlineLoading label={t("apps.measuring")} />
+            <LoadingState
+              className="apps-maint-skeleton"
+              rows={6}
+              label={t("apps.measuring")}
+            />
           ) : visible.length === 0 ? (
             <EmptyState
+              size="large"
               icon={PuzzlePieceIcon}
               title={t("apps.extensionsEmpty")}
               body={t("apps.extensionsEmptyBody")}
@@ -391,6 +543,10 @@ export function SystemExtensionsView() {
                       })}
                     />
                   </label>
+                  <AppIcon
+                    appId={resolveExtensionAppId(item, installedApps)}
+                    fallback={<PuzzlePieceIcon size={18} />}
+                  />
                   <div className="apps-maint-ext-copy">
                     <span className="apps-maint-ext-title">
                       <strong dir="auto">{item.name}</strong>

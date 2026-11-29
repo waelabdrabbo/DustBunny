@@ -9876,8 +9876,11 @@ const RUNTIMES_LAYOUT = `(function(){
   var footer = document.querySelector('.runtimes-footer');
   var footerRect = footer ? footer.getBoundingClientRect() : null;
   var scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+  var scrollerStyle = scroller ? getComputedStyle(scroller) : null;
   var head = document.querySelector('.runtimes-panel-head');
   var headRect = head ? head.getBoundingClientRect() : null;
+  var panelTitle = document.querySelector('.runtimes-panel-title');
+  var panelTitleRect = panelTitle ? panelTitle.getBoundingClientRect() : null;
   var first = commands[0] ? getComputedStyle(commands[0]) : null;
   var title = document.querySelector('.runtimes-page .page-head h1');
   return {
@@ -9885,7 +9888,8 @@ const RUNTIMES_LAYOUT = `(function(){
     sections: document.querySelectorAll('.runtimes-section').length,
     empty: !!document.querySelector('.runtimes-view .empty-state'),
     railActive: !!document.querySelector('.rail-link.is-active[href="#/runtimes"]'),
-    scrollOwner: scroller ? getComputedStyle(scroller).overflowY : null,
+    scrollOwner: scrollerStyle ? scrollerStyle.overflowY : null,
+    scrollerOverscroll: scrollerStyle ? (scrollerStyle.overscrollBehaviorY || scrollerStyle.getPropertyValue('overscroll-behavior-y')) : null,
     pageScroll: pageScroll ? getComputedStyle(pageScroll).overflowY : null,
     sectionsClipped: Array.prototype.slice.call(document.querySelectorAll('.runtimes-section')).some(function(section){
       return section.scrollHeight > section.clientHeight + 1;
@@ -9907,6 +9911,10 @@ const RUNTIMES_LAYOUT = `(function(){
     }),
     footerInside: !!footerRect && !!scrollerRect && !!panelRect && footerRect.top >= scrollerRect.bottom - 1 && footerRect.bottom <= panelRect.bottom + 1,
     headAboveList: !!head && !!scroller && !scroller.contains(head) && !!headRect && !!scrollerRect && headRect.bottom <= scrollerRect.top + 1,
+    titleAboveList: !!panelTitle && !!scroller && !scroller.contains(panelTitle) && !!panelTitleRect && !!scrollerRect && panelTitleRect.bottom <= scrollerRect.top + 1,
+    stickyInScroller: Array.prototype.slice.call(document.querySelectorAll('.runtimes-scroll .runtimes-section-head')).some(function(el){
+      return getComputedStyle(el).position === 'sticky';
+    }),
     dir: document.documentElement.dir,
     title: title ? title.textContent.trim() : null,
     checked: document.querySelectorAll('.runtimes-row input[type=checkbox]:checked').length
@@ -10057,13 +10065,16 @@ export async function runtimesSuite(page) {
           (layout.empty ||
             layout.scrollOwner === "auto" ||
             layout.scrollOwner === "scroll") &&
+          (layout.empty || layout.scrollerOverscroll === "contain") &&
           layout.overflowX <= 0 &&
           (layout.empty || layout.footerInside) &&
-          (layout.empty || layout.headAboveList),
+          (layout.empty || layout.headAboveList) &&
+          (layout.empty || layout.titleAboveList) &&
+          !layout.stickyInScroller,
         {
           phase: 5,
           expected:
-            "Dev & AI page fills the window: the panel stays fixed, its header sits above the scroller so the list owns the whole scrollbar, the selection footer is docked below the list, and the page does not overflow",
+            "Dev & AI page fills the window: the panel stays fixed, its toolbar and title bar sit above the contained scroller with no sticky section heads inside it, the selection footer is docked below the list, and the page does not overflow",
           actual: layout,
           selector: ".runtimes-page",
           target: "src/features/runtimes/RuntimesPanel.tsx",

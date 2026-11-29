@@ -6540,8 +6540,13 @@ button.chip:hover svg {
 
 .apps-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns:
+    auto auto minmax(0, 1fr) auto minmax(min-content, 3.25rem)
+    auto;
+  grid-template-rows: auto auto;
   align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-0-5);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -6550,20 +6555,24 @@ button.chip:hover svg {
 }
 
 .apps-row-check {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   display: grid;
   place-items: center;
   padding-inline-start: var(--space-4);
 }
 
 .apps-row-main {
+  grid-column: 2 / -1;
+  grid-row: 1 / span 2;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
   inline-size: 100%;
   min-inline-size: 0;
   padding-block: var(--space-2-5);
-  padding-inline: var(--space-3);
+  padding-inline: 0 var(--space-4);
   border: 0;
   background: transparent;
   color: inherit;
@@ -6571,6 +6580,8 @@ button.chip:hover svg {
 }
 
 .apps-row-icon {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -6598,6 +6609,8 @@ button.chip:hover svg {
 }
 
 .apps-row-identity {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -6653,21 +6666,29 @@ button.chip:hover svg {
 }
 
 .apps-row-footprint {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-0-5);
-  min-inline-size: 132px;
+  display: contents;
+}
+
+.apps-row-chevron {
+  grid-column: 5;
+  grid-row: 1 / span 2;
 }
 
 .apps-row-total {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
   color: var(--text);
   font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
   font-weight: var(--fw-medium);
+  white-space: nowrap;
 }
 
 .apps-row-split {
+  grid-column: 3 / span 2;
+  grid-row: 2;
+  justify-self: end;
   color: var(--muted);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
@@ -6675,12 +6696,26 @@ button.chip:hover svg {
 }
 
 .apps-row-actions {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1-5);
-  min-inline-size: calc(28px * 3 + var(--space-1-5) * 2 + var(--space-4));
-  padding-inline-end: var(--space-4);
+  block-size: 20px;
+  margin-block-start: var(--space-2-5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.apps-row:hover .apps-row-actions,
+.apps-row:focus-within .apps-row-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .apps-row-blocked {
@@ -6705,34 +6740,123 @@ button.chip:hover svg {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-block: var(--space-1) var(--space-3);
+}
+
+.apps-maint-skeleton {
+  padding: 0;
+  gap: 0;
+}
+
+.apps-maint-skeleton .skeleton-row {
+  min-block-size: 52px;
+  padding-inline: var(--space-4);
 }
 
 .apps-maint-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
 }
 
 .apps-maint-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
 }
 
 .apps-maint-group-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.apps-maint-group-head:hover {
+  background: var(--row-hover);
+}
+
+.apps-maint-group-check {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  padding-inline-start: var(--space-4);
+}
+
+.apps-maint-group-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-inline-size: 0;
+  padding-block: var(--space-2-5);
+  padding-inline: 0 var(--space-4);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+
+.apps-maint-group-main:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.apps-maint-group-mark {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--muted);
 }
 
 .apps-maint-group-copy {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-0-5);
+  gap: var(--space-1);
   min-inline-size: 0;
+}
+
+.apps-maint-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+.apps-maint-group-title strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apps-maint-group-selected {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.apps-maint-group-subtitle {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.apps-maint-group-dot {
+  flex: 0 0 auto;
+  opacity: 0.7;
 }
 
 .apps-maint-check {
@@ -6742,6 +6866,7 @@ button.chip:hover svg {
 }
 
 .apps-maint-id {
+  min-inline-size: 0;
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -6756,6 +6881,21 @@ button.chip:hover svg {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.apps-maint-group-items {
+  gap: var(--space-0-5);
+  padding: var(--space-1) 0 var(--space-3);
+}
+
+.apps-maint-group-items .apps-maint-row {
+  margin-inline: var(--subrow-inset);
+  padding-inline: var(--subrow-pad);
+  border-radius: var(--radius-sm);
+}
+
+.apps-maint-group-items .apps-maint-check {
+  margin-inline-end: calc(var(--space-3) + 10px);
 }
 
 .apps-maint-row {
@@ -6806,6 +6946,15 @@ button.chip:hover svg {
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.apps-maint-row:hover .apps-maint-actions,
+.apps-maint-row:focus-within .apps-maint-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .apps-space-tools-body {
@@ -6937,6 +7086,15 @@ button.chip:hover svg {
   align-items: center;
   gap: var(--space-0-5);
   flex: 0 0 auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.apps-artifact-row:hover .apps-artifact-actions,
+.apps-artifact-row:focus-within .apps-artifact-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .apps-drawer-note {
@@ -7045,15 +7203,36 @@ button.chip:hover svg {
 
 @media (max-width: 980px) {
   .apps-row {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto;
+  }
+
+  .apps-row-total {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .apps-row-split {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  .apps-row-chevron {
+    grid-column: 4;
+    grid-row: 1 / span 2;
   }
 
   .apps-row-actions {
     grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
     justify-content: flex-start;
-    min-inline-size: 0;
+    block-size: auto;
+    margin-block-start: 0;
     padding-block-end: var(--space-2-5);
     padding-inline-start: var(--space-4);
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -8270,6 +8449,7 @@ button.chip:hover svg {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .runtimes-panel-head,
@@ -8296,15 +8476,9 @@ button.chip:hover svg {
   margin-inline-start: auto;
 }
 
-.runtimes-section-head {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
-  background: var(--surface);
-}
-
 .runtimes-panel-head h2,
-.runtimes-section-head h2 {
+.runtimes-section-head h2,
+.runtimes-section-head h3 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -8314,7 +8488,8 @@ button.chip:hover svg {
 }
 
 .runtimes-panel-head h2 svg,
-.runtimes-section-head h2 svg {
+.runtimes-section-head h2 svg,
+.runtimes-section-head h3 svg {
   color: var(--muted);
 }
 
@@ -8345,9 +8520,10 @@ button.chip:hover svg {
 }
 
 .runtimes-group-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: var(--space-3);
+  column-gap: var(--space-3);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -8356,6 +8532,8 @@ button.chip:hover svg {
 }
 
 .runtimes-group-check {
+  grid-column: 1;
+  grid-row: 1;
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -8363,13 +8541,14 @@ button.chip:hover svg {
 }
 
 .runtimes-group-main {
-  display: flex;
-  flex: 1 1 auto;
+  grid-column: 2 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
   min-inline-size: 0;
   padding-block: var(--space-2-5);
-  padding-inline: 0;
+  padding-inline: 0 var(--space-4);
   border: 0;
   background: transparent;
   color: inherit;
@@ -8377,11 +8556,21 @@ button.chip:hover svg {
 }
 
 .runtimes-group-action {
+  grid-column: 4;
+  grid-row: 1;
+  z-index: 1;
   display: grid;
-  flex: 0 0 28px;
   place-items: center;
   inline-size: 28px;
-  margin-inline-end: var(--space-4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.runtimes-group-head:hover .runtimes-group-action,
+.runtimes-group-head:focus-within .runtimes-group-action {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .runtimes-group-main:focus-visible {
@@ -8390,6 +8579,7 @@ button.chip:hover svg {
 }
 
 .runtimes-group-main .runtimes-mark {
+  grid-column: 1;
   inline-size: 36px;
   block-size: 36px;
   border-radius: var(--radius-sm);
@@ -8402,6 +8592,7 @@ button.chip:hover svg {
 }
 
 .runtimes-group-identity {
+  grid-column: 2;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -8457,14 +8648,20 @@ button.chip:hover svg {
 }
 
 .runtimes-group-size {
+  grid-column: 4;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-1);
   color: var(--text);
   font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
   font-weight: var(--fw-medium);
+}
+
+.runtimes-group-chevron {
+  grid-column: 5;
 }
 
 .runtimes-list {
@@ -8492,11 +8689,7 @@ button.chip:hover svg {
 }
 
 .runtimes-group-items .runtimes-row-main {
-  padding-inline-end: 0;
-}
-
-.runtimes-group-items .runtimes-row-action {
-  margin-inline-end: var(--subrow-pad);
+  padding-inline-end: var(--subrow-pad);
 }
 
 .runtimes-group-items .runtimes-row-size {
@@ -8594,8 +8787,9 @@ button.chip:hover svg {
 
 .runtimes-row {
   position: relative;
-  display: flex;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: start;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -8604,6 +8798,8 @@ button.chip:hover svg {
 }
 
 .runtimes-row-check {
+  grid-column: 1;
+  grid-row: 1;
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -8613,13 +8809,15 @@ button.chip:hover svg {
 }
 
 .runtimes-row-main {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: flex-start;
-  gap: var(--space-3);
+  grid-column: 2 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+  column-gap: var(--space-2);
   min-inline-size: 0;
   padding-block: var(--space-2);
-  padding-inline: 0;
+  padding-inline: 0 var(--space-4);
   border: 0;
   background: transparent;
   color: inherit;
@@ -8627,12 +8825,23 @@ button.chip:hover svg {
 }
 
 .runtimes-row-action {
+  grid-column: 3;
+  grid-row: 1;
+  z-index: 1;
   display: grid;
-  flex: 0 0 28px;
   place-items: center;
   align-self: center;
   inline-size: 28px;
-  margin-inline: var(--space-2) var(--space-4);
+  margin-inline: var(--space-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.runtimes-row:hover .runtimes-row-action,
+.runtimes-row:focus-within .runtimes-row-action {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .runtimes-row-main:focus-visible {
@@ -8641,6 +8850,7 @@ button.chip:hover svg {
 }
 
 .runtimes-row-copy {
+  grid-column: 1;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -8680,6 +8890,7 @@ button.chip:hover svg {
 }
 
 .runtimes-row-size {
+  grid-column: 3;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -8812,6 +9023,75 @@ button.chip:hover svg {
   gap: var(--space-4);
 }
 
+.pro-cleanup-view.is-fill {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  gap: var(--space-3);
+}
+
+.pro-cleanup-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.pro-cleanup-panel-head {
+  justify-content: space-between;
+}
+
+.pro-cleanup-notice {
+  flex: 0 0 auto;
+  padding: var(--space-1-5) var(--space-4);
+}
+
+.pro-cleanup-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pro-cleanup-skeleton {
+  padding: 0;
+  gap: 0;
+}
+
+.pro-cleanup-skeleton .skeleton-row {
+  min-block-size: 56px;
+  padding-inline: var(--space-4);
+}
+
+.pro-cleanup-panel-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block: var(--space-1) var(--space-3);
+}
+
+.pro-cleanup-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.pro-cleanup-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+}
+
+.pro-cleanup-panel .pro-cleanup-row {
+  padding: var(--space-2) var(--space-4);
+  border-radius: 0;
+}
+
 .pro-cleanup-toolbar {
   display: flex;
   align-items: center;
@@ -8825,6 +9105,7 @@ button.chip:hover svg {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2-5);
+  margin-inline-start: auto;
 }
 
 .pro-cleanup-toggle {

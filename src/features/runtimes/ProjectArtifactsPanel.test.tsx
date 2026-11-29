@@ -1,0 +1,110 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import ProjectArtifactsPanel from "./ProjectArtifactsPanel";
+
+const apiMock = vi.hoisted(() => ({
+  runtimesSweepProjects: vi.fn(),
+  runtimesCleanProjectArtifacts: vi.fn(),
+  pickFolder: vi.fn(),
+  revealPath: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    isTauri: () => true,
+    api: {
+      ...actual.api,
+      runtimesSweepProjects: apiMock.runtimesSweepProjects,
+      runtimesCleanProjectArtifacts: apiMock.runtimesCleanProjectArtifacts,
+      pickFolder: apiMock.pickFolder,
+      revealPath: apiMock.revealPath,
+    },
+  };
+});
+
+function renderPanel() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ProjectArtifactsPanel />
+    </QueryClientProvider>,
+  );
+}
+
+describe("ProjectArtifactsPanel", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    apiMock.runtimesSweepProjects.mockResolvedValue({
+      roots: [],
+      artifacts: [],
+      total_bytes: 0,
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders a compact toolbar, non-card empty state, and compact footer", async () => {
+    const { container } = renderPanel();
+    expect(
+      await screen.findByText("No project build artifacts found"),
+    ).toBeTruthy();
+    const toolbar = container.querySelector(".runtimes-panel-head")!;
+    expect(toolbar).toHaveClass("toolbar");
+    const controls = container.querySelector(".runtimes-panel-controls")!;
+    expect(controls.querySelectorAll(".select-trigger.compact")).toHaveLength(
+      2,
+    );
+    expect(container.querySelector(".empty-state.is-card")).toBeNull();
+    expect(container.querySelector(".selection-bar.is-compact")).not.toBeNull();
+  });
+
+  it("keeps the title above the scroller and renders artifacts as flush rows", async () => {
+    const user = userEvent.setup();
+    apiMock.runtimesSweepProjects.mockResolvedValue({
+      roots: ["/Users/me/work"],
+      artifacts: [
+        {
+          id: "proj-1",
+          kind: "node_modules",
+          project_name: "demo-app",
+          project_path: "/Users/me/work/demo-app",
+          artifact_name: "node_modules",
+          artifact_path: "/Users/me/work/demo-app/node_modules",
+          bytes: 512_000_000,
+          project_mtime: 1_700_000_000,
+        },
+      ],
+      total_bytes: 512_000_000,
+    });
+    const { container } = renderPanel();
+    const heading = await screen.findByRole("heading", {
+      name: "Project Artifacts",
+    });
+    const scroller = container.querySelector(".runtimes-scroll") as HTMLElement;
+    expect(scroller.contains(heading)).toBe(false);
+    expect(container.querySelector(".pro-cleanup-card")).toBeNull();
+    const selectAll = screen.getByRole("checkbox", {
+      name: "Select all in Project Artifacts",
+    }) as HTMLInputElement;
+    await user.click(selectAll);
+    expect(selectAll.checked).toBe(true);
+    const list = screen.getByRole("list", { name: "Project Artifacts" });
+    expect(scroller.contains(list)).toBe(true);
+    expect(
+      (
+        within(list).getByRole("checkbox", {
+          name: "demo-app node_modules",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+  });
+});

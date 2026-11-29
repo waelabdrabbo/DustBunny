@@ -44,6 +44,7 @@ const feed = vi.hoisted(() => ({
   accessStatus: vi.fn(),
   pickFolder: vi.fn(),
   historyList: vi.fn(),
+  domainCleanersScan: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -63,6 +64,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       accessStatus: feed.accessStatus,
       pickFolder: feed.pickFolder,
       historyList: feed.historyList,
+      domainCleanersScan: feed.domainCleanersScan,
     },
   };
 });
@@ -431,5 +433,27 @@ describe("CleanupPage", () => {
       ),
     );
     await waitFor(() => expect(feed.releaseScan).toHaveBeenCalledWith("old"));
+  });
+
+  it("renders App & System Junk in fill mode with fixed toolbar, scroller, and compact footer", async () => {
+    feed.domainCleanersScan.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "App & System Junk" }),
+    );
+
+    expect(document.querySelector(".cleanup-page")).toHaveClass(
+      "page-mode-fill",
+    );
+    const panel = screen.getByRole("region", { name: "App & System Junk" });
+    expect(panel).toHaveAttribute("aria-busy", "true");
+    const toolbar = document.querySelector(".pro-cleanup-panel-head")!;
+    const scroller = document.querySelector(".pro-cleanup-scroll")!;
+    const footer = document.querySelector(".pro-cleanup-footer")!;
+    expect(scroller.contains(toolbar)).toBe(false);
+    expect(scroller.contains(footer)).toBe(false);
+    expect(footer).toHaveClass("is-compact");
+    expect(document.querySelectorAll(".skeleton-row")).toHaveLength(6);
   });
 });

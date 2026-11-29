@@ -220,8 +220,8 @@ function RuntimeRow({
           )}
         </span>
       </button>
-      <span className="runtimes-row-action">
-        {item.path ? (
+      {item.path ? (
+        <span className="runtimes-row-action">
           <IconButton
             size="sm"
             label={revealLabel}
@@ -229,8 +229,8 @@ function RuntimeRow({
           >
             <FolderOpenIcon size={14} />
           </IconButton>
-        ) : null}
-      </span>
+        </span>
+      ) : null}
     </li>
   );
 }
@@ -388,8 +388,8 @@ function GroupHead({
         />
       </label>
       {toggle}
-      <span className="runtimes-group-action">
-        {group.location ? (
+      {group.location ? (
+        <span className="runtimes-group-action">
           <IconButton
             size="sm"
             label={revealLabel}
@@ -397,8 +397,8 @@ function GroupHead({
           >
             <FolderOpenIcon size={14} />
           </IconButton>
-        ) : null}
-      </span>
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -433,15 +433,18 @@ function SectionHead({
   title,
   actions,
   className,
+  level = 2,
 }: {
   id: string;
   title: string;
   actions?: React.ReactNode;
   className?: string;
+  level?: 2 | 3;
 }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <header className={cn("runtimes-section-head", className)}>
-      <h2 id={id}>{title}</h2>
+      <Heading id={id}>{title}</Heading>
       {actions ? (
         <div className="runtimes-section-actions">{actions}</div>
       ) : null}
@@ -1151,6 +1154,24 @@ export default function RuntimesPanel() {
     });
   }
 
+  const visibleItems = [...aiGroups, ...containerGroups, ...sdkGroups].flatMap(
+    (group) => group.items,
+  );
+  const cardHeading =
+    sections.length === 1
+      ? {
+          id: sections[0]!.id,
+          title: sections[0]!.title,
+          actions: sections[0]!.actions,
+        }
+      : sections.length > 1
+        ? {
+            id: "runtimes-all-heading",
+            title: t("runtimes.title"),
+            actions: bulkControl(t("runtimes.title"), visibleItems),
+          }
+        : null;
+
   return (
     <div className="runtimes-view">
       <section className="runtimes-panel" aria-label={t("runtimes.title")}>
@@ -1197,6 +1218,14 @@ export default function RuntimesPanel() {
             {panelControls}
           </div>
         </Toolbar>
+        {cardHeading ? (
+          <SectionHead
+            className="runtimes-panel-title"
+            id={cardHeading.id}
+            title={cardHeading.title}
+            actions={cardHeading.actions}
+          />
+        ) : null}
         <div className="runtimes-scroll">
           {sections.length > 0 ? (
             sections.map((section) => (
@@ -1205,11 +1234,14 @@ export default function RuntimesPanel() {
                 aria-labelledby={section.id}
                 key={section.id}
               >
-                <SectionHead
-                  id={section.id}
-                  title={section.title}
-                  actions={section.actions}
-                />
+                {sections.length > 1 ? (
+                  <SectionHead
+                    level={3}
+                    id={section.id}
+                    title={section.title}
+                    actions={section.actions}
+                  />
+                ) : null}
                 {section.content}
               </section>
             ))

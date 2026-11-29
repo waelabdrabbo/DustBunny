@@ -43,14 +43,17 @@ import Checkbox from "@/components/Checkbox";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
+import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import RowMark from "@/components/RowMark";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
 import SelectionBar from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
+import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import TextField from "@/components/TextField";
+import Toolbar from "@/components/Toolbar";
 
 type DomainFilter = "all" | DomainKind;
 
@@ -202,213 +205,239 @@ export function DomainCleanersView() {
   };
 
   return (
-    <div className="pro-cleanup-view">
-      <div className="pro-cleanup-toolbar">
-        <SegmentedControl
-          label={t("cleanup.domainFilterLabel")}
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: t("cleanup.filterAll") },
-            { value: "browser", label: t("cleanup.domainBrowsers") },
-            { value: "messaging", label: t("cleanup.domainMessaging") },
-            { value: "ios_backup", label: t("cleanup.domainIosBackups") },
-            { value: "system_wide", label: t("cleanup.domainSystemWide") },
-          ]}
-        />
-        <div className="pro-cleanup-toolbar-end">
-          <label className="pro-cleanup-toggle">
-            <Checkbox
-              checked={includeSystemWide}
-              onChange={(e) => {
-                setIncludeSystemWide(e.target.checked);
-                if (e.target.checked && filter !== "all") {
-                  setFilter("system_wide");
-                }
-              }}
-              aria-label={t("cleanup.includeSystemWide")}
-            />
-            <span>{t("cleanup.includeSystemWide")}</span>
-          </label>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={selectAllSafe}
-            disabled={visibleItems.length === 0}
-          >
-            {t("cleanup.selectSafe")}
-          </Button>
-          <IconButton
-            type="button"
-            size="sm"
-            label={t("common.refresh")}
-            onClick={() => void scan.refetch()}
-          >
-            <ArrowsClockwiseIcon />
-          </IconButton>
-        </div>
-      </div>
-
-      {scan.data && scan.data.running_browsers.length > 0 ? (
-        <Notice variant="note" tone="warning" icon={WarningIcon}>
-          {t("cleanup.runningBrowsersNotice", {
-            browsers: scan.data.running_browsers.join(", "),
-          })}
-        </Notice>
-      ) : null}
-
-      {scan.isLoading ? (
-        <InlineLoading label={t("cleanup.domainScanning")} />
-      ) : scan.isError ? (
-        <EmptyState
-          icon={WarningIcon}
-          surface="card"
-          title={t("errors.generic")}
-          body={errorMessage(scan.error)}
-          action={{
-            label: t("common.retry"),
-            primary: true,
-            onClick: () => void scan.refetch(),
-          }}
-        />
-      ) : grouped.length === 0 ? (
-        <EmptyState
-          icon={BroomIcon}
-          surface="card"
-          title={t("cleanup.domainEmptyTitle")}
-          body={t("cleanup.domainEmptyBody")}
-        />
-      ) : (
-        <div className="pro-cleanup-groups">
-          {grouped.map(([groupName, groupItems]) => {
-            const firstItem = groupItems[0];
-            if (!firstItem) return null;
-            const GroupIcon = domainIcon(firstItem.domain);
-            const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
-            return (
-              <section key={groupName} className="pro-cleanup-card">
-                <header className="pro-cleanup-card-head">
-                  <div className="pro-cleanup-card-title">
-                    <RowMark>
-                      <GroupIcon size={15} />
-                    </RowMark>
-                    <strong>{groupName}</strong>
-                  </div>
-                  <SizeFigure
-                    value={formatBytes(groupTotal, locale)}
-                    size="sm"
-                  />
-                </header>
-                <div className="pro-cleanup-card-list">
-                  {groupItems.map((item) => {
-                    const checked = selected.has(item.id);
-                    const blocked = Boolean(item.blocked_by_running_app);
-                    return (
-                      <div
-                        key={item.id}
-                        className={cn(
-                          "pro-cleanup-row",
-                          checked && "is-selected",
-                          blocked && "is-blocked",
-                        )}
-                      >
-                        <label className="cleanup-check">
-                          <Checkbox
-                            checked={checked}
-                            disabled={blocked}
-                            onChange={() => toggleItem(item.id)}
-                            aria-label={item.label}
-                          />
-                        </label>
-                        <div className="pro-cleanup-row-copy">
-                          <div className="pro-cleanup-row-title">
-                            <span>{item.label}</span>
-                            <Tag
-                              tone={
-                                item.safety === "safe"
-                                  ? "live"
-                                  : item.safety === "risky"
-                                    ? "warning"
-                                    : "neutral"
-                              }
-                            >
-                              {item.safety === "safe"
-                                ? t("cleanup.safe")
-                                : item.safety === "risky"
-                                  ? t("cleanup.risky")
-                                  : t("cleanup.reviewLabel")}
-                            </Tag>
-                            {item.action === "sqlite_vacuum" ? (
-                              <Tag tone="quiet">SQLite VACUUM</Tag>
-                            ) : null}
-                            {item.requires_elevation ? (
-                              <Tag tone="warning">
-                                {t("cleanup.adminRequired")}
-                              </Tag>
-                            ) : null}
-                            {blocked ? (
-                              <Tag tone="warning">
-                                {t("cleanup.browserRunningBadge", {
-                                  app: item.blocked_by_running_app,
-                                })}
-                              </Tag>
-                            ) : null}
-                          </div>
-                          <p className="pro-cleanup-row-detail">
-                            {item.detail}
-                          </p>
-                          <p className="pro-cleanup-row-path" dir="ltr">
-                            {compactPath(item.path, 80)}
-                          </p>
-                        </div>
-                        <SizeFigure
-                          value={formatBytes(item.bytes, locale)}
-                          size="sm"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
-      <SelectionBar
-        label={t("cleanup.selectedCount", { count: selectedItems.length })}
-        value={formatBytes(selectedBytes, locale)}
-        hint={selectedItems.length === 0 ? t("cleanup.selectHint") : undefined}
+    <div className="pro-cleanup-view is-fill">
+      <section
+        className="pro-cleanup-panel"
+        aria-label={t("cleanup.tabDomains")}
+        aria-busy={scan.isLoading || undefined}
       >
-        {selectedItems.length > 0 ? (
+        <Toolbar className="pro-cleanup-panel-head">
+          <SegmentedControl
+            label={t("cleanup.domainFilterLabel")}
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: t("cleanup.filterAll") },
+              { value: "browser", label: t("cleanup.domainBrowsers") },
+              { value: "messaging", label: t("cleanup.domainMessaging") },
+              { value: "ios_backup", label: t("cleanup.domainIosBackups") },
+              { value: "system_wide", label: t("cleanup.domainSystemWide") },
+            ]}
+          />
+          <div className="pro-cleanup-toolbar-end">
+            <label className="pro-cleanup-toggle">
+              <Checkbox
+                checked={includeSystemWide}
+                onChange={(e) => {
+                  setIncludeSystemWide(e.target.checked);
+                  if (e.target.checked && filter !== "all") {
+                    setFilter("system_wide");
+                  }
+                }}
+                aria-label={t("cleanup.includeSystemWide")}
+              />
+              <span>{t("cleanup.includeSystemWide")}</span>
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={selectAllSafe}
+              disabled={visibleItems.length === 0}
+            >
+              {t("cleanup.selectSafe")}
+            </Button>
+            <IconButton
+              type="button"
+              size="sm"
+              label={t("common.refresh")}
+              disabled={scan.isFetching}
+              onClick={() => void scan.refetch()}
+            >
+              {scan.isFetching ? (
+                <Spinner size={12} />
+              ) : (
+                <ArrowsClockwiseIcon />
+              )}
+            </IconButton>
+          </div>
+        </Toolbar>
+
+        {scan.data && scan.data.running_browsers.length > 0 ? (
+          <Notice
+            variant="note"
+            tone="warning"
+            icon={WarningIcon}
+            className="pro-cleanup-notice"
+          >
+            {t("cleanup.runningBrowsersNotice", {
+              browsers: scan.data.running_browsers.join(", "),
+            })}
+          </Notice>
+        ) : null}
+
+        <div className="pro-cleanup-scroll">
+          {scan.isLoading ? (
+            <LoadingState
+              className="pro-cleanup-skeleton"
+              rows={6}
+              label={t("cleanup.domainScanning")}
+            />
+          ) : scan.isError ? (
+            <EmptyState
+              size="large"
+              icon={WarningIcon}
+              title={t("errors.generic")}
+              body={errorMessage(scan.error)}
+              action={{
+                label: t("common.retry"),
+                primary: true,
+                onClick: () => void scan.refetch(),
+              }}
+            />
+          ) : grouped.length === 0 ? (
+            <EmptyState
+              size="large"
+              icon={BroomIcon}
+              title={t("cleanup.domainEmptyTitle")}
+              body={t("cleanup.domainEmptyBody")}
+            />
+          ) : (
+            <div className="pro-cleanup-panel-groups">
+              {grouped.map(([groupName, groupItems]) => {
+                const firstItem = groupItems[0];
+                if (!firstItem) return null;
+                const GroupIcon = domainIcon(firstItem.domain);
+                const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
+                return (
+                  <section key={groupName} className="pro-cleanup-group">
+                    <header className="pro-cleanup-group-head">
+                      <div className="pro-cleanup-card-title">
+                        <RowMark>
+                          <GroupIcon size={15} />
+                        </RowMark>
+                        <strong>{groupName}</strong>
+                      </div>
+                      <SizeFigure
+                        value={formatBytes(groupTotal, locale)}
+                        size="sm"
+                      />
+                    </header>
+                    <div className="pro-cleanup-card-list">
+                      {groupItems.map((item) => {
+                        const checked = selected.has(item.id);
+                        const blocked = Boolean(item.blocked_by_running_app);
+                        return (
+                          <div
+                            key={item.id}
+                            className={cn(
+                              "pro-cleanup-row",
+                              checked && "is-selected",
+                              blocked && "is-blocked",
+                            )}
+                          >
+                            <label className="cleanup-check">
+                              <Checkbox
+                                checked={checked}
+                                disabled={blocked}
+                                onChange={() => toggleItem(item.id)}
+                                aria-label={item.label}
+                              />
+                            </label>
+                            <div className="pro-cleanup-row-copy">
+                              <div className="pro-cleanup-row-title">
+                                <span>{item.label}</span>
+                                <Tag
+                                  tone={
+                                    item.safety === "safe"
+                                      ? "live"
+                                      : item.safety === "risky"
+                                        ? "warning"
+                                        : "neutral"
+                                  }
+                                >
+                                  {item.safety === "safe"
+                                    ? t("cleanup.safe")
+                                    : item.safety === "risky"
+                                      ? t("cleanup.risky")
+                                      : t("cleanup.reviewLabel")}
+                                </Tag>
+                                {item.action === "sqlite_vacuum" ? (
+                                  <Tag tone="quiet">SQLite VACUUM</Tag>
+                                ) : null}
+                                {item.requires_elevation ? (
+                                  <Tag tone="warning">
+                                    {t("cleanup.adminRequired")}
+                                  </Tag>
+                                ) : null}
+                                {blocked ? (
+                                  <Tag tone="warning">
+                                    {t("cleanup.browserRunningBadge", {
+                                      app: item.blocked_by_running_app,
+                                    })}
+                                  </Tag>
+                                ) : null}
+                              </div>
+                              <p className="pro-cleanup-row-detail">
+                                {item.detail}
+                              </p>
+                              <p className="pro-cleanup-row-path" dir="ltr">
+                                {compactPath(item.path, 80)}
+                              </p>
+                            </div>
+                            <SizeFigure
+                              value={formatBytes(item.bytes, locale)}
+                              size="sm"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <SelectionBar
+          className="pro-cleanup-footer"
+          density="compact"
+          label={t("cleanup.selectedCount", { count: selectedItems.length })}
+          value={formatBytes(selectedBytes, locale)}
+          hint={
+            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+          }
+        >
+          {selectedItems.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={clearSelection}
+              disabled={execute.isPending}
+            >
+              {t("cleanup.clearSelection")}
+            </Button>
+          ) : null}
           <Button
             type="button"
-            variant="ghost"
-            onClick={clearSelection}
-            disabled={execute.isPending}
+            variant="danger-ghost"
+            disabled={selectedItems.length === 0 || execute.isPending}
+            onClick={() => void runClean(true)}
           >
-            {t("cleanup.clearSelection")}
+            {t("cleanup.deletePermanently")}
           </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="danger-ghost"
-          disabled={selectedItems.length === 0 || execute.isPending}
-          onClick={() => void runClean(true)}
-        >
-          {t("cleanup.deletePermanently")}
-        </Button>
-        <Button
-          type="button"
-          variant="primary"
-          disabled={selectedItems.length === 0 || execute.isPending}
-          loading={execute.isPending}
-          onClick={() => void runClean(false)}
-        >
-          {t("cleanup.cleanSelected")}
-        </Button>
-      </SelectionBar>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={selectedItems.length === 0 || execute.isPending}
+            loading={execute.isPending}
+            onClick={() => void runClean(false)}
+          >
+            {t("cleanup.cleanSelected")}
+          </Button>
+        </SelectionBar>
+      </section>
     </div>
   );
 }

@@ -92,7 +92,12 @@ export default function CleanupPage() {
   return (
     <Page
       className="cleanup-page"
-      mode={tab === "smart" && results ? "fill" : "scroll"}
+      mode={
+        (tab === "smart" && results) ||
+        (phase !== "unavailable" && tab === "domains")
+          ? "fill"
+          : "scroll"
+      }
       footer={
         phase !== "unavailable" ? (
           <PageFooter note={t("cleanup.safetyShort")} />
