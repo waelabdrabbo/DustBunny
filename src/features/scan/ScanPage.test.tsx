@@ -9,6 +9,7 @@ import type {
   CoverageReport,
   LayoutNode,
   LayoutResponse,
+  NodeRow,
   ScanProgress,
   ScanStatus,
   ScanSummary,
@@ -62,6 +63,8 @@ const nodeMock = vi.hoisted(() => ({
   revealPath: vi.fn(),
 }));
 
+const childrenMock = vi.hoisted(() => ({ rows: [] as NodeRow[] }));
+
 const layoutGate = vi.hoisted(() => ({
   pending: new Map<number | null, Promise<LayoutResponse>>(),
 }));
@@ -99,11 +102,20 @@ vi.mock("@/lib/api", async (importOriginal) => {
       scanChildren: async () => ({
         scan_id: "scan-1",
         node_id: 1,
-        total: 0,
+        total: childrenMock.rows.length,
         offset: 0,
         limit: 120,
         has_more: false,
-        rows: [],
+        rows: childrenMock.rows,
+      }),
+      scanChildrenFiltered: async () => ({
+        scan_id: "scan-1",
+        node_id: 1,
+        total: childrenMock.rows.length,
+        offset: 0,
+        limit: 120,
+        has_more: false,
+        rows: childrenMock.rows,
       }),
       scanExtensions: async () => ({
         focus_id: 1,
@@ -485,6 +497,86 @@ describe("ScanPage chart transitions", () => {
       expect(screen.getByTestId("chart-children")).toHaveTextContent(
         "inside:1024",
       ),
+    );
+  });
+});
+
+describe("ScanPage filter", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.volumes = [];
+    feed.cleanup = {
+      scan_id: "scan-1",
+      categories: [],
+      items: [],
+      truncated: false,
+      duplicates_truncated: false,
+    };
+    feed.summary = makeSummary("complete");
+    const layout = makeLayout("complete");
+    const base = layout.focus.children[0]!;
+    layout.focus.children = [
+      { ...base, id: 2, name: "logs" },
+      { ...base, id: 3, name: "media" },
+    ];
+    feed.layout = layout;
+    layoutGate.pending.clear();
+    childrenMock.rows = [];
+    useAppStore.setState({ chart: "sunburst", chartMetric: "allocated" });
+  });
+
+  afterEach(() => {
+    layoutGate.pending.clear();
+  });
+
+  it("renders the inspector's matches even when the layout never listed them", async () => {
+    renderScanPage();
+
+    expect(await screen.findByTestId("chart-children")).toHaveTextContent(
+      "logs:2048|media:2048",
+    );
+    expect(document.querySelector(".chart-filter-bar")).toBeNull();
+
+    childrenMock.rows = [
+      {
+        id: 77,
+        name: "outside.bin",
+        path: "/fixture/outside.bin",
+        kind: "file",
+        size: 1024,
+        allocated: 1024,
+        mtime: 1_700_000_000,
+        file_count: 1,
+        flags: 0,
+        is_dir: false,
+      },
+    ];
+    fireEvent.change(
+      await screen.findByPlaceholderText(/Filter this folder/i),
+      { target: { value: "outside" } },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("chart-children")).toHaveTextContent(
+        "outside.bin:1024",
+      ),
+    );
+    expect(screen.getByTestId("chart-children")).not.toHaveTextContent("logs");
+
+    fireEvent.change(screen.getByPlaceholderText(/Filter this folder/i), {
+      target: { value: "" },
+    });
+    childrenMock.rows = [];
+    await waitFor(() =>
+      expect(screen.getByTestId("chart-children")).toHaveTextContent(
+        "logs:2048|media:2048",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+
+    await waitFor(() =>
+      expect(document.querySelector(".chart-filter-bar")).not.toBeNull(),
     );
   });
 });

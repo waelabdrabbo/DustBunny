@@ -191,6 +191,7 @@ fn main() {
             commands::scan_get_extensions,
             commands::scan_get_extension_files,
             commands::scan_get_children,
+            commands::scan_children_filtered,
             commands::scan_get_node,
             commands::scan_export,
             commands::cleanup_export,

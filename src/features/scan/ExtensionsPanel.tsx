@@ -110,6 +110,10 @@ interface Props {
   onHoverId?: (id: number | null) => void;
   externalSelection?: { id: number | null; token: number } | null;
   onSelectionIdsChange?: (ids: number[]) => void;
+  /** Reports the extension filter text, so the chart narrows to the same types. */
+  onFilterChange?: (value: string) => void;
+  /** Reports the filtered extensions, so a filtered chart can include them all. */
+  onRowsChange?: (rows: ExtensionStat[]) => void;
   swatchById?: ReadonlyMap<number, string>;
   extIdByExt?: ReadonlyMap<string, number>;
   chartCarrying?: boolean;
@@ -141,6 +145,8 @@ export default function ExtensionsPanel({
   onHoverId,
   externalSelection = null,
   onSelectionIdsChange,
+  onFilterChange,
+  onRowsChange,
   swatchById,
   extIdByExt,
   chartCarrying = false,
@@ -586,6 +592,8 @@ export default function ExtensionsPanel({
         swatchById={swatchById}
         extIdByExt={extIdByExt}
         onFitCountChange={onFitCountChange}
+        onFilterChange={onFilterChange}
+        onRowsChange={onRowsChange}
         pageSlice={pageSlice}
         onSelectExt={(ext) => onSelectExt(ext)}
         tray={trayContainer ? null : trayElement}
@@ -607,6 +615,8 @@ function ExtensionsList({
   swatchById,
   extIdByExt,
   onFitCountChange,
+  onFilterChange,
+  onRowsChange,
   pageSlice,
   onSelectExt,
   tray,
@@ -621,6 +631,8 @@ function ExtensionsList({
   swatchById?: ReadonlyMap<number, string>;
   extIdByExt?: ReadonlyMap<string, number>;
   onFitCountChange?: (count: number) => void;
+  onFilterChange?: (value: string) => void;
+  onRowsChange?: (rows: ExtensionStat[]) => void;
   pageSlice: ExtensionsPageSlice | null;
   onSelectExt: (ext: string) => void;
   tray: ReactNode;
@@ -629,6 +641,11 @@ function ExtensionsList({
   const theme = useResolvedTheme();
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<ExtSort>("size");
+
+  useEffect(() => {
+    onFilterChange?.(filter);
+  }, [filter, onFilterChange]);
+  useEffect(() => () => onFilterChange?.(""), [onFilterChange]);
 
   const effectiveSort: ExtSort =
     pageSlice && pageSlice.offset > 0 ? "size" : sort;
@@ -682,6 +699,9 @@ function ExtensionsList({
     });
     return copy;
   }, [data?.entries, effectiveSort, filter, metric, t]);
+  useEffect(() => {
+    onRowsChange?.(rows);
+  }, [rows, onRowsChange]);
 
   const visibleRows = useMemo(
     () =>

@@ -155,6 +155,24 @@ export const api = {
       limit,
       filter,
     }),
+  scanChildrenFiltered: (
+    scanId: string,
+    node: number,
+    clauses: import("./types").ScanFilterClause[],
+    metric: import("./types").ChartMetric,
+    sort: SortKey,
+    offset: number,
+    limit: number,
+  ) =>
+    invoke<ChildrenPage>("scan_children_filtered", {
+      scanId,
+      node,
+      clauses,
+      metric,
+      sort,
+      offset,
+      limit,
+    }),
   scanNode: (scanId: string, node: number) =>
     invoke<NodeSummary>("scan_get_node", { scanId, node }),
   scanExport: (

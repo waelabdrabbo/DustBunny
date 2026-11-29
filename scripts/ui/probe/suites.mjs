@@ -3867,6 +3867,51 @@ export async function densitySuite(page) {
       ),
     );
 
+    const chartFilterState = `(function(){
+      var canvas = document.querySelector(".chart-canvas");
+      return {
+        bar: !!document.querySelector(".chart-filter-bar"),
+        input: !!document.querySelector(".inspector-filter input"),
+        aria: canvas ? canvas.getAttribute("aria-label") : null,
+        rows: Array.prototype.map.call(
+          document.querySelectorAll(".child-row .child-name"),
+          function (name) { return name.textContent.trim(); }
+        )
+      };
+    })()`;
+    const chartFilterBefore = await page.evaluate(chartFilterState);
+    await page.fill(".inspector-filter input", "media");
+    await sleep(800);
+    const chartFilterAfter = await page.evaluate(chartFilterState);
+    await page.fill(".inspector-filter input", "");
+    await sleep(600);
+    const chartFilterRestored = await page.evaluate(chartFilterState);
+    checks.push(
+      check(
+        "density.scan-chart-filter-inspector",
+        chartFilterBefore.bar === false &&
+          chartFilterAfter.bar === false &&
+          chartFilterBefore.input === true &&
+          chartFilterAfter.input === true &&
+          chartFilterAfter.rows.length === 1 &&
+          chartFilterAfter.rows[0] === "media" &&
+          chartFilterAfter.aria !== chartFilterBefore.aria &&
+          chartFilterRestored.aria === chartFilterBefore.aria,
+        {
+          phase: 5,
+          expected:
+            "the chart views have no filter row; the inspector filter narrows the chart and the list, and clearing restores both",
+          actual: {
+            before: chartFilterBefore,
+            filtered: chartFilterAfter,
+            restored: chartFilterRestored,
+          },
+          selector: ".inspector-filter input, .chart-filter-bar",
+          target: "src/features/scan/ScanPage.tsx",
+        },
+      ),
+    );
+
     let reclaimableTotal = null;
     try {
       const cleanupScan = await appCommand(page, "cleanup_scan", {

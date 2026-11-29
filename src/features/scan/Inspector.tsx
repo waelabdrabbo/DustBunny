@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { toScanFilterClauses } from "@/lib/chartFilter";
 import {
   ArrowUpRightIcon,
   CaretRightIcon,
@@ -68,6 +69,10 @@ interface Props {
   onHoverId?: (id: number | null) => void;
   externalSelection?: { id: number | null; token: number } | null;
   onSelectionIdsChange?: (ids: number[]) => void;
+  /** Reports the filter text, so the chart narrows to the same items. */
+  onFilterChange?: (value: string) => void;
+  /** Reports the rows on screen, so a filtered chart can use the whole match set. */
+  onRowsChange?: (rows: NodeRow[]) => void;
   swatchById?: ReadonlyMap<number, string>;
   chartCarrying?: boolean;
   chartOverTray?: boolean;
@@ -136,6 +141,8 @@ export default function Inspector({
   onHoverId,
   externalSelection = null,
   onSelectionIdsChange,
+  onFilterChange,
+  onRowsChange,
   swatchById,
   chartCarrying = false,
   chartOverTray = false,
@@ -163,7 +170,18 @@ export default function Inspector({
       : effectiveSort;
   const [filterText, setFilterText] = useState("");
   const trimmedFilter = filterText.trim();
+  const [settledFilter, setSettledFilter] = useState("");
   const [limit, setLimit] = useState(120);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledFilter(filterText), 180);
+    return () => window.clearTimeout(timer);
+  }, [filterText]);
+  const settledTrimmed = settledFilter.trim();
+  const clauses = useMemo(
+    () => toScanFilterClauses(settledTrimmed),
+    [settledTrimmed],
+  );
+  const filtering = clauses.length > 0;
   useEffect(() => {
     localStorage.setItem("dustbunny.childSort", sort);
   }, [sort]);
@@ -179,6 +197,10 @@ export default function Inspector({
   useEffect(() => {
     setFilterText("");
   }, [scope]);
+  useEffect(() => {
+    onFilterChange?.(filterText);
+  }, [filterText, onFilterChange]);
+  useEffect(() => () => onFilterChange?.(""), [onFilterChange]);
   const queued = useQueuedRows(scanId);
   const addQueued = useTrashQueue((state) => state.add);
   const children = useQuery({
@@ -189,17 +211,18 @@ export default function Inspector({
       sortParam,
       queryOffset,
       queryLimit,
-      trimmedFilter,
+      clauses,
     ],
     queryFn: () =>
-      trimmedFilter
-        ? api.scanChildren(
+      filtering
+        ? api.scanChildrenFiltered(
             scanId,
             queryNodeId,
+            clauses,
+            metric,
             sortParam,
             queryOffset,
             queryLimit,
-            trimmedFilter,
           )
         : api.scanChildren(
             scanId,
@@ -210,6 +233,10 @@ export default function Inspector({
           ),
     staleTime: 3_000,
   });
+  const childRows = children.data?.rows;
+  useEffect(() => {
+    onRowsChange?.(childRows ?? []);
+  }, [childRows, onRowsChange]);
   const total =
     (sliced
       ? pageSlice!.totalBytes
@@ -522,7 +549,9 @@ export default function Inspector({
         {children.data &&
         children.data.rows.length === 0 &&
         !children.isLoading ? (
-          <div className="empty-inline">{t("inspector.noChildren")}</div>
+          <div className="empty-inline">
+            {filtering ? t("chart.filterEmpty") : t("inspector.noChildren")}
+          </div>
         ) : null}
         {!sliced && children.data?.has_more ? (
           <TextButton

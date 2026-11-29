@@ -2108,6 +2108,51 @@ pub async fn scan_get_children(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn scan_children_filtered(
+    app: AppHandle,
+    scan_id: String,
+    node: NodeId,
+    clauses: Vec<dustbunny_core::filter::FilterClause>,
+    metric: dustbunny_core::filter::FilterMetric,
+    sort: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> ApiResult<ChildrenPage> {
+    off_thread("filtered children", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let sort = match sort.as_deref() {
+            Some("size") => ChildSort::SizeDesc,
+            Some("name") => ChildSort::NameAsc,
+            Some("mtime") => ChildSort::MtimeDesc,
+            _ => ChildSort::AllocatedDesc,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        children_page_by_clauses(
+            &tree,
+            &view.id,
+            node,
+            sort,
+            offset,
+            limit,
+            &clauses,
+            metric,
+            now,
+            view.is_remote(),
+        )
+    })
+    .await
+}
+
 fn scan_children(
     state: &AppState,
     scan_id: String,
@@ -2173,6 +2218,59 @@ fn children_page(
     let offset = offset.min(total);
     let end = offset.saturating_add(limit).min(total);
     // Every row shares the page's parent, so its path is built once.
+    let parent_path = tree.display_path_for(node, posix);
+    let rows = ids[offset..end]
+        .iter()
+        .map(|id| node_row(tree, &parent_path, *id, posix))
+        .collect();
+    Ok(ChildrenPage {
+        scan_id: scan_id.to_owned(),
+        node_id: node,
+        total,
+        offset,
+        limit,
+        has_more: end < total,
+        rows,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn children_page_by_clauses(
+    tree: &Tree,
+    scan_id: &str,
+    node: NodeId,
+    sort: ChildSort,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    clauses: &[dustbunny_core::filter::FilterClause],
+    metric: dustbunny_core::filter::FilterMetric,
+    now_secs: i64,
+    posix: bool,
+) -> ApiResult<ChildrenPage> {
+    if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
+        return Err(ApiError::from("node no longer exists".to_owned()));
+    }
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(200).clamp(1, 500);
+    let mut ids = dustbunny_core::filter::matched_children(tree, node, clauses, metric, now_secs);
+    let total = ids.len();
+    let bytes = |id: NodeId| match metric {
+        dustbunny_core::filter::FilterMetric::Allocated => tree.nodes[id as usize].allocated,
+        dustbunny_core::filter::FilterMetric::Logical => tree.nodes[id as usize].size,
+    };
+    match sort {
+        ChildSort::NameAsc => {
+            ids.sort_unstable_by_key(|id| tree.name(*id));
+        }
+        ChildSort::MtimeDesc => {
+            ids.sort_unstable_by_key(|id| std::cmp::Reverse(tree.nodes[*id as usize].mtime));
+        }
+        ChildSort::AllocatedDesc | ChildSort::SizeDesc => {
+            ids.sort_unstable_by_key(|id| std::cmp::Reverse(bytes(*id)));
+        }
+    }
+    let offset = offset.min(total);
+    let end = offset.saturating_add(limit).min(total);
     let parent_path = tree.display_path_for(node, posix);
     let rows = ids[offset..end]
         .iter()

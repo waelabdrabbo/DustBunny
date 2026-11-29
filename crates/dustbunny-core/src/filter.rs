@@ -144,6 +144,55 @@ fn compile(clauses: &[FilterClause]) -> Vec<Compiled> {
         .collect()
 }
 
+/// The direct children of `focus` that pass every clause on their own name,
+/// size, or age. This is the folder listing's filter, so it stays a single
+/// level; a folder that only holds matches is not listed.
+pub fn matched_children(
+    tree: &Tree,
+    focus: NodeId,
+    clauses: &[FilterClause],
+    metric: FilterMetric,
+    now_secs: i64,
+) -> Vec<NodeId> {
+    let compiled = compile(clauses);
+    if compiled.is_empty() || focus as usize >= tree.nodes.len() || tree.nodes[focus as usize].dead
+    {
+        return Vec::new();
+    }
+    let bytes_of = |id: NodeId| {
+        let node = &tree.nodes[id as usize];
+        match metric {
+            FilterMetric::Allocated => node.allocated,
+            FilterMetric::Logical => node.size,
+        }
+    };
+    tree.children(focus)
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let node = &tree.nodes[id as usize];
+            if node.dead {
+                return false;
+            }
+            let name = tree.name(id);
+            let lower = name.to_lowercase();
+            compiled.iter().all(|clause| match clause {
+                Compiled::Name { negated, matcher } => matcher.is_match(&name, &lower) != *negated,
+                Compiled::Size { negated, op, bytes } => op.holds(bytes_of(id), *bytes) != *negated,
+                Compiled::Age {
+                    negated,
+                    op,
+                    seconds,
+                } => {
+                    let matched = node.mtime > 0
+                        && op.holds(now_secs.saturating_sub(node.mtime).max(0) as u64, *seconds);
+                    matched != *negated
+                }
+            })
+        })
+        .collect()
+}
+
 /// Every entry under `focus` (not `focus` itself) that passes all clauses,
 /// largest first in `metric`. Files always count; a folder counts only when a
 /// positive name clause picked it, so a size or age alone lists files rather
@@ -397,6 +446,62 @@ mod tests {
         let (tree, root) = sample();
         let response = run(&tree, root, &[glob("LOGS", false)], 50);
         assert_eq!(names(&response), ["logs"]);
+    }
+
+    #[test]
+    fn matched_children_filters_one_level() {
+        let (tree, root) = sample();
+        let names_of = |ids: Vec<NodeId>| {
+            let mut names: Vec<String> = ids.iter().map(|id| tree.name(*id).to_owned()).collect();
+            names.sort();
+            names
+        };
+
+        let log = glob("*.log", false);
+        assert_eq!(
+            names_of(matched_children(
+                &tree,
+                root,
+                &[log],
+                FilterMetric::Allocated,
+                NOW
+            )),
+            ["big.log", "small.log"]
+        );
+
+        let size = FilterClause::Size {
+            negated: false,
+            op: CompareOp::Greater,
+            bytes: 100 << 20,
+        };
+        assert_eq!(
+            names_of(matched_children(
+                &tree,
+                root,
+                &[size],
+                FilterMetric::Allocated,
+                NOW
+            )),
+            ["big.log", "logs"]
+        );
+
+        let recent = FilterClause::Age {
+            negated: false,
+            op: CompareOp::Less,
+            seconds: 30 * DAY as u64,
+        };
+        assert_eq!(
+            names_of(matched_children(
+                &tree,
+                root,
+                &[recent],
+                FilterMetric::Allocated,
+                NOW
+            )),
+            ["big.log", "logs", "node_modules"]
+        );
+
+        assert!(matched_children(&tree, root, &[], FilterMetric::Allocated, NOW).is_empty());
     }
 
     #[test]

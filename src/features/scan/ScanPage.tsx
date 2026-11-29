@@ -79,7 +79,7 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
-import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
+import type { ChartLens, ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
@@ -136,6 +136,8 @@ export default function ScanPage() {
   >(chart);
   const listSort = useListSort();
   const [chartFilterExpr, setChartFilterExpr] = useState("");
+  const [panelFilter, setPanelFilter] = useState("");
+  const [panelRows, setPanelRows] = useState<NodeRow[]>([]);
   const [hintDismissed, setHintDismissed] = useState(false);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [hiddenFocus, setHiddenFocus] = useState(false);
@@ -798,12 +800,43 @@ export default function ScanPage() {
       focusDisplay,
     ],
   );
+  const activeChartFilter = listView ? chartFilterExpr : panelFilter;
   const filteredChart = useMemo(() => {
     const base = chartFocus ?? focusDisplay;
     if (!base) return null;
-    return filterLayoutTree(base, chartFilterExpr, chartMetric, nowSec);
-  }, [chartFocus, focusDisplay, chartFilterExpr, chartMetric, nowSec]);
-  const displayChartNode = filteredChart?.node ?? chartFocus ?? focusDisplay;
+    return filterLayoutTree(base, activeChartFilter, chartMetric, nowSec);
+  }, [chartFocus, focusDisplay, activeChartFilter, chartMetric, nowSec]);
+  const filteredRowsNode = useMemo(() => {
+    if (listView || rightPane !== "items" || hiddenFocus) return null;
+    if (groupStack.length > 0) return null;
+    if (activeChartFilter.trim() === "" || !focusDisplay) return null;
+    const rows = panelRows.filter((row) => row.id >= 0);
+    if (rows.length === 0) return null;
+    const base = filteredChart?.node ?? focusDisplay;
+    const known = new Set(base.children.map((child) => child.id));
+    const extras = rows.filter((row) => !known.has(row.id)).map(rowLayoutNode);
+    if (extras.length === 0) return base;
+    const children = [...base.children, ...extras];
+    return {
+      ...base,
+      size: children.reduce((sum, node) => sum + node.size, 0),
+      allocated: children.reduce((sum, node) => sum + node.allocated, 0),
+      file_count: children.reduce((sum, node) => sum + node.file_count, 0),
+      dir_count: children.filter((node) => node.is_dir).length,
+      children,
+    };
+  }, [
+    listView,
+    rightPane,
+    hiddenFocus,
+    groupStack.length,
+    activeChartFilter,
+    focusDisplay,
+    panelRows,
+    filteredChart,
+  ]);
+  const displayChartNode =
+    filteredRowsNode ?? filteredChart?.node ?? chartFocus ?? focusDisplay;
   const listMatches = useFilterMatches(
     scanId ?? "",
     (chartFocus ?? focusDisplay)?.id ?? null,
@@ -1524,7 +1557,7 @@ export default function ScanPage() {
                 ) : null}
               </div>
             ) : null}
-            {layout.data && focusDisplay && !hiddenFocus ? (
+            {layout.data && focusDisplay && !hiddenFocus && listView ? (
               <div className="chart-filter-bar">
                 <SearchField
                   value={chartFilterExpr}
@@ -1559,12 +1592,10 @@ export default function ScanPage() {
                     })}
                   </span>
                 ) : null}
-                {listView ? (
-                  <ListSortSelect
-                    sort={listSort.sort}
-                    onChange={listSort.chooseField}
-                  />
-                ) : null}
+                <ListSortSelect
+                  sort={listSort.sort}
+                  onChange={listSort.chooseField}
+                />
               </div>
             ) : null}
             <div className="chart-stage-canvas">
@@ -1811,6 +1842,7 @@ export default function ScanPage() {
                   onHoverId={setHoveredNodeId}
                   externalSelection={chartSelection}
                   onSelectionIdsChange={setSelectedIds}
+                  onFilterChange={setPanelFilter}
                   swatchById={swatchById}
                   extIdByExt={extIdByExt}
                   chartCarrying={Boolean(chartCarry)}
@@ -1879,6 +1911,8 @@ export default function ScanPage() {
                   onHoverId={setHoveredNodeId}
                   externalSelection={chartSelection}
                   onSelectionIdsChange={setSelectedIds}
+                  onFilterChange={setPanelFilter}
+                  onRowsChange={setPanelRows}
                   swatchById={swatchById}
                   chartCarrying={Boolean(chartCarry)}
                   chartOverTray={chartOverTray}
@@ -1991,6 +2025,25 @@ export default function ScanPage() {
       />
     </Page>
   );
+}
+
+/** A chart child built from a folder row, for the filtered chart. */
+function rowLayoutNode(row: NodeRow): LayoutNode {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    size: row.size,
+    allocated: row.allocated,
+    mtime: row.mtime,
+    file_count: row.file_count,
+    dir_count: 0,
+    flags: row.flags,
+    is_dir: row.is_dir,
+    is_other: false,
+    other_count: 0,
+    children: [],
+  };
 }
 
 function Total({
