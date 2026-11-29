@@ -3762,6 +3762,111 @@ export async function densitySuite(page) {
       }),
     );
 
+    const inspectorHeadPadding = await page.evaluate(`(function(){
+      function padding(el) {
+        var style = getComputedStyle(el);
+        return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].join(" ");
+      }
+      function inset(outer, inner) {
+        return outer && inner
+          ? Math.round(inner.getBoundingClientRect().left - outer.getBoundingClientRect().left)
+          : null;
+      }
+      function box(el) {
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), height: Math.round(r.height) };
+      }
+      var toolbar = document.querySelector(".inspector-toolbar");
+      var label = toolbar ? toolbar.querySelector("h3") : null;
+      var sort = toolbar ? toolbar.querySelector(".inspector-sort .select-trigger") : null;
+      return toolbar
+        ? {
+            padding: padding(toolbar),
+            contentInset: inset(toolbar, label),
+            sort: box(sort),
+          }
+        : null;
+    })()`);
+    await page.evaluate(`(function(){
+      var button = document.querySelector('.segmented button[data-value="table"]');
+      if (button) button.click();
+    })()`);
+    await page.waitForSelector(".pro-table-head", 4000).catch(() => {});
+    const chartTableHeadPadding = await page.evaluate(`(function(){
+      function padding(el) {
+        var style = getComputedStyle(el);
+        return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].join(" ");
+      }
+      function inset(outer, inner) {
+        return outer && inner
+          ? Math.round(inner.getBoundingClientRect().left - outer.getBoundingClientRect().left)
+          : null;
+      }
+      function box(el) {
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), height: Math.round(r.height) };
+      }
+      var head = document.querySelector(".pro-table-head");
+      var column = head ? head.querySelector(".pro-table-col") : null;
+      var bar = document.querySelector(".chart-filter-bar");
+      var sort = bar ? bar.querySelector(".list-sort") : null;
+      return head
+        ? {
+            padding: padding(head),
+            contentInset: inset(head, column),
+            sort: box(sort),
+          }
+        : null;
+    })()`);
+    await page.evaluate(`(function(){
+      var button = document.querySelector('.segmented button[data-value="sunburst"]');
+      if (button) button.click();
+    })()`);
+    await page.waitForSelector(".inspector-toolbar", 4000).catch(() => {});
+    checks.push(
+      check(
+        "density.scan-inspector-padding",
+        !!inspectorHeadPadding &&
+          !!chartTableHeadPadding &&
+          inspectorHeadPadding.padding === chartTableHeadPadding.padding &&
+          inspectorHeadPadding.contentInset ===
+            chartTableHeadPadding.contentInset,
+        {
+          phase: 5,
+          expected:
+            "the inspector header and the chart table head share the same padding and content inset",
+          actual: {
+            inspector: inspectorHeadPadding,
+            table: chartTableHeadPadding,
+          },
+          selector: ".inspector-toolbar, .pro-table-head",
+          target: "src/styles/app.css",
+        },
+      ),
+      check(
+        "density.scan-sort-steady",
+        !!inspectorHeadPadding?.sort &&
+          !!chartTableHeadPadding?.sort &&
+          inspectorHeadPadding.sort.top === chartTableHeadPadding.sort.top &&
+          inspectorHeadPadding.sort.height ===
+            chartTableHeadPadding.sort.height,
+        {
+          phase: 5,
+          expected:
+            "the sort dropdown keeps its vertical position when the table view moves it to the chart filter row",
+          actual: {
+            inspector: inspectorHeadPadding?.sort,
+            table: chartTableHeadPadding?.sort,
+          },
+          selector:
+            ".inspector-sort .select-trigger, .chart-filter-bar .list-sort",
+          target: "src/styles/app.css",
+        },
+      ),
+    );
+
     let reclaimableTotal = null;
     try {
       const cleanupScan = await appCommand(page, "cleanup_scan", {
