@@ -228,6 +228,9 @@ pub struct EntryMeta {
     pub flags: u16,
     pub placeholder: bool,
     pub mtime: i64,
+    /// Whether the file may share blocks with another (an APFS clone), when
+    /// the listing reports it; `None` means unknown.
+    pub may_share_blocks: Option<bool>,
 }
 
 impl EntryMeta {
@@ -254,6 +257,7 @@ impl EntryMeta {
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|duration| duration.as_secs() as i64)
                 .unwrap_or(0),
+            may_share_blocks: None,
         }
     }
 }
@@ -431,7 +435,7 @@ pub fn crosses_filesystem(root_device: u64, metadata: &Metadata) -> bool {
 pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalExtent> {
     use std::os::unix::ffi::OsStrExt;
 
-    #[repr(C)]
+    #[repr(C, packed(4))]
     struct Log2Phys {
         l2p_flags: u32,
         l2p_contigbytes: libc::off_t,

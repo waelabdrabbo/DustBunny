@@ -28,6 +28,8 @@ const COMMON: libc::attrgroup_t = libc::ATTR_CMN_RETURNED_ATTRS
 const DIR: libc::attrgroup_t = libc::ATTR_DIR_MOUNTSTATUS;
 const FILE: libc::attrgroup_t =
     libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE | libc::ATTR_FILE_DATALENGTH;
+const COMMON_EXTENDED: libc::attrgroup_t = libc::ATTR_CMNEXT_EXT_FLAGS;
+const EF_MAY_SHARE_BLOCKS: u64 = 0x1;
 
 pub enum BulkItem {
     Entry {
@@ -79,6 +81,7 @@ pub fn read_dir_bulk(
     list.commonattr = COMMON;
     list.dirattr = DIR;
     list.fileattr = FILE;
+    list.forkattr = COMMON_EXTENDED;
     if buffer.len() < BUFFER_BYTES {
         buffer.resize(BUFFER_BYTES, 0);
     }
@@ -92,7 +95,7 @@ pub fn read_dir_bulk(
                 (&raw mut list).cast(),
                 buffer.as_mut_ptr().cast(),
                 buffer.len(),
-                0,
+                u64::from(libc::FSOPT_ATTR_CMN_EXTENDED),
             )
         };
         if count < 0 {
@@ -166,6 +169,7 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
     let returned_common = read_u32(record, at);
     let returned_dir = read_u32(record, at + 8);
     let returned_file = read_u32(record, at + 12);
+    let returned_extended = read_u32(record, at + 16);
     at += std::mem::size_of::<libc::attribute_set_t>();
 
     let mut error = 0u32;
@@ -242,6 +246,11 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
     }
     if returned_file & libc::ATTR_FILE_DATALENGTH != 0 {
         size = read_u64(record, at);
+        at += 8;
+    }
+    let mut may_share_blocks = None;
+    if returned_extended & COMMON_EXTENDED != 0 {
+        may_share_blocks = Some(read_u64(record, at) & EF_MAY_SHARE_BLOCKS != 0);
     }
 
     let kind = match object_type {
@@ -263,6 +272,7 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
         flags: hidden_flag_for_name(&name),
         placeholder: kind == EntryKind::File && st_flags & SF_DATALESS != 0,
         mtime: mtime.max(0),
+        may_share_blocks,
     };
     Some(BulkItem::Entry {
         name,
@@ -328,11 +338,35 @@ mod tests {
             expected.insert(name, meta);
         }
         assert_eq!(bulk.len(), 8);
-        assert_eq!(bulk, expected);
+        let comparable: BTreeMap<_, _> = bulk
+            .iter()
+            .map(|(name, meta)| {
+                let mut meta = *meta;
+                meta.may_share_blocks = None;
+                (name.clone(), meta)
+            })
+            .collect();
+        assert_eq!(comparable, expected);
         let hard = &bulk[b"hard".as_slice()];
         assert_eq!(hard.nlink, 2);
         assert_eq!(hard.identity, bulk[b"small.txt".as_slice()].identity);
         assert!(bulk[b".hidden".as_slice()].flags != 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reports_apfs_clones_as_sharing_blocks() {
+        let dir = temp_dir("clones");
+        fs::write(dir.join("plain.bin"), vec![3u8; 65_536]).unwrap();
+        fs::write(dir.join("orig.bin"), vec![5u8; 65_536]).unwrap();
+        let src = CString::new(dir.join("orig.bin").as_os_str().as_bytes()).unwrap();
+        let dst = CString::new(dir.join("clone.bin").as_os_str().as_bytes()).unwrap();
+        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+            let bulk = list(&dir);
+            assert_eq!(bulk[b"clone.bin".as_slice()].may_share_blocks, Some(true));
+            assert_eq!(bulk[b"orig.bin".as_slice()].may_share_blocks, Some(true));
+            assert_eq!(bulk[b"plain.bin".as_slice()].may_share_blocks, Some(false));
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

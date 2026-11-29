@@ -508,6 +508,7 @@ pub(crate) fn read_dir_win_fast(
                 flags,
                 placeholder,
                 mtime: filetime_to_unix_secs(mtime_raw),
+                may_share_blocks: None,
             };
             if !on_entry(raw_name, meta) {
                 break;
