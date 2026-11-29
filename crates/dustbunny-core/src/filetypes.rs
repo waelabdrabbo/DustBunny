@@ -117,23 +117,94 @@ pub fn classify(name: &[u8]) -> FileType {
 
 const MAX_EXTRACTED_EXTENSION: usize = 16;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ExtKey {
+    len: u8,
+    bytes: [u8; MAX_EXTRACTED_EXTENSION],
+}
+
+impl ExtKey {
+    const EMPTY: Self = Self {
+        len: 0,
+        bytes: [0u8; MAX_EXTRACTED_EXTENSION],
+    };
+
+    fn from_name(name: &[u8]) -> Self {
+        let Some(dot) = name.iter().rposition(|byte| *byte == b'.') else {
+            return Self::EMPTY;
+        };
+        if dot == 0 {
+            return Self::EMPTY;
+        }
+        let ext = &name[dot + 1..];
+        if ext.is_empty() || ext.len() > MAX_EXTRACTED_EXTENSION || !ext.is_ascii() {
+            return Self::EMPTY;
+        }
+        let mut bytes = [0u8; MAX_EXTRACTED_EXTENSION];
+        for (slot, &b) in bytes.iter_mut().zip(ext.iter()) {
+            *slot = b.to_ascii_lowercase();
+        }
+        Self {
+            len: ext.len() as u8,
+            bytes,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        // SAFETY: `from_name` only populates ASCII bytes.
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
+
+impl std::hash::Hash for ExtKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write(&self.bytes[..self.len as usize]);
+    }
+}
+
+#[derive(Default)]
+struct FnvHasher(u64);
+
+impl std::hash::Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for &byte in bytes {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct FnvBuildHasher;
+
+impl std::hash::BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+
+    fn build_hasher(&self) -> Self::Hasher {
+        FnvHasher(0xcbf2_9ce4_8422_2325)
+    }
+}
+
 /// Extract a lowercase extension without its leading dot. Dotfiles without a
 /// secondary extension (such as `.gitignore`) and extensionless names return
 /// `None`.
 pub fn extract_extension(name: &[u8]) -> Option<String> {
-    let dot = name.iter().rposition(|byte| *byte == b'.')?;
-    if dot == 0 {
-        return None;
+    let key = ExtKey::from_name(name);
+    if key.len == 0 {
+        None
+    } else {
+        Some(key.as_str().to_owned())
     }
-    let ext = &name[dot + 1..];
-    if ext.is_empty() || ext.len() > MAX_EXTRACTED_EXTENSION {
-        return None;
-    }
-    let text = std::str::from_utf8(ext).ok()?;
-    if !text.is_ascii() {
-        return None;
-    }
-    Some(text.to_ascii_lowercase())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -165,7 +236,8 @@ pub fn summarize_extensions(
     by_logical: bool,
     limit: usize,
 ) -> ExtensionBreakdown {
-    let mut totals: HashMap<String, (FileType, u64, u64, u64)> = HashMap::new();
+    let mut totals: HashMap<ExtKey, (FileType, u64, u64, u64), FnvBuildHasher> =
+        HashMap::with_capacity_and_hasher(128, FnvBuildHasher);
     let mut total_allocated = 0u64;
     let mut total_logical = 0u64;
     let mut total_files = 0u64;
@@ -190,9 +262,10 @@ pub fn summarize_extensions(
         total_logical = total_logical.saturating_add(node.size);
         total_files = total_files.saturating_add(1);
         let name = tree.name_bytes(id);
-        let ext = extract_extension(name).unwrap_or_default();
-        let file_type = classify(name);
-        let entry = totals.entry(ext).or_insert((file_type, 0, 0, 0));
+        let ext = ExtKey::from_name(name);
+        let entry = totals
+            .entry(ext)
+            .or_insert_with(|| (classify_extension(ext.as_str()), 0, 0, 0));
         entry.1 = entry.1.saturating_add(node.allocated);
         entry.2 = entry.2.saturating_add(node.size);
         entry.3 = entry.3.saturating_add(1);
@@ -202,7 +275,7 @@ pub fn summarize_extensions(
         .into_iter()
         .map(
             |(ext, (file_type, allocated, logical, files))| ExtensionStat {
-                ext,
+                ext: ext.as_str().to_owned(),
                 file_type,
                 allocated,
                 logical,
@@ -304,8 +377,8 @@ pub fn compute_ext_subtree_totals(
                 matched.insert(id, totals);
             }
         } else {
-            let ext = extract_extension(tree.name_bytes(id)).unwrap_or_default();
-            if ext == target {
+            let ext = ExtKey::from_name(tree.name_bytes(id));
+            if ext.as_str() == target {
                 matched.insert(
                     id,
                     ExtSubtreeTotals {

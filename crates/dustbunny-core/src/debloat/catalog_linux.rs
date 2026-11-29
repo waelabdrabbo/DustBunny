@@ -4,8 +4,13 @@
 //! indexing, or peripheral background systemd unit. Networking, security,
 //! firewall, display manager, SSH, and update units are strictly forbidden.
 
-use super::catalog::{category, finalize, systemd_unit, tweak};
-use super::types::{Catalog, PresetTier, Restart, Risk, SystemdScope, TargetPlatform};
+use super::catalog::{
+    category, finalize, flatpak_remove_unused, gsettings, journal_vacuum, journald_dropin,
+    kwriteconfig, package_cache_clean, systemd_unit, thumbnail_cache_clean, tweak,
+};
+use super::types::{
+    Catalog, LinuxPkgManager, PresetTier, Restart, Risk, SystemdScope, TargetPlatform,
+};
 
 pub fn catalog() -> Catalog {
     let tweaks = vec![
@@ -165,6 +170,170 @@ pub fn catalog() -> Catalog {
             Restart::None,
             systemd_unit("avahi-daemon.service", SystemdScope::System)
         ),
+        tweak!(
+            "linux.privacy.gnome-problem-reporting",
+            "privacy",
+            "GNOME technical problem reporting",
+            "Disables automatic GNOME technical problem reports.",
+            "Sets org.gnome.desktop.privacy report-technical-problems to false so crash details stay on your machine.",
+            "No background GNOME crash telemetry.",
+            "GNOME will not prompt to send automatic problem reports.",
+            Risk::Low,
+            Some(PresetTier::Essential),
+            Restart::None,
+            gsettings(
+                "org.gnome.desktop.privacy",
+                "report-technical-problems",
+                "false"
+            )
+        ),
+        tweak!(
+            "linux.privacy.gnome-usage-stats",
+            "privacy",
+            "GNOME software usage statistics",
+            "Stops GNOME from collecting anonymous app usage metrics.",
+            "Sets org.gnome.desktop.privacy send-software-usage-stats to false for the current desktop user.",
+            "Application launch statistics stay private.",
+            "Software center recommendations will not use local launch statistics.",
+            Risk::Low,
+            Some(PresetTier::Essential),
+            Restart::None,
+            gsettings(
+                "org.gnome.desktop.privacy",
+                "send-software-usage-stats",
+                "false"
+            )
+        ),
+        tweak!(
+            "linux.privacy.kde-user-feedback",
+            "privacy",
+            "KDE Plasma user feedback",
+            "Sets KDE Plasma telemetry feedback level to disabled (0).",
+            "Writes FeedbackLevel=0 in PlasmaUserFeedback so KDE does not send periodic telemetry.",
+            "No KDE Plasma telemetry uploads.",
+            "KDE developers will not receive anonymous usage stats from this session.",
+            Risk::Low,
+            Some(PresetTier::Essential),
+            Restart::None,
+            kwriteconfig("PlasmaUserFeedback", "Global", "FeedbackLevel", "0")
+        ),
+        tweak!(
+            "linux.performance.gnome-animations",
+            "performance",
+            "GNOME desktop animations",
+            "Turns off window and workspace animations in GNOME Shell.",
+            "Sets org.gnome.desktop.interface enable-animations to false for snappier window switching and lower GPU load.",
+            "Instant window transitions and lower compositor overhead.",
+            "Window open, minimize, and overview transitions will not animate.",
+            Risk::Low,
+            Some(PresetTier::Aggressive),
+            Restart::None,
+            gsettings("org.gnome.desktop.interface", "enable-animations", "false")
+        ),
+        tweak!(
+            "linux.performance.kde-animations",
+            "performance",
+            "KDE Plasma animations",
+            "Sets KDE Plasma global animation speed factor to instant (0).",
+            "Writes AnimationDurationFactor=0 under [KDE] in kdeglobals for snappier desktop transitions.",
+            "Faster window and desktop switching.",
+            "KDE desktop transitions become immediate instead of animated.",
+            Risk::Low,
+            Some(PresetTier::Aggressive),
+            Restart::LogOut,
+            kwriteconfig("kdeglobals", "KDE", "AnimationDurationFactor", "0")
+        ),
+        tweak!(
+            "linux.performance.journald-cap",
+            "performance",
+            "Cap systemd journal disk size (250 MB)",
+            "Limits persistent systemd-journald logs to 250 MB via a drop-in config.",
+            "Creates /etc/systemd/journald.conf.d/90-dustbunny.conf with SystemMaxUse=250M and captures any existing file so Restore brings back your exact previous config.",
+            "Prevents system logs from silently growing to several gigabytes.",
+            "Older system journal entries rotate out sooner once logs pass 250 MB.",
+            Risk::Low,
+            Some(PresetTier::Balanced),
+            Restart::None,
+            journald_dropin("90-dustbunny.conf", "250M")
+        ),
+        tweak!(
+            "linux.maintenance.journal-vacuum",
+            "maintenance",
+            "Vacuum systemd journal logs (200 MB)",
+            "Trims archived systemd journal files down to 200 MB immediately.",
+            "Runs journalctl --vacuum-size=200M as a one-shot maintenance action to reclaim space from old system logs.",
+            "Immediately reclaims gigabytes of archived journal files.",
+            "Removed old log entries cannot be restored.",
+            Risk::Low,
+            None,
+            Restart::None,
+            journal_vacuum("200M")
+        ),
+        tweak!(
+            "linux.maintenance.flatpak-unused",
+            "maintenance",
+            "Remove unused Flatpak runtimes",
+            "Uninstalls orphaned Flatpak runtimes and SDK extensions.",
+            "Runs flatpak uninstall --unused -y as a one-shot maintenance action without removing installed apps.",
+            "Reclaims space from obsolete Flatpak platform runtimes.",
+            "Old runtimes would need to be re-downloaded if an older Flatpak app is reinstalled.",
+            Risk::Low,
+            None,
+            Restart::None,
+            flatpak_remove_unused()
+        ),
+        tweak!(
+            "linux.maintenance.apt-cache",
+            "maintenance",
+            "Clean APT package cache",
+            "Clears downloaded .deb archives in /var/cache/apt/archives.",
+            "Runs apt-get clean as a one-shot maintenance action to remove cached package installers.",
+            "Reclaims space from previously downloaded Debian/Ubuntu packages.",
+            "Reinstalling a package later will download its .deb file again.",
+            Risk::Low,
+            None,
+            Restart::None,
+            package_cache_clean(LinuxPkgManager::Apt)
+        ),
+        tweak!(
+            "linux.maintenance.dnf-cache",
+            "maintenance",
+            "Clean DNF package cache",
+            "Clears cached Fedora/RHEL repository metadata and RPM packages.",
+            "Runs dnf clean all as a one-shot maintenance action to remove cached package data.",
+            "Reclaims disk space in /var/cache/dnf.",
+            "The next dnf command will refresh repository metadata.",
+            Risk::Low,
+            None,
+            Restart::None,
+            package_cache_clean(LinuxPkgManager::Dnf)
+        ),
+        tweak!(
+            "linux.maintenance.pacman-cache",
+            "maintenance",
+            "Prune Pacman package cache",
+            "Keeps recent package versions and removes older cached tarballs.",
+            "Runs paccache -r as a one-shot maintenance action to prune old Pacman archives.",
+            "Reclaims space in /var/cache/pacman/pkg while keeping recent rollback versions.",
+            "Older cached package versions beyond the default keep count are removed.",
+            Risk::Low,
+            None,
+            Restart::None,
+            package_cache_clean(LinuxPkgManager::Pacman)
+        ),
+        tweak!(
+            "linux.maintenance.thumbnails",
+            "maintenance",
+            "Clear user thumbnail cache",
+            "Removes cached preview thumbnails from ~/.cache/thumbnails.",
+            "Deletes generated desktop thumbnail files in your home cache directory; file managers regenerate them on demand.",
+            "Reclaims space from stale preview images.",
+            "File managers will regenerate thumbnails the next time you browse media folders.",
+            Risk::Low,
+            None,
+            Restart::None,
+            thumbnail_cache_clean()
+        ),
     ];
 
     finalize(
@@ -176,6 +345,11 @@ pub fn catalog() -> Catalog {
                 "Automatic crash reporters and error submission daemons.",
             ),
             category(
+                "privacy",
+                "Desktop privacy",
+                "GNOME and KDE usage statistics and problem reporting.",
+            ),
+            category(
                 "indexing",
                 "Desktop file indexing",
                 "Background search miners and metadata extractors.",
@@ -184,6 +358,16 @@ pub fn catalog() -> Catalog {
                 "background",
                 "Optional background services",
                 "Peripheral discovery, cellular modem, and location helpers.",
+            ),
+            category(
+                "performance",
+                "Responsiveness and log limits",
+                "Desktop animations and systemd journal size caps.",
+            ),
+            category(
+                "maintenance",
+                "One-shot storage maintenance",
+                "Package manager caches, unused Flatpak runtimes, journals, and thumbnails.",
             ),
         ],
         tweaks,

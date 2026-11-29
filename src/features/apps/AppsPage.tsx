@@ -68,7 +68,6 @@ import SegmentedControl from "@/components/SegmentedControl";
 import {
   AppSpaceToolsDialog,
   OrphanedLeftoversView,
-  SystemExtensionsView,
 } from "./AppMaintenanceViews";
 import AppIcon from "./AppIcon";
 import InlineLoading from "@/components/InlineLoading";
@@ -1401,13 +1400,12 @@ function AppsContent() {
   );
 }
 
-type AppsViewMode = "apps" | "leftovers" | "extensions";
+type AppsViewMode = "apps" | "leftovers";
 
 function readInitialAppsView(): AppsViewMode {
   if (typeof window === "undefined") return "apps";
   const hash = window.location.hash;
   if (hash.includes("view=leftovers")) return "leftovers";
-  if (hash.includes("view=extensions")) return "extensions";
   return "apps";
 }
 
@@ -1440,7 +1438,6 @@ export default function AppsPage() {
                 options={[
                   { value: "apps", label: t("apps.viewApps") },
                   { value: "leftovers", label: t("apps.viewLeftovers") },
-                  { value: "extensions", label: t("apps.viewExtensions") },
                 ]}
               />
             ) : undefined
@@ -1452,8 +1449,6 @@ export default function AppsPage() {
       {desktop ? (
         view === "leftovers" ? (
           <OrphanedLeftoversView />
-        ) : view === "extensions" ? (
-          <SystemExtensionsView />
         ) : (
           <AppsContent />
         )

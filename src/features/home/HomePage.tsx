@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
+  ClockCounterClockwiseIcon,
   FolderOpenIcon,
   HardDriveIcon,
   LaptopIcon,
@@ -47,6 +48,7 @@ import { useStartScan } from "@/features/scan/useStartScan";
 import AccessNotice from "@/features/access/AccessNotice";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
+import HistoryDialog from "@/features/history/HistoryDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
@@ -54,7 +56,12 @@ import PageFooter from "@/components/PageFooter";
 import { LiveMark } from "@/components/LiveMark";
 import { StartPanel } from "./HomeHero";
 import "./home.css";
-import type { CleanupScan, HistoryEntry, VolumeInfo } from "@/lib/types";
+import type {
+  CleanupScan,
+  DiskHealth,
+  HistoryEntry,
+  VolumeInfo,
+} from "@/lib/types";
 
 import { fileTypeColor } from "@/charts/lenses";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
@@ -84,6 +91,7 @@ export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [historyOpen, setHistoryOpen] = useState(false);
   const info = useQuery({
     queryKey: ["appInfo"],
     queryFn: api.appInfo,
@@ -93,6 +101,12 @@ export default function HomePage() {
   const volumes = useQuery({
     queryKey: ["volumes"],
     queryFn: api.volumes,
+    enabled: isTauri(),
+    staleTime: 5 * 60_000,
+  });
+  const disksHealth = useQuery({
+    queryKey: ["disksHealth"],
+    queryFn: api.disksHealth,
     enabled: isTauri(),
     staleTime: 5 * 60_000,
   });
@@ -138,6 +152,13 @@ export default function HomePage() {
   const latestRuns = useMemo(() => byLocation[0]?.[1] ?? [], [byLocation]);
 
   const groups = useMemo(() => groupVolumes(allVolumes), [allVolumes]);
+  const healthByDisk = useMemo(() => {
+    const map = new Map<string, DiskHealth>();
+    for (const entry of disksHealth.data ?? []) {
+      map.set(entry.disk_id, entry);
+    }
+    return map;
+  }, [disksHealth.data]);
   const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
   const latest = latestRuns[0] ?? null;
   const newestCleanup = latest?.available
@@ -262,17 +283,22 @@ export default function HomePage() {
       ) : null}
 
       <ul className="disk-list">
-        {groups.map((group) => (
-          <DiskCard
-            key={group.id}
-            group={group}
-            locale={locale}
-            theme={theme}
-            onScan={scanVolume}
-            onOpen={openScan}
-            runs={runsByPath}
-          />
-        ))}
+        {groups.map((group) => {
+          const diskId = group.volumes.find((v) => v.disk_id)?.disk_id;
+          const health = diskId ? healthByDisk.get(diskId) : undefined;
+          return (
+            <DiskCard
+              key={group.id}
+              group={group}
+              health={health}
+              locale={locale}
+              theme={theme}
+              onScan={scanVolume}
+              onOpen={openScan}
+              runs={runsByPath}
+            />
+          );
+        })}
       </ul>
     </section>
   ) : null;
@@ -283,7 +309,7 @@ export default function HomePage() {
       aria-busy={history.isLoading || volumes.isLoading}
     >
       <SectionHeading title={t("home.recent")}>
-        <TextButton type="button" onClick={() => navigate("/history")}>
+        <TextButton type="button" onClick={() => setHistoryOpen(true)}>
           {t("nav.history")}
         </TextButton>
       </SectionHeading>
@@ -359,6 +385,13 @@ export default function HomePage() {
           subtitle={subtitle}
           actions={
             <>
+              <IconButton
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                label={t("home.scanHistory")}
+              >
+                <ClockCounterClockwiseIcon />
+              </IconButton>
               <ScanSettingsDialog
                 trigger={
                   <IconButton type="button" label={t("home.scanSettings")}>
@@ -412,13 +445,77 @@ export default function HomePage() {
       {disksSection}
       {recentSection}
 
+      <HistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
     </Page>
   );
 }
 
+function DiskHealthBadge({
+  health,
+  locale,
+}: {
+  health?: DiskHealth;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  if (!health || health.status === "unavailable") return null;
+
+  const tone =
+    health.status === "failing"
+      ? "danger"
+      : health.status === "warning"
+        ? "warning"
+        : "quiet";
+  const label =
+    health.status === "failing"
+      ? t("home.healthFailing")
+      : health.status === "warning"
+        ? t("home.healthWarning")
+        : t("home.healthVerified");
+
+  const details: string[] = [];
+  if (health.wear_used_pct != null) {
+    details.push(
+      t("home.healthWear", {
+        percent: formatCount(health.wear_used_pct, locale),
+      }),
+    );
+  }
+  if (health.temperature_c != null) {
+    details.push(
+      t("home.healthTemp", {
+        temp: formatCount(health.temperature_c, locale),
+      }),
+    );
+  }
+  if (health.power_on_hours != null) {
+    details.push(
+      t("home.healthHours", {
+        hours: formatCount(health.power_on_hours, locale),
+      }),
+    );
+  }
+  const warningHint =
+    health.status === "warning" || health.status === "failing"
+      ? t("home.healthBackupHint")
+      : null;
+  const hint = [details.join(" · "), warningHint, health.source]
+    .filter(Boolean)
+    .join(" — ");
+
+  return (
+    <Tooltip label={t("home.healthTitle")} value={label} hint={hint}>
+      <Tag tone={tone} tabIndex={0}>
+        {label}
+      </Tag>
+    </Tooltip>
+  );
+}
+
 function DiskCard({
   group,
+  health,
   locale,
   theme,
   onScan,
@@ -426,6 +523,7 @@ function DiskCard({
   runs,
 }: {
   group: VolumeGroup;
+  health?: DiskHealth;
   locale: string;
   theme: string;
   onScan: (volume: VolumeInfo) => void;
@@ -456,6 +554,7 @@ function DiskCard({
           />
           <span className="disk-head-name">{label}</span>
           <span className="disk-head-meta">{meta}</span>
+          <DiskHealthBadge health={health} locale={locale} />
         </header>
       ) : null}
       <ul className="disk-volumes">
@@ -465,6 +564,7 @@ function DiskCard({
             <VolumeRow
               key={volume.id}
               volume={volume}
+              health={grouped ? undefined : health}
               locale={locale}
               theme={theme}
               run={recorded?.[0]}
@@ -480,6 +580,7 @@ function DiskCard({
 
 function VolumeRow({
   volume,
+  health,
   locale,
   theme,
   run,
@@ -487,6 +588,7 @@ function VolumeRow({
   onOpen,
 }: {
   volume: VolumeInfo;
+  health?: DiskHealth;
   locale: string;
   theme: string;
   run?: HistoryEntry;
@@ -609,6 +711,7 @@ function VolumeRow({
             {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
             {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
             {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
+            <DiskHealthBadge health={health} locale={locale} />
           </span>
         </div>
       </div>

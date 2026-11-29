@@ -1,0 +1,852 @@
+import { useMemo, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowsClockwiseIcon,
+  ClockCounterClockwiseIcon,
+  FolderOpenIcon,
+  LockKeyIcon,
+  PuzzlePieceIcon,
+  TrashIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { api, isTauri } from "@/lib/api";
+import { confirmDestructive } from "@/lib/confirm";
+import { errorMessage } from "@/lib/errors";
+import { cn, compactPath, formatCount } from "@/lib/format";
+import { useAppStore } from "@/lib/store";
+import { useRevealLabel } from "@/lib/useNativeLabels";
+import type {
+  InstalledAppRecord,
+  StartupChangeRequest,
+  StartupItem,
+  StartupKind,
+  StartupPlan,
+  SystemExtensionItem,
+  SystemExtensionKind,
+} from "@/lib/types";
+import AppIcon from "@/features/apps/AppIcon";
+import Button from "@/components/Button";
+import DialogActions from "@/components/DialogActions";
+import DialogHeader from "@/components/DialogHeader";
+import DialogShell from "@/components/DialogShell";
+import EmptyState from "@/components/EmptyState";
+import IconButton from "@/components/IconButton";
+import LoadingState from "@/components/LoadingState";
+import Notice from "@/components/Notice";
+import { ReviewList, ReviewPath, ReviewRow } from "@/components/Review";
+import SearchField from "@/components/SearchField";
+import SegmentedControl, {
+  type SegmentedOption,
+} from "@/components/SegmentedControl";
+import SelectionBar from "@/components/SelectionBar";
+import Switch from "@/components/Switch";
+import Tag from "@/components/Tag";
+import Toolbar from "@/components/Toolbar";
+import Tooltip from "@/components/Tooltip";
+
+type StartupFilter = "all" | "enabled" | "extensions" | "orphaned" | "admin";
+
+type UnifiedRow =
+  | {
+      kind: "startup";
+      id: string;
+      sortKey: string;
+      item: StartupItem;
+    }
+  | {
+      kind: "extension";
+      id: string;
+      sortKey: string;
+      item: SystemExtensionItem;
+      isExtensionPlugin: boolean;
+    };
+
+const extensionKindKey: Record<SystemExtensionKind, string> = {
+  login_item: "apps.extensionKindLoginItem",
+  launch_agent: "apps.extensionKindLaunchAgent",
+  launch_daemon: "apps.extensionKindLaunchDaemon",
+  safari_extension: "apps.extensionKindSafari",
+  quick_look_extension: "apps.extensionKindQuickLook",
+  finder_extension: "apps.extensionKindFinder",
+  spotlight_extension: "apps.extensionKindSpotlight",
+  audio_plugin: "apps.extensionKindAudio",
+  preference_pane: "apps.extensionKindPrefPane",
+  app_extension: "apps.extensionKindApp",
+};
+
+function kindLabelKey(kind: StartupKind): string {
+  switch (kind) {
+    case "mac_launch_agent":
+      return "debloat.startup.kind.mac_launch_agent";
+    case "mac_launch_daemon":
+      return "debloat.startup.kind.mac_launch_daemon";
+    case "mac_login_item":
+      return "debloat.startup.kind.mac_login_item";
+    case "windows_run_key":
+      return "debloat.startup.kind.windows_run_key";
+    case "windows_startup_folder":
+      return "debloat.startup.kind.windows_startup_folder";
+    case "windows_scheduled_task":
+      return "debloat.startup.kind.windows_scheduled_task";
+    case "linux_autostart":
+      return "debloat.startup.kind.linux_autostart";
+    case "linux_user_systemd":
+      return "debloat.startup.kind.linux_user_systemd";
+  }
+}
+
+function enclosingAppPath(raw?: string | null): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (cleaned.startsWith("file://")) {
+    try {
+      cleaned = decodeURIComponent(cleaned.slice("file://".length));
+    } catch {
+      cleaned = cleaned.slice("file://".length);
+    }
+  }
+  const match = cleaned.match(/^(.*?\.app)(?:\/|$)/i);
+  return match?.[1] ? match[1].replace(/\/+$/, "").toLowerCase() : null;
+}
+
+export function resolveOwnerAppId(
+  paths: Array<string | null | undefined>,
+  bundleOrLabel: string | null | undefined,
+  appName: string | null | undefined,
+  apps: InstalledAppRecord[],
+): string | null {
+  if (apps.length === 0) return null;
+  for (const candidatePath of paths) {
+    const bundlePath = enclosingAppPath(candidatePath);
+    if (bundlePath) {
+      const byPath = apps.find(
+        (app) =>
+          app.install_path.replace(/\/+$/, "").toLowerCase() === bundlePath,
+      );
+      if (byPath) return byPath.id;
+    }
+  }
+  const bundleId = bundleOrLabel?.trim().toLowerCase();
+  if (bundleId) {
+    const exact = apps.find((app) => app.id.toLowerCase() === bundleId);
+    if (exact) return exact.id;
+    let best: InstalledAppRecord | null = null;
+    for (const app of apps) {
+      const candidate = app.id.toLowerCase();
+      if (
+        bundleId.startsWith(`${candidate}.`) &&
+        (!best || candidate.length > best.id.length)
+      ) {
+        best = app;
+      }
+    }
+    if (best) return best.id;
+  }
+  if (appName) {
+    const normalized = appName.trim().toLowerCase();
+    const byName = apps.find(
+      (app) => app.name.trim().toLowerCase() === normalized,
+    );
+    if (byName) return byName.id;
+  }
+  return null;
+}
+
+export default function StartupItemsView({
+  onHistoryUpdated,
+  onOpenHistory,
+  historyCount = 0,
+}: {
+  onHistoryUpdated?: () => void;
+  onOpenHistory?: () => void;
+  historyCount?: number;
+}) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const queryClient = useQueryClient();
+  const toast = useAppStore((state) => state.toast);
+  const platform = useAppStore((state) => state.platform);
+  const deleteMode = useAppStore((state) => state.deleteMode);
+  const revealLabel = useRevealLabel();
+
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<StartupFilter>("all");
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [plan, setPlan] = useState<StartupPlan | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashBusy, setTrashBusy] = useState(false);
+
+  const startupQuery = useQuery({
+    queryKey: ["startupItems"],
+    queryFn: api.startupList,
+    enabled: isTauri(),
+    staleTime: 60_000,
+  });
+
+  const extensionsQuery = useQuery({
+    queryKey: ["appsExtensions"],
+    queryFn: api.appsExtensionsList,
+    enabled: isTauri() && platform === "macos",
+    staleTime: 60_000,
+  });
+
+  const appsQuery = useQuery({
+    queryKey: ["apps"],
+    queryFn: () => api.appsList(),
+    enabled: isTauri(),
+    staleTime: 60_000,
+  });
+  const installedApps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+
+  const toggleExtensionMutation = useMutation({
+    mutationFn: (ext: SystemExtensionItem) =>
+      api.appsExtensionToggle(ext.id, !ext.enabled),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
+    },
+    onError: (err) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      }),
+  });
+
+  const removeExtensionMutation = useMutation({
+    mutationFn: (path: string) =>
+      api.appsExtensionRemove(path, deleteMode, true),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
+    },
+    onError: (err) =>
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      }),
+  });
+
+  const startupItems = useMemo(
+    () => startupQuery.data ?? [],
+    [startupQuery.data],
+  );
+  const extensionItems = useMemo(
+    () =>
+      (extensionsQuery.data ?? []).filter(
+        (ext) => ext.kind !== "launch_agent" && ext.kind !== "launch_daemon",
+      ),
+    [extensionsQuery.data],
+  );
+
+  const hasExtensions = useMemo(
+    () => extensionItems.some((ext) => ext.kind !== "login_item"),
+    [extensionItems],
+  );
+  const effectiveFilter: StartupFilter =
+    filter === "extensions" && !hasExtensions ? "all" : filter;
+
+  const userOrphans = useMemo(
+    () => startupItems.filter((item) => item.orphaned && item.scope === "user"),
+    [startupItems],
+  );
+
+  const unifiedRows = useMemo<UnifiedRow[]>(() => {
+    const out: UnifiedRow[] = [];
+    for (const item of startupItems) {
+      out.push({
+        kind: "startup",
+        id: item.id,
+        sortKey: (item.app_name || item.label).toLowerCase(),
+        item,
+      });
+    }
+    for (const ext of extensionItems) {
+      out.push({
+        kind: "extension",
+        id: `ext:${ext.id}`,
+        sortKey: ext.name.toLowerCase(),
+        item: ext,
+        isExtensionPlugin: ext.kind !== "login_item",
+      });
+    }
+    out.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    return out;
+  }, [startupItems, extensionItems]);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return unifiedRows.filter((row) => {
+      if (effectiveFilter === "enabled") {
+        if (!row.item.enabled) return false;
+      } else if (effectiveFilter === "extensions") {
+        if (row.kind !== "extension" || !row.isExtensionPlugin) return false;
+      } else if (effectiveFilter === "orphaned") {
+        if (row.kind !== "startup" || !row.item.orphaned) return false;
+      } else if (effectiveFilter === "admin") {
+        if (row.kind === "startup") {
+          if (!row.item.requires_admin) return false;
+        } else if (row.item.scope !== "system") {
+          return false;
+        }
+      }
+      if (!q) return true;
+      if (row.kind === "startup") {
+        return [
+          row.item.app_name ?? "",
+          row.item.label,
+          row.item.definition_path,
+          row.item.executable_path ?? "",
+        ]
+          .join("\n")
+          .toLowerCase()
+          .includes(q);
+      }
+      return [
+        row.item.name,
+        row.item.detail ?? "",
+        row.item.path ?? "",
+        row.item.bundle_id ?? "",
+      ]
+        .join("\n")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [unifiedRows, effectiveFilter, search]);
+
+  const pendingEntries = useMemo<StartupChangeRequest[]>(
+    () => Object.entries(pending).map(([id, enabled]) => ({ id, enabled })),
+    [pending],
+  );
+
+  const toggleStartupItem = (item: StartupItem, nextEnabled: boolean) => {
+    setPending((current) => {
+      const next = { ...current };
+      if (nextEnabled === item.enabled) {
+        delete next[item.id];
+      } else {
+        next[item.id] = nextEnabled;
+      }
+      return next;
+    });
+  };
+
+  const requestRemoveExtension = async (item: SystemExtensionItem) => {
+    if (!item.path) return;
+    const ok = await confirmDestructive({
+      title: t("apps.extensionRemove", { name: item.name }),
+      message: item.path,
+      okLabel: t("common.delete"),
+      cancelLabel: t("common.cancel"),
+      tone: "danger",
+    });
+    if (ok) removeExtensionMutation.mutate(item.path);
+  };
+
+  const openReview = async () => {
+    if (pendingEntries.length === 0) return;
+    setPlanBusy(true);
+    setApplyError(null);
+    try {
+      const nextPlan = await api.startupPlan(pendingEntries);
+      if (nextPlan.items.length === 0) {
+        setPending({});
+        return;
+      }
+      setPlan(nextPlan);
+      setReviewOpen(true);
+    } catch (error) {
+      toast({
+        title: t("debloat.startup.planError"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const confirmApply = async () => {
+    if (!plan) return;
+    setApplyBusy(true);
+    setApplyError(null);
+    try {
+      const record = await api.startupApply(plan.token);
+      const changed = record.items.filter((i) => i.status === "changed").length;
+      const failed = record.items.filter((i) => i.status === "failed").length;
+      setReviewOpen(false);
+      setPlan(null);
+      setPending({});
+      await queryClient.invalidateQueries({ queryKey: ["startupItems"] });
+      onHistoryUpdated?.();
+      toast({
+        title: t("debloat.startup.appliedTitle"),
+        message:
+          failed > 0
+            ? t("debloat.startup.appliedPartial", {
+                changed: formatCount(changed, locale),
+                failed: formatCount(failed, locale),
+              })
+            : t("debloat.startup.appliedCount", {
+                count: changed,
+                formatted: formatCount(changed, locale),
+              }),
+        tone: failed > 0 ? "neutral" : "success",
+      });
+    } catch (error) {
+      setApplyError(errorMessage(error));
+    } finally {
+      setApplyBusy(false);
+    }
+  };
+
+  const confirmTrashOrphans = async () => {
+    if (userOrphans.length === 0) return;
+    setTrashBusy(true);
+    try {
+      const result = await api.startupTrashOrphans(
+        userOrphans.map((item) => item.id),
+      );
+      setTrashOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["startupItems"] });
+      toast({
+        title: t("debloat.startup.orphansCleanedTitle"),
+        message: t("debloat.startup.orphansCleanedBody", {
+          count: result.removed,
+          formatted: formatCount(result.removed, locale),
+        }),
+        tone: result.failed > 0 ? "neutral" : "success",
+      });
+    } catch (error) {
+      toast({
+        title: t("debloat.startup.orphansError"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setTrashBusy(false);
+    }
+  };
+
+  const reveal = (path: string) => {
+    void api.revealPath(path).catch((error) =>
+      toast({
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+        tone: "danger",
+      }),
+    );
+  };
+
+  const refreshAll = () => {
+    void startupQuery.refetch();
+    if (platform === "macos") {
+      void extensionsQuery.refetch();
+    }
+  };
+
+  const filterOptions = useMemo<SegmentedOption<StartupFilter>[]>(() => {
+    const opts: SegmentedOption<StartupFilter>[] = [
+      { value: "all", label: t("debloat.filterAll") },
+      { value: "enabled", label: t("debloat.filterEnabled") },
+    ];
+    if (hasExtensions) {
+      opts.push({
+        value: "extensions",
+        label: t("debloat.startup.filterExtensions"),
+      });
+    }
+    opts.push(
+      { value: "orphaned", label: t("debloat.startup.filterOrphaned") },
+      { value: "admin", label: t("debloat.startup.filterAdmin") },
+    );
+    return opts;
+  }, [hasExtensions, t]);
+
+  const isLoading =
+    startupQuery.isPending &&
+    (platform !== "macos" || extensionsQuery.isPending);
+  const isFetching = startupQuery.isFetching || extensionsQuery.isFetching;
+
+  return (
+    <section
+      className="startup-panel"
+      aria-label={t("debloat.startup.tabStartup")}
+      aria-busy={isLoading || undefined}
+    >
+      <Toolbar className="startup-toolbar">
+        <SearchField
+          containerClassName="debloat-search"
+          value={search}
+          onChange={setSearch}
+          placeholder={t("debloat.startup.searchPlaceholder")}
+          label={t("debloat.startup.searchPlaceholder")}
+          clearLabel={t("common.clear")}
+        />
+        <SegmentedControl
+          label={t("debloat.startup.filterLabel")}
+          value={effectiveFilter}
+          options={filterOptions}
+          onChange={setFilter}
+        />
+        <div className="startup-toolbar-actions">
+          {userOrphans.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setTrashOpen(true)}
+              disabled={trashBusy}
+            >
+              {t("debloat.startup.cleanOrphans", {
+                count: userOrphans.length,
+                formatted: formatCount(userOrphans.length, locale),
+              })}
+            </Button>
+          ) : null}
+          {onOpenHistory ? (
+            <IconButton
+              type="button"
+              size="sm"
+              label={
+                historyCount > 0
+                  ? t("debloat.historyActionCount", { count: historyCount })
+                  : t("debloat.historyAction")
+              }
+              onClick={onOpenHistory}
+            >
+              <ClockCounterClockwiseIcon size={15} />
+            </IconButton>
+          ) : null}
+          <IconButton
+            type="button"
+            size="sm"
+            label={t("debloat.refresh")}
+            onClick={refreshAll}
+            disabled={isFetching}
+          >
+            <ArrowsClockwiseIcon
+              size={15}
+              className={cn(isFetching && "is-spinning")}
+            />
+          </IconButton>
+        </div>
+      </Toolbar>
+
+      <div className="startup-scroll">
+        {startupQuery.isError ? (
+          <EmptyState
+            icon={WarningIcon}
+            title={t("debloat.startup.errorTitle")}
+            body={errorMessage(startupQuery.error)}
+            action={{
+              label: t("common.retry"),
+              onClick: refreshAll,
+            }}
+          />
+        ) : isLoading ? (
+          <LoadingState
+            className="apps-maint-skeleton"
+            rows={6}
+            label={t("apps.measuring")}
+          />
+        ) : visible.length === 0 ? (
+          <EmptyState
+            size="large"
+            icon={PuzzlePieceIcon}
+            title={t("debloat.startup.emptyTitle")}
+            body={t("debloat.startup.emptyBody")}
+          />
+        ) : (
+          <ul className="startup-list">
+            {visible.map((row) => {
+              if (row.kind === "startup") {
+                const item = row.item;
+                const effectiveEnabled = pending[item.id] ?? item.enabled;
+                const isQueued = item.id in pending;
+                const ownerId = resolveOwnerAppId(
+                  [item.executable_path, item.definition_path],
+                  item.label,
+                  item.app_name,
+                  installedApps,
+                );
+                const title = item.app_name || item.label;
+                const detailParts: string[] = [];
+                if (item.app_name && item.app_name !== item.label) {
+                  detailParts.push(item.label);
+                }
+                if (item.executable_path) {
+                  detailParts.push(compactPath(item.executable_path, 72));
+                }
+                const detailLine = detailParts.join(" · ");
+                return (
+                  <li
+                    key={row.id}
+                    className={cn(
+                      "startup-row",
+                      isQueued && "is-queued",
+                      item.orphaned && "is-orphaned",
+                    )}
+                  >
+                    <AppIcon
+                      appId={ownerId}
+                      fallback={<PuzzlePieceIcon size={18} />}
+                    />
+                    <div className="startup-row-main">
+                      <div className="startup-row-head">
+                        <span className="startup-row-title" dir="auto">
+                          {title}
+                        </span>
+                        {isQueued ? (
+                          <Tag tone="neutral">{t("debloat.pendingBadge")}</Tag>
+                        ) : null}
+                        <Tag tone="quiet">{t(kindLabelKey(item.kind))}</Tag>
+                        {item.requires_admin ? (
+                          <Tooltip hint={t("debloat.startup.adminHint")}>
+                            <Tag tone="neutral" tabIndex={0}>
+                              {t("debloat.startup.scopeSystem")}
+                            </Tag>
+                          </Tooltip>
+                        ) : null}
+                        {item.keep_alive ? (
+                          <Tag tone="neutral">
+                            {t("debloat.startup.keepAlive")}
+                          </Tag>
+                        ) : null}
+                        {item.orphaned ? (
+                          <Tooltip hint={t("debloat.startup.orphanedHint")}>
+                            <Tag tone="warning" tabIndex={0}>
+                              {t("debloat.startup.orphaned")}
+                            </Tag>
+                          </Tooltip>
+                        ) : null}
+                      </div>
+                      {detailLine ? (
+                        <span className="startup-row-detail" dir="ltr">
+                          {detailLine}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="startup-row-controls">
+                      <span className="startup-row-actions">
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          label={revealLabel}
+                          onClick={() => reveal(item.definition_path)}
+                        >
+                          <FolderOpenIcon size={14} />
+                        </IconButton>
+                      </span>
+                      <Switch
+                        checked={effectiveEnabled}
+                        aria-label={t("debloat.startup.toggleItem", {
+                          name: title,
+                        })}
+                        onCheckedChange={(checked) =>
+                          toggleStartupItem(item, checked)
+                        }
+                      />
+                    </div>
+                  </li>
+                );
+              }
+
+              const ext = row.item;
+              const ownerId = resolveOwnerAppId(
+                [ext.path, ext.detail],
+                ext.bundle_id,
+                ext.name,
+                installedApps,
+              );
+              return (
+                <li key={row.id} className="startup-row">
+                  <AppIcon
+                    appId={ownerId}
+                    fallback={<PuzzlePieceIcon size={18} />}
+                  />
+                  <div className="startup-row-main">
+                    <div className="startup-row-head">
+                      <span className="startup-row-title" dir="auto">
+                        {ext.name}
+                      </span>
+                      <Tag tone="quiet">{t(extensionKindKey[ext.kind])}</Tag>
+                      {ext.scope === "system" ? (
+                        <Tag tone="neutral">
+                          {t("debloat.startup.scopeSystem")}
+                        </Tag>
+                      ) : null}
+                    </div>
+                    {ext.detail ? (
+                      <span className="startup-row-detail" dir="ltr">
+                        {compactPath(ext.detail, 76)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="startup-row-controls">
+                    <span className="startup-row-actions">
+                      {ext.path ? (
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          label={revealLabel}
+                          onClick={() => reveal(ext.path!)}
+                        >
+                          <FolderOpenIcon size={14} />
+                        </IconButton>
+                      ) : null}
+                      {ext.removable && ext.path ? (
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          tone="danger"
+                          label={t("apps.extensionRemove", { name: ext.name })}
+                          disabled={removeExtensionMutation.isPending}
+                          onClick={() => void requestRemoveExtension(ext)}
+                        >
+                          <TrashIcon size={14} />
+                        </IconButton>
+                      ) : null}
+                    </span>
+                    <Switch
+                      checked={ext.enabled}
+                      disabled={
+                        !ext.toggleable || toggleExtensionMutation.isPending
+                      }
+                      aria-label={t("apps.extensionToggle", { name: ext.name })}
+                      onCheckedChange={() =>
+                        toggleExtensionMutation.mutate(ext)
+                      }
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {pendingEntries.length > 0 ? (
+        <SelectionBar
+          className="debloat-selection-bar"
+          label={t("debloat.startup.pendingCount", {
+            count: pendingEntries.length,
+            formatted: formatCount(pendingEntries.length, locale),
+          })}
+        >
+          <Button type="button" onClick={() => setPending({})}>
+            {t("common.clear")}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={planBusy}
+            onClick={() => void openReview()}
+          >
+            {t("debloat.review")}
+          </Button>
+        </SelectionBar>
+      ) : null}
+
+      <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
+        <DialogShell>
+          <DialogHeader
+            title={t("debloat.startup.reviewTitle")}
+            description={t("debloat.startup.reviewBody")}
+          />
+          {plan?.requires_admin ? (
+            <Notice tone="warning" icon={LockKeyIcon}>
+              {t("debloat.startup.adminPromptNotice")}
+            </Notice>
+          ) : null}
+          {applyError ? (
+            <p className="form-error" role="alert">
+              {applyError}
+            </p>
+          ) : null}
+          <ReviewList>
+            {(plan?.items ?? []).map((step) => (
+              <ReviewRow
+                key={step.id}
+                safety={step.requires_admin ? "risky" : "safe"}
+                path={
+                  <ReviewPath
+                    path={step.definition_path}
+                    display={step.app_name || step.label}
+                  />
+                }
+                size={
+                  step.desired_enabled
+                    ? t("debloat.state.enabled")
+                    : t("debloat.state.disabled")
+                }
+              />
+            ))}
+          </ReviewList>
+          <DialogActions>
+            <Button
+              type="button"
+              onClick={() => setReviewOpen(false)}
+              disabled={applyBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={applyBusy}
+              onClick={() => void confirmApply()}
+            >
+              {t("debloat.applyChanges")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
+      </Dialog.Root>
+
+      <Dialog.Root open={trashOpen} onOpenChange={setTrashOpen}>
+        <DialogShell>
+          <DialogHeader
+            title={t("debloat.startup.cleanOrphansTitle")}
+            description={t("debloat.startup.cleanOrphansBody")}
+          />
+          <ReviewList>
+            {userOrphans.map((item) => (
+              <ReviewRow
+                key={item.id}
+                safety="safe"
+                path={
+                  <ReviewPath
+                    path={item.definition_path}
+                    display={item.app_name || item.label}
+                  />
+                }
+                size={t("debloat.startup.orphaned")}
+              />
+            ))}
+          </ReviewList>
+          <DialogActions>
+            <Button
+              type="button"
+              onClick={() => setTrashOpen(false)}
+              disabled={trashBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={trashBusy}
+              onClick={() => void confirmTrashOrphans()}
+            >
+              {t("cleanup.moveToTrash")}
+            </Button>
+          </DialogActions>
+        </DialogShell>
+      </Dialog.Root>
+    </section>
+  );
+}

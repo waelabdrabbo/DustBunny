@@ -227,7 +227,6 @@ function HelpBody() {
         body: t("help.historyBody"),
         group: "cleanup",
         keywords: "history compare diff sparkline snapshots trend",
-        action: { label: t("help.openHistory"), to: "/history" },
       },
       {
         id: "coverage",

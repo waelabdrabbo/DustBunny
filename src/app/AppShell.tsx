@@ -1,10 +1,9 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   BracketsAngleIcon,
   BroomIcon,
-  ClockIcon,
   GearSixIcon,
   KeyboardIcon,
   PackageIcon,
@@ -15,9 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
-import SearchOverlay from "@/features/search/SearchOverlay";
 import SearchLauncher from "@/features/search/SearchLauncher";
-import ShortcutSheet from "@/features/help/ShortcutSheet";
 import HelpDialog from "@/features/help/HelpDialog";
 import SettingsDialog from "@/features/settings/SettingsDialog";
 import ToastViewport from "@/components/ToastViewport";
@@ -28,14 +25,18 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
-import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
+
+const SearchOverlay = lazy(() => import("@/features/search/SearchOverlay"));
+const ShortcutSheet = lazy(() => import("@/features/help/ShortcutSheet"));
+const RemoteReconnectDialog = lazy(
+  () => import("@/features/connections/RemoteReconnectDialog"),
+);
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
   "/apps": () => import("@/features/apps/AppsPage"),
   "/runtimes": () => import("@/features/runtimes/RuntimesPage"),
   "/debloat": () => import("@/features/debloat/DebloatPage"),
-  "/history": () => import("@/features/history/HistoryPage"),
 };
 
 const prefetchedRoutes = new Set<string>();
@@ -54,7 +55,6 @@ const items = [
   { to: "/apps", key: "nav.apps", icon: PackageIcon },
   { to: "/runtimes", key: "nav.runtimes", icon: BracketsAngleIcon },
   { to: "/debloat", key: "nav.debloat", icon: SlidersHorizontalIcon },
-  { to: "/history", key: "nav.history", icon: ClockIcon },
 ];
 
 interface Props {
@@ -179,10 +179,12 @@ export default function AppShell({ version }: Props) {
       <main className="app-main">
         <Outlet />
       </main>
-      <SearchOverlay />
-      <ShortcutSheet />
+      <Suspense fallback={null}>
+        <SearchOverlay />
+        <ShortcutSheet />
+        <RemoteReconnectDialog />
+      </Suspense>
       <ConfirmDialog />
-      <RemoteReconnectDialog />
       <HelpDialog />
       <SettingsDialog />
       <DropOverlay active={dragging} />

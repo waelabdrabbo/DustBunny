@@ -5,8 +5,6 @@ import {
   ArrowsClockwiseIcon,
   FolderOpenIcon,
   PackageIcon,
-  PuzzlePieceIcon,
-  TrashIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -17,11 +15,7 @@ import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import type {
-  InstalledAppRecord,
-  SystemExtensionItem,
-  SystemExtensionKind,
-} from "@/lib/types";
+import type { InstalledAppRecord } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
@@ -38,72 +32,6 @@ import SelectionBar from "@/components/SelectionBar";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
-import AppIcon from "./AppIcon";
-
-const extensionKindKey: Record<SystemExtensionKind, string> = {
-  login_item: "apps.extensionKindLoginItem",
-  launch_agent: "apps.extensionKindLaunchAgent",
-  launch_daemon: "apps.extensionKindLaunchDaemon",
-  safari_extension: "apps.extensionKindSafari",
-  quick_look_extension: "apps.extensionKindQuickLook",
-  finder_extension: "apps.extensionKindFinder",
-  spotlight_extension: "apps.extensionKindSpotlight",
-  audio_plugin: "apps.extensionKindAudio",
-  preference_pane: "apps.extensionKindPrefPane",
-  app_extension: "apps.extensionKindApp",
-};
-
-function enclosingAppPath(raw?: string | null): string | null {
-  if (!raw) return null;
-  let cleaned = raw.trim();
-  if (cleaned.startsWith("file://")) {
-    try {
-      cleaned = decodeURIComponent(cleaned.slice("file://".length));
-    } catch {
-      cleaned = cleaned.slice("file://".length);
-    }
-  }
-  const match = cleaned.match(/^(.*?\.app)(?:\/|$)/i);
-  return match?.[1] ? match[1].replace(/\/+$/, "").toLowerCase() : null;
-}
-
-export function resolveExtensionAppId(
-  item: SystemExtensionItem,
-  apps: InstalledAppRecord[],
-): string | null {
-  if (apps.length === 0) return null;
-  const targetBundlePath =
-    enclosingAppPath(item.path) ?? enclosingAppPath(item.detail);
-  if (targetBundlePath) {
-    const byPath = apps.find(
-      (app) =>
-        app.install_path.replace(/\/+$/, "").toLowerCase() === targetBundlePath,
-    );
-    if (byPath) return byPath.id;
-  }
-  const bundleId = item.bundle_id?.trim().toLowerCase();
-  if (bundleId) {
-    const exact = apps.find((app) => app.id.toLowerCase() === bundleId);
-    if (exact) return exact.id;
-    let best: InstalledAppRecord | null = null;
-    for (const app of apps) {
-      const candidate = app.id.toLowerCase();
-      if (
-        bundleId.startsWith(`${candidate}.`) &&
-        (!best || candidate.length > best.id.length)
-      ) {
-        best = app;
-      }
-    }
-    if (best) return best.id;
-  }
-  if (item.kind === "login_item") {
-    const name = item.name.trim().toLowerCase();
-    const byName = apps.find((app) => app.name.trim().toLowerCase() === name);
-    if (byName) return byName.id;
-  }
-  return null;
-}
 
 export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
@@ -409,189 +337,6 @@ export function OrphanedLeftoversView() {
             </Button>
           ) : null}
         </SelectionBar>
-      </section>
-    </div>
-  );
-}
-
-export function SystemExtensionsView() {
-  const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
-  const deleteMode = useAppStore((state) => state.deleteMode);
-  const queryClient = useQueryClient();
-  const revealLabel = useRevealLabel();
-  const [search, setSearch] = useState("");
-
-  const query = useQuery({
-    queryKey: ["appsExtensions"],
-    queryFn: api.appsExtensionsList,
-    staleTime: 60_000,
-  });
-
-  const appsQuery = useQuery({
-    queryKey: ["apps"],
-    queryFn: () => api.appsList(),
-    staleTime: 60_000,
-  });
-  const installedApps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
-
-  const toggleMutation = useMutation({
-    mutationFn: (ext: SystemExtensionItem) =>
-      api.appsExtensionToggle(ext.id, !ext.enabled),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
-    },
-    onError: (err) =>
-      toast({
-        title: t("errors.generic"),
-        message: errorMessage(err),
-        tone: "danger",
-      }),
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: (path: string) =>
-      api.appsExtensionRemove(path, deleteMode, true),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
-    },
-    onError: (err) =>
-      toast({
-        title: t("errors.generic"),
-        message: errorMessage(err),
-        tone: "danger",
-      }),
-  });
-
-  const items = useMemo(() => query.data ?? [], [query.data]);
-  const q = search.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      q
-        ? items.filter(
-            (item) =>
-              item.name.toLowerCase().includes(q) ||
-              (item.detail?.toLowerCase().includes(q) ?? false) ||
-              (item.bundle_id?.toLowerCase().includes(q) ?? false),
-          )
-        : items,
-    [items, q],
-  );
-
-  const requestRemove = async (item: SystemExtensionItem) => {
-    if (!item.path) return;
-    const ok = await confirmDestructive({
-      title: t("apps.extensionRemove", { name: item.name }),
-      message: item.path,
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-      tone: "danger",
-    });
-    if (ok) removeMutation.mutate(item.path);
-  };
-
-  return (
-    <div className="apps-view">
-      <section
-        className="apps-panel"
-        aria-label={t("apps.viewExtensions")}
-        aria-busy={query.isPending || undefined}
-      >
-        <Toolbar className="apps-toolbar">
-          <SearchField
-            containerClassName="cleanup-search"
-            value={search}
-            onChange={setSearch}
-            placeholder={t("apps.searchPlaceholder")}
-            label={t("apps.searchLabel")}
-            clearLabel={t("common.clear")}
-          />
-          <IconButton
-            size="sm"
-            label={t("apps.refresh")}
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            {query.isFetching ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
-          </IconButton>
-        </Toolbar>
-        <div className="apps-maint-scroll">
-          {query.isPending ? (
-            <LoadingState
-              className="apps-maint-skeleton"
-              rows={6}
-              label={t("apps.measuring")}
-            />
-          ) : visible.length === 0 ? (
-            <EmptyState
-              size="large"
-              icon={PuzzlePieceIcon}
-              title={t("apps.extensionsEmpty")}
-              body={t("apps.extensionsEmptyBody")}
-            />
-          ) : (
-            <ul className="apps-maint-items">
-              {visible.map((item) => (
-                <li className="apps-maint-row" key={item.id}>
-                  <label className="apps-maint-check">
-                    <Checkbox
-                      checked={item.enabled}
-                      disabled={!item.toggleable || toggleMutation.isPending}
-                      onChange={() => toggleMutation.mutate(item)}
-                      aria-label={t("apps.extensionToggle", {
-                        name: item.name,
-                      })}
-                    />
-                  </label>
-                  <AppIcon
-                    appId={resolveExtensionAppId(item, installedApps)}
-                    fallback={<PuzzlePieceIcon size={18} />}
-                  />
-                  <div className="apps-maint-ext-copy">
-                    <span className="apps-maint-ext-title">
-                      <strong dir="auto">{item.name}</strong>
-                      <Tag tone="quiet">{t(extensionKindKey[item.kind])}</Tag>
-                      <Tag tone={item.enabled ? "live" : "quiet"}>
-                        {t(
-                          item.enabled
-                            ? "apps.extensionEnabled"
-                            : "apps.extensionDisabled",
-                        )}
-                      </Tag>
-                    </span>
-                    {item.detail ? (
-                      <span className="apps-maint-id" dir="ltr">
-                        {compactPath(item.detail, 76)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span className="apps-maint-actions">
-                    {item.path ? (
-                      <IconButton
-                        size="sm"
-                        label={revealLabel}
-                        onClick={() => void api.revealPath(item.path!)}
-                      >
-                        <FolderOpenIcon size={14} />
-                      </IconButton>
-                    ) : null}
-                    {item.removable && item.path ? (
-                      <IconButton
-                        size="sm"
-                        tone="danger"
-                        label={t("apps.extensionRemove", { name: item.name })}
-                        disabled={removeMutation.isPending}
-                        onClick={() => void requestRemove(item)}
-                      >
-                        <TrashIcon size={14} />
-                      </IconButton>
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </section>
     </div>
   );

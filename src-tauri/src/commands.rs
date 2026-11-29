@@ -910,6 +910,23 @@ pub async fn volumes_list() -> Vec<VolumeInfo> {
 }
 
 #[tauri::command]
+pub async fn disks_health(
+    state: State<'_, AppState>,
+) -> ApiResult<Vec<dustbunny_core::disk_health::DiskHealth>> {
+    if !state.settings().disk_health_enabled {
+        return Ok(Vec::new());
+    }
+    Ok(
+        tauri::async_runtime::spawn_blocking(dustbunny_core::disk_health::probe_disks_health)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(?err, "cannot probe disk health");
+                Vec::new()
+            }),
+    )
+}
+
+#[tauri::command]
 pub async fn snapshots_list(mount: String) -> ApiResult<VolumeSpaceDetails> {
     off_thread("snapshots list", move || {
         Ok(storage_hidden::volume_space_details(&mount))
@@ -1857,18 +1874,42 @@ pub async fn scan_get_extensions(
     off_thread("scan extensions", move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
-        let tree = view
-            .tree
-            .read()
-            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-        let focus = tree.fit_to_root(focus);
         let by_logical = metric.as_deref() == Some("logical");
-        Ok(summarize_extensions(
-            &tree,
-            focus,
-            by_logical,
-            limit.unwrap_or(200),
-        ))
+        let limit = limit.unwrap_or(200);
+        let rev = view.revision();
+        let focus = {
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            tree.fit_to_root(focus)
+        };
+        if let Ok(cache) = view.ext_summary_cache.lock()
+            && cache.0 == rev
+            && let Some(hit) = cache.1.get(&(focus, by_logical, limit))
+        {
+            return Ok(hit.clone());
+        }
+        let breakdown = {
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            summarize_extensions(&tree, focus, by_logical, limit)
+        };
+        if let Ok(mut cache) = view.ext_summary_cache.lock() {
+            if cache.0 != rev {
+                cache.0 = rev;
+                cache.1.clear();
+            }
+            if cache.1.len() >= 16 {
+                cache.1.clear();
+            }
+            cache
+                .1
+                .insert((focus, by_logical, limit), breakdown.clone());
+        }
+        Ok(breakdown)
     })
     .await
 }
@@ -1966,7 +2007,32 @@ fn scan_layout(
     };
     let mut truncated = false;
     let focus_node = if let Some(ext) = ext_filter.as_deref() {
-        let ext_totals = compute_ext_subtree_totals(&tree, focus, ext);
+        let rev = view.revision();
+        let ext_key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        let cached_totals = view.ext_totals_cache.lock().ok().and_then(|cache| {
+            if cache.0 == rev {
+                cache.1.get(&(focus, ext_key.clone())).cloned()
+            } else {
+                None
+            }
+        });
+        let ext_totals = match cached_totals {
+            Some(hit) => hit,
+            None => {
+                let computed = Arc::new(compute_ext_subtree_totals(&tree, focus, ext));
+                if let Ok(mut cache) = view.ext_totals_cache.lock() {
+                    if cache.0 != rev {
+                        cache.0 = rev;
+                        cache.1.clear();
+                    }
+                    if cache.1.len() >= 8 {
+                        cache.1.clear();
+                    }
+                    cache.1.insert((focus, ext_key), Arc::clone(&computed));
+                }
+                computed
+            }
+        };
         build_ext_layout_node(
             &tree,
             focus,
@@ -5570,6 +5636,262 @@ fn run_privileged_scan(
 
     let _ = std::fs::remove_dir_all(&staging);
     result
+}
+
+type ResolvedReclaimNodes = (Vec<(NodeId, PathBuf)>, Vec<PathBuf>);
+
+fn resolve_reclaim_nodes(
+    view: &Arc<ScanView>,
+    node_ids: &[NodeId],
+) -> ApiResult<ResolvedReclaimNodes> {
+    if view.is_remote() {
+        return Err(ApiError {
+            code: "remote_read_only".to_owned(),
+            message: "Remote scans are read-only.".to_owned(),
+        });
+    }
+    let scan_roots = cleanup_scope_roots(view);
+    let tree = view
+        .tree
+        .read()
+        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+    let mut resolved = Vec::with_capacity(node_ids.len());
+    for &id in node_ids {
+        let Some(node) = tree.nodes.get(id as usize) else {
+            continue;
+        };
+        if node.dead {
+            continue;
+        }
+        resolved.push((id, tree.path(id)));
+    }
+    Ok((resolved, scan_roots))
+}
+
+fn reconcile_reclaim_removed(
+    app: &AppHandle,
+    state: &AppState,
+    view: &Arc<ScanView>,
+    nodes: &[(NodeId, PathBuf)],
+) {
+    let gone: Vec<NodeId> = nodes
+        .iter()
+        .filter(|(_, path)| std::fs::symlink_metadata(path).is_err())
+        .map(|(id, _)| *id)
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    if let Ok(mut tree) = view.tree.write() {
+        let before = (tree.total_allocated, tree.total_files, tree.total_dirs);
+        for id in gone {
+            if tree.nodes.get(id as usize).is_some_and(|node| !node.dead) {
+                tree.remove_subtree(id);
+            }
+        }
+        let removed = (before.1.saturating_sub(tree.total_files)
+            + before.2.saturating_sub(tree.total_dirs)) as u64;
+        if removed > 0 || tree.total_allocated != before.0 {
+            let mut live = view.live();
+            live.removed = live.removed.saturating_add(removed);
+            live.net_allocated = live
+                .net_allocated
+                .saturating_add(tree.total_allocated as i64 - before.0 as i64);
+            live.updated_at = Some(dustbunny_core::now_rfc3339());
+            view.set_live(live);
+        }
+    }
+    view.bump_revision();
+    state.invalidate_cleanup_caches();
+    let _ = app.emit("scan-updated", serde_json::json!({ "scan_id": view.id }));
+}
+
+#[tauri::command]
+pub async fn reclaim_offload(
+    app: AppHandle,
+    scan_id: String,
+    node_ids: Vec<NodeId>,
+    dest_dir: String,
+    trash_originals: bool,
+) -> ApiResult<dustbunny_core::reclaim::ReclaimResult> {
+    let op_id = uuid::Uuid::now_v7().to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut map) = state.reclaim_cancels.lock() {
+            map.insert(op_id.clone(), Arc::clone(&cancel));
+        }
+    }
+    let cleanup_op = op_id.clone();
+    let app_for_cleanup = app.clone();
+    let res = off_thread("reclaim offload", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let (nodes, scan_roots) = resolve_reclaim_nodes(&view, &node_ids)?;
+        let sources: Vec<PathBuf> = nodes.iter().map(|(_, p)| p.clone()).collect();
+        let data_dir = state.store.paths.root.clone();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let progress_app = app.clone();
+        let result = dustbunny_core::reclaim::offload_paths(
+            &op_id,
+            &sources,
+            Path::new(&dest_dir),
+            &scan_roots,
+            &data_dir,
+            &user_protected,
+            trash_originals,
+            &cancel,
+            move |progress| {
+                let _ = progress_app.emit("reclaim-progress", progress);
+            },
+        )?;
+        if result.trashed_originals {
+            reconcile_reclaim_removed(&app, &state, &view, &nodes);
+            let _ = append_pro_cleanup_journal(
+                &data_dir,
+                "offload",
+                "reclaim_offload",
+                nodes.len(),
+                0,
+                result.bytes_reclaimed,
+                &dustbunny_core::now_rfc3339(),
+            );
+        }
+        Ok(result)
+    })
+    .await;
+    if let Ok(mut map) = app_for_cleanup.state::<AppState>().reclaim_cancels.lock() {
+        map.remove(&cleanup_op);
+    }
+    res
+}
+
+#[tauri::command]
+pub async fn reclaim_archive(
+    app: AppHandle,
+    scan_id: String,
+    node_ids: Vec<NodeId>,
+    dest_path: String,
+    format: dustbunny_core::reclaim::ArchiveFormat,
+    trash_originals: bool,
+) -> ApiResult<dustbunny_core::reclaim::ReclaimResult> {
+    let op_id = uuid::Uuid::now_v7().to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut map) = state.reclaim_cancels.lock() {
+            map.insert(op_id.clone(), Arc::clone(&cancel));
+        }
+    }
+    let cleanup_op = op_id.clone();
+    let app_for_cleanup = app.clone();
+    let res = off_thread("reclaim archive", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let (nodes, scan_roots) = resolve_reclaim_nodes(&view, &node_ids)?;
+        let sources: Vec<PathBuf> = nodes.iter().map(|(_, p)| p.clone()).collect();
+        let data_dir = state.store.paths.root.clone();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let progress_app = app.clone();
+        let result = dustbunny_core::reclaim::archive_paths(
+            &op_id,
+            &sources,
+            Path::new(&dest_path),
+            format,
+            &scan_roots,
+            &data_dir,
+            &user_protected,
+            trash_originals,
+            &cancel,
+            move |progress| {
+                let _ = progress_app.emit("reclaim-progress", progress);
+            },
+        )?;
+        if result.trashed_originals {
+            reconcile_reclaim_removed(&app, &state, &view, &nodes);
+            let _ = append_pro_cleanup_journal(
+                &data_dir,
+                "archive",
+                "reclaim_archive",
+                nodes.len(),
+                0,
+                result.bytes_reclaimed,
+                &dustbunny_core::now_rfc3339(),
+            );
+        }
+        Ok(result)
+    })
+    .await;
+    if let Ok(mut map) = app_for_cleanup.state::<AppState>().reclaim_cancels.lock() {
+        map.remove(&cleanup_op);
+    }
+    res
+}
+
+#[tauri::command]
+pub async fn reclaim_evict_cloud(
+    app: AppHandle,
+    scan_id: String,
+    node_ids: Vec<NodeId>,
+) -> ApiResult<dustbunny_core::reclaim::ReclaimResult> {
+    let op_id = uuid::Uuid::now_v7().to_string();
+    off_thread("reclaim evict cloud", move || {
+        let state = app.state::<AppState>();
+        let view = state.get_or_load(&scan_id)?;
+        let (nodes, scan_roots) = resolve_reclaim_nodes(&view, &node_ids)?;
+        let paths: Vec<PathBuf> = nodes.iter().map(|(_, p)| p.clone()).collect();
+        let data_dir = state.store.paths.root.clone();
+        let user_protected: Vec<PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let result = dustbunny_core::reclaim::evict_cloud_paths(
+            &op_id,
+            &paths,
+            &scan_roots,
+            &data_dir,
+            &user_protected,
+        )?;
+        if result.bytes_reclaimed > 0 {
+            view.bump_revision();
+            state.invalidate_cleanup_caches();
+            let _ = app.emit("scan-updated", serde_json::json!({ "scan_id": view.id }));
+            let _ = append_pro_cleanup_journal(
+                &data_dir,
+                "evict",
+                "cloud_local_copies",
+                nodes.len().saturating_sub(result.warnings.len()),
+                result.warnings.len(),
+                result.bytes_reclaimed,
+                &dustbunny_core::now_rfc3339(),
+            );
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reclaim_cancel(state: State<'_, AppState>, op_id: String) -> ApiResult<bool> {
+    if let Ok(map) = state.reclaim_cancels.lock()
+        && let Some(flag) = map.get(&op_id)
+    {
+        flag.store(true, Ordering::Relaxed);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

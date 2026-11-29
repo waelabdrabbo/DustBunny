@@ -13,7 +13,7 @@ import { useConfirmStore } from "@/lib/confirm";
 import type { HistoryEntry, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry } from "@/test/historyFixtures";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import HistoryPage from "./HistoryPage";
+import HistoryDialog from "./HistoryDialog";
 
 const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
@@ -65,7 +65,7 @@ function renderHistory() {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <HistoryPage />
+        <HistoryDialog open onOpenChange={() => {}} />
         <ConfirmDialog />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -111,7 +111,7 @@ function moreButton(row: HTMLElement): HTMLElement {
 const plain = (element: HTMLElement) =>
   (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
 
-describe("HistoryPage", () => {
+describe("HistoryDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     useConfirmStore.setState({ request: null, resolve: null });

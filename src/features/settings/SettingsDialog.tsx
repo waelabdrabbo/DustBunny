@@ -854,26 +854,18 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     title={t("settings.theme")}
                     hint={t("settings.themeHint")}
                   >
-                    <div
+                    <SegmentedControl
                       className="theme-options"
-                      role="group"
-                      aria-label={t("settings.theme")}
-                    >
-                      {(["system", "dark", "light"] as const).map((value) => (
-                        <button
-                          key={value}
-                          type="button"
-                          className={cn(
-                            "theme-option",
-                            draft.theme === value && "is-active",
-                          )}
-                          aria-pressed={draft.theme === value}
-                          onClick={() => chooseTheme(value)}
-                        >
-                          {t(`settings.${value}`)}
-                        </button>
-                      ))}
-                    </div>
+                      label={t("settings.theme")}
+                      value={draft.theme}
+                      onChange={chooseTheme}
+                      options={(["system", "dark", "light"] as const).map(
+                        (value) => ({
+                          value,
+                          label: t(`settings.${value}`),
+                        }),
+                      )}
+                    />
                   </SettingsRow>
 
                   <div className="settings-row">
@@ -1042,6 +1034,19 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       setAutostart.isPending
                     }
                     onCheckedChange={(checked) => toggleLaunchAtLogin(checked)}
+                  />
+
+                  <ToggleRow
+                    title={t("settings.diskHealth")}
+                    hint={t("settings.diskHealthHint")}
+                    checked={draft.disk_health_enabled !== false}
+                    disabled={nativeControlsDisabled}
+                    onCheckedChange={(checked) => {
+                      update("disk_health_enabled", checked);
+                      void queryClient.invalidateQueries({
+                        queryKey: ["disksHealth"],
+                      });
+                    }}
                   />
 
                   <ToggleRow

@@ -37,6 +37,7 @@ pub enum CleanupCategory {
     OldFiles,
     Duplicates,
     Structural,
+    CloudLocalCopies,
     LargeFiles,
     Trash,
     Manual,
@@ -57,6 +58,7 @@ impl CleanupCategory {
             Self::OldFiles => "old_files",
             Self::Duplicates => "duplicates",
             Self::Structural => "structural",
+            Self::CloudLocalCopies => "cloud_local_copies",
             Self::LargeFiles => "large_files",
             Self::Trash => "trash",
             Self::Manual => "manual",
@@ -568,7 +570,7 @@ impl<'a> Accumulator<'a> {
                 .cmp(&left.allocated)
                 .then_with(|| left.path.cmp(&right.path))
         });
-        let items: Vec<CleanupItem> = selected
+        let mut items: Vec<CleanupItem> = selected
             .into_iter()
             .map(|entry| {
                 let node = &self.tree.nodes[entry.id as usize];
@@ -590,6 +592,22 @@ impl<'a> Accumulator<'a> {
                 }
             })
             .collect();
+        if !self
+            .environment
+            .is_category_excluded(CleanupCategory::CloudLocalCopies.as_str())
+        {
+            let existing: HashSet<NodeId> = items.iter().map(|i| i.node_id).collect();
+            let known = crate::cleanup_env::KnownDirs::discover();
+            let cloud_items =
+                crate::reclaim::detect_evictable_cloud_items(self.tree, self.scan_id, &known);
+            for item in cloud_items {
+                if !existing.contains(&item.node_id)
+                    && !self.environment.is_excluded(Path::new(&item.path))
+                {
+                    items.push(item);
+                }
+            }
+        }
         let categories = summarize_categories(&items);
         CleanupScan {
             scan_id: self.scan_id.to_owned(),
@@ -1055,6 +1073,7 @@ fn category_label(category: CleanupCategory) -> &'static str {
         CleanupCategory::OldFiles => "Old files",
         CleanupCategory::Duplicates => "Duplicate files",
         CleanupCategory::Structural => "Empty folders & broken links",
+        CleanupCategory::CloudLocalCopies => "Downloaded cloud copies",
         CleanupCategory::LargeFiles => "Large files",
         CleanupCategory::Trash => "Trash",
         CleanupCategory::Manual => "Explorer",

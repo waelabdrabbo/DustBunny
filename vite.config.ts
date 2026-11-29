@@ -42,6 +42,7 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {
+    target: ["safari16", "chrome110", "firefox115"],
     sourcemap: false,
     rollupOptions: {
       output: {

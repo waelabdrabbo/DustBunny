@@ -5,8 +5,9 @@ use super::catalog_macos;
 use super::catalog_windows;
 use super::safety::{expected_admin, validate_catalog};
 use super::types::{
-    AppxOp, Catalog, CategoryDef, DefaultsOp, DefaultsValue, LaunchdDomain, LaunchdOp,
-    LinuxOperation, MacOperation, Operation, PowerPlanOp, RegistryData, RegistryHive,
+    AppxOp, Catalog, CategoryDef, DefaultsOp, DefaultsValue, GSettingsOp, JournalVacuumOp,
+    JournaldDropInOp, KWriteConfigOp, LaunchdDomain, LaunchdOp, LinuxOperation, LinuxPkgManager,
+    MacOperation, Operation, PackageCacheCleanOp, PowerPlanOp, RegistryData, RegistryHive,
     RegistryValueSpec, RegistryWrite, ScheduledTaskOp, ServiceOp, SystemdScope, SystemdUnitOp,
     TargetPlatform, Tweak, WindowsOperation,
 };
@@ -46,6 +47,50 @@ pub(crate) fn systemd_unit(unit: &str, scope: SystemdScope) -> Operation {
         unit: unit.to_owned(),
         scope,
     }))
+}
+
+pub(crate) fn gsettings(schema: &str, key: &str, applied_value: &str) -> Operation {
+    Operation::Linux(LinuxOperation::GSettings(GSettingsOp {
+        schema: schema.to_owned(),
+        key: key.to_owned(),
+        applied_value: applied_value.to_owned(),
+    }))
+}
+
+pub(crate) fn kwriteconfig(file: &str, group: &str, key: &str, applied_value: &str) -> Operation {
+    Operation::Linux(LinuxOperation::KWriteConfig(KWriteConfigOp {
+        file: file.to_owned(),
+        group: group.to_owned(),
+        key: key.to_owned(),
+        applied_value: applied_value.to_owned(),
+    }))
+}
+
+pub(crate) fn journald_dropin(name: &str, max_use: &str) -> Operation {
+    Operation::Linux(LinuxOperation::JournaldDropIn(JournaldDropInOp {
+        name: name.to_owned(),
+        max_use: max_use.to_owned(),
+    }))
+}
+
+pub(crate) fn flatpak_remove_unused() -> Operation {
+    Operation::Linux(LinuxOperation::FlatpakRemoveUnused)
+}
+
+pub(crate) fn package_cache_clean(manager: LinuxPkgManager) -> Operation {
+    Operation::Linux(LinuxOperation::PackageCacheClean(PackageCacheCleanOp {
+        manager,
+    }))
+}
+
+pub(crate) fn journal_vacuum(max_size: &str) -> Operation {
+    Operation::Linux(LinuxOperation::JournalVacuum(JournalVacuumOp {
+        max_size: max_size.to_owned(),
+    }))
+}
+
+pub(crate) fn thumbnail_cache_clean() -> Operation {
+    Operation::Linux(LinuxOperation::ThumbnailCacheClean)
 }
 
 pub(crate) fn spotlight_index() -> Operation {

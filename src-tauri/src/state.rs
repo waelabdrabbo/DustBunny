@@ -4,6 +4,7 @@ use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::duplicates::DuplicateScanResult;
+use dustbunny_core::filetypes::{ExtSubtreeTotals, ExtensionBreakdown};
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::runtimes::{RuntimePlan, RuntimeProbe, SharedSizeCache, SizeCache};
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
@@ -18,6 +19,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+pub type ExtSummaryCache = (u64, HashMap<(u32, bool, usize), ExtensionBreakdown>);
+pub type ExtTotalsCache = (
+    u64,
+    HashMap<(u32, String), Arc<HashMap<u32, ExtSubtreeTotals>>>,
+);
+
 pub struct ScanView {
     pub id: String,
     pub tree: Arc<RwLock<Tree>>,
@@ -30,6 +37,8 @@ pub struct ScanView {
     pub live: Mutex<LiveStateMeta>,
     pub live_stop: Mutex<Option<Arc<AtomicBool>>>,
     pub revision: AtomicU64,
+    pub ext_summary_cache: Mutex<ExtSummaryCache>,
+    pub ext_totals_cache: Mutex<ExtTotalsCache>,
     last_used: AtomicU64,
 }
 
@@ -57,6 +66,8 @@ impl ScanView {
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
             revision: AtomicU64::new(0),
+            ext_summary_cache: Mutex::new((0, HashMap::new())),
+            ext_totals_cache: Mutex::new((0, HashMap::new())),
             last_used: AtomicU64::new(0),
         }
     }
@@ -78,6 +89,8 @@ impl ScanView {
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
             revision: AtomicU64::new(0),
+            ext_summary_cache: Mutex::new((0, HashMap::new())),
+            ext_totals_cache: Mutex::new((0, HashMap::new())),
             last_used: AtomicU64::new(0),
         }
     }
@@ -363,6 +376,7 @@ pub struct AppState {
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
     pub duplicates_scans: Mutex<HashMap<String, Arc<DuplicateScanResult>>>,
     pub duplicates_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub reclaim_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub duplicates_revisions: Mutex<HashMap<String, u64>>,
     pub duplicates_thumbnails: Mutex<ThumbnailCache>,
     pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
@@ -481,6 +495,7 @@ impl AppState {
             cleanup_cache: Mutex::new(None),
             duplicates_scans: Mutex::new(HashMap::new()),
             duplicates_cancels: Mutex::new(HashMap::new()),
+            reclaim_cancels: Mutex::new(HashMap::new()),
             duplicates_revisions: Mutex::new(HashMap::new()),
             duplicates_thumbnails: Mutex::new(ThumbnailCache::new()),
             app_plans: Mutex::new(HashMap::new()),

@@ -5,6 +5,7 @@ import type {
   AppInfo,
   ChildrenPage,
   CoverageReport,
+  DiskHealth,
   LayoutResponse,
   NodeSummary,
   NotificationStatus,
@@ -51,6 +52,7 @@ export const api = {
   openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   relaunch: () => invoke<void>("app_relaunch"),
   volumes: () => invoke<VolumeInfo[]>("volumes_list"),
+  disksHealth: () => invoke<DiskHealth[]>("disks_health"),
   pickFolder: (title?: string) =>
     invoke<string | null>("pick_folder", { title }),
   pickFile: (title?: string) => invoke<string | null>("pick_file", { title }),
@@ -248,6 +250,38 @@ export const api = {
     invoke<import("./types").CleanupResult>("cleanup_execute", {
       request: { token, mode, confirmed },
     }),
+  reclaimOffload: (
+    scanId: string,
+    nodeIds: number[],
+    destDir: string,
+    trashOriginals: boolean,
+  ) =>
+    invoke<import("./types").ReclaimResult>("reclaim_offload", {
+      scanId,
+      nodeIds,
+      destDir,
+      trashOriginals,
+    }),
+  reclaimArchive: (
+    scanId: string,
+    nodeIds: number[],
+    destPath: string,
+    format: import("./types").ArchiveFormat,
+    trashOriginals: boolean,
+  ) =>
+    invoke<import("./types").ReclaimResult>("reclaim_archive", {
+      scanId,
+      nodeIds,
+      destPath,
+      format,
+      trashOriginals,
+    }),
+  reclaimEvictCloud: (scanId: string, nodeIds: number[]) =>
+    invoke<import("./types").ReclaimResult>("reclaim_evict_cloud", {
+      scanId,
+      nodeIds,
+    }),
+  reclaimCancel: (opId: string) => invoke<boolean>("reclaim_cancel", { opId }),
   duplicatesScan: (
     scanId: string,
     includeSimilar: boolean,
@@ -543,6 +577,15 @@ export const api = {
     invoke<import("./types").DebloatChangeRequest[]>("debloat_import_profile", {
       contents,
     }),
+  startupList: () => invoke<import("./types").StartupItem[]>("startup_list"),
+  startupPlan: (changes: import("./types").StartupChangeRequest[]) =>
+    invoke<import("./types").StartupPlan>("startup_plan", { changes }),
+  startupApply: (planToken: string) =>
+    invoke<import("./types").DebloatHistoryRecord>("startup_apply", {
+      planToken,
+    }),
+  startupTrashOrphans: (ids: string[]) =>
+    invoke<import("./types").CleanupResult>("startup_trash_orphans", { ids }),
 };
 
 export type ScanProgressEvent = {
@@ -652,6 +695,15 @@ export function onDebloatProgress(
 ): Promise<() => void> {
   return listenEvent<import("./types").DebloatProgressEvent>(
     "debloat-progress",
+    handler,
+  );
+}
+
+export function onReclaimProgress(
+  handler: (event: import("./types").ReclaimProgress) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").ReclaimProgress>(
+    "reclaim-progress",
     handler,
   );
 }

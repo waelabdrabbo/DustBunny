@@ -1,0 +1,1618 @@
+//! Cross-platform startup items, login agents, and orphaned background service
+//! discovery, toggling, and safe orphan cleanup.
+
+use crate::cleanup::{
+    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel, trash_paths,
+    validate_path_for_cleanup_with_protected,
+};
+use crate::debloat::safety::is_protected_startup_item;
+use crate::debloat::types::{
+    CapturedState, HistoryItem, HistoryKind, HistoryRecord, ItemStatus, LaunchdDomain, LaunchdOp,
+    LinuxOperation, MacOperation, Operation, RecordStatus, Restart, Risk, SystemdScope,
+    SystemdUnitOp, TargetPlatform, Tweak,
+};
+use crate::paths::OsBytes;
+use crate::{Error, Result, now_rfc3339};
+use base64::Engine as _;
+use plist::Value as PlistValue;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupKind {
+    MacLaunchAgent,
+    MacLaunchDaemon,
+    MacLoginItem,
+    WindowsRunKey,
+    WindowsStartupFolder,
+    WindowsScheduledTask,
+    LinuxAutostart,
+    LinuxUserSystemd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupScope {
+    User,
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupItem {
+    pub id: String,
+    pub label: String,
+    pub app_name: Option<String>,
+    pub kind: StartupKind,
+    pub scope: StartupScope,
+    pub enabled: bool,
+    pub orphaned: bool,
+    pub requires_admin: bool,
+    pub definition_path: String,
+    pub executable_path: Option<String>,
+    pub run_at_load: bool,
+    pub keep_alive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupChangeRequest {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupPlanItem {
+    pub id: String,
+    pub label: String,
+    pub app_name: Option<String>,
+    pub kind: StartupKind,
+    pub scope: StartupScope,
+    pub current_enabled: bool,
+    pub desired_enabled: bool,
+    pub requires_admin: bool,
+    pub definition_path: String,
+    pub action_summary: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupPlan {
+    pub token: String,
+    pub items: Vec<StartupPlanItem>,
+    pub requires_admin: bool,
+}
+
+/// Discover all non-protected third-party startup items for the current OS.
+pub fn discover_startup_items() -> Vec<StartupItem> {
+    #[cfg(target_os = "macos")]
+    let raw = discover_macos_startup_items();
+
+    #[cfg(target_os = "windows")]
+    let raw = discover_windows_startup_items();
+
+    #[cfg(target_os = "linux")]
+    let raw = discover_linux_startup_items();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let raw: Vec<StartupItem> = Vec::new();
+
+    let mut items: Vec<StartupItem> = raw
+        .into_iter()
+        .filter(|item| !is_protected_startup_item(item))
+        .collect();
+    items.sort_by(|a, b| {
+        a.app_name
+            .as_deref()
+            .unwrap_or(&a.label)
+            .to_ascii_lowercase()
+            .cmp(
+                &b.app_name
+                    .as_deref()
+                    .unwrap_or(&b.label)
+                    .to_ascii_lowercase(),
+            )
+            .then_with(|| {
+                a.label
+                    .to_ascii_lowercase()
+                    .cmp(&b.label.to_ascii_lowercase())
+            })
+    });
+    items
+}
+
+pub fn build_startup_plan(
+    discovered: &[StartupItem],
+    requests: &[StartupChangeRequest],
+    token: impl Into<String>,
+) -> Result<StartupPlan> {
+    let by_id: HashMap<&str, &StartupItem> = discovered
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let mut plan_items = Vec::new();
+    let mut seen = HashSet::new();
+    for req in requests {
+        if !seen.insert(req.id.as_str()) {
+            continue;
+        }
+        let Some(item) = by_id.get(req.id.as_str()) else {
+            return Err(Error::internal(format!(
+                "Startup item not found: {}",
+                req.id
+            )));
+        };
+        if is_protected_startup_item(item) {
+            return Err(Error::safety(format!(
+                "Startup item {} is protected and cannot be modified.",
+                item.label
+            )));
+        }
+        if item.enabled == req.enabled {
+            continue;
+        }
+        let action_summary = if req.enabled {
+            format!("Enable {}", item.label)
+        } else {
+            format!("Disable {}", item.label)
+        };
+        plan_items.push(StartupPlanItem {
+            id: item.id.clone(),
+            label: item.label.clone(),
+            app_name: item.app_name.clone(),
+            kind: item.kind,
+            scope: item.scope,
+            current_enabled: item.enabled,
+            desired_enabled: req.enabled,
+            requires_admin: item.requires_admin,
+            definition_path: item.definition_path.clone(),
+            action_summary,
+        });
+    }
+    let requires_admin = plan_items.iter().any(|item| item.requires_admin);
+    Ok(StartupPlan {
+        token: token.into(),
+        items: plan_items,
+        requires_admin,
+    })
+}
+
+fn current_target_platform() -> TargetPlatform {
+    if cfg!(target_os = "macos") {
+        TargetPlatform::MacOs
+    } else if cfg!(target_os = "windows") {
+        TargetPlatform::Windows
+    } else if cfg!(target_os = "linux") {
+        TargetPlatform::Linux
+    } else {
+        TargetPlatform::Unsupported
+    }
+}
+
+fn synthetic_startup_tweak(step: &StartupPlanItem) -> Tweak {
+    let platform = current_target_platform();
+    let operation = match step.kind {
+        StartupKind::MacLaunchAgent | StartupKind::MacLaunchDaemon | StartupKind::MacLoginItem => {
+            Operation::MacOs(MacOperation::Launchd(LaunchdOp {
+                label: step.label.clone(),
+                domain: if step.scope == StartupScope::User {
+                    LaunchdDomain::Gui
+                } else {
+                    LaunchdDomain::System
+                },
+            }))
+        }
+        StartupKind::LinuxAutostart | StartupKind::LinuxUserSystemd => {
+            Operation::Linux(LinuxOperation::SystemdUnit(SystemdUnitOp {
+                unit: step.label.clone(),
+                scope: SystemdScope::User,
+            }))
+        }
+        StartupKind::WindowsRunKey
+        | StartupKind::WindowsStartupFolder
+        | StartupKind::WindowsScheduledTask => Operation::Windows(
+            crate::debloat::types::WindowsOperation::Startup(crate::debloat::types::StartupOp {
+                hive: if step.scope == StartupScope::User {
+                    crate::debloat::types::RegistryHive::CurrentUser
+                } else {
+                    crate::debloat::types::RegistryHive::LocalMachine
+                },
+                key: "Software\\Microsoft\\Windows\\CurrentVersion\\Run".to_owned(),
+                value_name: step.label.clone(),
+                kind: if step.kind == StartupKind::WindowsStartupFolder {
+                    crate::debloat::types::StartupKind::Folder
+                } else {
+                    crate::debloat::types::StartupKind::Registry
+                },
+                folder_path: (step.kind == StartupKind::WindowsStartupFolder)
+                    .then(|| step.definition_path.clone()),
+            }),
+        ),
+    };
+    Tweak {
+        id: step.id.clone(),
+        platform,
+        category: "third_party_startup".to_owned(),
+        name: step.app_name.clone().unwrap_or_else(|| step.label.clone()),
+        summary: step.action_summary.clone(),
+        description: step.definition_path.clone(),
+        benefit: String::new(),
+        side_effect: String::new(),
+        risk: Risk::Low,
+        preset: None,
+        restart: Restart::None,
+        requires_admin: step.requires_admin,
+        apply_enables: false,
+        consent_required: false,
+        min_version: None,
+        max_version: None,
+        operation,
+    }
+}
+
+pub fn apply_startup_plan(discovered: &[StartupItem], plan: &StartupPlan) -> Result<HistoryRecord> {
+    let started_at = now_rfc3339();
+    let by_id: HashMap<&str, &StartupItem> = discovered
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let mut history_items = Vec::with_capacity(plan.items.len());
+    let mut changed = 0usize;
+    let mut failed = 0usize;
+
+    for step in &plan.items {
+        let tweak = synthetic_startup_tweak(step);
+        let before_label = if step.current_enabled {
+            "Enabled"
+        } else {
+            "Disabled"
+        }
+        .to_owned();
+        let after_label = if step.desired_enabled {
+            "Enabled"
+        } else {
+            "Disabled"
+        }
+        .to_owned();
+        let Some(item) = by_id.get(step.id.as_str()) else {
+            failed += 1;
+            history_items.push(HistoryItem {
+                tweak_id: step.id.clone(),
+                name: step.app_name.clone().unwrap_or_else(|| step.label.clone()),
+                category: "third_party_startup".to_owned(),
+                risk: Risk::Low,
+                before_label,
+                after_label,
+                status: ItemStatus::Failed,
+                message: "Startup item is no longer present.".to_owned(),
+                tweak,
+                before_state: CapturedState::WinStartup {
+                    exists: step.current_enabled,
+                    value: Some(step.definition_path.clone()),
+                    kind: Some(format!("{:?}", step.kind)),
+                },
+                after_state: None,
+            });
+            continue;
+        };
+
+        if is_protected_startup_item(item) {
+            failed += 1;
+            history_items.push(HistoryItem {
+                tweak_id: item.id.clone(),
+                name: item.app_name.clone().unwrap_or_else(|| item.label.clone()),
+                category: "third_party_startup".to_owned(),
+                risk: Risk::Low,
+                before_label,
+                after_label,
+                status: ItemStatus::Failed,
+                message: "Blocked by safety policy.".to_owned(),
+                tweak,
+                before_state: CapturedState::WinStartup {
+                    exists: item.enabled,
+                    value: Some(item.definition_path.clone()),
+                    kind: Some(format!("{:?}", item.kind)),
+                },
+                after_state: None,
+            });
+            continue;
+        }
+
+        let res = set_startup_item_enabled(item, step.desired_enabled);
+        let before = CapturedState::WinStartup {
+            exists: item.enabled,
+            value: Some(item.definition_path.clone()),
+            kind: Some(format!("{:?}", item.kind)),
+        };
+        match res {
+            Ok(()) => {
+                changed += 1;
+                history_items.push(HistoryItem {
+                    tweak_id: item.id.clone(),
+                    name: item.app_name.clone().unwrap_or_else(|| item.label.clone()),
+                    category: "third_party_startup".to_owned(),
+                    risk: Risk::Low,
+                    before_label,
+                    after_label,
+                    status: ItemStatus::Changed,
+                    message: if step.desired_enabled {
+                        "Startup item enabled.".to_owned()
+                    } else {
+                        "Startup item disabled.".to_owned()
+                    },
+                    tweak,
+                    before_state: before,
+                    after_state: Some(CapturedState::WinStartup {
+                        exists: step.desired_enabled,
+                        value: Some(item.definition_path.clone()),
+                        kind: Some(format!("{:?}", item.kind)),
+                    }),
+                });
+            }
+            Err(err) => {
+                failed += 1;
+                history_items.push(HistoryItem {
+                    tweak_id: item.id.clone(),
+                    name: item.app_name.clone().unwrap_or_else(|| item.label.clone()),
+                    category: "third_party_startup".to_owned(),
+                    risk: Risk::Low,
+                    before_label,
+                    after_label,
+                    status: ItemStatus::Failed,
+                    message: err.to_string(),
+                    tweak,
+                    before_state: before,
+                    after_state: None,
+                });
+            }
+        }
+    }
+
+    let status = if failed == 0 {
+        RecordStatus::Completed
+    } else if changed > 0 {
+        RecordStatus::Partial
+    } else {
+        RecordStatus::Failed
+    };
+
+    Ok(HistoryRecord {
+        id: uuid::Uuid::now_v7().to_string(),
+        kind: HistoryKind::Apply,
+        started_at,
+        finished_at: now_rfc3339(),
+        platform: current_target_platform(),
+        os_name: std::env::consts::OS.to_owned(),
+        dry_run: false,
+        status,
+        items: history_items,
+        warnings: Vec::new(),
+        requires_restart: Restart::None,
+        requested: plan.items.len(),
+    })
+}
+
+/// Safely move verified user-scope orphaned startup definition files to Trash.
+/// Refuses any item whose executable exists, is system-scoped, or is protected.
+pub fn trash_orphaned_startup_items(
+    discovered: &[StartupItem],
+    ids: &[String],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<CleanupResult> {
+    let by_id: HashMap<&str, &StartupItem> = discovered
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let mut plan_items = Vec::new();
+    let mut total_allocated = 0u64;
+
+    for id in ids {
+        let Some(item) = by_id.get(id.as_str()) else {
+            return Err(Error::internal(format!("Startup item not found: {id}")));
+        };
+        if is_protected_startup_item(item) {
+            return Err(Error::safety(format!(
+                "{} is protected and cannot be removed.",
+                item.label
+            )));
+        }
+        if item.scope != StartupScope::User {
+            return Err(Error::safety(format!(
+                "{} is system-scoped; only user-scope orphaned definitions can be trashed.",
+                item.label
+            )));
+        }
+        if !item.orphaned {
+            return Err(Error::safety(format!(
+                "{} is not orphaned — its target executable still exists.",
+                item.label
+            )));
+        }
+        let path = PathBuf::from(&item.definition_path);
+        if !path.exists() && path.symlink_metadata().is_err() {
+            continue;
+        }
+        if let Some(exec) = &item.executable_path
+            && Path::new(exec).exists()
+        {
+            return Err(Error::safety(format!(
+                "{} target executable exists on disk; refusing removal.",
+                item.label
+            )));
+        }
+        let Some(parent) = path.parent() else {
+            return Err(Error::safety("Invalid startup definition path."));
+        };
+        validate_path_for_cleanup_with_protected(
+            &path,
+            &[parent.to_path_buf()],
+            data_dir,
+            user_protected,
+        )?;
+        let size = path.symlink_metadata().map(|m| m.len()).unwrap_or(0);
+        total_allocated = total_allocated.saturating_add(size);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(OsBytes::from_path(&path).0);
+        plan_items.push(CleanupPlanItem {
+            node_id: 0,
+            path: path.display().to_string(),
+            path_b64: b64,
+            category: CleanupCategory::AppLeftovers,
+            allocated: size,
+            safety: SafetyLevel::Safe,
+            is_dir: false,
+        });
+    }
+
+    let token = uuid::Uuid::now_v7().to_string();
+    if plan_items.is_empty() {
+        return Ok(CleanupResult {
+            token,
+            removed: 0,
+            failed: 0,
+            bytes: 0,
+            errors: Vec::new(),
+            finished_at: now_rfc3339(),
+        });
+    }
+
+    let plan = CleanupPlan {
+        token,
+        scan_id: "startup_orphans".to_owned(),
+        items: plan_items,
+        total_allocated,
+        warnings: Vec::new(),
+    };
+    Ok(trash_paths(&plan))
+}
+
+// ---------------------------------------------------------------------------
+// Pure parsers (tested across all platforms)
+// ---------------------------------------------------------------------------
+
+/// Parse `launchctl print-disabled <domain>` output into `label -> disabled`.
+pub fn parse_launchctl_disabled_map(output: &str) -> HashMap<String, bool> {
+    let mut map = HashMap::new();
+    for raw in output.lines() {
+        let line = raw.trim();
+        let Some((lhs, rhs)) = line.split_once("=>") else {
+            continue;
+        };
+        let label = lhs.trim().trim_matches('"');
+        if label.is_empty() {
+            continue;
+        }
+        let val = rhs.trim().trim_end_matches(';').trim().to_ascii_lowercase();
+        match val.as_str() {
+            "disabled" | "true" => {
+                map.insert(label.to_owned(), true);
+            }
+            "enabled" | "false" => {
+                map.insert(label.to_owned(), false);
+            }
+            _ => {}
+        }
+    }
+    map
+}
+
+pub fn infer_app_name_from_label_or_exec(label: &str, executable: Option<&str>) -> Option<String> {
+    if let Some(exec) = executable {
+        for part in exec.split('/') {
+            if let Some(stem) = part.strip_suffix(".app")
+                && !stem.is_empty()
+            {
+                return Some(stem.to_owned());
+            }
+        }
+    }
+    let parts: Vec<&str> = label.split('.').filter(|s| !s.is_empty()).collect();
+    if parts.len() >= 2
+        && matches!(
+            parts[0],
+            "com" | "org" | "net" | "io" | "dev" | "app" | "co"
+        )
+    {
+        let vendor = parts[1];
+        if !vendor.is_empty() {
+            let mut chars = vendor.chars();
+            if let Some(first) = chars.next() {
+                return Some(format!("{}{}", first.to_ascii_uppercase(), chars.as_str()));
+            }
+        }
+    }
+    None
+}
+
+fn is_shell_wrapper(exec: &str) -> bool {
+    matches!(
+        exec,
+        "/bin/sh" | "/bin/bash" | "/bin/zsh" | "/usr/bin/env" | "/usr/bin/open" | "sh" | "bash"
+    )
+}
+
+/// Extract the meaningful executable path from a launchd plist dictionary.
+fn extract_launchd_executable(dict: &plist::Dictionary) -> Option<String> {
+    if let Some(prog) = dict.get("Program").and_then(PlistValue::as_string)
+        && !prog.trim().is_empty()
+    {
+        return Some(prog.trim().to_owned());
+    }
+    let args = dict
+        .get("ProgramArguments")
+        .and_then(PlistValue::as_array)?;
+    let first = args.first().and_then(PlistValue::as_string)?.trim();
+    if first.is_empty() {
+        return None;
+    }
+    if is_shell_wrapper(first) {
+        for arg in args.iter().skip(1) {
+            if let Some(s) = arg.as_string() {
+                let trimmed = s.trim();
+                if trimmed.starts_with('/') && !trimmed.starts_with("-/") {
+                    return Some(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    Some(first.to_owned())
+}
+
+/// Parse a macOS launchd `.plist` file into a `StartupItem`.
+pub fn parse_launchd_plist(
+    path: &Path,
+    bytes: &[u8],
+    kind: StartupKind,
+    scope: StartupScope,
+    disabled_overrides: &HashMap<String, bool>,
+    exists_fn: impl Fn(&str) -> bool,
+) -> Option<StartupItem> {
+    let PlistValue::Dictionary(dict) = PlistValue::from_reader(std::io::Cursor::new(bytes)).ok()?
+    else {
+        return None;
+    };
+    let label = dict
+        .get("Label")
+        .and_then(PlistValue::as_string)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
+
+    let plist_disabled = dict
+        .get("Disabled")
+        .and_then(PlistValue::as_boolean)
+        .unwrap_or(false);
+    let disabled = disabled_overrides
+        .get(&label)
+        .copied()
+        .unwrap_or(plist_disabled);
+    let run_at_load = dict
+        .get("RunAtLoad")
+        .and_then(PlistValue::as_boolean)
+        .unwrap_or(false);
+    let keep_alive = match dict.get("KeepAlive") {
+        Some(PlistValue::Boolean(b)) => *b,
+        Some(PlistValue::Dictionary(_)) => true,
+        _ => false,
+    };
+    let executable_path = extract_launchd_executable(&dict);
+    let orphaned = match executable_path.as_deref() {
+        Some(exec) if exec.starts_with('/') && !is_shell_wrapper(exec) => !exists_fn(exec),
+        _ => false,
+    };
+    let app_name = infer_app_name_from_label_or_exec(&label, executable_path.as_deref());
+    let scope_tag = match scope {
+        StartupScope::User => "user",
+        StartupScope::System => "system",
+    };
+
+    Some(StartupItem {
+        id: format!("macos:{scope_tag}:{label}"),
+        label,
+        app_name,
+        kind,
+        scope,
+        enabled: !disabled,
+        orphaned,
+        requires_admin: scope == StartupScope::System,
+        definition_path: path.display().to_string(),
+        executable_path,
+        run_at_load,
+        keep_alive,
+    })
+}
+
+/// Parse an XDG `.desktop` autostart entry into a `StartupItem`.
+pub fn parse_xdg_desktop_entry(
+    path: &Path,
+    content: &str,
+    exists_fn: impl Fn(&str) -> bool,
+) -> Option<StartupItem> {
+    let mut in_desktop_entry = false;
+    let mut name: Option<String> = None;
+    let mut exec_raw: Option<String> = None;
+    let mut hidden = false;
+    let mut gnome_enabled = true;
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_desktop_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_desktop_entry {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "Name" if name.is_none() => name = Some(val.to_owned()),
+            "Exec" if exec_raw.is_none() => exec_raw = Some(val.to_owned()),
+            "Hidden" => hidden = val.eq_ignore_ascii_case("true"),
+            "X-GNOME-Autostart-enabled" => gnome_enabled = !val.eq_ignore_ascii_case("false"),
+            _ => {}
+        }
+    }
+
+    let file_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "autostart".to_owned());
+    let executable_path = exec_raw.as_deref().and_then(first_command_token);
+    let orphaned = match executable_path.as_deref() {
+        Some(exec) if exec.starts_with('/') => !exists_fn(exec),
+        _ => false,
+    };
+
+    Some(StartupItem {
+        id: format!("linux:autostart:{file_stem}"),
+        label: file_stem,
+        app_name: name,
+        kind: StartupKind::LinuxAutostart,
+        scope: StartupScope::User,
+        enabled: !hidden && gnome_enabled,
+        orphaned,
+        requires_admin: false,
+        definition_path: path.display().to_string(),
+        executable_path,
+        run_at_load: true,
+        keep_alive: false,
+    })
+}
+
+/// Update `Hidden=` and `X-GNOME-Autostart-enabled=` in an XDG `.desktop` file.
+pub fn rewrite_xdg_desktop_enabled(content: &str, enabled: bool) -> String {
+    let mut out = Vec::new();
+    let mut saw_hidden = false;
+    let mut saw_gnome = false;
+    let mut in_entry = false;
+    let hidden_line = format!("Hidden={}", if enabled { "false" } else { "true" });
+    let gnome_line = format!(
+        "X-GNOME-Autostart-enabled={}",
+        if enabled { "true" } else { "false" }
+    );
+
+    for raw in content.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_entry {
+                if !saw_hidden {
+                    out.push(hidden_line.clone());
+                    saw_hidden = true;
+                }
+                if !saw_gnome {
+                    out.push(gnome_line.clone());
+                    saw_gnome = true;
+                }
+            }
+            in_entry = trimmed == "[Desktop Entry]";
+            out.push(raw.to_owned());
+            continue;
+        }
+        if in_entry {
+            if trimmed.starts_with("Hidden=") {
+                out.push(hidden_line.clone());
+                saw_hidden = true;
+                continue;
+            }
+            if trimmed.starts_with("X-GNOME-Autostart-enabled=") {
+                out.push(gnome_line.clone());
+                saw_gnome = true;
+                continue;
+            }
+        }
+        out.push(raw.to_owned());
+    }
+    if !saw_hidden {
+        out.push(hidden_line);
+    }
+    if !saw_gnome {
+        out.push(gnome_line);
+    }
+    let mut joined = out.join("\n");
+    joined.push('\n');
+    joined
+}
+
+/// Parse a user systemd `.service` unit file into a `StartupItem`.
+pub fn parse_linux_user_systemd_service(
+    path: &Path,
+    content: &str,
+    enabled: bool,
+    exists_fn: impl Fn(&str) -> bool,
+) -> Option<StartupItem> {
+    let file_name = path.file_name().map(|s| s.to_string_lossy().into_owned())?;
+    let mut description: Option<String> = None;
+    let mut exec_start: Option<String> = None;
+    let mut keep_alive = false;
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "Description" if description.is_none() => description = Some(val.trim().to_owned()),
+            "ExecStart" if exec_start.is_none() => {
+                let cleaned = val.trim().trim_start_matches(['-', '@', '+', '!']);
+                exec_start = first_command_token(cleaned);
+            }
+            "Restart" => {
+                let v = val.trim().to_ascii_lowercase();
+                keep_alive = matches!(v.as_str(), "always" | "on-failure" | "on-abnormal");
+            }
+            _ => {}
+        }
+    }
+
+    let orphaned = match exec_start.as_deref() {
+        Some(exec) if exec.starts_with('/') => !exists_fn(exec),
+        _ => false,
+    };
+
+    Some(StartupItem {
+        id: format!("linux:systemd-user:{file_name}"),
+        label: file_name,
+        app_name: description,
+        kind: StartupKind::LinuxUserSystemd,
+        scope: StartupScope::User,
+        enabled,
+        orphaned,
+        requires_admin: false,
+        definition_path: path.display().to_string(),
+        executable_path: exec_start,
+        run_at_load: true,
+        keep_alive,
+    })
+}
+
+/// Parse a Windows `StartupApproved\Run` binary value: first byte `0x02` or `0x06`
+/// means enabled; odd or `0x03`/`0x07` means disabled.
+pub fn windows_startup_approved_enabled(bytes: &[u8]) -> bool {
+    match bytes.first().copied() {
+        None => true,
+        Some(b) => b % 2 == 0,
+    }
+}
+
+/// Parse a Windows Run registry entry with its optional `StartupApproved` bytes.
+pub fn parse_windows_run_entry(
+    scope: StartupScope,
+    value_name: &str,
+    command_line: &str,
+    approved_bytes: Option<&[u8]>,
+    exists_fn: impl Fn(&str) -> bool,
+) -> StartupItem {
+    let enabled = approved_bytes
+        .map(windows_startup_approved_enabled)
+        .unwrap_or(true);
+    let executable_path = first_command_token(command_line);
+    let orphaned = executable_path
+        .as_deref()
+        .filter(|p| p.contains('\\') || p.contains('/'))
+        .is_some_and(|p| !exists_fn(p));
+    let hive = match scope {
+        StartupScope::User => "HKCU",
+        StartupScope::System => "HKLM",
+    };
+    StartupItem {
+        id: format!("win:run:{hive}:{value_name}"),
+        label: value_name.to_owned(),
+        app_name: Some(value_name.to_owned()),
+        kind: StartupKind::WindowsRunKey,
+        scope,
+        enabled,
+        orphaned,
+        requires_admin: scope == StartupScope::System,
+        definition_path: format!(
+            "{hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\{value_name}"
+        ),
+        executable_path,
+        run_at_load: true,
+        keep_alive: false,
+    }
+}
+
+/// Parse non-Microsoft Windows Scheduled Tasks from PowerShell JSON output.
+pub fn parse_windows_scheduled_tasks_json(
+    raw: &str,
+    exists_fn: impl Fn(&str) -> bool,
+) -> Vec<StartupItem> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let entries = match value {
+        serde_json::Value::Array(arr) => arr,
+        serde_json::Value::Object(_) => vec![value],
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let task_path = entry
+            .get("TaskPath")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("\\");
+        let task_name = entry
+            .get("TaskName")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if task_name.is_empty()
+            || task_path
+                .to_ascii_lowercase()
+                .starts_with("\\microsoft\\windows\\")
+        {
+            continue;
+        }
+        let state = entry
+            .get("State")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Ready");
+        let enabled = !state.eq_ignore_ascii_case("disabled");
+        let exec = entry
+            .get("Execute")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let orphaned = exec
+            .as_deref()
+            .filter(|p| p.contains('\\') || p.contains('/'))
+            .is_some_and(|p| !exists_fn(p));
+        let full = format!("{task_path}{task_name}");
+        out.push(StartupItem {
+            id: format!("win:task:{full}"),
+            label: task_name.to_owned(),
+            app_name: Some(task_name.to_owned()),
+            kind: StartupKind::WindowsScheduledTask,
+            scope: StartupScope::System,
+            enabled,
+            orphaned,
+            requires_admin: true,
+            definition_path: full,
+            executable_path: exec,
+            run_at_load: true,
+            keep_alive: false,
+        });
+    }
+    out
+}
+
+fn first_command_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"').unwrap_or(rest.len());
+        let token = rest[..end].trim();
+        return (!token.is_empty()).then(|| token.to_owned());
+    }
+    if let Some(rest) = trimmed.strip_prefix('\'') {
+        let end = rest.find('\'').unwrap_or(rest.len());
+        let token = rest[..end].trim();
+        return (!token.is_empty()).then(|| token.to_owned());
+    }
+    trimmed
+        .split_whitespace()
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+// ---------------------------------------------------------------------------
+// Platform discovery & toggle executors
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+fn macos_uid() -> u32 {
+    unsafe { libc::getuid() }
+}
+
+#[cfg(target_os = "macos")]
+fn read_launchctl_disabled(domain: &str) -> HashMap<String, bool> {
+    Command::new("/bin/launchctl")
+        .args(["print-disabled", domain])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| parse_launchctl_disabled_map(&String::from_utf8_lossy(&out.stdout)))
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn scan_plist_dir(
+    dir: &Path,
+    kind: StartupKind,
+    scope: StartupScope,
+    overrides: &HashMap<String, bool>,
+) -> Vec<StartupItem> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("plist") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if let Some(item) = parse_launchd_plist(&path, &bytes, kind, scope, overrides, |p| {
+            Path::new(p).exists()
+        }) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn discover_macos_startup_items() -> Vec<StartupItem> {
+    let uid = macos_uid();
+    let gui_domain = format!("gui/{uid}");
+    let home_agents =
+        directories::BaseDirs::new().map(|b| b.home_dir().join("Library/LaunchAgents"));
+
+    std::thread::scope(|scope| {
+        let h_user = scope.spawn(|| {
+            let overrides = read_launchctl_disabled(&gui_domain);
+            home_agents
+                .as_deref()
+                .map(|dir| {
+                    scan_plist_dir(
+                        dir,
+                        StartupKind::MacLaunchAgent,
+                        StartupScope::User,
+                        &overrides,
+                    )
+                })
+                .unwrap_or_default()
+        });
+        let h_sys_agents = scope.spawn(|| {
+            let overrides = read_launchctl_disabled(&gui_domain);
+            scan_plist_dir(
+                Path::new("/Library/LaunchAgents"),
+                StartupKind::MacLaunchAgent,
+                StartupScope::System,
+                &overrides,
+            )
+        });
+        let h_sys_daemons = scope.spawn(|| {
+            let overrides = read_launchctl_disabled("system");
+            scan_plist_dir(
+                Path::new("/Library/LaunchDaemons"),
+                StartupKind::MacLaunchDaemon,
+                StartupScope::System,
+                &overrides,
+            )
+        });
+        let mut all = Vec::new();
+        if let Ok(mut items) = h_user.join() {
+            all.append(&mut items);
+        }
+        if let Ok(mut items) = h_sys_agents.join() {
+            all.append(&mut items);
+        }
+        if let Ok(mut items) = h_sys_daemons.join() {
+            all.append(&mut items);
+        }
+        all
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn discover_windows_startup_items() -> Vec<StartupItem> {
+    std::thread::scope(|scope| {
+        let h_run = scope.spawn(probe_windows_run_keys);
+        let h_folder = scope.spawn(probe_windows_startup_folder);
+        let h_tasks = scope.spawn(probe_windows_scheduled_tasks);
+        let mut all = Vec::new();
+        if let Ok(mut items) = h_run.join() {
+            all.append(&mut items);
+        }
+        if let Ok(mut items) = h_folder.join() {
+            all.append(&mut items);
+        }
+        if let Ok(mut items) = h_tasks.join() {
+            all.append(&mut items);
+        }
+        all
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_run_keys() -> Vec<StartupItem> {
+    let script = r#"
+$out = @()
+foreach ($entry in @(
+  @{ Scope = 'user'; Run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; App = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' },
+  @{ Scope = 'system'; Run = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'; App = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
+)) {
+  if (-not (Test-Path $entry.Run)) { continue }
+  $props = Get-ItemProperty -Path $entry.Run -ErrorAction SilentlyContinue
+  $appProps = if (Test-Path $entry.App) { Get-ItemProperty -Path $entry.App -ErrorAction SilentlyContinue } else { $null }
+  foreach ($p in $props.PSObject.Properties) {
+    if ($p.Name -like 'PS*') { continue }
+    $approved = $null
+    if ($appProps -and $appProps.PSObject.Properties[$p.Name]) {
+      $approved = [byte[]]$appProps.($p.Name)
+    }
+    $out += [PSCustomObject]@{ Scope = $entry.Scope; Name = $p.Name; Command = [string]$p.Value; Approved = $approved }
+  }
+}
+$out | ConvertTo-Json -Compress
+"#;
+    let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return Vec::new();
+    };
+    let rows = match value {
+        serde_json::Value::Array(arr) => arr,
+        serde_json::Value::Object(_) => vec![value],
+        _ => return Vec::new(),
+    };
+    rows.into_iter()
+        .filter_map(|row| {
+            let scope = match row.get("Scope")?.as_str()? {
+                "system" => StartupScope::System,
+                _ => StartupScope::User,
+            };
+            let name = row.get("Name")?.as_str()?;
+            let cmd = row.get("Command")?.as_str()?;
+            let approved: Option<Vec<u8>> =
+                row.get("Approved").and_then(|v| v.as_array()).map(|arr| {
+                    arr.iter()
+                        .filter_map(|n| n.as_u64().map(|u| u as u8))
+                        .collect()
+                });
+            Some(parse_windows_run_entry(
+                scope,
+                name,
+                cmd,
+                approved.as_deref(),
+                |p| Path::new(p).exists(),
+            ))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_startup_folder() -> Vec<StartupItem> {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return Vec::new();
+    };
+    let dir = PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs\\Startup");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.is_empty() || name.eq_ignore_ascii_case("desktop") {
+            continue;
+        }
+        out.push(StartupItem {
+            id: format!("win:startup-folder:{name}"),
+            label: name.clone(),
+            app_name: Some(name),
+            kind: StartupKind::WindowsStartupFolder,
+            scope: StartupScope::User,
+            enabled: true,
+            orphaned: false,
+            requires_admin: false,
+            definition_path: path.display().to_string(),
+            executable_path: None,
+            run_at_load: true,
+            keep_alive: false,
+        });
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_scheduled_tasks() -> Vec<StartupItem> {
+    let script = "Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\Windows\\*' } | ForEach-Object { $a = $_.Actions | Select-Object -First 1; [PSCustomObject]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = [string]$_.State; Execute = if ($a) { [string]$a.Execute } else { '' } } } | ConvertTo-Json -Compress";
+    let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_windows_scheduled_tasks_json(&String::from_utf8_lossy(&output.stdout), |p| {
+        Path::new(p).exists()
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn discover_linux_startup_items() -> Vec<StartupItem> {
+    let Some(base) = directories::BaseDirs::new() else {
+        return Vec::new();
+    };
+    let autostart_dir = base.config_dir().join("autostart");
+    let systemd_dir = base.config_dir().join("systemd/user");
+
+    std::thread::scope(|scope| {
+        let h_xdg = scope.spawn(|| {
+            let Ok(entries) = std::fs::read_dir(&autostart_dir) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                    continue;
+                }
+                if let Ok(content) = std::fs::read_to_string(&path)
+                    && let Some(item) =
+                        parse_xdg_desktop_entry(&path, &content, |p| Path::new(p).exists())
+                {
+                    out.push(item);
+                }
+            }
+            out
+        });
+        let h_systemd = scope.spawn(|| {
+            let Ok(entries) = std::fs::read_dir(&systemd_dir) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("service") {
+                    continue;
+                }
+                let Ok(content) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let unit = entry.file_name().to_string_lossy().into_owned();
+                let enabled = Command::new("systemctl")
+                    .args(["--user", "is-enabled", &unit])
+                    .output()
+                    .ok()
+                    .is_some_and(|o| o.status.success());
+                if let Some(item) =
+                    parse_linux_user_systemd_service(&path, &content, enabled, |p| {
+                        Path::new(p).exists()
+                    })
+                {
+                    out.push(item);
+                }
+            }
+            out
+        });
+        let mut all = Vec::new();
+        if let Ok(mut items) = h_xdg.join() {
+            all.append(&mut items);
+        }
+        if let Ok(mut items) = h_systemd.join() {
+            all.append(&mut items);
+        }
+        all
+    })
+}
+
+fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
+    match item.kind {
+        StartupKind::MacLaunchAgent | StartupKind::MacLaunchDaemon => {
+            #[cfg(target_os = "macos")]
+            {
+                let domain = match item.scope {
+                    StartupScope::User => format!("gui/{}", macos_uid()),
+                    StartupScope::System if item.kind == StartupKind::MacLaunchDaemon => {
+                        "system".to_owned()
+                    }
+                    StartupScope::System => format!("gui/{}", macos_uid()),
+                };
+                let target = format!("{domain}/{}", item.label);
+                let verb = if enabled { "enable" } else { "disable" };
+                if item.requires_admin {
+                    let script = format!(
+                        "do shell script \"/bin/launchctl {verb} '{}'\" with administrator privileges",
+                        target.replace('\'', "'\\''")
+                    );
+                    let out = Command::new("/usr/bin/osascript")
+                        .args(["-e", &script])
+                        .output()?;
+                    if !out.status.success() {
+                        return Err(Error::Internal(
+                            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                        ));
+                    }
+                } else {
+                    let out = Command::new("/bin/launchctl")
+                        .args([verb, &target])
+                        .output()?;
+                    if !out.status.success() {
+                        return Err(Error::Internal(
+                            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                        ));
+                    }
+                    if !enabled {
+                        let _ = Command::new("/bin/launchctl")
+                            .args(["bootout", &domain, &item.definition_path])
+                            .output();
+                    } else {
+                        let _ = Command::new("/bin/launchctl")
+                            .args(["bootstrap", &domain, &item.definition_path])
+                            .output();
+                    }
+                }
+                Ok(())
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = enabled;
+                Err(Error::Internal(
+                    "launchctl is only available on macOS.".to_owned(),
+                ))
+            }
+        }
+        StartupKind::LinuxAutostart => {
+            let path = Path::new(&item.definition_path);
+            let content = std::fs::read_to_string(path)?;
+            let updated = rewrite_xdg_desktop_enabled(&content, enabled);
+            std::fs::write(path, updated)?;
+            Ok(())
+        }
+        StartupKind::LinuxUserSystemd => {
+            let action = if enabled { "enable" } else { "disable" };
+            let out = Command::new("systemctl")
+                .args(["--user", action, "--now", &item.label])
+                .output()?;
+            if !out.status.success() {
+                return Err(Error::Internal(
+                    String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                ));
+            }
+            Ok(())
+        }
+        StartupKind::WindowsRunKey => {
+            #[cfg(target_os = "windows")]
+            {
+                let hive = match item.scope {
+                    StartupScope::User => "HKCU:",
+                    StartupScope::System => "HKLM:",
+                };
+                let bytes = if enabled {
+                    "2,0,0,0,0,0,0,0,0,0,0,0"
+                } else {
+                    "3,0,0,0,0,0,0,0,0,0,0,0"
+                };
+                let escaped = item.label.replace('\'', "''");
+                let script = format!(
+                    "$p = '{hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; \
+                     if (-not (Test-Path $p)) {{ New-Item -Path $p -Force | Out-Null }}; \
+                     Set-ItemProperty -Path $p -Name '{escaped}' -Type Binary -Value ([byte[]]({bytes}))"
+                );
+                let out = Command::new("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                    .output()?;
+                if !out.status.success() {
+                    return Err(Error::Internal(
+                        String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                    ));
+                }
+                Ok(())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = enabled;
+                Err(Error::Internal(
+                    "Windows Run keys are only available on Windows.".to_owned(),
+                ))
+            }
+        }
+        StartupKind::WindowsScheduledTask => {
+            #[cfg(target_os = "windows")]
+            {
+                let cmd = if enabled {
+                    "Enable-ScheduledTask"
+                } else {
+                    "Disable-ScheduledTask"
+                };
+                let escaped = item.label.replace('\'', "''");
+                let out = Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        &format!("{cmd} -TaskName '{escaped}'"),
+                    ])
+                    .output()?;
+                if !out.status.success() {
+                    return Err(Error::Internal(
+                        String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                    ));
+                }
+                Ok(())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = enabled;
+                Err(Error::Internal(
+                    "Windows Scheduled Tasks are only available on Windows.".to_owned(),
+                ))
+            }
+        }
+        StartupKind::MacLoginItem | StartupKind::WindowsStartupFolder => Err(Error::internal(
+            "Toggle is not supported directly for this startup item kind.",
+        )),
+    }
+}
+
+/// Group startup items by `app_name` (or label) for UI or CLI inspection.
+pub fn group_startup_items(items: &[StartupItem]) -> BTreeMap<String, Vec<StartupItem>> {
+    let mut grouped: BTreeMap<String, Vec<StartupItem>> = BTreeMap::new();
+    for item in items {
+        let key = item.app_name.clone().unwrap_or_else(|| item.label.clone());
+        grouped.entry(key).or_default().push(item.clone());
+    }
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_PLIST: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.adobe.GC.Invoker-1.0</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/Adobe Creative Cloud/Utilities/GCInvoker</string>
+        <string>-mode=scheduled</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+</dict>
+</plist>"#;
+
+    #[test]
+    fn reconciles_launchctl_disabled_overrides_and_orphaned_detection() {
+        let disabled_output = r#"disabled services = {
+    "com.adobe.GC.Invoker-1.0" => disabled
+    "com.spotify.client.startuphelper" => enabled
+}"#;
+        let map = parse_launchctl_disabled_map(disabled_output);
+        assert_eq!(map.get("com.adobe.GC.Invoker-1.0"), Some(&true));
+        assert_eq!(map.get("com.spotify.client.startuphelper"), Some(&false));
+
+        let item = parse_launchd_plist(
+            Path::new("/Users/me/Library/LaunchAgents/com.adobe.GC.Invoker-1.0.plist"),
+            SAMPLE_PLIST,
+            StartupKind::MacLaunchAgent,
+            StartupScope::User,
+            &map,
+            |_| false,
+        )
+        .unwrap();
+        assert!(!item.enabled);
+        assert!(item.orphaned);
+        assert_eq!(item.app_name.as_deref(), Some("Adobe"));
+        assert!(!item.requires_admin);
+        assert!(item.run_at_load);
+        assert!(!item.keep_alive);
+    }
+
+    #[test]
+    fn parses_and_rewrites_linux_desktop_autostart_entries() {
+        let desktop = "[Desktop Entry]\nType=Application\nName=Dropbox\nExec=/opt/dropbox/dropboxd --minimized\nX-GNOME-Autostart-enabled=true\n";
+        let item = parse_xdg_desktop_entry(
+            Path::new("/home/me/.config/autostart/dropbox.desktop"),
+            desktop,
+            |_| false,
+        )
+        .unwrap();
+        assert!(item.enabled);
+        assert!(item.orphaned);
+        assert_eq!(item.app_name.as_deref(), Some("Dropbox"));
+        assert_eq!(
+            item.executable_path.as_deref(),
+            Some("/opt/dropbox/dropboxd")
+        );
+
+        let disabled = rewrite_xdg_desktop_enabled(desktop, false);
+        let reparsed = parse_xdg_desktop_entry(
+            Path::new("/home/me/.config/autostart/dropbox.desktop"),
+            &disabled,
+            |_| true,
+        )
+        .unwrap();
+        assert!(!reparsed.enabled);
+        assert!(!reparsed.orphaned);
+    }
+
+    #[test]
+    fn parses_windows_run_keys_startup_approved_and_tasks() {
+        let enabled = parse_windows_run_entry(
+            StartupScope::User,
+            "Discord",
+            "\"C:\\Users\\Me\\AppData\\Local\\Discord\\Update.exe\" --processStart Discord.exe",
+            Some(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            |_| true,
+        );
+        assert!(enabled.enabled);
+        assert!(!enabled.orphaned);
+        assert!(!enabled.requires_admin);
+
+        let disabled_orphan = parse_windows_run_entry(
+            StartupScope::System,
+            "OldUpdater",
+            "C:\\Program Files\\OldApp\\updater.exe",
+            Some(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            |_| false,
+        );
+        assert!(!disabled_orphan.enabled);
+        assert!(disabled_orphan.orphaned);
+        assert!(disabled_orphan.requires_admin);
+
+        let tasks_json = r#"[
+            {"TaskPath":"\\Microsoft\\Windows\\Defrag\\","TaskName":"ScheduledDefrag","State":"Ready","Execute":"defrag.exe"},
+            {"TaskPath":"\\","TaskName":"AdobeGCInvoker","State":"Disabled","Execute":"C:\\Program Files\\Adobe\\GC.exe"}
+        ]"#;
+        let tasks = parse_windows_scheduled_tasks_json(tasks_json, |_| false);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].label, "AdobeGCInvoker");
+        assert!(!tasks[0].enabled);
+        assert!(tasks[0].orphaned);
+    }
+
+    #[test]
+    fn safety_blocks_protected_startup_items_and_trash_refuses_live_or_system_items() {
+        let apple = StartupItem {
+            id: "macos:system:com.apple.Spotlight".to_owned(),
+            label: "com.apple.Spotlight".to_owned(),
+            app_name: Some("Apple".to_owned()),
+            kind: StartupKind::MacLaunchAgent,
+            scope: StartupScope::System,
+            enabled: true,
+            orphaned: false,
+            requires_admin: true,
+            definition_path: "/System/Library/LaunchAgents/com.apple.Spotlight.plist".to_owned(),
+            executable_path: Some("/System/Library/CoreServices/Spotlight.app".to_owned()),
+            run_at_load: true,
+            keep_alive: false,
+        };
+        assert!(is_protected_startup_item(&apple));
+
+        let edr = StartupItem {
+            id: "macos:system:com.crowdstrike.falcon.Agent".to_owned(),
+            label: "com.crowdstrike.falcon.Agent".to_owned(),
+            app_name: Some("CrowdStrike".to_owned()),
+            kind: StartupKind::MacLaunchDaemon,
+            scope: StartupScope::System,
+            enabled: true,
+            orphaned: false,
+            requires_admin: true,
+            definition_path: "/Library/LaunchDaemons/com.crowdstrike.falcon.Agent.plist".to_owned(),
+            executable_path: None,
+            run_at_load: true,
+            keep_alive: true,
+        };
+        assert!(is_protected_startup_item(&edr));
+
+        let live_user_item = StartupItem {
+            id: "macos:user:com.acme.helper".to_owned(),
+            label: "com.acme.helper".to_owned(),
+            app_name: Some("Acme".to_owned()),
+            kind: StartupKind::MacLaunchAgent,
+            scope: StartupScope::User,
+            enabled: true,
+            orphaned: false,
+            requires_admin: false,
+            definition_path: "/tmp/com.acme.helper.plist".to_owned(),
+            executable_path: Some("/bin/sh".to_owned()),
+            run_at_load: true,
+            keep_alive: false,
+        };
+        assert!(!is_protected_startup_item(&live_user_item));
+        let data_dir = std::env::temp_dir().join("dustbunny-startup-test-data");
+        assert!(
+            trash_orphaned_startup_items(
+                &[live_user_item],
+                &["macos:user:com.acme.helper".to_owned()],
+                &data_dir,
+                &[],
+            )
+            .is_err()
+        );
+
+        let system_orphan = StartupItem {
+            id: "macos:system:com.acme.daemon".to_owned(),
+            label: "com.acme.daemon".to_owned(),
+            app_name: Some("Acme".to_owned()),
+            kind: StartupKind::MacLaunchDaemon,
+            scope: StartupScope::System,
+            enabled: true,
+            orphaned: true,
+            requires_admin: true,
+            definition_path: "/Library/LaunchDaemons/com.acme.daemon.plist".to_owned(),
+            executable_path: Some("/nonexistent/acme".to_owned()),
+            run_at_load: true,
+            keep_alive: false,
+        };
+        assert!(
+            trash_orphaned_startup_items(
+                &[system_orphan],
+                &["macos:system:com.acme.daemon".to_owned()],
+                &data_dir,
+                &[],
+            )
+            .is_err()
+        );
+    }
+}

@@ -430,3 +430,83 @@
 .tree-diff-delta.is-shrink {
   color: var(--ok);
 }
+
+.reclaim-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.reclaim-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.reclaim-drive-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.reclaim-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.reclaim-dest-value {
+  font-size: var(--fs-meta);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reclaim-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-meta);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.reclaim-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.reclaim-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+
+.reclaim-progress-head span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reclaim-progress-track {
+  block-size: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.reclaim-progress-track span {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+  transition: inline-size 120ms ease;
+}

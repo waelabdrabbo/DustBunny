@@ -36,6 +36,9 @@ export const capabilityLabelKey: Record<string, string> = {
   firewall: "debloat.capability.firewall",
   uac: "debloat.capability.uac",
   systemd: "debloat.capability.systemd",
+  desktop: "debloat.capability.desktop",
+  package_manager: "debloat.capability.package_manager",
+  flatpak: "debloat.capability.flatpak",
 };
 
 const stateLabelKeys: Record<string, string> = {
@@ -56,6 +59,9 @@ const stateLabelKeys: Record<string, string> = {
   "Starts with Windows": "debloat.state.startsAtLogin",
   "Partially applied": "debloat.state.partial",
   Unverified: "debloat.state.unverified",
+  Capped: "debloat.state.capped",
+  Custom: "debloat.state.custom",
+  Cleaned: "debloat.state.cleaned",
 };
 
 export function stateLabelKey(label: string): string | null {

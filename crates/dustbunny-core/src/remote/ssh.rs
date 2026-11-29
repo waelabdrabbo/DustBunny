@@ -13,7 +13,7 @@ use crate::tree::NewEntry;
 use crate::{Error, Result};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobSet, GlobSetBuilder};
 use russh::client::{self, Handle, Handler as ClientHandler};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::AgentClient;
@@ -764,12 +764,7 @@ async fn resolve_root(sftp: &SftpSession, request: &SshRequest) -> Result<String
 
 fn build_globs(patterns: &[String]) -> Result<Arc<GlobSet>> {
     let mut builder = GlobSetBuilder::new();
-    for pattern in patterns {
-        let glob = Glob::new(pattern).map_err(|err| {
-            Error::InvalidPath(format!("invalid exclude pattern {pattern:?}: {err}"))
-        })?;
-        builder.add(glob);
-    }
+    crate::scan::add_exclude_patterns(&mut builder, patterns)?;
     builder
         .build()
         .map(Arc::new)

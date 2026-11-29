@@ -1,22 +1,32 @@
-//! Linux probing and execution through systemd (`systemctl`) and `pkexec`.
+//! Linux probing and execution through systemd (`systemctl`), `gsettings`,
+//! `kwriteconfig`, `flatpak`, package managers, and `pkexec`.
 
 use super::detect::parse_os_release;
 use super::plan::DebloatExecutor;
 use super::runner::SharedRunner;
 use super::types::{
-    Availability, Capability, CapturedState, ExecutionItem, ItemStatus, LinuxOperation, Operation,
-    OsInfo, PlatformProgress, ProbeResult, StepResult, SystemdScope, TargetPlatform,
+    Availability, Capability, CapturedState, ExecutionItem, GSettingsOp, ItemStatus,
+    JournalVacuumOp, JournaldDropInOp, KWriteConfigOp, LinuxOperation, LinuxPkgManager, Operation,
+    OsInfo, PackageCacheCleanOp, PlatformProgress, ProbeResult, StepResult, SystemdScope,
+    TargetPlatform,
 };
 use crate::Result;
+use std::path::{Path, PathBuf};
 
 const SYSTEMCTL: &str = "systemctl";
+const JOURNALCTL: &str = "journalctl";
 const PKEXEC: &str = "pkexec";
+const GSETTINGS: &str = "gsettings";
+const FLATPAK: &str = "flatpak";
 const UNAME: &str = "uname";
 const ID: &str = "id";
+const JOURNALD_DROPIN_DIR: &str = "/etc/systemd/journald.conf.d";
 
 pub struct LinuxExecutor {
     runner: SharedRunner,
     os_release_override: Option<String>,
+    journald_dir_override: Option<PathBuf>,
+    thumbnails_dir_override: Option<PathBuf>,
 }
 
 impl LinuxExecutor {
@@ -24,6 +34,8 @@ impl LinuxExecutor {
         Self {
             runner,
             os_release_override: None,
+            journald_dir_override: None,
+            thumbnails_dir_override: None,
         }
     }
 
@@ -31,7 +43,32 @@ impl LinuxExecutor {
         Self {
             runner,
             os_release_override: Some(os_release.into()),
+            journald_dir_override: None,
+            thumbnails_dir_override: None,
         }
+    }
+
+    pub fn with_test_paths(
+        mut self,
+        journald_dir: impl Into<PathBuf>,
+        thumbnails_dir: impl Into<PathBuf>,
+    ) -> Self {
+        self.journald_dir_override = Some(journald_dir.into());
+        self.thumbnails_dir_override = Some(thumbnails_dir.into());
+        self
+    }
+
+    fn journald_dir(&self) -> PathBuf {
+        self.journald_dir_override
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(JOURNALD_DROPIN_DIR))
+    }
+
+    fn thumbnails_dir(&self) -> Option<PathBuf> {
+        if let Some(dir) = &self.thumbnails_dir_override {
+            return Some(dir.clone());
+        }
+        directories::BaseDirs::new().map(|base| base.cache_dir().join("thumbnails"))
     }
 
     fn is_root(&self) -> bool {
@@ -42,11 +79,45 @@ impl LinuxExecutor {
             .is_some_and(|out| out.stdout.trim() == "0")
     }
 
-    fn has_systemd(&self) -> bool {
+    fn command_available(&self, program: &str, arg: &str) -> bool {
         self.runner
-            .run(SYSTEMCTL, &["--version".to_owned()])
+            .run(program, &[arg.to_owned()])
             .ok()
             .is_some_and(|out| out.success)
+    }
+
+    fn has_systemd(&self) -> bool {
+        self.command_available(SYSTEMCTL, "--version")
+    }
+
+    fn has_gsettings(&self) -> bool {
+        self.command_available(GSETTINGS, "--version")
+    }
+
+    fn detect_kwriteconfig(&self) -> Option<(&'static str, &'static str)> {
+        if self.command_available("kwriteconfig6", "--version") {
+            Some(("kreadconfig6", "kwriteconfig6"))
+        } else if self.command_available("kwriteconfig5", "--version") {
+            Some(("kreadconfig5", "kwriteconfig5"))
+        } else {
+            None
+        }
+    }
+
+    fn has_flatpak(&self) -> bool {
+        self.command_available(FLATPAK, "--version")
+    }
+
+    fn detect_pkg_manager(&self) -> Option<LinuxPkgManager> {
+        if self.command_available("apt-get", "--version") {
+            Some(LinuxPkgManager::Apt)
+        } else if self.command_available("dnf", "--version") {
+            Some(LinuxPkgManager::Dnf)
+        } else if self.command_available("paccache", "-h") {
+            Some(LinuxPkgManager::Pacman)
+        } else {
+            None
+        }
     }
 
     fn detect_os(&self) -> OsInfo {
@@ -66,38 +137,88 @@ impl LinuxExecutor {
             .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
         let systemd = self.has_systemd();
         let root = self.is_root();
-        let note = (!systemd).then(|| {
-            "systemd was not detected on this Linux system, so unit controls are unavailable."
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let gsettings = self.has_gsettings();
+        let kde = self.detect_kwriteconfig().is_some();
+        let flatpak = self.has_flatpak();
+        let pkg = self.detect_pkg_manager();
+
+        let supported = systemd || gsettings || kde || flatpak || pkg.is_some();
+        let note = (!supported).then(|| {
+            "No supported Linux service manager or desktop configuration tool was detected."
                 .to_owned()
         });
+
+        let mut capabilities = vec![
+            Capability {
+                id: "systemd".to_owned(),
+                label: "systemd service manager".to_owned(),
+                available: systemd,
+                detail: if systemd {
+                    "systemctl is available to inspect and toggle optional services.".to_owned()
+                } else {
+                    "systemctl is not available on this host.".to_owned()
+                },
+                protected: false,
+            },
+            Capability {
+                id: "admin".to_owned(),
+                label: "Administrator access".to_owned(),
+                available: root,
+                detail: "System-wide units and maintenance prompt via polkit (pkexec) when needed."
+                    .to_owned(),
+                protected: false,
+            },
+        ];
+
+        if gsettings || kde || !desktop.is_empty() {
+            let detail = match (gsettings, kde) {
+                (true, true) => "GNOME (gsettings) and KDE (kwriteconfig) detected.".to_owned(),
+                (true, false) => "GNOME gsettings detected for user-level tweaks.".to_owned(),
+                (false, true) => "KDE kwriteconfig detected for user-level tweaks.".to_owned(),
+                (false, false) => format!("Desktop environment: {desktop}"),
+            };
+            capabilities.push(Capability {
+                id: "desktop".to_owned(),
+                label: "Desktop settings".to_owned(),
+                available: gsettings || kde,
+                detail,
+                protected: false,
+            });
+        }
+
+        if let Some(manager) = pkg {
+            capabilities.push(Capability {
+                id: "package_manager".to_owned(),
+                label: format!("Package manager ({})", manager.as_str()),
+                available: true,
+                detail: format!(
+                    "Detected {} for package cache maintenance.",
+                    manager.as_str()
+                ),
+                protected: false,
+            });
+        }
+
+        if flatpak {
+            capabilities.push(Capability {
+                id: "flatpak".to_owned(),
+                label: "Flatpak".to_owned(),
+                available: true,
+                detail: "flatpak is available to prune unused runtimes.".to_owned(),
+                protected: false,
+            });
+        }
+
         OsInfo {
             platform: TargetPlatform::Linux.as_str().to_owned(),
-            supported: systemd,
+            supported,
             name,
             version,
             build: String::new(),
             arch,
             note,
-            capabilities: vec![
-                Capability {
-                    id: "systemd".to_owned(),
-                    label: "systemd service manager".to_owned(),
-                    available: systemd,
-                    detail: if systemd {
-                        "systemctl is available to inspect and toggle optional services.".to_owned()
-                    } else {
-                        "systemctl is not available on this host.".to_owned()
-                    },
-                    protected: false,
-                },
-                Capability {
-                    id: "admin".to_owned(),
-                    label: "Administrator access".to_owned(),
-                    available: root,
-                    detail: "System-wide units prompt via polkit (pkexec) when needed.".to_owned(),
-                    protected: false,
-                },
-            ],
+            capabilities,
         }
     }
 
@@ -150,6 +271,89 @@ impl LinuxExecutor {
         })
     }
 
+    fn probe_gsettings(&self, op: &GSettingsOp) -> Option<CapturedState> {
+        let out = self
+            .runner
+            .run(
+                GSETTINGS,
+                &["get".to_owned(), op.schema.clone(), op.key.clone()],
+            )
+            .ok()?;
+        if !out.success {
+            return None;
+        }
+        let val = out.stdout.trim().to_owned();
+        Some(CapturedState::LinuxGSettings {
+            value: (!val.is_empty()).then_some(val),
+        })
+    }
+
+    fn probe_kwriteconfig(&self, read_bin: &str, op: &KWriteConfigOp) -> Option<CapturedState> {
+        let out = self
+            .runner
+            .run(
+                read_bin,
+                &[
+                    "--file".to_owned(),
+                    op.file.clone(),
+                    "--group".to_owned(),
+                    op.group.clone(),
+                    "--key".to_owned(),
+                    op.key.clone(),
+                ],
+            )
+            .ok()?;
+        if !out.success {
+            return None;
+        }
+        let trimmed = out.stdout.trim().to_owned();
+        Some(CapturedState::LinuxKWriteConfig {
+            exists: !trimmed.is_empty(),
+            value: (!trimmed.is_empty()).then_some(trimmed),
+        })
+    }
+
+    fn probe_journald_dropin(&self, op: &JournaldDropInOp) -> CapturedState {
+        let path = self.journald_dir().join(&op.name);
+        match std::fs::read_to_string(&path) {
+            Ok(content) => CapturedState::LinuxJournaldDropIn {
+                exists: true,
+                content: Some(content),
+            },
+            Err(_) => CapturedState::LinuxJournaldDropIn {
+                exists: false,
+                content: None,
+            },
+        }
+    }
+
+    fn run_maybe_elevated(
+        &self,
+        is_root: bool,
+        program: &str,
+        args: &[String],
+    ) -> std::result::Result<super::runner::CommandOutput, String> {
+        let output = if is_root {
+            self.runner.run(program, args)
+        } else {
+            let mut pk_args = Vec::with_capacity(args.len() + 1);
+            pk_args.push(program.to_owned());
+            pk_args.extend(args.iter().cloned());
+            self.runner.run(PKEXEC, &pk_args)
+        }
+        .map_err(|err| err.to_string())?;
+
+        if !output.success {
+            let combined = output.combined();
+            let lower = combined.to_ascii_lowercase();
+            if lower.contains("dismissed") || lower.contains("cancel") {
+                return Err("Administrator authorization was cancelled.".to_owned());
+            }
+            return Err(format!("{program} failed: {combined}"));
+        }
+        Ok(output)
+    }
+
     fn apply_unit(
         &self,
         index: usize,
@@ -177,41 +381,33 @@ impl LinuxExecutor {
         } else {
             "disable"
         };
-        let mut args = Vec::new();
-        let program = match op.scope {
-            SystemdScope::User => {
-                args.push("--user".to_owned());
-                args.push(action.to_owned());
-                args.push("--now".to_owned());
-                args.push(op.unit.clone());
-                SYSTEMCTL
-            }
-            SystemdScope::System if is_root => {
-                args.push(action.to_owned());
-                args.push("--now".to_owned());
-                args.push(op.unit.clone());
-                SYSTEMCTL
-            }
-            SystemdScope::System => {
-                args.push(SYSTEMCTL.to_owned());
-                args.push(action.to_owned());
-                args.push("--now".to_owned());
-                args.push(op.unit.clone());
-                PKEXEC
-            }
+        let result = match op.scope {
+            SystemdScope::User => self
+                .runner
+                .run(
+                    SYSTEMCTL,
+                    &[
+                        "--user".to_owned(),
+                        action.to_owned(),
+                        "--now".to_owned(),
+                        op.unit.clone(),
+                    ],
+                )
+                .map_err(|err| err.to_string())
+                .and_then(|out| {
+                    if out.success {
+                        Ok(out)
+                    } else {
+                        Err(format!("systemctl failed: {}", out.combined()))
+                    }
+                }),
+            SystemdScope::System => self.run_maybe_elevated(
+                is_root,
+                SYSTEMCTL,
+                &[action.to_owned(), "--now".to_owned(), op.unit.clone()],
+            ),
         };
-        let output = match self.runner.run(program, &args) {
-            Ok(out) => out,
-            Err(err) => return StepResult::failed(&item.tweak, err.to_string()),
-        };
-        if !output.success {
-            let combined = output.combined();
-            let lower = combined.to_ascii_lowercase();
-            let msg = if lower.contains("dismissed") || lower.contains("cancel") {
-                "Administrator authorization was cancelled.".to_owned()
-            } else {
-                format!("systemctl failed: {combined}")
-            };
+        if let Err(msg) = result {
             return StepResult::failed(&item.tweak, msg);
         }
         let after = self.probe_unit(&op.unit, op.scope);
@@ -238,6 +434,359 @@ impl LinuxExecutor {
             )
         }
     }
+
+    fn apply_gsettings(
+        &self,
+        index: usize,
+        total: usize,
+        item: &ExecutionItem,
+        op: &GSettingsOp,
+        progress: &mut dyn FnMut(PlatformProgress),
+    ) -> StepResult {
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "starting".to_owned(),
+            message: format!("Updating {} {}.", op.schema, op.key),
+        });
+        let args = if item.restore {
+            match &item.restore_state {
+                CapturedState::LinuxGSettings { value: Some(prev) } => vec![
+                    "set".to_owned(),
+                    op.schema.clone(),
+                    op.key.clone(),
+                    prev.clone(),
+                ],
+                _ => vec!["reset".to_owned(), op.schema.clone(), op.key.clone()],
+            }
+        } else {
+            vec![
+                "set".to_owned(),
+                op.schema.clone(),
+                op.key.clone(),
+                op.applied_value.clone(),
+            ]
+        };
+        let out = match self.runner.run(GSETTINGS, &args) {
+            Ok(out) => out,
+            Err(err) => return StepResult::failed(&item.tweak, err.to_string()),
+        };
+        if !out.success {
+            return StepResult::failed(
+                &item.tweak,
+                format!("gsettings failed: {}", out.combined()),
+            );
+        }
+        let after = self.probe_gsettings(op);
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "changed".to_owned(),
+            message: "Desktop setting updated.".to_owned(),
+        });
+        StepResult {
+            tweak_id: item.tweak.id.clone(),
+            status: ItemStatus::Changed,
+            message: "Desktop setting updated.".to_owned(),
+            after_state: after,
+        }
+    }
+
+    fn apply_kwriteconfig(
+        &self,
+        index: usize,
+        total: usize,
+        item: &ExecutionItem,
+        op: &KWriteConfigOp,
+        progress: &mut dyn FnMut(PlatformProgress),
+    ) -> StepResult {
+        let Some((read_bin, write_bin)) = self.detect_kwriteconfig() else {
+            return StepResult::failed(&item.tweak, "kwriteconfig is not available on this host.");
+        };
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "starting".to_owned(),
+            message: format!("Updating KDE {} [{}] {}.", op.file, op.group, op.key),
+        });
+        let args = if item.restore {
+            match &item.restore_state {
+                CapturedState::LinuxKWriteConfig {
+                    exists: true,
+                    value: Some(prev),
+                } => vec![
+                    "--file".to_owned(),
+                    op.file.clone(),
+                    "--group".to_owned(),
+                    op.group.clone(),
+                    "--key".to_owned(),
+                    op.key.clone(),
+                    prev.clone(),
+                ],
+                _ => vec![
+                    "--file".to_owned(),
+                    op.file.clone(),
+                    "--group".to_owned(),
+                    op.group.clone(),
+                    "--key".to_owned(),
+                    op.key.clone(),
+                    "--delete".to_owned(),
+                ],
+            }
+        } else {
+            vec![
+                "--file".to_owned(),
+                op.file.clone(),
+                "--group".to_owned(),
+                op.group.clone(),
+                "--key".to_owned(),
+                op.key.clone(),
+                op.applied_value.clone(),
+            ]
+        };
+        let out = match self.runner.run(write_bin, &args) {
+            Ok(out) => out,
+            Err(err) => return StepResult::failed(&item.tweak, err.to_string()),
+        };
+        if !out.success {
+            return StepResult::failed(
+                &item.tweak,
+                format!("{write_bin} failed: {}", out.combined()),
+            );
+        }
+        let after = self.probe_kwriteconfig(read_bin, op);
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "changed".to_owned(),
+            message: "KDE setting updated.".to_owned(),
+        });
+        StepResult {
+            tweak_id: item.tweak.id.clone(),
+            status: ItemStatus::Changed,
+            message: "KDE setting updated.".to_owned(),
+            after_state: after,
+        }
+    }
+
+    fn apply_journald_dropin(
+        &self,
+        index: usize,
+        total: usize,
+        item: &ExecutionItem,
+        op: &JournaldDropInOp,
+        is_root: bool,
+        progress: &mut dyn FnMut(PlatformProgress),
+    ) -> StepResult {
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "starting".to_owned(),
+            message: format!("Updating journald drop-in {}.", op.name),
+        });
+        let dir = self.journald_dir();
+        let target = dir.join(&op.name);
+        let desired_content: Option<String> = if item.restore {
+            match &item.restore_state {
+                CapturedState::LinuxJournaldDropIn {
+                    exists: true,
+                    content: Some(prev),
+                } => Some(prev.clone()),
+                _ => None,
+            }
+        } else {
+            Some(format!("[Journal]\nSystemMaxUse={}\n", op.max_use))
+        };
+
+        let write_result: std::result::Result<(), String> =
+            if self.journald_dir_override.is_some() || is_root {
+                match &desired_content {
+                    Some(content) => std::fs::create_dir_all(&dir)
+                        .and_then(|()| std::fs::write(&target, content))
+                        .map_err(|err| err.to_string()),
+                    None => {
+                        if target.exists() {
+                            std::fs::remove_file(&target).map_err(|err| err.to_string())
+                        } else {
+                            Ok(())
+                        }
+                    }
+                }
+            } else {
+                match &desired_content {
+                    Some(content) => {
+                        let temp = std::env::temp_dir().join(format!(
+                            "dustbunny-journald-{}-{}",
+                            std::process::id(),
+                            op.name
+                        ));
+                        let staged = std::fs::write(&temp, content).map_err(|err| err.to_string());
+                        staged.and_then(|()| {
+                            let out = self.run_maybe_elevated(
+                                false,
+                                "install",
+                                &[
+                                    "-D".to_owned(),
+                                    "-m".to_owned(),
+                                    "644".to_owned(),
+                                    temp.to_string_lossy().into_owned(),
+                                    target.to_string_lossy().into_owned(),
+                                ],
+                            );
+                            let _ = std::fs::remove_file(&temp);
+                            out.map(|_| ())
+                        })
+                    }
+                    None => self
+                        .run_maybe_elevated(
+                            false,
+                            "rm",
+                            &["-f".to_owned(), target.to_string_lossy().into_owned()],
+                        )
+                        .map(|_| ()),
+                }
+            };
+
+        if let Err(msg) = write_result {
+            return StepResult::failed(&item.tweak, msg);
+        }
+        if self.journald_dir_override.is_none() {
+            let _ = self.run_maybe_elevated(
+                is_root,
+                SYSTEMCTL,
+                &["restart".to_owned(), "systemd-journald.service".to_owned()],
+            );
+        }
+        let after = Some(self.probe_journald_dropin(op));
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "changed".to_owned(),
+            message: "Journald configuration updated.".to_owned(),
+        });
+        StepResult {
+            tweak_id: item.tweak.id.clone(),
+            status: ItemStatus::Changed,
+            message: "Journald configuration updated.".to_owned(),
+            after_state: after,
+        }
+    }
+
+    fn apply_maintenance(
+        &self,
+        index: usize,
+        total: usize,
+        item: &ExecutionItem,
+        is_root: bool,
+        progress: &mut dyn FnMut(PlatformProgress),
+    ) -> StepResult {
+        if item.restore {
+            return StepResult {
+                tweak_id: item.tweak.id.clone(),
+                status: ItemStatus::Skipped,
+                message: "One-shot maintenance action cannot be undone.".to_owned(),
+                after_state: Some(item.before_state.clone()),
+            };
+        }
+        progress(PlatformProgress {
+            index,
+            total,
+            tweak: item.tweak.clone(),
+            status: "starting".to_owned(),
+            message: format!("Running {}.", item.tweak.name),
+        });
+        let result: std::result::Result<String, String> = match &item.tweak.operation {
+            Operation::Linux(LinuxOperation::FlatpakRemoveUnused) => self
+                .runner
+                .run(
+                    FLATPAK,
+                    &[
+                        "uninstall".to_owned(),
+                        "--unused".to_owned(),
+                        "-y".to_owned(),
+                    ],
+                )
+                .map_err(|err| err.to_string())
+                .and_then(|out| {
+                    if out.success {
+                        Ok("Removed unused Flatpak runtimes.".to_owned())
+                    } else {
+                        Err(format!("flatpak failed: {}", out.combined()))
+                    }
+                }),
+            Operation::Linux(LinuxOperation::PackageCacheClean(PackageCacheCleanOp {
+                manager,
+            })) => {
+                let (prog, args): (&str, Vec<String>) = match manager {
+                    LinuxPkgManager::Apt => ("apt-get", vec!["clean".to_owned()]),
+                    LinuxPkgManager::Dnf => ("dnf", vec!["clean".to_owned(), "all".to_owned()]),
+                    LinuxPkgManager::Pacman => ("paccache", vec!["-r".to_owned()]),
+                };
+                self.run_maybe_elevated(is_root, prog, &args)
+                    .map(|_| format!("Cleaned {} package cache.", manager.as_str()))
+            }
+            Operation::Linux(LinuxOperation::JournalVacuum(JournalVacuumOp { max_size })) => self
+                .run_maybe_elevated(is_root, JOURNALCTL, &[format!("--vacuum-size={max_size}")])
+                .map(|_| format!("Vacuumed systemd journal to {max_size}.")),
+            Operation::Linux(LinuxOperation::ThumbnailCacheClean) => {
+                let Some(dir) = self.thumbnails_dir() else {
+                    return StepResult::failed(&item.tweak, "Could not locate thumbnail cache.");
+                };
+                clear_directory_contents(&dir)
+                    .map(|removed| format!("Cleared {removed} cached thumbnail entries."))
+            }
+            _ => Err("Unsupported Linux maintenance operation.".to_owned()),
+        };
+
+        match result {
+            Ok(message) => {
+                progress(PlatformProgress {
+                    index,
+                    total,
+                    tweak: item.tweak.clone(),
+                    status: "changed".to_owned(),
+                    message: message.clone(),
+                });
+                StepResult {
+                    tweak_id: item.tweak.id.clone(),
+                    status: ItemStatus::Changed,
+                    message,
+                    after_state: Some(CapturedState::LinuxMaintenance {
+                        available: true,
+                        detail: Some("Completed".to_owned()),
+                    }),
+                }
+            }
+            Err(err) => StepResult::failed(&item.tweak, err),
+        }
+    }
+}
+
+fn clear_directory_contents(dir: &Path) -> std::result::Result<usize, String> {
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    let entries = std::fs::read_dir(dir).map_err(|err| err.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let res = if path.is_dir() && !path.is_symlink() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(err) = res {
+            return Err(err.to_string());
+        }
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 impl DebloatExecutor for LinuxExecutor {
@@ -258,34 +807,189 @@ impl DebloatExecutor for LinuxExecutor {
                     Availability::no(
                         os.note
                             .clone()
-                            .unwrap_or_else(|| "systemd is not available.".to_owned()),
+                            .unwrap_or_else(|| "Unsupported Linux environment.".to_owned()),
                     ),
                 );
             }
             return Ok(probe);
         }
+
+        let has_systemd = self.has_systemd();
+        let has_gsettings = self.has_gsettings();
+        let kde_bins = self.detect_kwriteconfig();
+        let has_flatpak = self.has_flatpak();
+        let pkg_manager = self.detect_pkg_manager();
+
         for tweak in &catalog.tweaks {
-            let Operation::Linux(LinuxOperation::SystemdUnit(op)) = &tweak.operation else {
+            let Operation::Linux(linux_op) = &tweak.operation else {
                 continue;
             };
-            match self.probe_unit(&op.unit, op.scope) {
-                Some(state @ CapturedState::LinuxSystemd { exists: true, .. }) => {
+            match linux_op {
+                LinuxOperation::SystemdUnit(op) => {
+                    if !has_systemd {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("systemd is not available on this host."),
+                        );
+                        continue;
+                    }
+                    match self.probe_unit(&op.unit, op.scope) {
+                        Some(state @ CapturedState::LinuxSystemd { exists: true, .. }) => {
+                            probe.states.insert(tweak.id.clone(), state);
+                            probe
+                                .availability
+                                .insert(tweak.id.clone(), Availability::yes());
+                        }
+                        Some(CapturedState::LinuxSystemd { exists: false, .. }) => {
+                            probe.availability.insert(
+                                tweak.id.clone(),
+                                Availability::no(
+                                    "This unit is not installed on this Linux distribution.",
+                                ),
+                            );
+                        }
+                        _ => {
+                            probe.availability.insert(
+                                tweak.id.clone(),
+                                Availability::no("Could not inspect this systemd unit."),
+                            );
+                        }
+                    }
+                }
+                LinuxOperation::GSettings(op) => {
+                    if !has_gsettings {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("GNOME gsettings is not installed on this host."),
+                        );
+                        continue;
+                    }
+                    if let Some(state) = self.probe_gsettings(op) {
+                        probe.states.insert(tweak.id.clone(), state);
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no(
+                                "This GNOME schema or key is not present on this host.",
+                            ),
+                        );
+                    }
+                }
+                LinuxOperation::KWriteConfig(op) => {
+                    let Some((read_bin, _)) = kde_bins else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("KDE kwriteconfig is not installed on this host."),
+                        );
+                        continue;
+                    };
+                    if let Some(state) = self.probe_kwriteconfig(read_bin, op) {
+                        probe.states.insert(tweak.id.clone(), state);
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("Could not read this KDE configuration entry."),
+                        );
+                    }
+                }
+                LinuxOperation::JournaldDropIn(op) => {
+                    if !has_systemd && self.journald_dir_override.is_none() {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("systemd-journald is not available on this host."),
+                        );
+                        continue;
+                    }
+                    let state = self.probe_journald_dropin(op);
                     probe.states.insert(tweak.id.clone(), state);
                     probe
                         .availability
                         .insert(tweak.id.clone(), Availability::yes());
                 }
-                Some(CapturedState::LinuxSystemd { exists: false, .. }) => {
-                    probe.availability.insert(
-                        tweak.id.clone(),
-                        Availability::no("This unit is not installed on this Linux distribution."),
-                    );
+                LinuxOperation::FlatpakRemoveUnused => {
+                    if has_flatpak {
+                        probe.states.insert(
+                            tweak.id.clone(),
+                            CapturedState::LinuxMaintenance {
+                                available: true,
+                                detail: Some("Ready to run".to_owned()),
+                            },
+                        );
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("Flatpak is not installed on this host."),
+                        );
+                    }
                 }
-                _ => {
-                    probe.availability.insert(
-                        tweak.id.clone(),
-                        Availability::no("Could not inspect this systemd unit."),
-                    );
+                LinuxOperation::PackageCacheClean(op) => {
+                    if pkg_manager == Some(op.manager) {
+                        probe.states.insert(
+                            tweak.id.clone(),
+                            CapturedState::LinuxMaintenance {
+                                available: true,
+                                detail: Some(format!("{} detected", op.manager.as_str())),
+                            },
+                        );
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no(format!(
+                                "{} is not the active package manager on this host.",
+                                op.manager.as_str()
+                            )),
+                        );
+                    }
+                }
+                LinuxOperation::JournalVacuum(_) => {
+                    if has_systemd {
+                        probe.states.insert(
+                            tweak.id.clone(),
+                            CapturedState::LinuxMaintenance {
+                                available: true,
+                                detail: Some("Ready to run".to_owned()),
+                            },
+                        );
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("journalctl is not available on this host."),
+                        );
+                    }
+                }
+                LinuxOperation::ThumbnailCacheClean => {
+                    if self.thumbnails_dir().is_some_and(|dir| dir.exists()) {
+                        probe.states.insert(
+                            tweak.id.clone(),
+                            CapturedState::LinuxMaintenance {
+                                available: true,
+                                detail: Some("Ready to clear".to_owned()),
+                            },
+                        );
+                        probe
+                            .availability
+                            .insert(tweak.id.clone(), Availability::yes());
+                    } else {
+                        probe.availability.insert(
+                            tweak.id.clone(),
+                            Availability::no("No user thumbnail cache directory was found."),
+                        );
+                    }
                 }
             }
         }
@@ -304,10 +1008,11 @@ impl DebloatExecutor for LinuxExecutor {
                 .iter()
                 .enumerate()
                 .map(|(index, item)| {
-                    let message = if item.desired_enabled {
-                        "Would enable and start this unit.".to_owned()
+                    let targets = item.tweak.operation.technical_targets().join(", ");
+                    let message = if item.restore {
+                        format!("Would restore {targets}.")
                     } else {
-                        "Would disable and stop this unit.".to_owned()
+                        format!("Would apply {targets}.")
                     };
                     progress(PlatformProgress {
                         index,
@@ -329,7 +1034,27 @@ impl DebloatExecutor for LinuxExecutor {
         Ok(items
             .iter()
             .enumerate()
-            .map(|(index, item)| self.apply_unit(index, total, item, root, progress))
+            .map(|(index, item)| match &item.tweak.operation {
+                Operation::Linux(LinuxOperation::SystemdUnit(_)) => {
+                    self.apply_unit(index, total, item, root, progress)
+                }
+                Operation::Linux(LinuxOperation::GSettings(op)) => {
+                    self.apply_gsettings(index, total, item, op, progress)
+                }
+                Operation::Linux(LinuxOperation::KWriteConfig(op)) => {
+                    self.apply_kwriteconfig(index, total, item, op, progress)
+                }
+                Operation::Linux(LinuxOperation::JournaldDropIn(op)) => {
+                    self.apply_journald_dropin(index, total, item, op, root, progress)
+                }
+                Operation::Linux(
+                    LinuxOperation::FlatpakRemoveUnused
+                    | LinuxOperation::PackageCacheClean(_)
+                    | LinuxOperation::JournalVacuum(_)
+                    | LinuxOperation::ThumbnailCacheClean,
+                ) => self.apply_maintenance(index, total, item, root, progress),
+                _ => StepResult::failed(&item.tweak, "Not a Linux debloat operation."),
+            })
             .collect())
     }
 }
@@ -413,10 +1138,244 @@ mod tests {
     }
 
     #[test]
-    fn safety_rejects_protected_linux_units() {
+    fn probes_applies_and_restores_gsettings_kwriteconfig_and_journald_dropin() {
+        let dir =
+            std::env::temp_dir().join(format!("dustbunny-linux-debloat-{}", uuid::Uuid::new_v4()));
+        let journald_dir = dir.join("journald.conf.d");
+        let thumbs_dir = dir.join("thumbnails");
+        std::fs::create_dir_all(&thumbs_dir).unwrap();
+        std::fs::write(thumbs_dir.join("thumb.png"), b"png").unwrap();
+
+        let runner = TestRunner::mapped(vec![
+            ("systemctl|--version".to_owned(), ok("systemd 255")),
+            ("gsettings|--version".to_owned(), ok("2.80")),
+            ("kwriteconfig6|--version".to_owned(), ok("6.0")),
+            ("uname|-m".to_owned(), ok("x86_64")),
+            ("id|-u".to_owned(), ok("1000")),
+            (
+                "gsettings|get org.gnome.desktop.privacy report-technical-problems".to_owned(),
+                ok("true\n"),
+            ),
+            (
+                "gsettings|set org.gnome.desktop.privacy report-technical-problems false"
+                    .to_owned(),
+                ok(""),
+            ),
+            (
+                "gsettings|set org.gnome.desktop.privacy report-technical-problems true".to_owned(),
+                ok(""),
+            ),
+            (
+                "kreadconfig6|--file PlasmaUserFeedback --group Global --key FeedbackLevel"
+                    .to_owned(),
+                ok("32\n"),
+            ),
+            (
+                "kwriteconfig6|--file PlasmaUserFeedback --group Global --key FeedbackLevel 0"
+                    .to_owned(),
+                ok(""),
+            ),
+            (
+                "kwriteconfig6|--file PlasmaUserFeedback --group Global --key FeedbackLevel 32"
+                    .to_owned(),
+                ok(""),
+            ),
+        ]);
+
+        let exec = LinuxExecutor::with_os_release(
+            Arc::clone(&runner) as SharedRunner,
+            "PRETTY_NAME=\"Fedora Linux 41\"\nVERSION_ID=\"41\"\n",
+        )
+        .with_test_paths(&journald_dir, &thumbs_dir);
+
+        let mut catalog = catalog_for(TargetPlatform::Linux);
+        crate::debloat::safety::validate_catalog(&catalog).unwrap();
+        let probe = exec.probe(&mut catalog).unwrap();
+
+        let gs_tweak = catalog
+            .tweak("linux.privacy.gnome-problem-reporting")
+            .unwrap()
+            .clone();
+        let gs_before = probe
+            .state_for("linux.privacy.gnome-problem-reporting")
+            .unwrap()
+            .clone();
+        assert_eq!(gs_before.enabled(&gs_tweak), Some(true));
+
+        let kde_tweak = catalog
+            .tweak("linux.privacy.kde-user-feedback")
+            .unwrap()
+            .clone();
+        let kde_before = probe
+            .state_for("linux.privacy.kde-user-feedback")
+            .unwrap()
+            .clone();
+        assert_eq!(kde_before.enabled(&kde_tweak), Some(true));
+
+        let jd_tweak = catalog
+            .tweak("linux.performance.journald-cap")
+            .unwrap()
+            .clone();
+        let jd_before = probe
+            .state_for("linux.performance.journald-cap")
+            .unwrap()
+            .clone();
+        assert_eq!(jd_before.enabled(&jd_tweak), Some(true));
+
+        let steps = exec
+            .execute(
+                &[
+                    ExecutionItem {
+                        tweak: gs_tweak.clone(),
+                        before_state: gs_before.clone(),
+                        restore_state: gs_before.clone(),
+                        desired_enabled: false,
+                        restore: false,
+                    },
+                    ExecutionItem {
+                        tweak: kde_tweak.clone(),
+                        before_state: kde_before.clone(),
+                        restore_state: kde_before.clone(),
+                        desired_enabled: false,
+                        restore: false,
+                    },
+                    ExecutionItem {
+                        tweak: jd_tweak.clone(),
+                        before_state: jd_before.clone(),
+                        restore_state: jd_before.clone(),
+                        desired_enabled: false,
+                        restore: false,
+                    },
+                ],
+                false,
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(steps.iter().all(|s| s.status == ItemStatus::Changed));
+        let dropin_path = journald_dir.join("90-dustbunny.conf");
+        assert!(
+            std::fs::read_to_string(&dropin_path)
+                .unwrap()
+                .contains("SystemMaxUse=250M")
+        );
+
+        let restore_steps = exec
+            .execute(
+                &[
+                    ExecutionItem {
+                        tweak: gs_tweak,
+                        before_state: steps[0].after_state.clone().unwrap(),
+                        restore_state: gs_before,
+                        desired_enabled: true,
+                        restore: true,
+                    },
+                    ExecutionItem {
+                        tweak: kde_tweak,
+                        before_state: steps[1].after_state.clone().unwrap(),
+                        restore_state: kde_before,
+                        desired_enabled: true,
+                        restore: true,
+                    },
+                    ExecutionItem {
+                        tweak: jd_tweak,
+                        before_state: steps[2].after_state.clone().unwrap(),
+                        restore_state: jd_before,
+                        desired_enabled: true,
+                        restore: true,
+                    },
+                ],
+                false,
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(
+            restore_steps
+                .iter()
+                .all(|s| s.status == ItemStatus::Changed)
+        );
+        assert!(!dropin_path.exists());
+
+        let thumb_tweak = catalog
+            .tweak("linux.maintenance.thumbnails")
+            .unwrap()
+            .clone();
+        let thumb_before = probe
+            .state_for("linux.maintenance.thumbnails")
+            .unwrap()
+            .clone();
+        let thumb_steps = exec
+            .execute(
+                &[ExecutionItem {
+                    tweak: thumb_tweak,
+                    before_state: thumb_before.clone(),
+                    restore_state: thumb_before,
+                    desired_enabled: false,
+                    restore: false,
+                }],
+                false,
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(thumb_steps[0].status, ItemStatus::Changed);
+        assert!(std::fs::read_dir(&thumbs_dir).unwrap().next().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safety_rejects_protected_linux_units_and_unsafe_schemas() {
         assert!(crate::debloat::safety::protected_linux_unit("NetworkManager.service").is_some());
         assert!(crate::debloat::safety::protected_linux_unit("sshd.service").is_some());
         assert!(crate::debloat::safety::protected_linux_unit("ufw.service").is_some());
         assert!(crate::debloat::safety::protected_linux_unit("apport.service").is_none());
+
+        let bad_gs = crate::debloat::types::Tweak {
+            id: "test.bad.gs".to_owned(),
+            platform: TargetPlatform::Linux,
+            category: "privacy".to_owned(),
+            name: "Bad".to_owned(),
+            summary: String::new(),
+            description: String::new(),
+            benefit: String::new(),
+            side_effect: String::new(),
+            risk: super::super::types::Risk::Low,
+            preset: None,
+            restart: super::super::types::Restart::None,
+            requires_admin: false,
+            apply_enables: false,
+            consent_required: false,
+            min_version: None,
+            max_version: None,
+            operation: Operation::Linux(LinuxOperation::GSettings(GSettingsOp {
+                schema: "org.gnome.system.proxy".to_owned(),
+                key: "mode".to_owned(),
+                applied_value: "none".to_owned(),
+            })),
+        };
+        assert!(crate::debloat::safety::validate_tweak(&bad_gs).is_err());
+
+        let bad_dropin = crate::debloat::types::Tweak {
+            id: "test.bad.dropin".to_owned(),
+            platform: TargetPlatform::Linux,
+            category: "performance".to_owned(),
+            name: "Bad".to_owned(),
+            summary: String::new(),
+            description: String::new(),
+            benefit: String::new(),
+            side_effect: String::new(),
+            risk: super::super::types::Risk::Low,
+            preset: None,
+            restart: super::super::types::Restart::None,
+            requires_admin: true,
+            apply_enables: false,
+            consent_required: false,
+            min_version: None,
+            max_version: None,
+            operation: Operation::Linux(LinuxOperation::JournaldDropIn(JournaldDropInOp {
+                name: "../escape.conf".to_owned(),
+                max_use: "250M".to_owned(),
+            })),
+        };
+        assert!(crate::debloat::safety::validate_tweak(&bad_dropin).is_err());
     }
 }

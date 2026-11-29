@@ -277,6 +277,7 @@ fn parse_category(value: &str) -> dustbunny_core::Result<CleanupCategory> {
         "old_downloads" | "downloads" => Ok(CleanupCategory::OldDownloads),
         "old_files" | "old" => Ok(CleanupCategory::OldFiles),
         "duplicates" | "duplicate" => Ok(CleanupCategory::Duplicates),
+        "cloud_local_copies" | "cloud" => Ok(CleanupCategory::CloudLocalCopies),
         "large_files" | "large" => Ok(CleanupCategory::LargeFiles),
         "trash" => Ok(CleanupCategory::Trash),
         other => Err(Error::InvalidPath(format!(

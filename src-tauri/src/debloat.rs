@@ -26,9 +26,15 @@ struct StoredPlan {
     created: Instant,
 }
 
+struct StoredStartupPlan {
+    plan: dustbunny_core::startup::StartupPlan,
+    created: Instant,
+}
+
 #[derive(Default)]
 pub struct DebloatState {
     plans: Mutex<HashMap<String, StoredPlan>>,
+    startup_plans: Mutex<HashMap<String, StoredStartupPlan>>,
     running: Arc<AtomicBool>,
 }
 
@@ -454,6 +460,132 @@ pub async fn debloat_import_profile(
             )));
         }
         Ok(profile.selection)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn startup_list() -> ApiResult<Vec<dustbunny_core::startup::StartupItem>> {
+    off_thread("startup list", || {
+        Ok(dustbunny_core::startup::discover_startup_items())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn startup_plan(
+    state: State<'_, DebloatState>,
+    changes: Vec<dustbunny_core::startup::StartupChangeRequest>,
+) -> ApiResult<dustbunny_core::startup::StartupPlan> {
+    if changes.is_empty() {
+        return Err(ApiError {
+            code: "empty_selection".to_owned(),
+            message: "Choose at least one startup item to change.".to_owned(),
+        });
+    }
+    let plan = off_thread("startup plan", move || {
+        let discovered = dustbunny_core::startup::discover_startup_items();
+        let token = uuid::Uuid::now_v7().to_string();
+        let plan = dustbunny_core::startup::build_startup_plan(&discovered, &changes, token)?;
+        Ok(plan)
+    })
+    .await?;
+
+    if let Ok(mut plans) = state.startup_plans.lock() {
+        plans.retain(|_, stored| stored.created.elapsed() < PLAN_TTL);
+        if plans.len() >= MAX_PLANS
+            && let Some(oldest) = plans
+                .iter()
+                .min_by_key(|(_, stored)| stored.created)
+                .map(|(token, _)| token.clone())
+        {
+            plans.remove(&oldest);
+        }
+        plans.insert(
+            plan.token.clone(),
+            StoredStartupPlan {
+                plan: plan.clone(),
+                created: Instant::now(),
+            },
+        );
+    }
+    Ok(plan)
+}
+
+#[tauri::command]
+pub async fn startup_apply(
+    app: AppHandle,
+    state: State<'_, DebloatState>,
+    plan_token: String,
+) -> ApiResult<HistoryRecord> {
+    let _guard = begin_run(&state)?;
+    let stored = {
+        let mut plans = state
+            .startup_plans
+            .lock()
+            .map_err(|_| ApiError::from("startup plan store poisoned".to_owned()))?;
+        let Some(entry) = plans.remove(&plan_token) else {
+            return Err(ApiError {
+                code: "expired".to_owned(),
+                message: "This startup plan has expired. Review your selection again.".to_owned(),
+            });
+        };
+        if entry.created.elapsed() >= PLAN_TTL {
+            return Err(ApiError {
+                code: "expired".to_owned(),
+                message: "This startup plan has expired. Review your selection again.".to_owned(),
+            });
+        }
+        entry.plan
+    };
+
+    let root = data_root(&app);
+    off_thread("startup apply", move || {
+        let discovered = dustbunny_core::startup::discover_startup_items();
+        let record = dustbunny_core::startup::apply_startup_plan(&discovered, &stored)?;
+        if let Ok(store) = DebloatStore::open(&root) {
+            let _ = store.append_history(&record);
+        }
+        Ok(record)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn startup_trash_orphans(
+    app: AppHandle,
+    state: State<'_, DebloatState>,
+    ids: Vec<String>,
+) -> ApiResult<dustbunny_core::cleanup::CleanupResult> {
+    let _guard = begin_run(&state)?;
+    let app_state = app.state::<AppState>();
+    let data_root = app_state.store.paths.root.clone();
+    let user_protected: Vec<PathBuf> = app_state
+        .settings()
+        .protect_user_paths
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    off_thread("startup trash orphans", move || {
+        let discovered = dustbunny_core::startup::discover_startup_items();
+        let result = dustbunny_core::startup::trash_orphaned_startup_items(
+            &discovered,
+            &ids,
+            &data_root,
+            &user_protected,
+        )?;
+        if result.removed > 0 {
+            let _ = crate::commands::append_pro_cleanup_journal(
+                &data_root,
+                "trash",
+                "startup_orphans",
+                result.removed,
+                result.failed,
+                result.bytes,
+                &dustbunny_core::now_rfc3339(),
+            );
+        }
+        Ok(result)
     })
     .await
 }

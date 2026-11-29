@@ -38,6 +38,9 @@ fn watch(app: AppHandle) {
     // The disk identity cache costs a `diskutil` call per disk; filling it
     // here keeps that off the first volume list the window asks for.
     let mut known = dustbunny_core::volumes::list_volumes_with_disks();
+    if app.state::<AppState>().settings().disk_health_enabled {
+        let _ = dustbunny_core::disk_health::probe_disks_health_for(&known);
+    }
     let mut last_alert_check: Option<Instant> = None;
     loop {
         std::thread::sleep(if scan_running(&app) {
@@ -65,6 +68,7 @@ fn watch(app: AppHandle) {
             "mounted volumes changed"
         );
         dustbunny_core::volumes::invalidate_disk_identity_cache();
+        dustbunny_core::disk_health::invalidate_disk_health_cache();
         app.state::<AppState>().invalidate_cleanup_caches();
         let _ = app.emit("volumes-changed", changes);
     }

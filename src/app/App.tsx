@@ -62,7 +62,6 @@ import HomePage from "@/features/home/HomePage";
 import { useStartScan } from "@/features/scan/useStartScan";
 
 const ScanPage = lazy(() => import("@/features/scan/ScanPage"));
-const HistoryPage = lazy(() => import("@/features/history/HistoryPage"));
 const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
 const RuntimesPage = lazy(() => import("@/features/runtimes/RuntimesPage"));
@@ -78,7 +77,6 @@ const STATIC_ROUTES = new Set([
   "/apps",
   "/runtimes",
   "/debloat",
-  "/history",
 ]);
 
 export default function App() {
@@ -225,7 +223,6 @@ export default function App() {
       cleanup: () => navigate("/cleanup"),
       apps: () => navigate("/apps"),
       debloat: () => navigate("/debloat"),
-      history: () => navigate("/history"),
     });
   }, [choose, navigate, t]);
 
@@ -632,7 +629,6 @@ export default function App() {
                 <Route path="apps" element={<AppsPage />} />
                 <Route path="runtimes" element={<RuntimesPage />} />
                 <Route path="debloat" element={<DebloatPage />} />
-                <Route path="history" element={<HistoryPage />} />
                 <Route path="settings" element={<SettingsRedirect />} />
                 <Route path="help" element={<HelpRedirect />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

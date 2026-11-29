@@ -828,19 +828,37 @@ const SunburstCanvas = memo(function SunburstCanvas({
 
 export default SunburstCanvas;
 
+const TRUNCATE_CACHE_LIMIT = 4000;
+const truncateCache = new Map<string, string>();
+
 function truncate(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
 ): string {
   if (!text) return "";
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) low = mid;
-    else high = mid - 1;
+  const widthKey = Math.max(0, Math.floor(maxWidth));
+  const key = `${ctx.font}\0${widthKey}\0${text}`;
+  const cached = truncateCache.get(key);
+  if (cached !== undefined) return cached;
+
+  let result: string;
+  if (ctx.measureText(text).width <= maxWidth) {
+    result = text;
+  } else {
+    let low = 0;
+    let high = text.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth)
+        low = mid;
+      else high = mid - 1;
+    }
+    result = `${text.slice(0, low)}…`;
   }
-  return `${text.slice(0, low)}…`;
+  if (truncateCache.size >= TRUNCATE_CACHE_LIMIT) {
+    truncateCache.clear();
+  }
+  truncateCache.set(key, result);
+  return result;
 }

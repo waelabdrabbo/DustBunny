@@ -548,18 +548,7 @@ where
             glob_builder.add(glob);
         }
     }
-    for pattern in &prepared.options.exclude_patterns {
-        match Glob::new(pattern) {
-            Ok(glob) => {
-                glob_builder.add(glob);
-            }
-            Err(err) => {
-                return Err(crate::Error::InvalidPath(format!(
-                    "invalid exclude pattern {pattern:?}: {err}"
-                )));
-            }
-        }
-    }
+    add_exclude_patterns(&mut glob_builder, &prepared.options.exclude_patterns)?;
     let globs = Arc::new(
         glob_builder
             .build()
@@ -1602,6 +1591,58 @@ fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
     default_excludes_for_paths(&paths)
 }
 
+fn is_windows_drive_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\')
+}
+
+pub(crate) fn expand_exclude_pattern(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let normalized = if cfg!(windows) || is_windows_drive_path(trimmed) {
+        trimmed.replace('\\', "/")
+    } else {
+        trimmed.to_string()
+    };
+    let has_sep = normalized.contains('/');
+    let has_glob = normalized.contains(['*', '?', '[', '{']);
+    if !has_sep {
+        return vec![format!("**/{normalized}"), format!("**/{normalized}/**")];
+    }
+    if has_glob {
+        return vec![normalized];
+    }
+    let clean = normalized.trim_end_matches('/');
+    if clean.is_empty() {
+        return vec!["/".to_string()];
+    }
+    if clean.starts_with('/') || is_windows_drive_path(clean) {
+        vec![clean.to_string(), format!("{clean}/**")]
+    } else {
+        vec![format!("**/{clean}"), format!("**/{clean}/**")]
+    }
+}
+
+pub(crate) fn add_exclude_patterns(
+    builder: &mut GlobSetBuilder,
+    patterns: &[String],
+) -> crate::Result<()> {
+    for raw in patterns {
+        for expanded in expand_exclude_pattern(raw) {
+            let glob = Glob::new(&expanded).map_err(|err| {
+                crate::Error::InvalidPath(format!("invalid exclude pattern {raw:?}: {err}"))
+            })?;
+            builder.add(glob);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1881,6 +1922,50 @@ mod tests {
             );
             assert!(outcome.progress.logical >= 131_072);
         }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn expand_exclude_patterns_handles_names_extensions_folders_and_globs() {
+        let mut builder = GlobSetBuilder::new();
+        let patterns = vec![
+            "node_modules".to_string(),
+            "*.log".to_string(),
+            ".git/objects".to_string(),
+            "/Users/me/VMs/".to_string(),
+            "**/target/**".to_string(),
+        ];
+        add_exclude_patterns(&mut builder, &patterns).unwrap();
+        let set = builder.build().unwrap();
+
+        assert!(set.is_match("/work/app/node_modules"));
+        assert!(set.is_match("/work/app/node_modules/pkg/index.js"));
+        assert!(set.is_match("/work/app/debug.log"));
+        assert!(!set.is_match("/work/app/debug.txt"));
+        assert!(set.is_match("/work/repo/.git/objects"));
+        assert!(set.is_match("/work/repo/.git/objects/ab/1234"));
+        assert!(set.is_match("/Users/me/VMs"));
+        assert!(set.is_match("/Users/me/VMs/ubuntu.img"));
+        assert!(!set.is_match("/Users/me/VMsBackup/ubuntu.img"));
+        assert!(set.is_match("/work/rust/target/debug/app"));
+    }
+
+    #[test]
+    fn run_scan_excludes_bare_folder_and_extension_patterns() {
+        let root = temp_root("exclude-bare-patterns");
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::write(root.join("node_modules/pkg/index.js"), vec![1u8; 4096]).unwrap();
+        fs::write(root.join("debug.log"), vec![2u8; 2048]).unwrap();
+        fs::write(root.join("keep.rs"), vec![3u8; 512]).unwrap();
+
+        let mut req = ScanRequest::new(vec![root.clone()]);
+        req.options.exclude_patterns = vec!["node_modules".to_string(), "*.log".to_string()];
+        let prepared = prepare_scan(req).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.files, 1);
+        assert_eq!(outcome.coverage.counts.excluded_entries, 2);
+
         let _ = fs::remove_dir_all(root);
     }
 }

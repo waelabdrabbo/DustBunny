@@ -252,6 +252,19 @@ fn after_label(tweak: &Tweak, enabled: bool) -> String {
         Operation::Linux(super::types::LinuxOperation::SystemdUnit(_)) => {
             if enabled { "Enabled" } else { "Disabled" }.to_owned()
         }
+        Operation::Linux(
+            super::types::LinuxOperation::GSettings(_)
+            | super::types::LinuxOperation::KWriteConfig(_),
+        ) => if enabled { "Default" } else { "Applied" }.to_owned(),
+        Operation::Linux(super::types::LinuxOperation::JournaldDropIn(_)) => {
+            if enabled { "Default" } else { "Capped" }.to_owned()
+        }
+        Operation::Linux(
+            super::types::LinuxOperation::FlatpakRemoveUnused
+            | super::types::LinuxOperation::PackageCacheClean(_)
+            | super::types::LinuxOperation::JournalVacuum(_)
+            | super::types::LinuxOperation::ThumbnailCacheClean,
+        ) => "Cleaned".to_owned(),
     }
 }
 
@@ -1272,6 +1285,32 @@ mod tests {
                         active: true,
                     }
                 }
+                Operation::Linux(super::super::types::LinuxOperation::GSettings(_)) => {
+                    CapturedState::LinuxGSettings {
+                        value: Some("true".to_owned()),
+                    }
+                }
+                Operation::Linux(super::super::types::LinuxOperation::KWriteConfig(_)) => {
+                    CapturedState::LinuxKWriteConfig {
+                        exists: false,
+                        value: None,
+                    }
+                }
+                Operation::Linux(super::super::types::LinuxOperation::JournaldDropIn(_)) => {
+                    CapturedState::LinuxJournaldDropIn {
+                        exists: false,
+                        content: None,
+                    }
+                }
+                Operation::Linux(
+                    super::super::types::LinuxOperation::FlatpakRemoveUnused
+                    | super::super::types::LinuxOperation::PackageCacheClean(_)
+                    | super::super::types::LinuxOperation::JournalVacuum(_)
+                    | super::super::types::LinuxOperation::ThumbnailCacheClean,
+                ) => CapturedState::LinuxMaintenance {
+                    available: true,
+                    detail: Some("Ready".to_owned()),
+                },
             }
         }
 
@@ -1445,6 +1484,44 @@ mod tests {
                             active: item.desired_enabled,
                         }
                     }
+                    Operation::Linux(super::super::types::LinuxOperation::GSettings(op)) => {
+                        if item.restore {
+                            item.restore_state.clone()
+                        } else {
+                            CapturedState::LinuxGSettings {
+                                value: Some(op.applied_value.clone()),
+                            }
+                        }
+                    }
+                    Operation::Linux(super::super::types::LinuxOperation::KWriteConfig(op)) => {
+                        if item.restore {
+                            item.restore_state.clone()
+                        } else {
+                            CapturedState::LinuxKWriteConfig {
+                                exists: true,
+                                value: Some(op.applied_value.clone()),
+                            }
+                        }
+                    }
+                    Operation::Linux(super::super::types::LinuxOperation::JournaldDropIn(op)) => {
+                        if item.restore {
+                            item.restore_state.clone()
+                        } else {
+                            CapturedState::LinuxJournaldDropIn {
+                                exists: true,
+                                content: Some(format!("[Journal]\nSystemMaxUse={}\n", op.max_use)),
+                            }
+                        }
+                    }
+                    Operation::Linux(
+                        super::super::types::LinuxOperation::FlatpakRemoveUnused
+                        | super::super::types::LinuxOperation::PackageCacheClean(_)
+                        | super::super::types::LinuxOperation::JournalVacuum(_)
+                        | super::super::types::LinuxOperation::ThumbnailCacheClean,
+                    ) => CapturedState::LinuxMaintenance {
+                        available: true,
+                        detail: Some("Completed".to_owned()),
+                    },
                 };
                 self.set(&item.tweak, after.clone());
                 progress(PlatformProgress {

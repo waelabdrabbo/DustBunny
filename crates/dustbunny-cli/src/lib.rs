@@ -68,7 +68,7 @@ pub enum Command {
     /// Manage the whole-disk index.
     Index(commands::index::IndexArgs),
     /// Show application and data-directory information.
-    Info,
+    Info(commands::info::InfoArgs),
     /// Generate shell completions.
     Completions {
         #[arg(value_enum)]
@@ -144,7 +144,7 @@ fn run(cli: Cli) -> dustbunny_core::Result<i32> {
         Command::Search(args) => commands::search::run(&store, args),
         Command::Clean(args) => commands::clean::run(&store, args),
         Command::Index(args) => commands::index::run(&store, args),
-        Command::Info => commands::info::run(&store),
+        Command::Info(args) => commands::info::run(&store, args),
         Command::Completions { shell } => commands::completions::run(shell),
     }
 }

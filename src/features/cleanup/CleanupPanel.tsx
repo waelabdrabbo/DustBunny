@@ -42,6 +42,7 @@ import EmptyState from "@/components/EmptyState";
 import SearchField from "@/components/SearchField";
 import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
+import Tag from "@/components/Tag";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -1274,6 +1275,42 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [duplicateMemberItems, menuItems],
   );
 
+  const [evictingCloud, setEvictingCloud] = useState(false);
+
+  const evictSelectedCloud = async () => {
+    const cloudIds = selectedItems
+      .filter((item) => item.category === "cloud_local_copies")
+      .map((item) => item.node_id);
+    if (cloudIds.length === 0 || evictingCloud) return;
+    setEvictingCloud(true);
+    try {
+      const result = await api.reclaimEvictCloud(scanId, cloudIds);
+      toast({
+        title: t("reclaim.evictDoneTitle"),
+        message:
+          result.warnings.length > 0
+            ? result.warnings[0]!
+            : t("reclaim.reclaimedSummary", {
+                size: formatBytes(result.bytes_reclaimed, locale),
+              }),
+        tone: result.warnings.length > 0 ? "neutral" : "success",
+      });
+      setSelected(new Set());
+      await queryClient.invalidateQueries({
+        queryKey: ["cleanupScan", scanId],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["children", scanId] });
+    } catch (error) {
+      toast({
+        title: t("reclaim.evictFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    } finally {
+      setEvictingCloud(false);
+    }
+  };
+
   const preview = useMutation({
     mutationFn: () =>
       api.cleanupPreview(
@@ -1974,16 +2011,31 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             label={t("cleanup.selectedCount", { count: selectedItems.length })}
             value={formatBytes(selectedBytes, locale)}
             hint={
-              selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+              selectedItems.length === 0 ? (
+                t("cleanup.selectHint")
+              ) : category === "cloud_local_copies" ? (
+                <Tag tone="quiet">{t("reclaim.keepsCloudCopy")}</Tag>
+              ) : undefined
             }
           >
-            <Button
-              variant={embedded ? "ghost" : "primary"}
-              disabled={selectedItems.length === 0 || preview.isPending}
-              onClick={() => preview.mutate()}
-            >
-              {t("cleanup.review")}
-            </Button>
+            {category === "cloud_local_copies" ? (
+              <Button
+                variant={embedded ? "ghost" : "primary"}
+                disabled={selectedItems.length === 0 || evictingCloud}
+                loading={evictingCloud}
+                onClick={() => void evictSelectedCloud()}
+              >
+                {t("reclaim.evictAction")}
+              </Button>
+            ) : (
+              <Button
+                variant={embedded ? "ghost" : "primary"}
+                disabled={selectedItems.length === 0 || preview.isPending}
+                onClick={() => preview.mutate()}
+              >
+                {t("cleanup.review")}
+              </Button>
+            )}
           </SelectionBar>
         </section>
       </div>

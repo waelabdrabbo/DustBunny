@@ -57,6 +57,7 @@ import { useAppStore } from "@/lib/store";
 import { useStartScan } from "./useStartScan";
 import Button from "@/components/Button";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import ReclaimDialog, { type ReclaimDialogMode } from "./ReclaimDialog";
 import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import Tooltip from "@/components/Tooltip";
@@ -125,6 +126,16 @@ type Queue = {
 };
 
 const EMPTY_QUEUE: NodeRow[] = [];
+type TrayActionMode = DeleteMode | ReclaimDialogMode;
+
+function isCloudSyncPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return (
+    lower.includes("/library/mobile documents/") ||
+    lower.includes("\\onedrive") ||
+    lower.includes("/onedrive")
+  );
+}
 
 type Press = {
   /** The rows that travel together: the selection, or the pressed row alone. */
@@ -217,9 +228,13 @@ export default function Inspector({
   }, [scope]);
   const [queue, setQueue] = useState<Queue>({ scanId: "", rows: EMPTY_QUEUE });
   const queued = queue.scanId === scanId ? queue.rows : EMPTY_QUEUE;
-  const [trayModeOverride, setTrayModeOverride] = useState<DeleteMode | null>(
-    null,
-  );
+  const [trayModeOverride, setTrayModeOverride] =
+    useState<TrayActionMode | null>(null);
+  const [reclaimDialog, setReclaimDialog] = useState<{
+    open: boolean;
+    mode: ReclaimDialogMode;
+    rows: NodeRow[];
+  }>({ open: false, mode: "offload", rows: [] });
   const [carry, setCarry] = useState<Carry | null>(null);
   const [overTray, setOverTray] = useState(false);
   const press = useRef<Press | null>(null);
@@ -654,7 +669,31 @@ export default function Inspector({
   }, [queueRows, releaseLandsOnTray]);
 
   const deleteMode = useAppStore((state) => state.deleteMode);
-  const trayMode: DeleteMode = trayModeOverride ?? deleteMode;
+  const trayMode: TrayActionMode = trayModeOverride ?? deleteMode;
+
+  const evictCloudRow = async (row: NodeRow) => {
+    try {
+      const result = await api.reclaimEvictCloud(scanId, [row.id]);
+      useAppStore.getState().toast({
+        title: t("reclaim.evictDoneTitle"),
+        message:
+          result.warnings.length > 0
+            ? result.warnings[0]!
+            : t("reclaim.reclaimedSummary", {
+                size: formatBytes(result.bytes_reclaimed, locale),
+              }),
+        tone: result.warnings.length > 0 ? "neutral" : "success",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["children", scanId] });
+      await queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
+    } catch (error) {
+      useAppStore.getState().toast({
+        title: t("reclaim.evictFailed"),
+        message: errorMessage(error),
+        tone: "danger",
+      });
+    }
+  };
 
   const trash = useMutation({
     mutationFn: async ({
@@ -896,6 +935,33 @@ export default function Inspector({
             menuItems.push(
               { separator: true },
               {
+                label: t("reclaim.moveToFolderMenu"),
+                onSelect: () =>
+                  setReclaimDialog({
+                    open: true,
+                    mode: "offload",
+                    rows: [row],
+                  }),
+              },
+              {
+                label: t("reclaim.compressMenu"),
+                onSelect: () =>
+                  setReclaimDialog({
+                    open: true,
+                    mode: "archive",
+                    rows: [row],
+                  }),
+              },
+              ...(isCloudSyncPath(row.path)
+                ? [
+                    {
+                      label: t("reclaim.evictCloudMenu"),
+                      onSelect: () => void evictCloudRow(row),
+                    },
+                  ]
+                : []),
+              { separator: true },
+              {
                 label: t("inspector.trash"),
                 icon: <TrashIcon size={14} />,
                 danger: true,
@@ -1069,7 +1135,7 @@ export default function Inspector({
                         className="compact"
                         value={trayMode}
                         onValueChange={(value) =>
-                          setTrayModeOverride(value as DeleteMode)
+                          setTrayModeOverride(value as TrayActionMode)
                         }
                         aria-label={t("inspector.collectorMode")}
                         options={[
@@ -1077,6 +1143,14 @@ export default function Inspector({
                           {
                             value: "permanent",
                             label: t("cleanup.modePermanent"),
+                          },
+                          {
+                            value: "offload",
+                            label: t("reclaim.moveToFolderMenu"),
+                          },
+                          {
+                            value: "archive",
+                            label: t("reclaim.compressMenu"),
                           },
                         ]}
                       />
@@ -1089,14 +1163,35 @@ export default function Inspector({
                       </TextButton>
                       <Button
                         size="sm"
-                        variant="danger"
+                        variant={
+                          trayMode === "offload" || trayMode === "archive"
+                            ? "primary"
+                            : "danger"
+                        }
                         loading={trash.isPending}
-                        onClick={() => void requestTrash(queued, trayMode)}
+                        onClick={() => {
+                          if (
+                            trayMode === "offload" ||
+                            trayMode === "archive"
+                          ) {
+                            setReclaimDialog({
+                              open: true,
+                              mode: trayMode,
+                              rows: queued,
+                            });
+                          } else {
+                            void requestTrash(queued, trayMode);
+                          }
+                        }}
                       >
                         {t(
-                          trayMode === "permanent"
-                            ? "inspector.delete"
-                            : "inspector.trash",
+                          trayMode === "offload"
+                            ? "reclaim.offloadAction"
+                            : trayMode === "archive"
+                              ? "reclaim.archiveAction"
+                              : trayMode === "permanent"
+                                ? "inspector.delete"
+                                : "inspector.trash",
                         )}
                       </Button>
                     </div>
@@ -1122,6 +1217,23 @@ export default function Inspector({
           </span>
         </div>
       ) : null}
+      <ReclaimDialog
+        open={reclaimDialog.open}
+        onOpenChange={(open) => setReclaimDialog((prev) => ({ ...prev, open }))}
+        mode={reclaimDialog.mode}
+        scanId={scanId}
+        rows={reclaimDialog.rows}
+        readOnly={readOnly}
+        onCompleted={(result) => {
+          if (result.trashed_originals) {
+            setQueue({ scanId, rows: EMPTY_QUEUE });
+          }
+          void queryClient.invalidateQueries({
+            queryKey: ["children", scanId],
+          });
+          void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
+        }}
+      />
     </aside>
   );
 }

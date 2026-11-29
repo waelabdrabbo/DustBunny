@@ -390,10 +390,66 @@ pub struct SystemdUnitOp {
     pub scope: SystemdScope,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxPkgManager {
+    Apt,
+    Dnf,
+    Pacman,
+}
+
+impl LinuxPkgManager {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Apt => "apt",
+            Self::Dnf => "dnf",
+            Self::Pacman => "pacman",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GSettingsOp {
+    pub schema: String,
+    pub key: String,
+    pub applied_value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KWriteConfigOp {
+    pub file: String,
+    pub group: String,
+    pub key: String,
+    pub applied_value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JournaldDropInOp {
+    pub name: String,
+    pub max_use: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PackageCacheCleanOp {
+    pub manager: LinuxPkgManager,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JournalVacuumOp {
+    pub max_size: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LinuxOperation {
     SystemdUnit(SystemdUnitOp),
+    GSettings(GSettingsOp),
+    KWriteConfig(KWriteConfigOp),
+    JournaldDropIn(JournaldDropInOp),
+    FlatpakRemoveUnused,
+    PackageCacheClean(PackageCacheCleanOp),
+    JournalVacuum(JournalVacuumOp),
+    ThumbnailCacheClean,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -456,6 +512,38 @@ impl Operation {
                         SystemdScope::User => "user",
                     };
                     vec![format!("systemd ({scope}): {}", op.unit)]
+                }
+                LinuxOperation::GSettings(op) => {
+                    vec![format!(
+                        "gsettings: {} {} = {}",
+                        op.schema, op.key, op.applied_value
+                    )]
+                }
+                LinuxOperation::KWriteConfig(op) => {
+                    vec![format!(
+                        "kwriteconfig: {} [{}] {} = {}",
+                        op.file, op.group, op.key, op.applied_value
+                    )]
+                }
+                LinuxOperation::JournaldDropIn(op) => {
+                    vec![format!(
+                        "/etc/systemd/journald.conf.d/{} (SystemMaxUse={})",
+                        op.name, op.max_use
+                    )]
+                }
+                LinuxOperation::FlatpakRemoveUnused => {
+                    vec!["flatpak uninstall --unused -y".to_owned()]
+                }
+                LinuxOperation::PackageCacheClean(op) => match op.manager {
+                    LinuxPkgManager::Apt => vec!["apt-get clean".to_owned()],
+                    LinuxPkgManager::Dnf => vec!["dnf clean all".to_owned()],
+                    LinuxPkgManager::Pacman => vec!["paccache -r".to_owned()],
+                },
+                LinuxOperation::JournalVacuum(op) => {
+                    vec![format!("journalctl --vacuum-size={}", op.max_size)]
+                }
+                LinuxOperation::ThumbnailCacheClean => {
+                    vec!["~/.cache/thumbnails".to_owned()]
                 }
             },
         }
@@ -677,6 +765,21 @@ pub enum CapturedState {
         enabled: bool,
         active: bool,
     },
+    LinuxGSettings {
+        value: Option<String>,
+    },
+    LinuxKWriteConfig {
+        exists: bool,
+        value: Option<String>,
+    },
+    LinuxJournaldDropIn {
+        exists: bool,
+        content: Option<String>,
+    },
+    LinuxMaintenance {
+        available: bool,
+        detail: Option<String>,
+    },
 }
 
 fn registry_value_matches(spec: &RegistryValueSpec, state: &RegistryValueState) -> bool {
@@ -776,6 +879,51 @@ impl CapturedState {
                     None
                 } else {
                     Some(*enabled || *active)
+                }
+            }
+            Self::LinuxGSettings { value } => {
+                let Operation::Linux(LinuxOperation::GSettings(op)) = &tweak.operation else {
+                    return None;
+                };
+                let matches_applied = value
+                    .as_deref()
+                    .is_some_and(|current| current.trim() == op.applied_value.trim());
+                Some(if tweak.apply_enables {
+                    matches_applied
+                } else {
+                    !matches_applied
+                })
+            }
+            Self::LinuxKWriteConfig { exists, value } => {
+                let Operation::Linux(LinuxOperation::KWriteConfig(op)) = &tweak.operation else {
+                    return None;
+                };
+                let matches_applied = *exists
+                    && value
+                        .as_deref()
+                        .is_some_and(|current| current.trim() == op.applied_value.trim());
+                Some(if tweak.apply_enables {
+                    matches_applied
+                } else {
+                    !matches_applied
+                })
+            }
+            Self::LinuxJournaldDropIn { exists, content } => {
+                let Operation::Linux(LinuxOperation::JournaldDropIn(op)) = &tweak.operation else {
+                    return None;
+                };
+                let needle = format!("SystemMaxUse={}", op.max_use);
+                let matches_applied = *exists
+                    && content
+                        .as_deref()
+                        .is_some_and(|text| text.lines().any(|line| line.trim() == needle));
+                Some(!matches_applied)
+            }
+            Self::LinuxMaintenance { available, .. } => {
+                if *available {
+                    Some(true)
+                } else {
+                    None
                 }
             }
         }
@@ -899,6 +1047,43 @@ impl CapturedState {
                     "Enabled".to_owned()
                 } else {
                     "Disabled".to_owned()
+                }
+            }
+            Self::LinuxGSettings { value } => {
+                if self.enabled(tweak) == Some(false) {
+                    "Applied".to_owned()
+                } else if let Some(current) = value.as_deref() {
+                    format!("Current: {current}")
+                } else {
+                    "Default".to_owned()
+                }
+            }
+            Self::LinuxKWriteConfig { exists, value } => {
+                if self.enabled(tweak) == Some(false) {
+                    "Applied".to_owned()
+                } else if *exists {
+                    value
+                        .as_deref()
+                        .map(|current| format!("Current: {current}"))
+                        .unwrap_or_else(|| "Set".to_owned())
+                } else {
+                    "Default".to_owned()
+                }
+            }
+            Self::LinuxJournaldDropIn { exists, .. } => {
+                if self.enabled(tweak) == Some(false) {
+                    "Capped".to_owned()
+                } else if *exists {
+                    "Custom".to_owned()
+                } else {
+                    "Default".to_owned()
+                }
+            }
+            Self::LinuxMaintenance { available, detail } => {
+                if !*available {
+                    "Unavailable".to_owned()
+                } else {
+                    detail.clone().unwrap_or_else(|| "Ready to run".to_owned())
                 }
             }
         }

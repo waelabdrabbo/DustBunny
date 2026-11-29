@@ -60,6 +60,12 @@ async function ensureScan(page) {
   return scanId;
 }
 
+async function openHistoryDialog(page, waitSelector = ".history-dialog") {
+  await goRoute(page, "#/", ".home-page");
+  await page.click('.home-head .icon-button[aria-label="Scan history"]');
+  await page.waitForSelector(waitSelector, 6000);
+}
+
 async function openHistoryRowMenu(page) {
   const opened = await page.evaluate(`(function(){
     var button = document.querySelector('.history-table-actions .icon-button');
@@ -926,7 +932,7 @@ export async function interactionsSuite(page) {
       await sleep(300);
       const scoped = await page.evaluate(`(function(){
         var input = document.querySelector('.search-bar input');
-        var active = document.querySelector('.search-source.is-active');
+        var active = document.querySelector('.search-sources button.is-active');
         var scope = document.querySelector('.search-scope');
         var clear = scope ? scope.querySelector('.icon-button') : null;
         return {
@@ -958,7 +964,7 @@ export async function interactionsSuite(page) {
       })()`);
       await sleep(400);
       const scopeAfterSwitch = await page.evaluate(`(function(){
-        var active = document.querySelector('.search-source.is-active');
+        var active = document.querySelector('.search-sources button.is-active');
         return {
           scope: !!document.querySelector('.search-scope'),
           source: active ? active.textContent.trim() : null
@@ -1325,7 +1331,7 @@ export async function interactionsSuite(page) {
   }
 
   // Context menu: the page menu is suppressed and the app menu renders in place.
-  await goRoute(page, "#/history", ".history-table-row");
+  await openHistoryDialog(page, ".history-table-row");
   const contextResult = await page.evaluate(
     contextMenuScript(".history-table-row"),
   );
@@ -1965,10 +1971,10 @@ export async function interactionsSuite(page) {
   // Theme and language apply immediately; other draft edits survive.
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
-  await page.click(".theme-options .theme-option:nth-child(2)");
+  await page.click(".theme-options button:nth-child(2)");
   await sleep(900);
   const themeLive = await page.evaluate(`(function(){
-    var active = document.querySelector('.theme-options .theme-option.is-active');
+    var active = document.querySelector('.theme-options button.is-active');
     return {
       applied: document.documentElement.dataset.theme,
       active: active ? active.textContent.trim() : null,
@@ -2021,7 +2027,7 @@ export async function interactionsSuite(page) {
     var box = row ? row.querySelector('[role=switch]') : null;
     return box ? box.getAttribute('aria-checked') === 'true' : null;
   })()`);
-  await page.click(".theme-options .theme-option:nth-child(3)");
+  await page.click(".theme-options button:nth-child(3)");
   await sleep(700);
   const draftAfter = await page.evaluate(`(function(){
     var row = Array.prototype.find.call(
@@ -2044,7 +2050,7 @@ export async function interactionsSuite(page) {
     return true;
   }(${JSON.stringify(draftSwitch?.initial ?? false)}))`);
   await sleep(500);
-  await page.click(".theme-options .theme-option:nth-child(2)");
+  await page.click(".theme-options button:nth-child(2)");
   await sleep(600);
   checks.push(
     check(
@@ -2065,7 +2071,7 @@ export async function interactionsSuite(page) {
 
   // System must resolve to the same appearance as the native frame, even after
   // an explicit theme.
-  await page.click(".theme-options .theme-option:nth-child(1)");
+  await page.click(".theme-options button:nth-child(1)");
   await sleep(600);
   const systemTheme = await page.evaluate(`(function(){
     return {
@@ -2074,7 +2080,7 @@ export async function interactionsSuite(page) {
     };
   })()`);
   const systemWindow = await windowInfo(page);
-  await page.click(".theme-options .theme-option:nth-child(2)");
+  await page.click(".theme-options button:nth-child(2)");
   await sleep(500);
   checks.push(
     check(
@@ -2609,7 +2615,6 @@ export async function densitySuite(page) {
     ...(scanIdForTypes
       ? [["coverage", `#/scan/${scanIdForTypes}?tab=coverage`]]
       : []),
-    ["history", "#/history"],
     ["help", "#/help"],
     ["settings", "#/settings"],
   ];
@@ -4323,11 +4328,6 @@ export async function densitySuite(page) {
       selector: ".cleanup-page",
       head: ".cleanup-page .page-head",
     },
-    {
-      hash: "#/history",
-      selector: ".history-page",
-      head: ".history-page .page-head",
-    },
   ];
   if (scanId) {
     routes.push({
@@ -4542,12 +4542,12 @@ export async function densitySuite(page) {
   );
 
   await setWindowSize(page, 980, 640);
-  await goRoute(page, "#/history", ".history-page");
+  await openHistoryDialog(page, ".history-dialog");
   await sleep(400);
   const historyBefore = await page.evaluate(`(function(){
-    var pageScroll = document.querySelector('.history-page .page-scroll');
+    var pageScroll = document.querySelector('.history-dialog-content');
     var list = document.querySelector('.history-table');
-    var head = document.querySelector('.history-page .page-head');
+    var head = document.querySelector('.history-dialog-head');
     var overflow = list ? list.scrollHeight - list.clientHeight : null;
     if (list && overflow > 0) list.scrollTop = Math.min(200, overflow);
     return {
@@ -4560,7 +4560,7 @@ export async function densitySuite(page) {
   await sleep(250);
   const historyAfter = await page.evaluate(`(function(){
     var list = document.querySelector('.history-table');
-    var head = document.querySelector('.history-page .page-head');
+    var head = document.querySelector('.history-dialog-head');
     return { scrollTop: list ? list.scrollTop : null, headTop: head ? head.getBoundingClientRect().top : null };
   })()`);
   checks.push(
@@ -4627,7 +4627,7 @@ export async function densitySuite(page) {
   }
 
   await setWindowSize(page, 1440, 900);
-  await goRoute(page, "#/history", ".history-table");
+  await openHistoryDialog(page, ".history-table");
   await sleep(500);
   const historyData = (await appCommand(page, "history_list")) || [];
   const historyChanges = [...historyRunsByLocation(historyData).values()].map(
@@ -5245,8 +5245,7 @@ export async function densitySuite(page) {
         } : null;
       }(${JSON.stringify(livePath)}))`);
 
-      await goRoute(page, "#/history", ".history-table");
-      await reloadFor(page, ".history-table-row");
+      await openHistoryDialog(page, ".history-table-row");
       await sleep(500);
       liveState.history = await page.evaluate(`(function(path){
         var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
@@ -5308,8 +5307,7 @@ export async function densitySuite(page) {
         } : null;
       }(${JSON.stringify(livePath)}))`);
 
-      await goRoute(page, "#/history", ".history-table");
-      await reloadFor(page, ".history-table-row");
+      await openHistoryDialog(page, ".history-table-row");
       await sleep(500);
       liveState.historyWatching = await page.evaluate(`(function(path){
         var rows = Array.prototype.slice.call(document.querySelectorAll('.history-table-row'));
@@ -6309,7 +6307,7 @@ export async function rtlSuite(page) {
       var kind = document.querySelector('.search-result-figures small');
       var manage = document.querySelector('.search-index-note .text-button');
       var footer = document.querySelector('.search-footer');
-      var sources = Array.from(document.querySelectorAll('.search-source')).map(function(el){ return el.textContent.trim(); });
+      var sources = Array.from(document.querySelectorAll('.search-sources button')).map(function(el){ return el.textContent.trim(); });
       var input = document.querySelector('.search-bar input');
       return {
         meta: meta ? meta.innerText : null,
@@ -8027,13 +8025,16 @@ export async function controlsSuite(page) {
     ["apps", "#/apps", ".apps-page"],
     ["runtimes", "#/runtimes", ".runtimes-page"],
     ["debloat", "#/debloat", ".debloat-search"],
-    ["history", "#/history", ".history-page"],
   ]) {
     await goRoute(page, route, ready);
     await sleep(300);
     pillPages[name] = await page.evaluate(PILL_SURVEY);
     nestedCards[name] = await page.evaluate(NESTED_CARD_SURVEY);
   }
+  await openHistoryDialog(page, ".history-dialog");
+  await sleep(300);
+  pillPages.history = await page.evaluate(PILL_SURVEY);
+  nestedCards.history = await page.evaluate(NESTED_CARD_SURVEY);
   if (
     await page.evaluate(`(function(){
       var row = document.querySelector('.history-table-link');
@@ -8132,7 +8133,7 @@ async function desktopActionLog(page, clear) {
 /** An arrow cursor on chrome, rows, and options — never the browser hand. */
 async function desktopPointerChecks(page) {
   const checks = [];
-  await goRoute(page, "#/history", ".history-page");
+  await openHistoryDialog(page, ".history-dialog");
   await sleep(400);
   const cursors = await page.evaluate(`(function(){
     function cursor(selector) {

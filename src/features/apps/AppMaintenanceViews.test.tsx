@@ -3,16 +3,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import {
-  OrphanedLeftoversView,
-  SystemExtensionsView,
-} from "./AppMaintenanceViews";
+import { OrphanedLeftoversView } from "./AppMaintenanceViews";
 
 const apiMock = vi.hoisted(() => ({
   appsOrphanedLeftovers: vi.fn(),
-  appsExtensionsList: vi.fn(),
-  appsList: vi.fn(),
-  appsIcon: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -23,9 +17,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       appsOrphanedLeftovers: apiMock.appsOrphanedLeftovers,
-      appsExtensionsList: apiMock.appsExtensionsList,
-      appsList: apiMock.appsList,
-      appsIcon: apiMock.appsIcon,
     },
   };
 });
@@ -42,8 +33,6 @@ function renderWithQuery(node: React.ReactElement) {
 describe("AppMaintenanceViews", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
-    apiMock.appsList.mockResolvedValue([]);
-    apiMock.appsIcon.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -57,20 +46,6 @@ describe("AppMaintenanceViews", () => {
     const { container } = renderWithQuery(<OrphanedLeftoversView />);
     const panel = screen.getByRole("region", {
       name: i18n.t("apps.viewLeftovers"),
-    });
-    expect(panel).toHaveAttribute("aria-busy", "true");
-    expect(within(panel).getByRole("status")).toHaveTextContent(
-      i18n.t("apps.measuring"),
-    );
-    expect(container.querySelectorAll(".skeleton-row")).toHaveLength(6);
-    expect(container.querySelector(".inline-loading")).toBeNull();
-  });
-
-  it("renders skeleton rows while login items and extensions are loading", () => {
-    apiMock.appsExtensionsList.mockImplementation(() => new Promise(() => {}));
-    const { container } = renderWithQuery(<SystemExtensionsView />);
-    const panel = screen.getByRole("region", {
-      name: i18n.t("apps.viewExtensions"),
     });
     expect(panel).toHaveAttribute("aria-busy", "true");
     expect(within(panel).getByRole("status")).toHaveTextContent(
@@ -120,50 +95,5 @@ describe("AppMaintenanceViews", () => {
         .querySelector(".apps-maint-group-selected")
         ?.textContent?.replace(/[\u2066-\u2069]/g, ""),
     ).toBe("1 selected");
-  });
-
-  it("renders the matching host app icon for login items and extensions", async () => {
-    apiMock.appsList.mockResolvedValue([
-      {
-        id: "com.raycast.macos",
-        name: "Raycast",
-        version: "1.0",
-        publisher: null,
-        install_path: "/Applications/Raycast.app",
-        source: "app_bundle",
-        bundle_bytes: 100,
-        data_bytes: 0,
-        review_bytes: 0,
-        total_bytes: 100,
-        last_used: null,
-        running: false,
-        protected: false,
-        artifacts: [],
-      },
-    ]);
-    apiMock.appsIcon.mockResolvedValue("data:image/png;base64,abc");
-    apiMock.appsExtensionsList.mockResolvedValue([
-      {
-        id: "btm:com.raycast.macos.launcher",
-        name: "Raycast Launcher",
-        kind: "login_item",
-        scope: "user",
-        enabled: true,
-        toggleable: false,
-        removable: false,
-        path: "/Applications/Raycast.app/Contents/Library/LoginItems/Launcher.app",
-        detail: "com.raycast.macos.launcher",
-        bundle_id: "com.raycast.macos.launcher",
-      },
-    ]);
-
-    const { container } = renderWithQuery(<SystemExtensionsView />);
-    expect(await screen.findByText("Raycast Launcher")).toBeTruthy();
-    await screen.findByRole("list");
-    expect(apiMock.appsIcon).toHaveBeenCalledWith("com.raycast.macos", 64);
-    const img = container.querySelector(
-      ".apps-row-icon-img",
-    ) as HTMLImageElement | null;
-    expect(img?.getAttribute("src")).toBe("data:image/png;base64,abc");
   });
 });

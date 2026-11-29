@@ -715,19 +715,37 @@ const TreemapCanvas = memo(function TreemapCanvas({
 
 export default TreemapCanvas;
 
+const FIT_TEXT_CACHE_LIMIT = 4000;
+const fitTextCache = new Map<string, string>();
+
 function fitText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
 ): string {
   if (!text) return "";
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) low = mid;
-    else high = mid - 1;
+  const widthKey = Math.max(0, Math.floor(maxWidth));
+  const key = `${ctx.font}\0${widthKey}\0${text}`;
+  const cached = fitTextCache.get(key);
+  if (cached !== undefined) return cached;
+
+  let result: string;
+  if (ctx.measureText(text).width <= maxWidth) {
+    result = text;
+  } else {
+    let low = 0;
+    let high = text.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth)
+        low = mid;
+      else high = mid - 1;
+    }
+    result = `${text.slice(0, low)}…`;
   }
-  return `${text.slice(0, low)}…`;
+  if (fitTextCache.size >= FIT_TEXT_CACHE_LIMIT) {
+    fitTextCache.clear();
+  }
+  fitTextCache.set(key, result);
+  return result;
 }

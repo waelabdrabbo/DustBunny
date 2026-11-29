@@ -12,7 +12,7 @@ use crate::source::RemoteSpec;
 use crate::tree::{NewEntry, NodeId, Tree};
 use crate::{Error, Result};
 use crossbeam_channel::bounded;
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobSet, GlobSetBuilder};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
@@ -256,12 +256,7 @@ fn flush(
 
 fn build_globs(patterns: &[String]) -> Result<Arc<GlobSet>> {
     let mut builder = GlobSetBuilder::new();
-    for pattern in patterns {
-        let glob = Glob::new(pattern).map_err(|err| {
-            Error::InvalidPath(format!("invalid exclude pattern {pattern:?}: {err}"))
-        })?;
-        builder.add(glob);
-    }
+    crate::scan::add_exclude_patterns(&mut builder, patterns)?;
     builder
         .build()
         .map(Arc::new)

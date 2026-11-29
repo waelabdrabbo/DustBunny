@@ -13,6 +13,7 @@ import i18n from "@/i18n";
 import type {
   CleanupScan,
   CleanupSummaryRecord,
+  DiskHealth,
   HistoryEntry,
   VolumeInfo,
 } from "@/lib/types";
@@ -23,6 +24,7 @@ import HomePage from "./HomePage";
 const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
+  disksHealth: [] as DiskHealth[],
   cleanup: null as CleanupSummaryRecord | null,
   startScan: vi.fn(),
   pickFolder: vi.fn(),
@@ -57,6 +59,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         window_material: "solid",
       }),
       volumes: async () => feed.volumes,
+      disksHealth: async () => feed.disksHealth,
       historyList: async () => feed.history,
       cleanupLastSummary: async () => feed.cleanup,
       startScan: feed.startScan,
@@ -148,6 +151,7 @@ describe("HomePage scan actions", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.disksHealth = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
@@ -218,6 +222,7 @@ describe("HomePage access notice", () => {
     localStorage.clear();
     feed.history = [];
     feed.volumes = [];
+    feed.disksHealth = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.accessStatus.mockResolvedValue({
@@ -313,6 +318,7 @@ describe("HomePage disks", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.disksHealth = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
@@ -1005,6 +1011,7 @@ describe("HomePage start panel", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.volumes = [];
+    feed.disksHealth = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
@@ -1054,5 +1061,90 @@ describe("HomePage start panel", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Scan" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("HomePage S.M.A.R.T. health badges", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.disksHealth = [];
+    feed.cleanup = null;
+    feed.isTauri = true;
+  });
+
+  it("shows verified, warning, and failing badges and omits unavailable disks", async () => {
+    feed.volumes = [
+      volume("v1", "Macintosh HD", "/", 500 * GB, 200 * GB, {
+        id: "disk0",
+        name: "Apple SSD",
+        index: 1,
+      }),
+      volume("v2", "Work SSD", "/Volumes/Work", 1000 * GB, 600 * GB, {
+        id: "disk1",
+        name: "NVMe Scratch",
+        index: 2,
+      }),
+      volume("v3", "Archive", "/Volumes/Archive", 2000 * GB, 1200 * GB, {
+        id: "disk2",
+        name: "Old HDD",
+        index: 3,
+      }),
+      volume("v4", "USB Stick", "/Volumes/USB", 64 * GB, 10 * GB, {
+        id: "disk3",
+        name: "USB Drive",
+        index: 4,
+      }),
+    ];
+    feed.disksHealth = [
+      {
+        disk_id: "disk0",
+        status: "verified",
+        temperature_c: 36,
+        wear_used_pct: 5,
+        power_on_hours: 800,
+        critical_warning: false,
+        source: "diskutil",
+        checked_at: "2026-11-29T00:00:00Z",
+      },
+      {
+        disk_id: "disk1",
+        status: "warning",
+        temperature_c: 68,
+        wear_used_pct: 92,
+        power_on_hours: 4200,
+        critical_warning: false,
+        source: "smartctl",
+        checked_at: "2026-11-29T00:00:00Z",
+      },
+      {
+        disk_id: "disk2",
+        status: "failing",
+        temperature_c: 55,
+        wear_used_pct: 100,
+        power_on_hours: 12000,
+        critical_warning: true,
+        source: "smartctl",
+        checked_at: "2026-11-29T00:00:00Z",
+      },
+      {
+        disk_id: "disk3",
+        status: "unavailable",
+        temperature_c: null,
+        wear_used_pct: null,
+        power_on_hours: null,
+        critical_warning: false,
+        source: "diskutil",
+        checked_at: "2026-11-29T00:00:00Z",
+      },
+    ];
+
+    renderHome();
+
+    expect(await screen.findByText("Healthy")).toBeInTheDocument();
+    expect(await screen.findByText("Health warning")).toBeInTheDocument();
+    expect(await screen.findByText("Drive failing")).toBeInTheDocument();
+    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
   });
 });

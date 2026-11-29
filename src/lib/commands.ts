@@ -11,7 +11,6 @@ export type CommandId =
   | "cleanup"
   | "apps"
   | "debloat"
-  | "history"
   | "quick-look"
   | "reveal"
   | "copy-path"

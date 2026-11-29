@@ -36,6 +36,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       debloatApply: feed.debloatApply,
       debloatRestore: feed.debloatRestore,
       debloatRestoreAll: feed.debloatRestoreAll,
+      startupList: async () => [],
     },
   };
 });

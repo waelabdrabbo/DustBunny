@@ -6,7 +6,6 @@ import {
   BroomIcon,
   ChartPieSliceIcon,
   CircleHalfIcon,
-  ClockCounterClockwiseIcon,
   DatabaseIcon,
   FileIcon,
   FolderIcon,
@@ -58,6 +57,7 @@ import EmptyState from "@/components/EmptyState";
 import type { SearchHit, SearchSource } from "@/lib/types";
 
 import Button from "@/components/Button";
+import SegmentedControl from "@/components/SegmentedControl";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
@@ -167,16 +167,6 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         run: () => {
           setOpen(false);
           navigate("/debloat");
-        },
-      },
-      {
-        id: "goto-history",
-        label: t("nav.history"),
-        keywords: "history compare trend snapshots",
-        icon: ClockCounterClockwiseIcon,
-        run: () => {
-          setOpen(false);
-          navigate("/history");
         },
       },
       {
@@ -535,32 +525,33 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         </div>
 
         <div className="search-sources">
-          <button
-            type="button"
-            className={cn("search-source", source === "scan" && "is-active")}
-            aria-pressed={source === "scan"}
-            onClick={() => {
+          <SegmentedControl
+            label={t("search.launcher")}
+            value={source}
+            onChange={(next) => {
               pickedSource.current = true;
-              setSource("scan");
+              setSource(next);
+              if (next === "index") setScope(null);
               inputRef.current?.focus();
             }}
-          >
-            <ScanIcon size={13} /> {scanLabel}
-          </button>
-          <button
-            type="button"
-            className={cn("search-source", source === "index" && "is-active")}
-            aria-pressed={source === "index"}
-            onClick={() => {
-              pickedSource.current = true;
-              setSource("index");
-              setScope(null);
-              inputRef.current?.focus();
-            }}
-          >
-            <DatabaseIcon size={13} /> {t("search.allIndexed")}
-            {indexReady ? <span className="search-source-dot" /> : null}
-          </button>
+            options={[
+              {
+                value: "scan",
+                icon: <ScanIcon size={13} aria-hidden="true" />,
+                label: scanLabel,
+              },
+              {
+                value: "index",
+                icon: <DatabaseIcon size={13} aria-hidden="true" />,
+                label: (
+                  <>
+                    {t("search.allIndexed")}
+                    {indexReady ? <span className="search-source-dot" /> : null}
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
 
         {scope && source === "scan" ? (

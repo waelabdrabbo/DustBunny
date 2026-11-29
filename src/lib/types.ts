@@ -525,9 +525,23 @@ export interface Settings {
   low_disk_threshold_gb?: number;
   /** 0 turns cleanup reminders off; 7, 14, and 30 are the supported cadence. */
   maintenance_reminder_days?: number;
+  disk_health_enabled?: boolean;
   similar_media_options?: SimilarMediaOptions;
   scheduled_scan?: ScheduledScanConfig;
   hygiene_rules?: HygieneRule[];
+}
+
+export type HealthStatus = "verified" | "warning" | "failing" | "unavailable";
+
+export interface DiskHealth {
+  disk_id: string;
+  status: HealthStatus;
+  temperature_c: number | null;
+  wear_used_pct: number | null;
+  power_on_hours: number | null;
+  critical_warning: boolean;
+  source: string;
+  checked_at: string;
 }
 
 export type NotificationStatus = "granted" | "denied" | "prompt" | "unknown";
@@ -559,6 +573,7 @@ export type CleanupCategory =
   | "old_files"
   | "duplicates"
   | "structural"
+  | "cloud_local_copies"
   | "large_files"
   | "trash"
   | "manual";
@@ -924,6 +939,28 @@ export interface CleanupResult {
   bytes: number;
   errors: Array<{ path: string; message: string }>;
   finished_at: string;
+}
+
+export type ArchiveFormat = "zip" | "tar_zst";
+
+export interface ReclaimProgress {
+  op_id: string;
+  kind: "offload" | "archive" | "evict";
+  current_path: string;
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  finished: boolean;
+  canceled: boolean;
+}
+
+export interface ReclaimResult {
+  op_id: string;
+  bytes_reclaimed: number;
+  destination_path: string | null;
+  trashed_originals: boolean;
+  warnings: string[];
 }
 
 export type AppArtifactKind =
@@ -1428,6 +1465,57 @@ export interface DebloatOverview {
   baseline: DebloatBaselineView[];
   history: DebloatHistoryRecord[];
   generated_at: string;
+}
+
+export type StartupKind =
+  | "mac_launch_agent"
+  | "mac_launch_daemon"
+  | "mac_login_item"
+  | "windows_run_key"
+  | "windows_startup_folder"
+  | "windows_scheduled_task"
+  | "linux_autostart"
+  | "linux_user_systemd";
+
+export type StartupScope = "user" | "system";
+
+export interface StartupItem {
+  id: string;
+  label: string;
+  app_name: string | null;
+  kind: StartupKind;
+  scope: StartupScope;
+  enabled: boolean;
+  orphaned: boolean;
+  requires_admin: boolean;
+  definition_path: string;
+  executable_path: string | null;
+  run_at_load: boolean;
+  keep_alive: boolean;
+}
+
+export interface StartupChangeRequest {
+  id: string;
+  enabled: boolean;
+}
+
+export interface StartupPlanItem {
+  id: string;
+  label: string;
+  app_name: string | null;
+  kind: StartupKind;
+  scope: StartupScope;
+  current_enabled: boolean;
+  desired_enabled: boolean;
+  requires_admin: boolean;
+  definition_path: string;
+  action_summary: string;
+}
+
+export interface StartupPlan {
+  token: string;
+  items: StartupPlanItem[];
+  requires_admin: boolean;
 }
 
 export interface DebloatPlanItem {

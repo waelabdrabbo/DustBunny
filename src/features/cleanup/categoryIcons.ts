@@ -1,5 +1,6 @@
 import {
   ClockIcon,
+  CloudArrowUpIcon,
   CodeIcon,
   CopyIcon,
   CpuIcon,
@@ -29,6 +30,7 @@ export const categoryIcon: Record<CleanupCategory, PhosphorIcon> = {
   old_files: ClockIcon,
   duplicates: CopyIcon,
   structural: FolderSimpleDashedIcon,
+  cloud_local_copies: CloudArrowUpIcon,
   large_files: HardDriveIcon,
   trash: TrashIcon,
   manual: TrashIcon,

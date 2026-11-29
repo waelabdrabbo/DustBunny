@@ -233,6 +233,81 @@ fn valid_systemd_unit(unit: &str) -> bool {
             || unit.ends_with(".path"))
 }
 
+const ALLOWED_GSETTINGS_SCHEMAS: &[&str] = &[
+    "org.gnome.desktop.privacy",
+    "org.gnome.desktop.interface",
+    "org.gnome.desktop.search-providers",
+];
+
+fn valid_gsettings(schema: &str, key: &str, value: &str) -> Option<String> {
+    if !ALLOWED_GSETTINGS_SCHEMAS.contains(&schema) {
+        return Some(format!(
+            "gsettings schema {schema} is outside the allowlisted desktop schemas."
+        ));
+    }
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        return Some(format!("Invalid gsettings key: {key}"));
+    }
+    if value.is_empty() || value.len() > 64 || value.contains('\n') || value.contains('\0') {
+        return Some("Invalid gsettings value.".to_owned());
+    }
+    None
+}
+
+fn valid_kwriteconfig(file: &str, group: &str, key: &str, value: &str) -> Option<String> {
+    let safe_name = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && !s.contains("..")
+            && !s.contains('/')
+            && !s.contains('\\')
+            && s.chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    };
+    if !safe_name(file) {
+        return Some(format!("Invalid kwriteconfig file name: {file}"));
+    }
+    if !safe_name(group) || !safe_name(key) {
+        return Some(format!("Invalid kwriteconfig group/key: {group}/{key}"));
+    }
+    if value.is_empty() || value.len() > 64 || value.contains('\n') || value.contains('\0') {
+        return Some("Invalid kwriteconfig value.".to_owned());
+    }
+    None
+}
+
+fn valid_size_token(size: &str) -> bool {
+    let bytes = size.as_bytes();
+    if bytes.len() < 2 || bytes.len() > 16 {
+        return false;
+    }
+    let unit = *bytes.last().unwrap();
+    matches!(unit, b'K' | b'M' | b'G')
+        && bytes[..bytes.len() - 1].iter().all(|b| b.is_ascii_digit())
+}
+
+fn valid_journald_dropin(name: &str, max_use: &str) -> Option<String> {
+    if !name.ends_with(".conf")
+        || name.len() > 80
+        || name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    {
+        return Some(format!("Invalid journald drop-in file name: {name}"));
+    }
+    if !valid_size_token(max_use) {
+        return Some(format!("Invalid journald size token: {max_use}"));
+    }
+    None
+}
+
 fn lower(value: &str) -> String {
     value.to_ascii_lowercase()
 }
@@ -468,6 +543,23 @@ pub fn operation_problem(tweak: &Tweak) -> Option<String> {
                 }
                 protected_linux_unit(&unit_op.unit)
             }
+            LinuxOperation::GSettings(gs) => {
+                valid_gsettings(&gs.schema, &gs.key, &gs.applied_value)
+            }
+            LinuxOperation::KWriteConfig(kw) => {
+                valid_kwriteconfig(&kw.file, &kw.group, &kw.key, &kw.applied_value)
+            }
+            LinuxOperation::JournaldDropIn(jd) => valid_journald_dropin(&jd.name, &jd.max_use),
+            LinuxOperation::JournalVacuum(jv) => {
+                if !valid_size_token(&jv.max_size) {
+                    Some(format!("Invalid journal vacuum size: {}", jv.max_size))
+                } else {
+                    None
+                }
+            }
+            LinuxOperation::FlatpakRemoveUnused
+            | LinuxOperation::PackageCacheClean(_)
+            | LinuxOperation::ThumbnailCacheClean => None,
         },
         (Operation::MacOs(_), _) => Some("macOS operation in a non-macOS catalog.".to_owned()),
         (Operation::Windows(_), _) => {
@@ -491,6 +583,17 @@ pub fn expected_admin(tweak: &Tweak) -> bool {
         Operation::Windows(WindowsOperation::Startup(op)) => op.hive == RegistryHive::LocalMachine,
         Operation::Windows(WindowsOperation::PowerPlan(_)) => false,
         Operation::Linux(LinuxOperation::SystemdUnit(op)) => op.scope == SystemdScope::System,
+        Operation::Linux(
+            LinuxOperation::GSettings(_)
+            | LinuxOperation::KWriteConfig(_)
+            | LinuxOperation::FlatpakRemoveUnused
+            | LinuxOperation::ThumbnailCacheClean,
+        ) => false,
+        Operation::Linux(
+            LinuxOperation::JournaldDropIn(_)
+            | LinuxOperation::PackageCacheClean(_)
+            | LinuxOperation::JournalVacuum(_),
+        ) => true,
     }
 }
 
@@ -583,6 +686,66 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
         }
     }
     Ok(())
+}
+
+const PROTECTED_STARTUP_VENDORS: &[&str] = &[
+    "crowdstrike",
+    "sentinelone",
+    "carbonblack",
+    "sophos",
+    "malwarebytes",
+    "norton",
+    "symantec",
+    "mcafee",
+    "kaspersky",
+    "bitdefender",
+    "eset",
+    "littlesnitch",
+    "obdev.littlesnitch",
+    "tailscale",
+    "wireguard",
+    "mullvad",
+    "openvpn",
+    "cisco.anyconnect",
+    "paloaltonetworks",
+    "fortinet",
+    "defender",
+    "securityhealth",
+    "windowsdefender",
+    "bitlocker",
+];
+
+pub fn is_protected_startup_item(item: &crate::startup::StartupItem) -> bool {
+    let label_lower = lower(&item.label);
+    let path_lower = lower(&item.definition_path);
+    let exec_lower = item
+        .executable_path
+        .as_deref()
+        .map(lower)
+        .unwrap_or_default();
+
+    if label_lower.starts_with("com.apple.")
+        || path_lower.starts_with("/system/library/")
+        || path_lower.starts_with("/system/cryptexes/")
+        || path_lower.contains("\\microsoft\\windows\\")
+    {
+        return true;
+    }
+
+    if protected_mac_label(&item.label).is_some()
+        || protected_linux_unit(&item.label).is_some()
+        || protected_windows_service(&item.label).is_some()
+    {
+        return true;
+    }
+
+    for token in PROTECTED_STARTUP_VENDORS {
+        if label_lower.contains(token) || path_lower.contains(token) || exec_lower.contains(token) {
+            return true;
+        }
+    }
+
+    false
 }
 
 #[cfg(test)]

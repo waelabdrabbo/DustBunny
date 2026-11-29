@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -9,6 +9,7 @@ import ScanSettingsDialog from "./ScanSettingsDialog";
 const state = vi.hoisted(() => ({
   settings: null as unknown as Settings,
   saved: null as Settings | null,
+  pickedFolder: null as string | null,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -22,6 +23,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         state.saved = next;
         return next;
       },
+      pickFolder: async () => state.pickedFolder,
     },
   };
 });
@@ -71,6 +73,7 @@ describe("ScanSettingsDialog", () => {
     await i18n.changeLanguage("en");
     state.settings = settings();
     state.saved = null;
+    state.pickedFolder = null;
   });
 
   it("shows the scanning options from Settings", async () => {
@@ -91,27 +94,43 @@ describe("ScanSettingsDialog", () => {
         name: "Keep scan results live after completion",
       }),
     ).toBeChecked();
-    expect(screen.getByLabelText("Exclude patterns")).toHaveValue(
-      "**/node_modules/**",
-    );
-    expect(screen.getByLabelText("Exclude patterns")).toHaveAttribute(
-      "placeholder",
-      "**/node_modules/**\n**/.git/objects/**",
+    expect(screen.getByText("**/node_modules/**")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "node_modules" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: ".git" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
     );
   });
 
-  it("saves edits with the rest of the settings and closes", async () => {
+  it("toggles presets, adds folders and custom rules, validates globs, and saves", async () => {
+    const user = userEvent.setup();
+    state.pickedFolder = "/Users/demo/VMs";
     const { trigger } = renderDialog();
-    await userEvent.click(trigger);
+    await user.click(trigger);
     await screen.findByRole("switch", { name: "Include hidden files" });
 
-    await userEvent.click(
+    await user.click(
       screen.getByRole("switch", { name: "Include hidden files" }),
     );
-    fireEvent.change(screen.getByLabelText("Exclude patterns"), {
-      target: { value: "**/target/**\n\n  **/.git/**  " },
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "node_modules" }));
+    expect(screen.queryByText("**/node_modules/**")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: ".git" }));
+    await user.click(
+      screen.getByRole("button", { name: "Choose folder to exclude" }),
+    );
+
+    const input = screen.getByLabelText("Exclude patterns");
+    await user.type(input, "[[bad{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent(/unclosed/i);
+
+    await user.clear(input);
+    await user.type(input, "*.tmp{Enter}");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -120,10 +139,28 @@ describe("ScanSettingsDialog", () => {
       include_hidden: false,
       cross_filesystems: false,
       live_updates: true,
-      exclude_patterns: ["**/target/**", "**/.git/**"],
+      exclude_patterns: [".git", "/Users/demo/VMs", "*.tmp"],
       theme: "system",
       max_snapshots: 25,
     });
+  });
+
+  it("removes an individual exclude rule", async () => {
+    const user = userEvent.setup();
+    const { trigger } = renderDialog();
+    await user.click(trigger);
+    await screen.findByText("**/node_modules/**");
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove **/node_modules/**" }),
+    );
+    expect(screen.queryByText("**/node_modules/**")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(state.saved?.exclude_patterns).toEqual([]);
   });
 
   it("returns focus to its trigger when dismissed", async () => {

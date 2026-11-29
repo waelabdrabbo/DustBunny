@@ -77,6 +77,7 @@ pub struct Settings {
     pub low_disk_threshold_pct: u8,
     pub low_disk_threshold_gb: u32,
     pub maintenance_reminder_days: u32,
+    pub disk_health_enabled: bool,
     pub scheduled_scan: ScheduledScanConfig,
     pub hygiene_rules: Vec<HygieneRule>,
 }
@@ -119,6 +120,7 @@ impl Default for Settings {
             low_disk_threshold_pct: 10,
             low_disk_threshold_gb: 15,
             maintenance_reminder_days: 0,
+            disk_health_enabled: true,
             scheduled_scan: ScheduledScanConfig::default(),
             hygiene_rules: Vec::new(),
         }
