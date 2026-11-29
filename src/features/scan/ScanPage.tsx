@@ -28,7 +28,6 @@ import {
   buildFilteredRowsNode,
   buildGroupLayoutNode,
   groupPageLimit,
-  type FilteredRemainder,
   type MoreGroupFrame,
 } from "@/lib/moreGroup";
 import {
@@ -81,11 +80,11 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
-import type { ChartLens, ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
+import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
-import Inspector from "./Inspector";
+import Inspector, { type InspectorFilterState } from "./Inspector";
 import ScanListView, { ListSortSelect } from "./ScanListView";
 import { useFilterMatches, useListSort } from "./listItems";
 import SearchField from "@/components/SearchField";
@@ -138,14 +137,17 @@ export default function ScanPage() {
   >(chart);
   const listSort = useListSort();
   const [chartFilterExpr, setChartFilterExpr] = useState("");
-  const [panelFilter, setPanelFilter] = useState("");
-  const [panelRows, setPanelRows] = useState<NodeRow[]>([]);
-  const [panelMore, setPanelMore] = useState<FilteredRemainder | null>(null);
-  const handlePanelRows = useCallback(
-    (rows: NodeRow[], remainder: FilteredRemainder | null) => {
-      setPanelRows(rows);
-      setPanelMore(remainder);
-    },
+  const [panelFilter, setPanelFilter] = useState<InspectorFilterState>({
+    text: "",
+    rows: [],
+    remainder: null,
+  });
+  const handlePanelFilter = useCallback(
+    (filter: InspectorFilterState) => setPanelFilter(filter),
+    [],
+  );
+  const handlePanelFilterText = useCallback(
+    (text: string) => setPanelFilter({ text, rows: [], remainder: null }),
     [],
   );
   const [hintDismissed, setHintDismissed] = useState(false);
@@ -810,7 +812,7 @@ export default function ScanPage() {
       focusDisplay,
     ],
   );
-  const activeChartFilter = listView ? chartFilterExpr : panelFilter;
+  const activeChartFilter = listView ? chartFilterExpr : panelFilter.text;
   const filteredChart = useMemo(() => {
     const base = chartFocus ?? focusDisplay;
     if (!base) return null;
@@ -820,9 +822,9 @@ export default function ScanPage() {
     if (listView || rightPane !== "items" || hiddenFocus) return null;
     if (groupStack.length > 0) return null;
     if (activeChartFilter.trim() === "" || !focusDisplay) return null;
-    if (!panelMore && panelRows.length === 0) return null;
+    if (!panelFilter.remainder && panelFilter.rows.length === 0) return null;
     const base = filteredChart?.node ?? focusDisplay;
-    return buildFilteredRowsNode(base, panelRows, panelMore);
+    return buildFilteredRowsNode(base, panelFilter.rows, panelFilter.remainder);
   }, [
     listView,
     rightPane,
@@ -830,8 +832,7 @@ export default function ScanPage() {
     groupStack.length,
     activeChartFilter,
     focusDisplay,
-    panelMore,
-    panelRows,
+    panelFilter,
     filteredChart,
   ]);
   const displayChartNode =
@@ -1841,7 +1842,7 @@ export default function ScanPage() {
                   onHoverId={setHoveredNodeId}
                   externalSelection={chartSelection}
                   onSelectionIdsChange={setSelectedIds}
-                  onFilterChange={setPanelFilter}
+                  onFilterChange={handlePanelFilterText}
                   swatchById={swatchById}
                   extIdByExt={extIdByExt}
                   chartCarrying={Boolean(chartCarry)}
@@ -1910,8 +1911,7 @@ export default function ScanPage() {
                   onHoverId={setHoveredNodeId}
                   externalSelection={chartSelection}
                   onSelectionIdsChange={setSelectedIds}
-                  onFilterChange={setPanelFilter}
-                  onRowsChange={handlePanelRows}
+                  onFilterChange={handlePanelFilter}
                   swatchById={swatchById}
                   chartCarrying={Boolean(chartCarry)}
                   chartOverTray={chartOverTray}

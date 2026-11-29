@@ -26,6 +26,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { FILTER_SETTLE_MS } from "@/lib/chartFilter";
 import { copyPaths } from "@/lib/clipboard";
 import { registerCommand } from "@/lib/commands";
 import { confirmDestructive } from "@/lib/confirm";
@@ -640,11 +641,19 @@ function ExtensionsList({
   const { t } = useTranslation();
   const theme = useResolvedTheme();
   const [filter, setFilter] = useState("");
+  const [settledFilter, setSettledFilter] = useState("");
   const [sort, setSort] = useState<ExtSort>("size");
 
   useEffect(() => {
-    onFilterChange?.(filter);
-  }, [filter, onFilterChange]);
+    const timer = window.setTimeout(
+      () => setSettledFilter(filter),
+      FILTER_SETTLE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [filter]);
+  useEffect(() => {
+    onFilterChange?.(settledFilter);
+  }, [settledFilter, onFilterChange]);
   useEffect(() => () => onFilterChange?.(""), [onFilterChange]);
 
   const effectiveSort: ExtSort =

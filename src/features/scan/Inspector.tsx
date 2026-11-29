@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { toScanFilterClauses } from "@/lib/chartFilter";
+import { FILTER_SETTLE_MS, toScanFilterClauses } from "@/lib/chartFilter";
 import {
   ArrowUpRightIcon,
   CaretRightIcon,
@@ -62,6 +62,14 @@ import { useQueuedRows, useTrashQueue } from "./trashQueue";
 import { rowBytes, useRowActions, useRowCommands } from "./useRowActions";
 import { useRowCarry } from "./useRowCarry";
 
+/** The settled filter text and the listing it answered with. */
+export interface InspectorFilterState {
+  text: string;
+  rows: NodeRow[];
+  /** Matches the capped listing folds into the chart's remainder slice. */
+  remainder: FilteredRemainder | null;
+}
+
 interface Props {
   scanId: string;
   focus: LayoutNode;
@@ -74,10 +82,8 @@ interface Props {
   onHoverId?: (id: number | null) => void;
   externalSelection?: { id: number | null; token: number } | null;
   onSelectionIdsChange?: (ids: number[]) => void;
-  /** Reports the filter text, so the chart narrows to the same items. */
-  onFilterChange?: (value: string) => void;
-  /** Reports the fetched rows and the matches the capped listing hides. */
-  onRowsChange?: (rows: NodeRow[], remainder: FilteredRemainder | null) => void;
+  /** Reports the settled filter and its matches together, so the chart narrows once. */
+  onFilterChange?: (filter: InspectorFilterState) => void;
   swatchById?: ReadonlyMap<number, string>;
   chartCarrying?: boolean;
   chartOverTray?: boolean;
@@ -147,7 +153,6 @@ export default function Inspector({
   externalSelection = null,
   onSelectionIdsChange,
   onFilterChange,
-  onRowsChange,
   swatchById,
   chartCarrying = false,
   chartOverTray = false,
@@ -179,7 +184,10 @@ export default function Inspector({
   const [limit, setLimit] = useState(120);
   const [showAllMatches, setShowAllMatches] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSettledFilter(filterText), 180);
+    const timer = window.setTimeout(
+      () => setSettledFilter(filterText),
+      FILTER_SETTLE_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [filterText]);
   const settledTrimmed = settledFilter.trim();
@@ -202,15 +210,16 @@ export default function Inspector({
   const scope = `${scanId}:${queryNodeId}`;
   useEffect(() => {
     setFilterText("");
+    setSettledFilter("");
     setShowAllMatches(false);
   }, [scope]);
   useEffect(() => {
     setShowAllMatches(false);
   }, [filterText]);
-  useEffect(() => {
-    onFilterChange?.(filterText);
-  }, [filterText, onFilterChange]);
-  useEffect(() => () => onFilterChange?.(""), [onFilterChange]);
+  useEffect(
+    () => () => onFilterChange?.({ text: "", rows: [], remainder: null }),
+    [onFilterChange],
+  );
   const queued = useQueuedRows(scanId);
   const addQueued = useTrashQueue((state) => state.add);
   const children = useQuery({
@@ -331,13 +340,28 @@ export default function Inspector({
     [filterCapped, filterCap, rows],
   );
   useEffect(() => {
-    onRowsChange?.(
-      rows ?? [],
-      filterCapped
+    if (!onFilterChange || filtering) return;
+    onFilterChange({ text: settledFilter, rows: [], remainder: null });
+  }, [onFilterChange, filtering, settledFilter]);
+  useEffect(() => {
+    if (!onFilterChange || !filtering || !children.data) return;
+    onFilterChange({
+      text: settledFilter,
+      rows: children.data.rows,
+      remainder: filterCapped
         ? { ids: hiddenIds, count: hiddenMatches, bytes: hiddenBytes }
         : null,
-    );
-  }, [rows, filterCapped, hiddenIds, hiddenMatches, hiddenBytes, onRowsChange]);
+    });
+  }, [
+    onFilterChange,
+    filtering,
+    settledFilter,
+    children.data,
+    filterCapped,
+    hiddenIds,
+    hiddenMatches,
+    hiddenBytes,
+  ]);
   const order = useMemo(() => visibleRows.map((row) => row.id), [visibleRows]);
   const rowsById = useMemo(
     () => new Map(visibleRows.map((row) => [row.id, row])),

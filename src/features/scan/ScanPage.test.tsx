@@ -17,6 +17,8 @@ import type {
 } from "@/lib/types";
 import ScanPage from "./ScanPage";
 
+const chartFrames = vi.hoisted(() => [] as string[]);
+
 vi.mock("@/charts/SunburstCanvas", () => ({
   default: ({
     focus,
@@ -28,34 +30,48 @@ vi.mock("@/charts/SunburstCanvas", () => ({
     centerCaption?: string;
     onFocus: (id: number) => void;
     onReveal?: (id: number) => void;
-  }) => (
-    <div data-testid="sunburst">
-      <button type="button" onClick={() => onReveal?.(99)}>
-        reveal-chart-file
-      </button>
-      {centerCaption ? (
-        <span data-testid="chart-caption">{centerCaption}</span>
-      ) : null}
-      <span data-testid="chart-children">
-        {focus.children
-          .map(
-            (child) =>
-              `${child.is_other ? `more-${child.other_count}` : child.name}:${child.allocated}`,
-          )
-          .join("|")}
-      </span>
-      {focus.children.map((child) => (
-        <button key={child.id} type="button" onClick={() => onFocus(child.id)}>
-          drill-{child.name}
+  }) => {
+    chartFrames.push(
+      focus.children
+        .map(
+          (child) =>
+            `${child.is_other ? "more" : child.name}:${child.allocated}`,
+        )
+        .join("|"),
+    );
+    return (
+      <div data-testid="sunburst">
+        <button type="button" onClick={() => onReveal?.(99)}>
+          reveal-chart-file
         </button>
-      ))}
-      {focus.children.some((child) => child.id === -1) ? (
-        <button type="button" onClick={() => onFocus(-1)}>
-          open-hidden
-        </button>
-      ) : null}
-    </div>
-  ),
+        {centerCaption ? (
+          <span data-testid="chart-caption">{centerCaption}</span>
+        ) : null}
+        <span data-testid="chart-children">
+          {focus.children
+            .map(
+              (child) =>
+                `${child.is_other ? `more-${child.other_count}` : child.name}:${child.allocated}`,
+            )
+            .join("|")}
+        </span>
+        {focus.children.map((child) => (
+          <button
+            key={child.id}
+            type="button"
+            onClick={() => onFocus(child.id)}
+          >
+            drill-{child.name}
+          </button>
+        ))}
+        {focus.children.some((child) => child.id === -1) ? (
+          <button type="button" onClick={() => onFocus(-1)}>
+            open-hidden
+          </button>
+        ) : null}
+      </div>
+    );
+  },
 }));
 vi.mock("@/charts/TreemapCanvas", () => ({
   default: () => <div data-testid="treemap" />,
@@ -83,7 +99,7 @@ const feed = vi.hoisted(() => ({
   cleanupError: false,
   cleanupCalls: 0,
   volumes: [] as VolumeInfo[],
-  coverage: null as unknown as CoverageReport,
+  coverage: null as CoverageReport | null,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -624,6 +640,39 @@ describe("ScanPage filter", () => {
         "match-101:1000|match-102:1000|more-4:4000",
       ),
     );
+  });
+
+  it("does not narrow the chart through unsettled filter text", async () => {
+    const layout = makeLayout("complete");
+    const base = layout.focus.children[0]!;
+    layout.focus.children = [
+      { ...base, id: 2, name: "daisy.bin" },
+      { ...base, id: 3, name: "media" },
+    ];
+    feed.layout = layout;
+    feed.coverage = null;
+    childrenMock.rows = [];
+    renderScanPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("chart-children")).toHaveTextContent(
+        "daisy.bin:2048|media:2048",
+      ),
+    );
+    chartFrames.length = 0;
+    const input = screen.getByPlaceholderText(/Filter this folder/i);
+    fireEvent.change(input, { target: { value: "d" } });
+    fireEvent.change(input, { target: { value: "da" } });
+    fireEvent.change(input, { target: { value: "dad" } });
+
+    await waitFor(() =>
+      expect(document.querySelector(".chart-empty")).toHaveTextContent(
+        "No items match this filter",
+      ),
+    );
+    expect(
+      chartFrames.filter((frame) => frame !== "daisy.bin:2048|media:2048"),
+    ).toEqual([]);
   });
 });
 

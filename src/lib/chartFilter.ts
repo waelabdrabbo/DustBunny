@@ -21,6 +21,9 @@ export interface FilteredLayoutResult {
   active: boolean;
 }
 
+/** How long typing pauses before a filter walks the folder again. */
+export const FILTER_SETTLE_MS = 180;
+
 const SIZE_RE =
   /^([<>]=?)(\d+(?:\.\d+)?)\s*(b|kb|kib|k|mb|mib|m|gb|gib|g|tb|tib|t)?$/i;
 const AGE_RE = /^([<>]=?)(\d+(?:\.\d+)?)\s*(m|min|h|hr|d|w|mo|y)$/i;

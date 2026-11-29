@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { toScanFilterClauses } from "@/lib/chartFilter";
+import { FILTER_SETTLE_MS, toScanFilterClauses } from "@/lib/chartFilter";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import {
   EMPTY_SELECTION,
@@ -253,9 +253,6 @@ export function hitRow(hit: SearchHit): NodeRow {
     is_dir: hit.is_dir,
   };
 }
-
-/** How long typing pauses before the filter walks the folder again. */
-const FILTER_SETTLE_MS = 180;
 
 /**
  * Every entry under `nodeId` that matches the chart filter, from the whole

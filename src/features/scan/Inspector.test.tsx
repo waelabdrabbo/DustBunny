@@ -155,8 +155,8 @@ function inspectorTree(
     onFocus?: () => void;
     onReveal?: () => void;
     onHoverId?: (id: number | null) => void;
-    onRowsChange?: NonNullable<
-      ComponentProps<typeof Inspector>["onRowsChange"]
+    onFilterChange?: NonNullable<
+      ComponentProps<typeof Inspector>["onFilterChange"]
     >;
     pageSlice?: ComponentProps<typeof Inspector>["pageSlice"];
   } = {},
@@ -170,7 +170,7 @@ function inspectorTree(
     onFocus = () => {},
     onReveal = () => {},
     onHoverId,
-    onRowsChange,
+    onFilterChange,
     pageSlice = null,
   } = options;
   return (
@@ -186,7 +186,7 @@ function inspectorTree(
           onFocus={onFocus}
           onReveal={onReveal}
           onHoverId={onHoverId}
-          onRowsChange={onRowsChange}
+          onFilterChange={onFilterChange}
           pageSlice={pageSlice}
         />
         <ConfirmDialog />
@@ -523,13 +523,13 @@ describe("Inspector", () => {
   it("reports the matches the cap hides to the chart", async () => {
     const user = userEvent.setup();
     const matches = matchingRows();
-    const onRowsChange = vi.fn();
+    const onFilterChange = vi.fn();
     const onHoverId = vi.fn();
     apiMock.scanChildrenFiltered.mockResolvedValue(
       childrenPage(matches, { total: matches.length, total_bytes: 21_000 }),
     );
     renderInspectorWith({
-      onRowsChange,
+      onFilterChange,
       onHoverId,
       pageSlice: {
         nodeId: 1,
@@ -547,10 +547,10 @@ describe("Inspector", () => {
     const more = await screen.findByRole("button", { name: /4 more/i });
 
     await waitFor(() => {
-      expect(onRowsChange).toHaveBeenLastCalledWith(matches, {
-        ids: [22, 23, 24, 25],
-        count: 4,
-        bytes: 10_000,
+      expect(onFilterChange).toHaveBeenLastCalledWith({
+        text: "match",
+        rows: matches,
+        remainder: { ids: [22, 23, 24, 25], count: 4, bytes: 10_000 },
       });
     });
 
@@ -561,7 +561,11 @@ describe("Inspector", () => {
 
     await user.click(more);
     await waitFor(() => {
-      expect(onRowsChange).toHaveBeenLastCalledWith(matches, null);
+      expect(onFilterChange).toHaveBeenLastCalledWith({
+        text: "match",
+        rows: matches,
+        remainder: null,
+      });
     });
   });
 
