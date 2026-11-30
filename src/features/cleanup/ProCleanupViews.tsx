@@ -15,12 +15,13 @@ import {
   HardDrivesIcon,
   PlayIcon,
   PlusIcon,
+  PowerIcon,
   ShieldWarningIcon,
   TrashIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -36,6 +37,7 @@ import type {
   DomainKind,
   HygieneRule,
   HygieneRulePreview,
+  InstalledAppRecord,
   RuleAction,
   ScheduledScanConfig,
   Settings,
@@ -53,10 +55,13 @@ import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
 import SelectionBar from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
+import Skeleton from "@/components/Skeleton";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import TextField from "@/components/TextField";
 import Toolbar from "@/components/Toolbar";
+import Tooltip from "@/components/Tooltip";
+import AppIcon from "@/features/apps/AppIcon";
 
 type DomainFilter = "all" | DomainKind;
 
@@ -80,6 +85,24 @@ function domainIcon(kind: DomainKind) {
   }
 }
 
+function normalizedAppName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** The installed app behind a browser, matched by display name. */
+function findInstalledApp(
+  apps: InstalledAppRecord[],
+  name: string,
+): InstalledAppRecord | undefined {
+  const wanted = normalizedAppName(name);
+  if (!wanted) return undefined;
+  const same = apps.filter((app) => normalizedAppName(app.name) === wanted);
+  return (
+    same[0] ??
+    apps.find((app) => normalizedAppName(app.name).startsWith(wanted))
+  );
+}
+
 export function DomainCleanersView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -92,6 +115,16 @@ export function DomainCleanersView() {
   const scan = useQuery({
     queryKey: ["domainCleaners", includeSystemWide],
     queryFn: () => api.domainCleanersScan(includeSystemWide),
+  });
+
+  // Browser groups carry the app's identity and quit control, so the installed
+  // apps list backs the icons and the running-app lookup.
+  const appsQuery = useQuery({
+    queryKey: ["apps"],
+    queryFn: () => api.appsList(false),
+    enabled: isTauri(),
+    staleTime: 60_000,
+    retry: false,
   });
 
   const visibleItems = useMemo(() => {
@@ -180,6 +213,35 @@ export function DomainCleanersView() {
     },
   });
 
+  const quitApp = useMutation({
+    mutationFn: (app: InstalledAppRecord) => api.appsQuit(app.id),
+    onSuccess: (updated, app) => {
+      queryClient.setQueryData<InstalledAppRecord[]>(["apps"], (current) =>
+        current?.map((entry) => (entry.id === updated.id ? updated : entry)),
+      );
+      if (updated.running) {
+        toast({
+          title: t("apps.quit"),
+          message: t("apps.quitStillRunning", { name: app.name }),
+          tone: "neutral",
+        });
+        return;
+      }
+      toast({
+        title: t("apps.quitSuccess", { name: app.name }),
+        tone: "success",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["domainCleaners"] });
+    },
+    onError: (err) => {
+      toast({
+        title: t("errors.generic"),
+        message: errorMessage(err),
+        tone: "danger",
+      });
+    },
+  });
+
   const runClean = async (permanent: boolean) => {
     if (selectedItems.length === 0 || execute.isPending) return;
     const hasElevated = selectedItems.some((i) => i.requires_elevation);
@@ -214,70 +276,71 @@ export function DomainCleanersView() {
         aria-label={t("cleanup.tabDomains")}
         aria-busy={scan.isLoading || undefined}
       >
-        <Toolbar className="pro-cleanup-panel-head">
-          <SegmentedControl
-            label={t("cleanup.domainFilterLabel")}
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: "all", label: t("cleanup.filterAll") },
-              { value: "browser", label: t("cleanup.domainBrowsers") },
-              { value: "messaging", label: t("cleanup.domainMessaging") },
-              { value: "ios_backup", label: t("cleanup.domainIosBackups") },
-              { value: "system_wide", label: t("cleanup.domainSystemWide") },
-            ]}
-          />
-          <div className="pro-cleanup-toolbar-end">
-            <label className="pro-cleanup-toggle">
-              <Checkbox
-                checked={includeSystemWide}
-                onChange={(e) => {
-                  setIncludeSystemWide(e.target.checked);
-                  if (e.target.checked && filter !== "all") {
-                    setFilter("system_wide");
-                  }
-                }}
-                aria-label={t("cleanup.includeSystemWide")}
-              />
-              <span>{t("cleanup.includeSystemWide")}</span>
-            </label>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={selectAllSafe}
-              disabled={visibleItems.length === 0}
-            >
-              {t("cleanup.selectSafe")}
-            </Button>
-            <IconButton
-              type="button"
-              size="sm"
-              label={t("common.refresh")}
-              disabled={scan.isFetching}
-              onClick={() => void scan.refetch()}
-            >
-              {scan.isFetching ? (
-                <Spinner size={12} />
-              ) : (
-                <ArrowsClockwiseIcon />
-              )}
-            </IconButton>
-          </div>
-        </Toolbar>
-
-        {scan.data && scan.data.running_browsers.length > 0 ? (
-          <Notice
-            variant="note"
-            tone="warning"
-            icon={WarningIcon}
-            className="pro-cleanup-notice"
+        {scan.isLoading ? (
+          <header
+            className="pro-cleanup-panel-head pro-cleanup-skeleton-head"
+            aria-hidden="true"
           >
-            {t("cleanup.runningBrowsersNotice", {
-              browsers: scan.data.running_browsers.join(", "),
-            })}
-          </Notice>
-        ) : null}
+            <Skeleton width={415} height={35} />
+            <span className="pro-cleanup-skeleton-end">
+              <Skeleton width={199} height={17} />
+              <Skeleton width={121} height={28} />
+              <Skeleton width={28} height={28} />
+            </span>
+          </header>
+        ) : (
+          <Toolbar className="pro-cleanup-panel-head">
+            <SegmentedControl
+              label={t("cleanup.domainFilterLabel")}
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: "all", label: t("cleanup.filterAll") },
+                { value: "browser", label: t("cleanup.domainBrowsers") },
+                { value: "messaging", label: t("cleanup.domainMessaging") },
+                { value: "ios_backup", label: t("cleanup.domainIosBackups") },
+                { value: "system_wide", label: t("cleanup.domainSystemWide") },
+              ]}
+            />
+            <div className="pro-cleanup-toolbar-end">
+              <label className="pro-cleanup-toggle">
+                <Checkbox
+                  checked={includeSystemWide}
+                  onChange={(e) => {
+                    setIncludeSystemWide(e.target.checked);
+                    if (e.target.checked && filter !== "all") {
+                      setFilter("system_wide");
+                    }
+                  }}
+                  aria-label={t("cleanup.includeSystemWide")}
+                />
+                <span>{t("cleanup.includeSystemWide")}</span>
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={selectAllSafe}
+                disabled={visibleItems.length === 0}
+              >
+                {t("cleanup.selectSafe")}
+              </Button>
+              <IconButton
+                type="button"
+                size="sm"
+                label={t("common.refresh")}
+                disabled={scan.isFetching}
+                onClick={() => void scan.refetch()}
+              >
+                {scan.isFetching ? (
+                  <Spinner size={12} />
+                ) : (
+                  <ArrowsClockwiseIcon />
+                )}
+              </IconButton>
+            </div>
+          </Toolbar>
+        )}
 
         <div className="pro-cleanup-scroll">
           {scan.isLoading ? (
@@ -312,19 +375,64 @@ export function DomainCleanersView() {
                 if (!firstItem) return null;
                 const GroupIcon = domainIcon(firstItem.domain);
                 const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
+                const browserName =
+                  firstItem.domain === "browser"
+                    ? (firstItem.metadata?.browser_name ?? null)
+                    : null;
+                const browserApp = browserName
+                  ? findInstalledApp(appsQuery.data ?? [], browserName)
+                  : undefined;
+                const browserRunning = groupItems.some(
+                  (item) => item.blocked_by_running_app,
+                );
+                const quitting =
+                  quitApp.isPending && quitApp.variables?.id === browserApp?.id;
                 return (
                   <section key={groupName} className="pro-cleanup-group">
                     <header className="pro-cleanup-group-head">
                       <div className="pro-cleanup-card-title">
-                        <RowMark>
-                          <GroupIcon size={15} />
-                        </RowMark>
+                        {browserName ? (
+                          <AppIcon
+                            appId={browserApp?.id ?? null}
+                            size="sm"
+                            fallback={<GroupIcon size={15} />}
+                          />
+                        ) : (
+                          <RowMark>
+                            <GroupIcon size={15} />
+                          </RowMark>
+                        )}
                         <strong>{groupName}</strong>
+                        {browserRunning && browserName ? (
+                          <Tooltip
+                            hint={t("cleanup.browserRunningHint", {
+                              app: browserName,
+                            })}
+                          >
+                            <Tag tone="warning">
+                              {t("cleanup.browserRunning")}
+                            </Tag>
+                          </Tooltip>
+                        ) : null}
                       </div>
-                      <SizeFigure
-                        value={formatBytes(groupTotal, locale)}
-                        size="sm"
-                      />
+                      <div className="pro-cleanup-group-actions">
+                        {browserRunning && browserApp ? (
+                          <IconButton
+                            size="sm"
+                            disabled={quitApp.isPending}
+                            onClick={() => quitApp.mutate(browserApp)}
+                            label={t("cleanup.browserQuit", {
+                              app: browserName,
+                            })}
+                          >
+                            {quitting ? <Spinner size={12} /> : <PowerIcon />}
+                          </IconButton>
+                        ) : null}
+                        <SizeFigure
+                          value={formatBytes(groupTotal, locale)}
+                          size="sm"
+                        />
+                      </div>
                     </header>
                     <div className="pro-cleanup-card-list">
                       {groupItems.map((item) => {
@@ -371,13 +479,6 @@ export function DomainCleanersView() {
                                 {item.requires_elevation ? (
                                   <Tag tone="warning">
                                     {t("cleanup.adminRequired")}
-                                  </Tag>
-                                ) : null}
-                                {blocked ? (
-                                  <Tag tone="warning">
-                                    {t("cleanup.browserRunningBadge", {
-                                      app: item.blocked_by_running_app,
-                                    })}
                                   </Tag>
                                 ) : null}
                               </div>

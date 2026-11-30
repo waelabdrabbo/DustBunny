@@ -10201,6 +10201,145 @@ export async function duplicatesSuite(page) {
   return checks;
 }
 
+export async function domainsSuite(page) {
+  const checks = [];
+  try {
+    await goRoute(page, "#/cleanup", ".cleanup-page");
+    const opened = await page.evaluate(`(function(){
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('button'));
+      var tab = buttons.find(function(button){
+        return button.textContent.trim() === 'App & System Junk';
+      });
+      if (!tab) return false;
+      tab.click();
+      return true;
+    })()`);
+    if (!opened) {
+      return [
+        skipped("domains.tab", {
+          phase: 5,
+          expected: "the cleanup page offers the App & System Junk tab",
+          target: "src/features/cleanup/CleanupPage.tsx",
+        }),
+      ];
+    }
+    const band = await page.evaluate(`(function(){
+      function rect(el){
+        if (!el) return null;
+        var box = el.getBoundingClientRect();
+        return { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height) };
+      }
+      var head = document.querySelector('.pro-cleanup-skeleton-head');
+      return {
+        seen: !!head,
+        head: rect(head),
+        hidden: head ? head.getAttribute('aria-hidden') : null,
+        parts: head ? Array.prototype.slice.call(head.querySelectorAll('.skeleton')).map(rect) : [],
+        filterWidth: head && head.firstElementChild ? rect(head.firstElementChild).w : null,
+        liveControls: !!document.querySelector('.pro-cleanup-toolbar-end'),
+        rows: document.querySelectorAll('.pro-cleanup-skeleton .skeleton-row').length
+      };
+    })()`);
+    await page.waitForSelector(
+      ".pro-cleanup-group, .pro-cleanup-scroll .empty-state",
+      40000,
+    );
+    await sleep(800);
+    const seen = await page.evaluate(`(function(){
+      var heads = Array.prototype.slice.call(document.querySelectorAll('.pro-cleanup-group-head'));
+      var pills = Array.prototype.slice.call(document.querySelectorAll('.pro-cleanup-row-title .tag'));
+      var controls = Array.prototype.slice.call(document.querySelectorAll('.pro-cleanup-group-head button'));
+      return {
+        heads: heads.length,
+        rows: document.querySelectorAll('.pro-cleanup-row').length,
+        marked: heads.filter(function(head){
+          return !!head.querySelector('.apps-row-icon, .row-mark');
+        }).length,
+        appIcons: heads.filter(function(head){ return !!head.querySelector('.apps-row-icon'); }).length,
+        quitControls: controls.length,
+        quitLabels: controls.map(function(control){ return control.getAttribute('aria-label'); }),
+        quitTagged: heads.filter(function(head){
+          return !!head.querySelector('.pro-cleanup-card-title .tag');
+        }).length,
+        notices: document.querySelectorAll('.pro-cleanup-panel .notice').length,
+        strayControls: heads.filter(function(head){
+          return !!head.querySelector('.pro-cleanup-card-title button');
+        }).length,
+        rowQuitPills: pills.filter(function(pill){ return /^Quit /.test(pill.textContent.trim()); }).length,
+        overflow: document.documentElement.scrollWidth - innerWidth
+      };
+    })()`);
+    checks.push(
+      seen.heads === 0
+        ? skipped("domains.group-actions", {
+            phase: 5,
+            expected: "this machine has app or system junk to list",
+            target: "src/features/cleanup/ProCleanupViews.tsx",
+          })
+        : check(
+            "domains.group-actions",
+            seen.marked === seen.heads &&
+              seen.strayControls === 0 &&
+              seen.rowQuitPills === 0 &&
+              seen.notices === 0 &&
+              seen.quitTagged >= seen.quitControls &&
+              seen.quitLabels.every(
+                (label) => typeof label === "string" && /^Quit /.test(label),
+              ) &&
+              seen.overflow <= 0,
+            {
+              phase: 5,
+              expected:
+                "Every junk group heads with its mark and, when its app runs, a Running status and quit control in the group action cluster — never a notice above the list or a pill in a row title",
+              actual: seen,
+              selector: ".pro-cleanup-group-head",
+              target: "src/features/cleanup/ProCleanupViews.tsx",
+            },
+          ),
+    );
+    checks.push(
+      band.seen
+        ? check(
+            "domains.skeleton-band",
+            band.hidden === "true" &&
+              !band.liveControls &&
+              band.parts.length === 4 &&
+              band.head.h >= 50 &&
+              band.filterWidth >= 300 &&
+              band.rows >= 4 &&
+              band.parts.every(
+                (part) =>
+                  part.x >= band.head.x &&
+                  part.x + part.w <= band.head.x + band.head.w,
+              ),
+            {
+              phase: 5,
+              expected:
+                "the first App & System Junk scan draws a skeleton band in the toolbar's box — filter block, toggle, action and refresh — above the skeleton rows, with no live controls",
+              actual: band,
+              selector: ".pro-cleanup-skeleton-head",
+              target: "src/features/cleanup/ProCleanupViews.tsx",
+            },
+          )
+        : skipped("domains.skeleton-band", {
+            phase: 5,
+            expected: "the scan is still in flight when the tab opens",
+            target: "src/features/cleanup/ProCleanupViews.tsx",
+          }),
+    );
+  } catch (error) {
+    checks.push(
+      check("domains.error", false, {
+        phase: 5,
+        expected: "domains suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  }
+  return checks;
+}
+
 export async function traySuite(page) {
   const checks = [];
   const reset = async () => {
@@ -10954,6 +11093,7 @@ export const SUITES = {
   coverageSpace: coverageSpaceSuite,
   apps: appsSuite,
   duplicates: duplicatesSuite,
+  domains: domainsSuite,
   tray: traySuite,
   runtimes: runtimesSuite,
 };

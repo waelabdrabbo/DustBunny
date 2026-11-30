@@ -6583,6 +6583,12 @@ button.chip:hover svg {
   block-size: 40px;
 }
 
+.apps-row-icon.is-sm {
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--radius-xs);
+}
+
 .apps-row-icon-img {
   display: block;
   inline-size: 100%;
@@ -9060,16 +9066,31 @@ button.chip:hover svg {
   justify-content: space-between;
 }
 
-.pro-cleanup-notice {
-  flex: 0 0 auto;
-  padding: var(--space-1-5) var(--space-4);
-}
-
 .pro-cleanup-scroll {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.pro-cleanup-skeleton-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5) var(--space-3);
+  min-block-size: 55px;
+  padding: var(--space-2-5) var(--space-4);
+}
+
+.pro-cleanup-skeleton-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin-inline-start: auto;
+}
+
+.pro-cleanup-skeleton-end .skeleton:last-child {
+  border-radius: 50%;
 }
 
 .pro-cleanup-skeleton {
@@ -9101,6 +9122,13 @@ button.chip:hover svg {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
+}
+
+.pro-cleanup-group-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
 }
 
 .pro-cleanup-panel .pro-cleanup-row {

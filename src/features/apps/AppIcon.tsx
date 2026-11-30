@@ -10,7 +10,7 @@ export default function AppIcon({
   fallback,
 }: {
   appId: string | null;
-  size?: "md" | "lg";
+  size?: "sm" | "md" | "lg";
   fallback?: ReactNode;
 }) {
   const iconQuery = useQuery({
@@ -26,6 +26,7 @@ export default function AppIcon({
     <span
       className={cn(
         "apps-row-icon",
+        size === "sm" && "is-sm",
         size === "lg" && "is-lg",
         src && "has-image",
       )}

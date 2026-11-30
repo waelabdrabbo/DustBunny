@@ -8,6 +8,8 @@ import { useAppStore } from "@/lib/store";
 import type {
   AppInfo,
   CleanupScan,
+  DomainCleanerScan,
+  InstalledAppRecord,
   ScanProgress,
   ScanStatus,
   ScanSummary,
@@ -45,6 +47,9 @@ const feed = vi.hoisted(() => ({
   pickFolder: vi.fn(),
   historyList: vi.fn(),
   domainCleanersScan: vi.fn(),
+  appsList: vi.fn(),
+  appsIcon: vi.fn(),
+  appsQuit: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -65,6 +70,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
       pickFolder: feed.pickFolder,
       historyList: feed.historyList,
       domainCleanersScan: feed.domainCleanersScan,
+      appsList: feed.appsList,
+      appsIcon: feed.appsIcon,
+      appsQuit: feed.appsQuit,
     },
   };
 });
@@ -154,6 +162,53 @@ function cleanupScan(overrides: Partial<CleanupScan> = {}): CleanupScan {
   };
 }
 
+function domainScan(): DomainCleanerScan {
+  return {
+    items: [
+      {
+        id: "chrome-cache",
+        domain: "browser",
+        group: "Google Chrome (Default)",
+        label: "Cache (System Cache)",
+        detail: "Cached scripts, images, and compiled shaders.",
+        path: "/Users/me/Library/Caches/Google/Chrome/Default/Cache",
+        path_b64: "",
+        bytes: 2048,
+        safety: "safe",
+        action: "delete_path",
+        requires_elevation: false,
+        blocked_by_running_app: "Google Chrome",
+        metadata: { browser_name: "Google Chrome", profile_name: "Default" },
+      },
+    ],
+    total_bytes: 2048,
+    running_browsers: ["Google Chrome"],
+    scanned_at: "2026-11-29T10:00:00Z",
+  };
+}
+
+function installedApp(
+  overrides: Partial<InstalledAppRecord> = {},
+): InstalledAppRecord {
+  return {
+    id: "com.google.Chrome",
+    name: "Google Chrome",
+    version: "126.0",
+    publisher: "Google LLC",
+    install_path: "/Applications/Google Chrome.app",
+    source: "app_bundle",
+    last_used: null,
+    bundle_bytes: 0,
+    data_bytes: 0,
+    review_bytes: 0,
+    total_bytes: 0,
+    running: true,
+    protected: false,
+    artifacts: [],
+    ...overrides,
+  };
+}
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -205,6 +260,13 @@ describe("CleanupPage", () => {
     feed.releaseScan.mockResolvedValue(true);
     feed.pickFolder.mockResolvedValue(null);
     feed.historyList.mockResolvedValue([]);
+    feed.domainCleanersScan.mockReset();
+    feed.appsList.mockReset();
+    feed.appsIcon.mockReset();
+    feed.appsQuit.mockReset();
+    feed.appsList.mockResolvedValue([]);
+    feed.appsIcon.mockResolvedValue(null);
+    feed.appsQuit.mockResolvedValue(installedApp({ running: false }));
   });
 
   afterEach(() => {
@@ -435,7 +497,38 @@ describe("CleanupPage", () => {
     await waitFor(() => expect(feed.releaseScan).toHaveBeenCalledWith("old"));
   });
 
-  it("renders App & System Junk in fill mode with fixed toolbar, scroller, and compact footer", async () => {
+  it("shows the running browser's icon and quit control in its group header", async () => {
+    feed.domainCleanersScan.mockResolvedValue(domainScan());
+    feed.appsList.mockResolvedValue([installedApp()]);
+    feed.appsIcon.mockResolvedValue("data:image/png;base64,AAAA");
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "App & System Junk" }),
+    );
+
+    const quit = await screen.findByRole("button", {
+      name: "Quit Google Chrome",
+    });
+    const head = quit.closest(".pro-cleanup-group-head")!;
+    expect(
+      within(head as HTMLElement).getByText("Google Chrome (Default)"),
+    ).toBeInTheDocument();
+    expect(
+      within(head as HTMLElement).getByText("Running"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(head.querySelector("img.apps-row-icon-img")).not.toBeNull(),
+    );
+    expect(document.querySelector(".pro-cleanup-panel .notice")).toBeNull();
+
+    await userEvent.click(quit);
+    await waitFor(() =>
+      expect(feed.appsQuit).toHaveBeenCalledWith("com.google.Chrome"),
+    );
+  });
+
+  it("renders App & System Junk as a skeleton band and list inside a fixed frame", async () => {
     feed.domainCleanersScan.mockImplementation(() => new Promise(() => {}));
     renderPage();
 
@@ -455,5 +548,11 @@ describe("CleanupPage", () => {
     expect(scroller.contains(footer)).toBe(false);
     expect(footer).toHaveClass("is-compact");
     expect(document.querySelectorAll(".skeleton-row")).toHaveLength(6);
+
+    const head = panel.querySelector(".pro-cleanup-skeleton-head")!;
+    expect(head).toHaveAttribute("aria-hidden", "true");
+    expect(head.querySelectorAll(".skeleton")).toHaveLength(4);
+    expect(panel.querySelector(".segmented")).toBeNull();
+    expect(panel.querySelector(".pro-cleanup-toolbar-end")).toBeNull();
   });
 });
