@@ -52,7 +52,8 @@
     "longDescription": "DustBunny is a fast, cross-platform disk analyzer and cleaner with live sunburst and treemap views, history comparison, coverage reporting, global search, and a command-line interface.",
     "copyright": "Copyright © 2026 DustBunny contributors",
     "macOS": {
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
     },
     "linux": {
       "deb": {
