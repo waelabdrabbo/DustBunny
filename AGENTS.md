@@ -54,6 +54,10 @@ screencapture -x -l <window-id> /tmp/shot.png
 
 A window capture is fine for the shell, not for a canvas: an occluded or other-Space window captured unrelated pixels here, and activating the app did not reliably bring it forward. For chart work prefer the native probe; use the throwaway preview below only for paint/hit experiments the probe cannot observe.
 
+## Profiling
+
+Time a release scan of a real folder with `/usr/bin/time -l ./target/release/dustbunny-cli scan "$HOME" --no-progress --no-save --top 0 --depth 0 --json` and watch `sys`: a scan's cost is kernel time, not user time. `sample <pid> 8 -file out.txt` works on the running CLI without root; the release profile strips symbols, so tell frames apart by return address and read the "Sort by top of stack" summary. The sandbox refuses `hdiutil create`, so non-APFS volumes cannot be exercised with a disk image here.
+
 ## Testing UI changes
 
 Pick the cheapest layer that can observe the behaviour. Anything rendered — CSS, layout, spacing,
