@@ -58,6 +58,7 @@ import {
   ReviewError,
   ReviewLedger,
   ReviewPath,
+  ReviewSummary,
   ReviewWarning,
 } from "@/components/Review";
 import { DisclosureChevron } from "@/components/Disclosure";
@@ -509,7 +510,12 @@ function RuntimeReviewDialog({
   const toast = useAppStore((state) => state.toast);
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
-  const [plan, setPlan] = useState<RuntimePlan | null>(null);
+  const [planState, setPlanState] = useState<{
+    itemIds: string[];
+    plan: RuntimePlan;
+  } | null>(null);
+  const plan =
+    itemIds && planState?.itemIds === itemIds ? planState.plan : null;
   const shownIds = useHeldValue(Boolean(itemIds), itemIds);
   const shownPlan = useHeldValue(Boolean(itemIds), plan);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -522,14 +528,15 @@ function RuntimeReviewDialog({
   const planMutation = useMutation({
     mutationFn: (ids: string[]) => api.runtimesPlan(ids),
     onMutate: () => {
-      setPlan(null);
+      setPlanState(null);
       setPlanError(null);
       setExecuteErrors([]);
       setStepOutputs({});
       setSteps({});
       setDeleteMode(defaultDeleteMode);
     },
-    onSuccess: (next) => setPlan(next),
+    onSuccess: (next, variables) =>
+      setPlanState({ itemIds: variables, plan: next }),
     onError: (error) => setPlanError(errorMessage(error)),
   });
 
@@ -589,7 +596,7 @@ function RuntimeReviewDialog({
             path: step.id,
             message: step.message ?? t("errors.generic"),
           }));
-        setPlan(null);
+        setPlanState(null);
         onClose();
         onResult({
           title: t("runtimes.resultTitle"),
@@ -672,151 +679,211 @@ function RuntimeReviewDialog({
         if (!next && !running) onClose();
       }}
     >
-      {shownIds ? (
-        <DialogShell
-          title={t("runtimes.reviewTitle")}
-          description={t("runtimes.reviewExplanation")}
-          className="cleanup-dialog runtimes-review-dialog"
-        >
-          <div className="dialog-body runtimes-review-body">
-            {planError ? (
-              <ReviewError
-                message={t("runtimes.planFailed")}
-                detail={planError}
-                onRetry={() => itemIds && requestPlan(itemIds)}
-              />
-            ) : shownPlan ? (
-              <>
-                <ReviewLedger>
-                  {t("runtimes.ledger", {
-                    count: shownPlan.steps.length,
-                    size: formatBytes(shownPlan.total_bytes, locale),
-                  })}
-                </ReviewLedger>
-                <ol
-                  className="runtimes-review-list"
-                  aria-label={t("runtimes.stepsLabel")}
-                >
-                  {shownPlan.steps.map((step) => (
-                    <li
-                      key={step.id}
-                      className="runtimes-review-step"
-                      data-step-state={steps[step.id] ?? "planned"}
-                    >
-                      <span className="runtimes-review-state">
-                        {stepIcon(step)}
-                      </span>
-                      <div className="runtimes-review-copy">
-                        <span className="runtimes-review-title">
-                          <RuntimeMark runtime={step.runtime} />
-                          <strong
-                            dir={
-                              step.kind === "model" || step.kind === "dataset"
-                                ? "ltr"
-                                : "auto"
-                            }
+      <DialogShell
+        title={t("runtimes.reviewTitle")}
+        description={t("runtimes.reviewExplanation")}
+        className="cleanup-dialog runtimes-review-dialog"
+      >
+        {shownIds ? (
+          <>
+            <div className="dialog-body review-dialog-body runtimes-review-body">
+              {planError ? (
+                <ReviewError
+                  message={t("runtimes.planFailed")}
+                  detail={planError}
+                  onRetry={() => itemIds && requestPlan(itemIds)}
+                />
+              ) : shownPlan ? (
+                <>
+                  {(() => {
+                    const uniqueRuntimes = Array.from(
+                      new Set(shownPlan.steps.map((step) => step.runtime)),
+                    );
+                    const shownRuntimes = uniqueRuntimes.slice(0, 4);
+                    const extraRuntimes =
+                      uniqueRuntimes.length - shownRuntimes.length;
+                    const commandCount = shownPlan.steps.filter((step) =>
+                      Boolean(step.command),
+                    ).length;
+                    const fileCount = shownPlan.steps.length - commandCount;
+                    const summarySubtitle =
+                      commandCount > 0 && fileCount > 0
+                        ? t("runtimes.summaryMixed", {
+                            commands: formatCount(commandCount, locale),
+                            files: formatCount(fileCount, locale),
+                          })
+                        : commandCount > 0
+                          ? t("runtimes.summaryCommands")
+                          : t("runtimes.summaryFiles");
+                    const destination = hasFileSteps
+                      ? deleteMode === "permanent"
+                        ? t("cleanup.deletePermanently")
+                        : t("cleanup.moveToTrash")
+                      : t("runtimes.summaryToolManaged");
+                    return (
+                      <ReviewSummary
+                        visual={
+                          <div
+                            className="review-summary-stack"
+                            aria-hidden="true"
                           >
-                            {itemTitle(
-                              {
-                                ...step,
-                                detail: null,
-                                measuring: false,
-                                shared_bytes: 0,
-                                count: null,
-                                mtime: null,
-                                default_selected: false,
-                                command: step.command,
-                                path: null,
-                                requires_daemon: false,
-                                in_use: false,
-                              },
-                              t,
-                            )}
-                          </strong>
-                        </span>
-                        {step.command ? (
-                          <span className="runtimes-review-action">
-                            <TerminalIcon size={13} aria-hidden="true" />
-                            <span>{t("runtimes.willRun")}</span>
-                            <CommandPreview command={step.command} />
-                          </span>
-                        ) : (
-                          <span className="runtimes-review-action">
-                            <span>
-                              {t(
-                                deleteMode === "permanent"
-                                  ? "runtimes.willDelete"
-                                  : "runtimes.willTrash",
-                                {
-                                  count: step.paths.length,
-                                },
-                              )}
-                            </span>
-                            {step.paths.map((path) => (
-                              <ReviewPath key={path} path={path} />
+                            {shownRuntimes.map((runtime) => (
+                              <RuntimeMark key={runtime} runtime={runtime} />
                             ))}
-                          </span>
+                            {extraRuntimes > 0 ? (
+                              <span className="review-summary-stack-more">
+                                +{formatCount(extraRuntimes, locale)}
+                              </span>
+                            ) : null}
+                          </div>
+                        }
+                        title={t("runtimes.stepCount", {
+                          count: shownPlan.steps.length,
+                          formatted: formatCount(
+                            shownPlan.steps.length,
+                            locale,
+                          ),
+                        })}
+                        subtitle={summarySubtitle}
+                        trailingValue={formatBytes(
+                          shownPlan.total_bytes,
+                          locale,
                         )}
-                        {stepOutputs[step.id] ? (
-                          <StepOutputDisclosure
-                            label={t("runtimes.stepOutputLabel")}
-                            output={stepOutputs[step.id]!}
-                          />
-                        ) : null}
-                      </div>
-                      <SizeFigure
-                        className="runtimes-row-size"
-                        value={formatBytes(step.bytes, locale)}
+                        trailingMeta={destination}
                       />
-                    </li>
+                    );
+                  })()}
+                  <ReviewLedger>
+                    {t("runtimes.ledger", {
+                      count: shownPlan.steps.length,
+                      size: formatBytes(shownPlan.total_bytes, locale),
+                    })}
+                  </ReviewLedger>
+                  <ol
+                    className="runtimes-review-list"
+                    aria-label={t("runtimes.stepsLabel")}
+                  >
+                    {shownPlan.steps.map((step) => (
+                      <li
+                        key={step.id}
+                        className="runtimes-review-step"
+                        data-step-state={steps[step.id] ?? "planned"}
+                      >
+                        <span className="runtimes-review-state">
+                          {stepIcon(step)}
+                        </span>
+                        <div className="runtimes-review-copy">
+                          <span className="runtimes-review-title">
+                            <RuntimeMark runtime={step.runtime} />
+                            <strong
+                              dir={
+                                step.kind === "model" || step.kind === "dataset"
+                                  ? "ltr"
+                                  : "auto"
+                              }
+                            >
+                              {itemTitle(
+                                {
+                                  ...step,
+                                  detail: null,
+                                  measuring: false,
+                                  shared_bytes: 0,
+                                  count: null,
+                                  mtime: null,
+                                  default_selected: false,
+                                  command: step.command,
+                                  path: null,
+                                  requires_daemon: false,
+                                  in_use: false,
+                                },
+                                t,
+                              )}
+                            </strong>
+                          </span>
+                          {step.command ? (
+                            <span className="runtimes-review-action">
+                              <TerminalIcon size={13} aria-hidden="true" />
+                              <span>{t("runtimes.willRun")}</span>
+                              <CommandPreview command={step.command} />
+                            </span>
+                          ) : (
+                            <span className="runtimes-review-action">
+                              <span>
+                                {t(
+                                  deleteMode === "permanent"
+                                    ? "runtimes.willDelete"
+                                    : "runtimes.willTrash",
+                                  {
+                                    count: step.paths.length,
+                                  },
+                                )}
+                              </span>
+                              {step.paths.map((path) => (
+                                <ReviewPath key={path} path={path} />
+                              ))}
+                            </span>
+                          )}
+                          {stepOutputs[step.id] ? (
+                            <StepOutputDisclosure
+                              label={t("runtimes.stepOutputLabel")}
+                              output={stepOutputs[step.id]!}
+                            />
+                          ) : null}
+                        </div>
+                        <SizeFigure
+                          className="runtimes-row-size"
+                          value={formatBytes(step.bytes, locale)}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                  {shownPlan.warnings.map((warning) => (
+                    <ReviewWarning key={warning}>{warning}</ReviewWarning>
                   ))}
-                </ol>
-                {shownPlan.warnings.map((warning) => (
-                  <ReviewWarning key={warning}>{warning}</ReviewWarning>
-                ))}
-                {hasFileSteps && !finished ? (
-                  <DeleteModeField
-                    value={deleteMode}
-                    onChange={setDeleteMode}
-                  />
-                ) : null}
-              </>
-            ) : (
-              <InlineLoading label={t("runtimes.planProgress")} />
-            )}
-            {executeErrors.length > 0 ? (
-              <div className="form-error" role="alert">
-                {executeErrors.map((message, index) => (
-                  <p key={`${index}-${message}`}>{message}</p>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <DialogActions>
-            <Dialog.Close asChild>
-              <Button type="button" variant="ghost" disabled={running}>
-                {finished ? t("common.close") : t("common.cancel")}
-              </Button>
-            </Dialog.Close>
-            {!finished ? (
-              <Button
-                variant={
-                  hasFileSteps && deleteMode === "permanent"
-                    ? "danger"
-                    : "primary"
-                }
-                disabled={!plan || plan.steps.length === 0 || running}
-                loading={running}
-                onClick={() => void requestExecute()}
-              >
-                {t("runtimes.execute", {
-                  size: formatBytes(shownPlan?.total_bytes ?? 0, locale),
-                })}
-              </Button>
-            ) : null}
-          </DialogActions>
-        </DialogShell>
-      ) : null}
+                  {hasFileSteps && !finished ? (
+                    <DeleteModeField
+                      value={deleteMode}
+                      onChange={setDeleteMode}
+                    />
+                  ) : null}
+                </>
+              ) : (
+                <InlineLoading label={t("runtimes.planProgress")} />
+              )}
+              {executeErrors.length > 0 ? (
+                <div className="form-error" role="alert">
+                  {executeErrors.map((message, index) => (
+                    <p key={`${index}-${message}`}>{message}</p>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <DialogActions>
+              <Dialog.Close asChild>
+                <Button type="button" variant="ghost" disabled={running}>
+                  {finished ? t("common.close") : t("common.cancel")}
+                </Button>
+              </Dialog.Close>
+              {!finished ? (
+                <Button
+                  variant={
+                    hasFileSteps && deleteMode === "permanent"
+                      ? "danger"
+                      : "primary"
+                  }
+                  disabled={!plan || plan.steps.length === 0 || running}
+                  loading={running}
+                  onClick={() => void requestExecute()}
+                >
+                  {t("runtimes.execute", {
+                    size: formatBytes(shownPlan?.total_bytes ?? 0, locale),
+                  })}
+                </Button>
+              ) : null}
+            </DialogActions>
+          </>
+        ) : null}
+      </DialogShell>
     </Dialog.Root>
   );
 }
@@ -854,8 +921,28 @@ export default function RuntimesPanel() {
       setAwaitingRefresh(false);
     }
   }, [awaitingRefresh, query.data]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const initialAutoExpanded = useMemo(() => {
+    const keys = new Set<string>();
+    for (const group of query.data ?? []) {
+      if (group.items.some((item) => item.default_selected)) {
+        keys.add(groupKey(group));
+      }
+    }
+    return keys;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [selected, setSelected] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const group of query.data ?? []) {
+      for (const item of group.items) {
+        if (item.default_selected) initial.add(item.id);
+      }
+    }
+    return initial;
+  });
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () => new Set(initialAutoExpanded),
+  );
   const [sort, setSort] = useState<ModelSort>("size");
   const [search, setSearch] = useState("");
   const [safetyFilter, setSafetyFilter] = useState<"all" | SafetyLevel>("all");
@@ -866,8 +953,12 @@ export default function RuntimesPanel() {
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
-  const seen = useRef<Set<string>>(new Set());
-  const autoExpanded = useRef<Set<string>>(new Set());
+  const seen = useRef<Set<string>>(
+    new Set(
+      (query.data ?? []).flatMap((group) => group.items.map((i) => i.id)),
+    ),
+  );
+  const autoExpanded = useRef<Set<string>>(new Set(initialAutoExpanded));
   const revealLabel = useRevealLabel();
 
   const revealLocation = (path: string) => {
@@ -1026,11 +1117,16 @@ export default function RuntimesPanel() {
           <header className="runtimes-panel-head runtimes-skeleton-head">
             <Skeleton width="24%" height={12} />
           </header>
-          <LoadingState
-            className="runtimes-skeleton"
-            rows={4}
-            label={t("runtimes.probing")}
-          />
+          <div className="runtimes-scroll">
+            <LoadingState
+              className="runtimes-skeleton"
+              rows={4}
+              label={t("runtimes.probing")}
+            />
+          </div>
+          <SelectionBar className="runtimes-footer" aria-hidden="true">
+            <Skeleton width={116} height={28} />
+          </SelectionBar>
         </section>
       </div>
     );
@@ -1329,23 +1425,46 @@ export default function RuntimesPanel() {
 
         <SelectionBar
           className="runtimes-footer"
-          density="compact"
-          label={t("runtimes.footerSelected", {
-            count: selectedItems.length,
-            formatted: formatCount(selectedItems.length, locale),
-          })}
-          value={formatBytes(selectedBytes, locale)}
+          label={
+            selectedItems.length > 0
+              ? t("runtimes.footerSelected", {
+                  count: selectedItems.length,
+                  formatted: formatCount(selectedItems.length, locale),
+                })
+              : undefined
+          }
+          value={
+            selectedItems.length > 0
+              ? formatBytes(selectedBytes, locale)
+              : undefined
+          }
+          hint={
+            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+          }
         >
-          <Button
-            variant="primary"
-            disabled={selectedItems.length === 0 || selectedMeasuring}
-            onClick={(event) => {
-              event.currentTarget.focus();
-              setReview(selectedItems.map((item) => item.id));
-            }}
-          >
-            {t("runtimes.review")}
-          </Button>
+          {selectedItems.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelected(new Set())}
+              >
+                {t("common.clear")}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={selectedMeasuring}
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  setReview(selectedItems.map((item) => item.id));
+                }}
+              >
+                {t("runtimes.review")}
+              </Button>
+            </>
+          ) : null}
         </SelectionBar>
       </section>
 

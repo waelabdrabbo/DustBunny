@@ -451,7 +451,7 @@ describe("DuplicateGroupRow", () => {
 
     await waitFor(() => expect(extraBox).not.toBeChecked());
     expect(keptBox).not.toBeChecked();
-    expect(selectedTotal()).toContain("0 B");
+    expect(selectedTotal()).toBe("");
 
     const copyRow = extraBox.closest(".duplicate-member");
     const originalRow = keptBox.closest(".duplicate-member");

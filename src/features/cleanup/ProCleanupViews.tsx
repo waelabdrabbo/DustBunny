@@ -49,6 +49,7 @@ import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
 import DeleteReviewDialog, {
+  type DeleteReviewGroup,
   type DeleteReviewItem,
 } from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
@@ -211,6 +212,41 @@ export function DomainCleanersView() {
       })),
     [locale, selectedItems, t],
   );
+
+  const reviewGroups = useMemo<DeleteReviewGroup[]>(() => {
+    const map = new Map<string, DomainCleanerItem[]>();
+    for (const item of selectedItems) {
+      const list = map.get(item.group) ?? [];
+      list.push(item);
+      map.set(item.group, list);
+    }
+    return [...map.entries()].map(([groupName, groupItems]) => {
+      const bytes = groupItems.reduce((sum, item) => sum + item.bytes, 0);
+      return {
+        key: groupName,
+        title: groupName,
+        visual: (
+          <span className="review-group-mark" aria-hidden="true">
+            <FolderIcon size={16} />
+          </span>
+        ),
+        size: formatBytes(bytes, locale),
+        items: groupItems.map((item) => ({
+          key: item.id,
+          path: item.path,
+          display: item.label,
+          safety: item.safety,
+          tag:
+            item.action === "sqlite_vacuum" ? (
+              <Tag tone="quiet">SQLite VACUUM</Tag>
+            ) : item.requires_elevation ? (
+              <Tag tone="warning">{t("cleanup.adminRequired")}</Tag>
+            ) : undefined,
+          size: formatBytes(item.bytes, locale),
+        })),
+      };
+    });
+  }, [locale, selectedItems, t]);
 
   const reviewWarnings = useMemo(() => {
     const warnings: string[] = [];
@@ -534,38 +570,50 @@ export function DomainCleanersView() {
 
         <SelectionBar
           className="pro-cleanup-footer"
-          density="compact"
-          label={t("cleanup.selectedCount", { count: selectedItems.length })}
-          value={formatBytes(selectedBytes, locale)}
+          label={
+            selectedItems.length > 0
+              ? t("cleanup.selectedCount", { count: selectedItems.length })
+              : undefined
+          }
+          value={
+            selectedItems.length > 0
+              ? formatBytes(selectedBytes, locale)
+              : undefined
+          }
           hint={
             selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
           }
         >
           {selectedItems.length > 0 ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={clearSelection}
-              disabled={execute.isPending}
-            >
-              {t("cleanup.clearSelection")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={clearSelection}
+                disabled={execute.isPending}
+              >
+                {t("common.clear")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={execute.isPending}
+                loading={execute.isPending}
+                onClick={openReview}
+              >
+                {t("cleanup.review")}
+              </Button>
+            </>
           ) : null}
-          <Button
-            type="button"
-            variant="primary"
-            disabled={selectedItems.length === 0 || execute.isPending}
-            loading={execute.isPending}
-            onClick={openReview}
-          >
-            {t("cleanup.review")}
-          </Button>
         </SelectionBar>
       </section>
       <DeleteReviewDialog
         open={reviewOpen}
         onOpenChange={setReviewOpen}
         items={reviewItems}
+        groups={reviewGroups}
         totalBytes={selectedBytes}
         warnings={reviewWarnings}
         executing={execute.isPending}

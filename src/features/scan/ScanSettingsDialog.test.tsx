@@ -163,6 +163,28 @@ describe("ScanSettingsDialog", () => {
     expect(state.saved?.exclude_patterns).toEqual([]);
   });
 
+  it("renders cached settings immediately on open without flashing a loading state", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["settings"], settings());
+    render(
+      <QueryClientProvider client={client}>
+        <ScanSettingsDialog
+          trigger={<button type="button">Open scan settings</button>}
+        />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open scan settings" }),
+    );
+    expect(
+      screen.getByRole("switch", { name: "Include hidden files" }),
+    ).toBeChecked();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("returns focus to its trigger when dismissed", async () => {
     const { trigger } = renderDialog();
     await userEvent.click(trigger);

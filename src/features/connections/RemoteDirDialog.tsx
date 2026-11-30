@@ -61,16 +61,15 @@ export default function RemoteDirDialog({
               if (manual.trim()) onNavigate(manual.trim());
             }}
           >
-            {parent != null ? (
-              <IconButton
-                type="button"
-                size="sm"
-                label={t("connections.up")}
-                onClick={() => onNavigate(parent)}
-              >
-                <CaretUpIcon />
-              </IconButton>
-            ) : null}
+            <IconButton
+              type="button"
+              size="sm"
+              label={t("connections.up")}
+              disabled={parent == null}
+              onClick={() => parent != null && onNavigate(parent)}
+            >
+              <CaretUpIcon />
+            </IconButton>
             <TextField
               label={t("connections.folderPath")}
               hideLabel

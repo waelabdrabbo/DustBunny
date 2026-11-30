@@ -687,6 +687,7 @@ export default function DebloatPage() {
   };
 
   const supported = Boolean(desktop && data?.os.supported);
+  const fillMode = desktop && (overviewQuery.isPending || supported);
 
   const headerActions =
     data && data.os.supported ? (
@@ -802,7 +803,7 @@ export default function DebloatPage() {
   return (
     <Page
       className="debloat-page"
-      mode={supported ? "fill" : "scroll"}
+      mode={fillMode ? "fill" : "scroll"}
       header={
         <PageHeader
           title={t("debloat.title")}
@@ -811,7 +812,7 @@ export default function DebloatPage() {
         />
       }
       footer={
-        desktop && data ? (
+        desktop ? (
           <PageFooter
             note={t("debloat.footer")}
             trust={t("debloat.footerTrust")}
@@ -1353,15 +1354,18 @@ export default function DebloatPage() {
                       label={t("debloat.pendingSummary", { count: pending })}
                     >
                       {effectiveStatus !== "pending" ? (
-                        <TextButton
+                        <Button
                           type="button"
+                          size="sm"
+                          variant="ghost"
                           onClick={() => setStatusFilter("pending")}
                         >
                           {t("debloat.viewPending")}
-                        </TextButton>
+                        </Button>
                       ) : null}
                       <Button
                         type="button"
+                        size="sm"
                         variant="primary"
                         loading={planBusy}
                         disabled={busy}

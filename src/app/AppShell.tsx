@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,8 +15,11 @@ import {
 import { cn } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import SearchLauncher from "@/features/search/SearchLauncher";
+import SearchOverlay from "@/features/search/SearchOverlay";
 import HelpDialog from "@/features/help/HelpDialog";
+import ShortcutSheet from "@/features/help/ShortcutSheet";
 import SettingsDialog from "@/features/settings/SettingsDialog";
+import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
 import ToastViewport from "@/components/ToastViewport";
 import IconButton from "@/components/IconButton";
 import WindowDragStrip from "@/components/WindowDragStrip";
@@ -25,12 +28,6 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
-
-const SearchOverlay = lazy(() => import("@/features/search/SearchOverlay"));
-const ShortcutSheet = lazy(() => import("@/features/help/ShortcutSheet"));
-const RemoteReconnectDialog = lazy(
-  () => import("@/features/connections/RemoteReconnectDialog"),
-);
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
@@ -177,13 +174,13 @@ export default function AppShell({ version }: Props) {
         </div>
       </aside>
       <main className="app-main">
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </main>
-      <Suspense fallback={null}>
-        <SearchOverlay />
-        <ShortcutSheet />
-        <RemoteReconnectDialog />
-      </Suspense>
+      <SearchOverlay />
+      <ShortcutSheet />
+      <RemoteReconnectDialog />
       <ConfirmDialog />
       <HelpDialog />
       <SettingsDialog />

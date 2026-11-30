@@ -89,4 +89,120 @@ describe("DeleteReviewDialog", () => {
     );
     expect(onExecute).toHaveBeenCalledWith("permanent");
   });
+
+  it("keeps the dialog actions mounted and disabled while preflight is loading", () => {
+    render(
+      <DeleteReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        items={[]}
+        totalBytes={0}
+        loading
+        onExecute={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("status")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toBeEnabled();
+    expect(
+      within(dialog).getByRole("button", { name: /Move .* to Trash/ }),
+    ).toBeDisabled();
+  });
+
+  it("omits zero-byte totals when reviewing unmeasured items", () => {
+    render(
+      <DeleteReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        items={[
+          {
+            key: "ext-1",
+            path: "/Library/Extensions/Sample.kext",
+            display: "Sample Extension",
+            safety: "review",
+            size: "",
+          },
+        ]}
+        totalBytes={0}
+        onExecute={vi.fn()}
+        executeLabel={(mode) =>
+          mode === "permanent" ? "Delete permanently" : "Move to Trash"
+        }
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("/Library/Extensions")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/0 B/)).not.toBeInTheDocument();
+  });
+
+  it("renders expandable groups when multiple review groups are provided", async () => {
+    const user = userEvent.setup();
+    render(
+      <DeleteReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        items={[]}
+        groups={[
+          {
+            key: "com.acme.alpha",
+            title: "Alpha",
+            subtitle: "com.acme.alpha",
+            size: "2 MB",
+            items: [
+              {
+                key: "a1",
+                path: "/Users/me/Library/Caches/com.acme.alpha",
+                safety: "review",
+                size: "1.5 MB",
+              },
+              {
+                key: "a2",
+                path: "/Users/me/Library/WebKit/com.acme.alpha",
+                safety: "review",
+                size: "500 KB",
+              },
+            ],
+          },
+          {
+            key: "com.acme.beta",
+            title: "Beta",
+            subtitle: "com.acme.beta",
+            size: "1 MB",
+            items: [
+              {
+                key: "b1",
+                path: "/Users/me/Library/Caches/com.acme.beta",
+                safety: "review",
+                size: "1 MB",
+              },
+            ],
+          },
+        ]}
+        totalBytes={3_000_000}
+        onExecute={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog)
+        .getByText(/groups/)
+        .textContent?.replace(/[\u2066\u2069]/g, ""),
+    ).toBe("2 groups");
+    expect(
+      within(dialog).queryByText("/Users/me/Library/Caches/com.acme.alpha"),
+    ).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: /Alpha/ }));
+    expect(
+      within(dialog).getByText("/Users/me/Library/Caches/com.acme.alpha"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("/Users/me/Library/WebKit/com.acme.alpha"),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -33,11 +33,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
     enabled: open,
   });
   const [draft, setDraft] = useState<Settings | null>(null);
-
-  useEffect(() => {
-    // Seed once per opening: a background refetch must not discard edits.
-    if (open && query.data) setDraft((current) => current ?? query.data);
-  }, [open, query.data]);
+  const currentSettings = draft ?? query.data ?? null;
 
   const save = useMutation({
     mutationFn: (settings: Settings) => api.settingsSet(settings),
@@ -56,9 +52,12 @@ export default function ScanSettingsDialog({ trigger }: Props) {
   });
 
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) =>
-    setDraft((current) => (current ? { ...current, [key]: value } : current));
+    setDraft((current) => {
+      const base = current ?? query.data;
+      return base ? { ...base, [key]: value } : current;
+    });
 
-  const ready = Boolean(draft);
+  const ready = Boolean(currentSettings);
 
   return (
     <Dialog.Root
@@ -76,9 +75,9 @@ export default function ScanSettingsDialog({ trigger }: Props) {
         returnFocus={false}
       >
         <div className="dialog-body">
-          {ready && draft ? (
+          {ready && currentSettings ? (
             <div className="scan-settings-body">
-              <ScanSettingsFields settings={draft} update={update} />
+              <ScanSettingsFields settings={currentSettings} update={update} />
             </div>
           ) : query.isError ? (
             <p className="form-error">{errorMessage(query.error)}</p>
@@ -95,7 +94,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
           </Dialog.Close>
           <Button
             type="button"
-            onClick={() => draft && save.mutate(draft)}
+            onClick={() => currentSettings && save.mutate(currentSettings)}
             disabled={!ready}
             loading={save.isPending}
             variant="primary"

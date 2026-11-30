@@ -4,6 +4,7 @@
 
 .remote-scan-dialog {
   inline-size: var(--dialog-w-lg);
+  block-size: min(640px, calc(100vh - var(--titlebar-height) - 48px));
 }
 
 .remote-scan-head-actions {
@@ -190,6 +191,7 @@
 
 .remote-dir-dialog {
   inline-size: var(--dialog-w-md);
+  block-size: min(480px, calc(100vh - var(--titlebar-height) - 48px));
 }
 
 .remote-dir-path {

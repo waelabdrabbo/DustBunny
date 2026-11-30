@@ -628,8 +628,8 @@ describe("CleanupPanel", () => {
     expect(cacheCheckbox).not.toBeChecked();
     expect(screen.queryByText("Safe to remove")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Review cleanup" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Review cleanup" }),
+    ).not.toBeInTheDocument();
   });
 
   it("groups the copies, leaves them unselected, and expands on click", async () => {
@@ -705,7 +705,7 @@ describe("CleanupPanel", () => {
     expect(within(dialog).queryByText("Kept")).not.toBeInTheDocument();
   });
 
-  it("explains the disabled review until something is selected", async () => {
+  it("shows only the idle hint until something is selected", async () => {
     renderPanel();
     await screen.findByRole("button", { name: /Old files/ });
 
@@ -713,8 +713,8 @@ describe("CleanupPanel", () => {
       screen.getByText("Select at least one item to review."),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Review cleanup" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Review cleanup" }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText(/Select for cleanup archive-a\.mov/));
     await waitFor(() =>
@@ -722,6 +722,9 @@ describe("CleanupPanel", () => {
         screen.queryByText("Select at least one item to review."),
       ).not.toBeInTheDocument(),
     );
+    expect(
+      screen.getByRole("button", { name: "Review cleanup" }),
+    ).toBeEnabled();
   });
 
   it("hides safe selection in a review-only category without a message", async () => {
@@ -1452,6 +1455,9 @@ describe("CleanupPanel result", () => {
     await user.click(deselectAll);
     expect(selectAll).toBeEnabled();
     expect(deselectAll).toBeDisabled();
-    expect(screen.getByText("0 selected")).toBeInTheDocument();
+    expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Select at least one item to review."),
+    ).toBeInTheDocument();
   });
 });

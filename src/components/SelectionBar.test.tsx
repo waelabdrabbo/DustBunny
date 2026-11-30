@@ -22,6 +22,11 @@ describe("SelectionBar", () => {
     expect(document.querySelector(".selection-bar")).not.toHaveClass(
       "is-sticky",
     );
+    expect(document.querySelector(".selection-bar")).toHaveClass("is-compact");
+    expect(
+      document.querySelector(".selection-bar-figure")?.firstElementChild
+        ?.textContent,
+    ).toBe("1.2 GB");
   });
 
   it("carries the sticky modifier and a hint", () => {

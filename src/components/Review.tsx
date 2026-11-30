@@ -1,7 +1,14 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
-import { cn } from "@/lib/format";
+import {
+  cn,
+  compactPath,
+  formatBytes,
+  formatCount,
+  parentPath,
+  shortName,
+} from "@/lib/format";
 import type { DeleteMode } from "@/lib/types";
 import RetryAction from "./RetryAction";
 import SegmentedControl from "./SegmentedControl";
@@ -13,6 +20,155 @@ export function ReviewLedger({ children }: { children: ReactNode }) {
     <p className="review-ledger">
       <span>{children}</span>
     </p>
+  );
+}
+
+interface ReviewSummaryProps {
+  visual?: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  trailingLabel?: ReactNode;
+  trailingValue?: ReactNode;
+  trailingMeta?: ReactNode;
+  className?: string;
+}
+
+/** Leading identity and trailing total/location band above a review list. */
+export function ReviewSummary({
+  visual,
+  title,
+  subtitle,
+  trailingLabel,
+  trailingValue,
+  trailingMeta,
+  className,
+}: ReviewSummaryProps) {
+  const hasTrailing =
+    trailingLabel !== undefined ||
+    trailingValue !== undefined ||
+    trailingMeta !== undefined;
+  return (
+    <div className={cn("review-summary", className)}>
+      <div className="review-summary-lead">
+        {visual}
+        <div className="review-summary-copy">
+          <strong className="review-summary-title">{title}</strong>
+          {subtitle ? (
+            <small className="review-summary-subtitle">{subtitle}</small>
+          ) : null}
+        </div>
+      </div>
+      {hasTrailing ? (
+        <div className="review-summary-trail">
+          {trailingLabel ? (
+            <span className="field-label">{trailingLabel}</span>
+          ) : null}
+          {trailingValue ? (
+            <strong className="review-summary-value">{trailingValue}</strong>
+          ) : null}
+          {trailingMeta ? (
+            <small className="review-summary-meta">{trailingMeta}</small>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Neutral trash or danger warning badge for a ReviewSummary's visual slot. */
+export function ReviewSummaryIcon({ mode }: { mode: DeleteMode }) {
+  const danger = mode === "permanent";
+  return (
+    <span
+      className={cn("review-summary-icon", danger && "is-danger")}
+      aria-hidden="true"
+    >
+      {danger ? <WarningIcon size={18} /> : <TrashIcon size={18} />}
+    </span>
+  );
+}
+
+export interface ReviewSummaryItem {
+  path: string;
+  display?: string;
+  safety?: string;
+  size?: string;
+}
+
+/** Shared summary card for file and cleanup review dialogs. */
+export function ReviewItemsSummary({
+  items,
+  totalBytes,
+  mode,
+  locale,
+}: {
+  items: readonly ReviewSummaryItem[];
+  totalBytes?: number;
+  mode: DeleteMode;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  if (items.length === 0) return null;
+
+  const destination =
+    mode === "permanent"
+      ? t("cleanup.deletePermanently")
+      : t("cleanup.moveToTrash");
+  const hasSize =
+    (totalBytes ?? 0) > 0 || items.some((item) => Boolean(item.size));
+  const formattedTotal =
+    totalBytes !== undefined && hasSize
+      ? formatBytes(totalBytes, locale)
+      : undefined;
+
+  if (items.length === 1) {
+    const single = items[0]!;
+    const parent = parentPath(single.path);
+    const singleName =
+      !single.display && parent ? shortName(single.path) : null;
+    return (
+      <ReviewSummary
+        visual={<ReviewSummaryIcon mode={mode} />}
+        title={
+          singleName ? (
+            <span dir="auto">{singleName}</span>
+          ) : (
+            t("cleanup.reviewItemCount", {
+              count: 1,
+              formatted: formatCount(1, locale),
+            })
+          )
+        }
+        subtitle={
+          parent ? <span dir="ltr">{compactPath(parent, 44)}</span> : undefined
+        }
+        trailingValue={single.size || formattedTotal}
+        trailingMeta={destination}
+      />
+    );
+  }
+
+  const reviewCount = items.filter(
+    (item) => item.safety && item.safety !== "safe",
+  ).length;
+  return (
+    <ReviewSummary
+      visual={<ReviewSummaryIcon mode={mode} />}
+      title={t("cleanup.reviewItemCount", {
+        count: items.length,
+        formatted: formatCount(items.length, locale),
+      })}
+      subtitle={
+        reviewCount > 0
+          ? t("cleanup.reviewNeedsReview", {
+              count: reviewCount,
+              formatted: formatCount(reviewCount, locale),
+            })
+          : t("cleanup.reviewAllSafe")
+      }
+      trailingValue={formattedTotal}
+      trailingMeta={destination}
+    />
   );
 }
 

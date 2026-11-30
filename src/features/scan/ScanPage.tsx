@@ -862,9 +862,15 @@ export default function ScanPage() {
 
   if (summary.isLoading) {
     return (
-      <span className="sr-only" role="status">
-        {t("common.loading")}
-      </span>
+      <Page
+        mode="fill"
+        className="scan-page"
+        header={<header className="scan-head" />}
+      >
+        <span className="sr-only" role="status">
+          {t("common.loading")}
+        </span>
+      </Page>
     );
   }
 

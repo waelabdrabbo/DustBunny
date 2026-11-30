@@ -26,6 +26,7 @@ import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
 import DeleteReviewDialog, {
+  type DeleteReviewGroup,
   type DeleteReviewItem,
 } from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
@@ -148,6 +149,47 @@ export default function ProjectArtifactsPanel() {
     [locale, selectedItems],
   );
 
+  const reviewGroups = useMemo<DeleteReviewGroup[]>(() => {
+    const map = new Map<
+      string,
+      { name: string; path: string; items: typeof selectedItems }
+    >();
+    for (const item of selectedItems) {
+      const key = item.project_path || item.project_name;
+      const entry = map.get(key) ?? {
+        name: item.project_name,
+        path: item.project_path,
+        items: [],
+      };
+      entry.items.push(item);
+      map.set(key, entry);
+    }
+    return [...map.entries()].map(([key, group]) => {
+      const bytes = group.items.reduce((sum, item) => sum + item.bytes, 0);
+      return {
+        key,
+        title: group.name,
+        subtitle: group.path ? (
+          <span dir="ltr">{compactPath(group.path, 48)}</span>
+        ) : undefined,
+        visual: (
+          <span className="review-group-mark" aria-hidden="true">
+            <PackageIcon size={16} />
+          </span>
+        ),
+        size: formatBytes(bytes, locale),
+        items: group.items.map((item) => ({
+          key: item.id,
+          path: item.artifact_path,
+          display: `${item.project_name} / ${item.artifact_name}`,
+          safety: "safe",
+          tag: <Tag tone="quiet">{item.artifact_name}</Tag>,
+          size: formatBytes(item.bytes, locale),
+        })),
+      };
+    });
+  }, [locale, selectedItems]);
+
   const clean = useMutation({
     mutationFn: ({ mode }: { mode: DeleteMode }) =>
       api.runtimesCleanProjectArtifacts(
@@ -255,7 +297,7 @@ export default function ProjectArtifactsPanel() {
           </div>
         </Toolbar>
 
-        {hasMatches ? (
+        {sweep.isLoading || hasMatches ? (
           <header className="runtimes-section-head runtimes-panel-title">
             <h2 id="runtimes-projects-heading">{t("runtimes.tabProjects")}</h2>
             <div className="runtimes-section-actions">
@@ -263,6 +305,7 @@ export default function ProjectArtifactsPanel() {
                 <Checkbox
                   checked={allVisibleSelected}
                   indeterminate={someVisibleSelected}
+                  disabled={sweep.isLoading}
                   onChange={() => toggleAllVisible(!allVisibleSelected)}
                   aria-label={t("runtimes.selectAllIn", {
                     section: t("runtimes.tabProjects"),
@@ -391,38 +434,53 @@ export default function ProjectArtifactsPanel() {
 
         <SelectionBar
           className="runtimes-footer"
-          density="compact"
-          label={t("runtimes.footerSelected", {
-            count: selectedItems.length,
-            formatted: formatCount(selectedItems.length, locale),
-          })}
-          value={formatBytes(selectedBytes, locale)}
+          label={
+            selectedItems.length > 0
+              ? t("runtimes.footerSelected", {
+                  count: selectedItems.length,
+                  formatted: formatCount(selectedItems.length, locale),
+                })
+              : undefined
+          }
+          value={
+            selectedItems.length > 0
+              ? formatBytes(selectedBytes, locale)
+              : undefined
+          }
+          hint={
+            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+          }
         >
           {selectedItems.length > 0 ? (
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={clean.isPending}
-              onClick={() => setSelected(new Set())}
-            >
-              {t("cleanup.clearSelection")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={clean.isPending}
+                onClick={() => setSelected(new Set())}
+              >
+                {t("common.clear")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={clean.isPending}
+                loading={clean.isPending}
+                onClick={openReview}
+              >
+                {t("cleanup.review")}
+              </Button>
+            </>
           ) : null}
-          <Button
-            type="button"
-            variant="primary"
-            disabled={selectedItems.length === 0 || clean.isPending}
-            loading={clean.isPending}
-            onClick={openReview}
-          >
-            {t("cleanup.review")}
-          </Button>
         </SelectionBar>
       </section>
       <DeleteReviewDialog
         open={reviewOpen}
         onOpenChange={setReviewOpen}
         items={reviewItems}
+        groups={reviewGroups}
         totalBytes={selectedBytes}
         executing={clean.isPending}
         onExecute={(mode) => clean.mutate({ mode })}

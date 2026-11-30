@@ -38,7 +38,12 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
-import { ReviewList, ReviewPath, ReviewRow } from "@/components/Review";
+import {
+  ReviewItemsSummary,
+  ReviewList,
+  ReviewPath,
+  ReviewRow,
+} from "@/components/Review";
 import SearchField from "@/components/SearchField";
 import SegmentedControl, {
   type SegmentedOption,
@@ -754,11 +759,17 @@ export default function StartupItemsView({
             formatted: formatCount(pendingEntries.length, locale),
           })}
         >
-          <Button type="button" onClick={() => setPending({})}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setPending({})}
+          >
             {t("common.clear")}
           </Button>
           <Button
             type="button"
+            size="sm"
             variant="primary"
             disabled={planBusy}
             onClick={() => void openReview()}
@@ -826,25 +837,38 @@ export default function StartupItemsView({
         <DialogShell
           title={t("debloat.startup.cleanOrphansTitle")}
           description={t("debloat.startup.cleanOrphansBody")}
+          className="cleanup-dialog"
         >
-          <ReviewList>
-            {userOrphans.map((item) => (
-              <ReviewRow
-                key={item.id}
-                safety="safe"
-                path={
-                  <ReviewPath
-                    path={item.definition_path}
-                    display={item.app_name || item.label}
-                  />
-                }
-                size={t("debloat.startup.orphaned")}
-              />
-            ))}
-          </ReviewList>
+          <div className="dialog-body review-dialog-body">
+            <ReviewItemsSummary
+              items={userOrphans.map((item) => ({
+                path: item.definition_path,
+                display: item.app_name || item.label,
+                safety: "safe",
+              }))}
+              mode="trash"
+              locale={locale}
+            />
+            <ReviewList>
+              {userOrphans.map((item) => (
+                <ReviewRow
+                  key={item.id}
+                  safety="safe"
+                  path={
+                    <ReviewPath
+                      path={item.definition_path}
+                      display={item.app_name || item.label}
+                    />
+                  }
+                  size={t("debloat.startup.orphaned")}
+                />
+              ))}
+            </ReviewList>
+          </div>
           <DialogActions>
             <Button
               type="button"
+              variant="ghost"
               onClick={() => setTrashOpen(false)}
               disabled={trashBusy}
             >

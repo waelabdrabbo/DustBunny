@@ -57,7 +57,12 @@ import {
 } from "@/lib/recentSearches";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
-import type { SearchHit, SearchSource } from "@/lib/types";
+import type {
+  HistoryEntry,
+  IndexStatus,
+  SearchHit,
+  SearchSource,
+} from "@/lib/types";
 
 import Button from "@/components/Button";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -109,7 +114,15 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const [scope, setScope] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const navByKeyboardRef = useRef(false);
-  const [source, setSource] = useState<SearchSource>("scan");
+  const [source, setSource] = useState<SearchSource>(() => {
+    if (searchSourceHint) return searchSourceHint;
+    if (activeScanId) return "scan";
+    const cachedHistory = queryClient.getQueryData<HistoryEntry[]>(["history"]);
+    if (cachedHistory?.some((scan) => scan.available)) return "scan";
+    const cachedIndex = queryClient.getQueryData<IndexStatus>(["indexStatus"]);
+    if (cachedHistory && cachedIndex?.state === "ready") return "index";
+    return "scan";
+  });
   const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   /** Whether the last source choice was the user's, so the default leaves it be. */

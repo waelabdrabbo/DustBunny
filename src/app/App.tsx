@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
@@ -163,10 +163,17 @@ export default function App() {
 
   useEffect(() => {
     if (!appInfo.data) return;
-    useAppStore.getState().setPlatform(normalizeOs(appInfo.data.platform));
+    const os = normalizeOs(appInfo.data.platform);
+    useAppStore.getState().setPlatform(os);
     document.documentElement.dataset.material =
       appInfo.data.window_material || "none";
-  }, [appInfo.data]);
+    if (isTauri() && os === "macos") {
+      void queryClient.prefetchQuery({
+        queryKey: ["accessStatus"],
+        queryFn: api.accessStatus,
+      });
+    }
+  }, [appInfo.data, queryClient]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -616,25 +623,21 @@ export default function App() {
     <DirectionProvider dir={dirForLocale(locale)}>
       <IconContext.Provider value={ICON_DEFAULTS}>
         <TooltipProvider>
-          <Suspense fallback={null}>
-            <Routes>
-              <Route
-                element={
-                  <AppShell version={appInfo.data?.version ?? "0.1.0"} />
-                }
-              >
-                <Route index element={<HomePage />} />
-                <Route path="scan/:scanId" element={<ScanPage />} />
-                <Route path="cleanup" element={<CleanupPage />} />
-                <Route path="apps" element={<AppsPage />} />
-                <Route path="runtimes" element={<RuntimesPage />} />
-                <Route path="debloat" element={<DebloatPage />} />
-                <Route path="settings" element={<SettingsRedirect />} />
-                <Route path="help" element={<HelpRedirect />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </Suspense>
+          <Routes>
+            <Route
+              element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
+            >
+              <Route index element={<HomePage />} />
+              <Route path="scan/:scanId" element={<ScanPage />} />
+              <Route path="cleanup" element={<CleanupPage />} />
+              <Route path="apps" element={<AppsPage />} />
+              <Route path="runtimes" element={<RuntimesPage />} />
+              <Route path="debloat" element={<DebloatPage />} />
+              <Route path="settings" element={<SettingsRedirect />} />
+              <Route path="help" element={<HelpRedirect />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
         </TooltipProvider>
       </IconContext.Provider>
     </DirectionProvider>

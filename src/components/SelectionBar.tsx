@@ -27,7 +27,7 @@ export default function SelectionBar({
   hint,
   children,
   sticky = false,
-  density = "comfortable",
+  density = "compact",
   className,
 }: Props) {
   const compact = density === "compact";
@@ -39,7 +39,7 @@ export default function SelectionBar({
       className={cn(
         "selection-bar",
         sticky && "is-sticky",
-        compact && "is-compact",
+        compact ? "is-compact" : "is-comfortable",
         className,
       )}
     >

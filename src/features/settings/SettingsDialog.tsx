@@ -290,7 +290,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     };
   }, [applyShortcut, recordingShortcut, t]);
 
-  const [draft, setDraft] = useState<Settings | null>(null);
+  const [draft, setDraft] = useState<Settings | null>(() => query.data ?? null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
   const [, setRelativeTick] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<
@@ -501,7 +501,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     if (confirmed) clearIndex.mutate();
   };
 
-  const draftRef = useRef<Settings | null>(null);
+  const draftRef = useRef<Settings | null>(draft);
   const pendingRef = useRef<Settings | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);

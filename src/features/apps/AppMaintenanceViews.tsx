@@ -22,6 +22,7 @@ import CleanupResultDialog, {
 } from "@/components/CleanupResultDialog";
 import Collapse from "@/components/Collapse";
 import DeleteReviewDialog, {
+  type DeleteReviewGroup,
   type DeleteReviewItem,
 } from "@/components/DeleteReviewDialog";
 import DialogActions from "@/components/DialogActions";
@@ -159,6 +160,34 @@ export function OrphanedLeftoversView() {
       })),
     [locale, selectedItems],
   );
+
+  const reviewGroups = useMemo<DeleteReviewGroup[]>(() => {
+    const out: DeleteReviewGroup[] = [];
+    for (const group of groups) {
+      const picked = group.items.filter((item) => selected.has(item.path));
+      if (picked.length === 0) continue;
+      const bytes = picked.reduce((sum, item) => sum + item.allocated, 0);
+      out.push({
+        key: group.id,
+        title: group.name,
+        subtitle: <span dir="ltr">{group.id}</span>,
+        visual: (
+          <span className="review-group-mark" aria-hidden="true">
+            <PackageIcon size={16} />
+          </span>
+        ),
+        size: formatBytes(bytes, locale),
+        items: picked.map((item) => ({
+          key: item.path,
+          path: item.path,
+          safety: "review",
+          tag: <Tag tone="quiet">{item.location}</Tag>,
+          size: formatBytes(item.allocated, locale),
+        })),
+      });
+    }
+    return out;
+  }, [groups, locale, selected]);
 
   const openReview = () => {
     if (selectedItems.length === 0 || cleanMutation.isPending) return;
@@ -381,6 +410,7 @@ export function OrphanedLeftoversView() {
         open={reviewOpen}
         onOpenChange={setReviewOpen}
         items={reviewItems}
+        groups={reviewGroups}
         totalBytes={selectedBytes}
         executing={cleanMutation.isPending}
         onExecute={(mode) =>
@@ -503,126 +533,132 @@ export function AppSpaceToolsDialog({
           }
         }}
       >
-        {shownApp ? (
-          <DialogShell
-            title={t("apps.spaceToolsTitle", { name: shownApp.name })}
-            description={t("apps.spaceToolsBody")}
-            className="apps-space-tools-dialog"
-          >
-            <div className="dialog-body apps-space-tools-body">
-              {reportQuery.isPending ? (
-                <InlineLoading label={t("apps.measuring")} />
-              ) : reportQuery.isError ? (
-                <Notice variant="inline" tone="warning" icon={WarningIcon}>
-                  {errorMessage(reportQuery.error)}
-                </Notice>
-              ) : report ? (
-                <>
-                  <section className="apps-space-tools-section">
-                    <h3>{t("apps.universalTitle")}</h3>
-                    {report.universal_binaries > 0 ? (
-                      <>
-                        <p>
-                          {t("apps.universalStats", {
-                            count: formatCount(
-                              report.universal_binaries,
-                              locale,
-                            ),
-                            size: formatBytes(
-                              report.universal_reclaimable_bytes,
-                              locale,
-                            ),
-                            arch: report.host_arch,
-                          })}
-                        </p>
-                        <Notice
-                          variant="inline"
-                          tone="warning"
-                          icon={WarningIcon}
-                        >
-                          {report.code_signature_warning}
-                        </Notice>
-                        <label className="apps-space-tools-confirm">
-                          <Checkbox
-                            checked={confirmSig}
-                            disabled={busy}
-                            onChange={(event) =>
-                              setConfirmSig(event.target.checked)
-                            }
-                          />
-                          <span>{t("apps.universalConfirm")}</span>
-                        </label>
-                        <div>
-                          <Button
-                            type="button"
-                            variant="danger"
-                            disabled={
-                              !confirmSig ||
-                              busy ||
-                              shownApp.running ||
-                              shownApp.protected
-                            }
-                            loading={thinMutation.isPending}
-                            onClick={() => thinMutation.mutate()}
-                          >
-                            {t("apps.universalAction", {
+        <DialogShell
+          title={
+            shownApp
+              ? t("apps.spaceToolsTitle", { name: shownApp.name })
+              : undefined
+          }
+          description={shownApp ? t("apps.spaceToolsBody") : undefined}
+          className="apps-space-tools-dialog"
+        >
+          {shownApp ? (
+            <>
+              <div className="dialog-body apps-space-tools-body">
+                {reportQuery.isPending ? (
+                  <InlineLoading label={t("apps.measuring")} />
+                ) : reportQuery.isError ? (
+                  <Notice variant="inline" tone="warning" icon={WarningIcon}>
+                    {errorMessage(reportQuery.error)}
+                  </Notice>
+                ) : report ? (
+                  <>
+                    <section className="apps-space-tools-section">
+                      <h3>{t("apps.universalTitle")}</h3>
+                      {report.universal_binaries > 0 ? (
+                        <>
+                          <p>
+                            {t("apps.universalStats", {
+                              count: formatCount(
+                                report.universal_binaries,
+                                locale,
+                              ),
+                              size: formatBytes(
+                                report.universal_reclaimable_bytes,
+                                locale,
+                              ),
                               arch: report.host_arch,
                             })}
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <p className="apps-space-tools-muted">
-                        {t("apps.universalNone")}
-                      </p>
-                    )}
-                  </section>
-
-                  <section className="apps-space-tools-section">
-                    <h3>{t("apps.lprojTitle")}</h3>
-                    {removableLocs.length > 0 ? (
-                      <>
-                        <p>
-                          {t("apps.lprojStats", {
-                            count: formatCount(removableLocs.length, locale),
-                            size: formatBytes(
-                              report.localizations_reclaimable_bytes,
-                              locale,
-                            ),
-                          })}
-                        </p>
-                        <div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            disabled={
-                              busy || shownApp.running || shownApp.protected
-                            }
-                            loading={stripMutation.isPending}
-                            onClick={() => stripMutation.mutate()}
+                          </p>
+                          <Notice
+                            variant="inline"
+                            tone="warning"
+                            icon={WarningIcon}
                           >
-                            {t("apps.lprojAction")}
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <p className="apps-space-tools-muted">
-                        {t("apps.lprojNone")}
-                      </p>
-                    )}
-                  </section>
-                </>
-              ) : null}
-            </div>
-            <DialogActions>
-              <Dialog.Close asChild>
-                <Button type="button" variant="ghost" disabled={busy}>
-                  {t("common.close")}
-                </Button>
-              </Dialog.Close>
-            </DialogActions>
-          </DialogShell>
-        ) : null}
+                            {report.code_signature_warning}
+                          </Notice>
+                          <label className="apps-space-tools-confirm">
+                            <Checkbox
+                              checked={confirmSig}
+                              disabled={busy}
+                              onChange={(event) =>
+                                setConfirmSig(event.target.checked)
+                              }
+                            />
+                            <span>{t("apps.universalConfirm")}</span>
+                          </label>
+                          <div>
+                            <Button
+                              type="button"
+                              variant="danger"
+                              disabled={
+                                !confirmSig ||
+                                busy ||
+                                shownApp.running ||
+                                shownApp.protected
+                              }
+                              loading={thinMutation.isPending}
+                              onClick={() => thinMutation.mutate()}
+                            >
+                              {t("apps.universalAction", {
+                                arch: report.host_arch,
+                              })}
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="apps-space-tools-muted">
+                          {t("apps.universalNone")}
+                        </p>
+                      )}
+                    </section>
+
+                    <section className="apps-space-tools-section">
+                      <h3>{t("apps.lprojTitle")}</h3>
+                      {removableLocs.length > 0 ? (
+                        <>
+                          <p>
+                            {t("apps.lprojStats", {
+                              count: formatCount(removableLocs.length, locale),
+                              size: formatBytes(
+                                report.localizations_reclaimable_bytes,
+                                locale,
+                              ),
+                            })}
+                          </p>
+                          <div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              disabled={
+                                busy || shownApp.running || shownApp.protected
+                              }
+                              loading={stripMutation.isPending}
+                              onClick={() => stripMutation.mutate()}
+                            >
+                              {t("apps.lprojAction")}
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="apps-space-tools-muted">
+                          {t("apps.lprojNone")}
+                        </p>
+                      )}
+                    </section>
+                  </>
+                ) : null}
+              </div>
+              <DialogActions>
+                <Dialog.Close asChild>
+                  <Button type="button" variant="ghost" disabled={busy}>
+                    {t("common.close")}
+                  </Button>
+                </Dialog.Close>
+              </DialogActions>
+            </>
+          ) : null}
+        </DialogShell>
       </Dialog.Root>
       <CleanupResultDialog
         open={resultOpen}

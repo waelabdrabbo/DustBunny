@@ -90,6 +90,7 @@ import ProgressBar from "@/components/ProgressBar";
 import Rail, { RailHead } from "@/components/Rail";
 import {
   DeleteModeField,
+  ReviewItemsSummary,
   ReviewLedger,
   ReviewList,
   ReviewPath,
@@ -248,6 +249,18 @@ function CleanupReviewList({
   );
 }
 
+function pickDefaultCategory(
+  categories: readonly CategorySummary[] | undefined,
+): CleanupCategory | null {
+  if (!categories?.length) return null;
+  const available = new Set(categories.map((entry) => entry.category));
+  return (
+    categoryOrder.find((value) => available.has(value)) ??
+    categories[0]?.category ??
+    null
+  );
+}
+
 export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -256,7 +269,17 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const toast = useAppStore((state) => state.toast);
   const queryClient = useQueryClient();
-  const [category, setCategory] = useState<CleanupCategory | null>(null);
+  const cleanup = useQuery({
+    queryKey: ["cleanupScan", scanId],
+    queryFn: () => api.cleanupScan(scanId),
+    enabled: Boolean(scanId),
+    staleTime: 60_000,
+  });
+  const defaultCategory = pickDefaultCategory(cleanup.data?.categories);
+  const [pickedCategory, setCategory] = useState<CleanupCategory | null>(
+    () => defaultCategory,
+  );
+  const category = pickedCategory ?? defaultCategory;
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [typeFilter, setTypeFilter] = useState<CleanupTypeFilter>("all");
@@ -302,12 +325,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const initialDuplicateScan = useRef<string | null>(null);
   const effectiveDuplicateRef = useRef<DuplicateScanResult | null>(null);
 
-  const cleanup = useQuery({
-    queryKey: ["cleanupScan", scanId],
-    queryFn: () => api.cleanupScan(scanId),
-    enabled: Boolean(scanId),
-    staleTime: 60_000,
-  });
   const activity = useQuery({
     queryKey: ["cleanupActivity"],
     queryFn: api.cleanupActivity,
@@ -322,8 +339,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     queryFn: api.trashInfo,
     enabled: category === "trash",
   });
+  const trashPending = category === "trash" && trashInfo.isLoading;
   const trashBrowsable =
     category === "trash" && Boolean(trashInfo.data?.supported);
+  const hideGenericListForTrash = trashPending || trashBrowsable;
   const rawItems = cleanup.data?.items ?? NO_ITEMS;
   const items = useMemo(
     () =>
@@ -332,19 +351,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         : rawItems.filter((item) => !ignoredPaths.has(item.path)),
     [ignoredPaths, rawItems],
   );
-  const initializedScan = useRef<string | null>(null);
+  const initializedScan = useRef<string | null>(cleanup.data?.scan_id ?? null);
 
   useEffect(() => {
     const data = cleanup.data;
     if (!data || initializedScan.current === data.scan_id) return;
     initializedScan.current = data.scan_id;
     setSelected(new Set());
-    const available = new Set(data.categories.map((entry) => entry.category));
-    setCategory(
-      categoryOrder.find((value) => available.has(value)) ??
-        data.categories[0]?.category ??
-        null,
-    );
+    setCategory(pickDefaultCategory(data.categories));
   }, [cleanup.data]);
 
   const duplicateExtraCount = useMemo(
@@ -1672,7 +1686,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                     </TextButton>
                   </div>
                 ) : null
-              ) : trashBrowsable ? null : (
+              ) : hideGenericListForTrash ? null : (
                 <div className="cleanup-ledger-actions">
                   {selectTargetIds.length > 0 ? (
                     <TextButton
@@ -1982,7 +1996,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           ) : null}
 
           {(category === "duplicates" && !duplicateData) ||
-          trashBrowsable ? null : (
+          hideGenericListForTrash ? null : (
             <Toolbar className="cleanup-list-tools">
               <SearchField
                 containerClassName="cleanup-search"
@@ -2044,7 +2058,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 menuItems={duplicateMenuItems}
               />
             )
-          ) : trashBrowsable ? null : (
+          ) : hideGenericListForTrash ? (
+            trashPending ? (
+              <div className="cleanup-items" aria-busy="true" />
+            ) : null
+          ) : (
             <CleanupItemList
               rows={rows}
               selected={selected}
@@ -2074,8 +2092,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           )}
 
           <SelectionBar
-            label={t("cleanup.selectedCount", { count: selectedItems.length })}
-            value={formatBytes(selectedBytes, locale)}
+            label={
+              selectedItems.length > 0
+                ? t("cleanup.selectedCount", { count: selectedItems.length })
+                : undefined
+            }
+            value={
+              selectedItems.length > 0
+                ? formatBytes(selectedBytes, locale)
+                : undefined
+            }
             hint={
               selectedItems.length === 0 ? (
                 t("cleanup.selectHint")
@@ -2084,24 +2110,39 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
               ) : undefined
             }
           >
-            {category === "cloud_local_copies" ? (
-              <Button
-                variant={embedded ? "ghost" : "primary"}
-                disabled={selectedItems.length === 0 || evictingCloud}
-                loading={evictingCloud}
-                onClick={() => void evictSelectedCloud()}
-              >
-                {t("reclaim.evictAction")}
-              </Button>
-            ) : (
-              <Button
-                variant={embedded ? "ghost" : "primary"}
-                disabled={selectedItems.length === 0 || preview.isPending}
-                onClick={() => preview.mutate()}
-              >
-                {t("cleanup.review")}
-              </Button>
-            )}
+            {selectedItems.length > 0 ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={preview.isPending || evictingCloud}
+                  onClick={() => setSelected(new Set())}
+                >
+                  {t("common.clear")}
+                </Button>
+                {category === "cloud_local_copies" ? (
+                  <Button
+                    size="sm"
+                    variant={embedded ? "ghost" : "primary"}
+                    disabled={evictingCloud}
+                    loading={evictingCloud}
+                    onClick={() => void evictSelectedCloud()}
+                  >
+                    {t("reclaim.evictAction")}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant={embedded ? "ghost" : "primary"}
+                    disabled={preview.isPending}
+                    onClick={() => preview.mutate()}
+                  >
+                    {t("cleanup.review")}
+                  </Button>
+                )}
+              </>
+            ) : null}
           </SelectionBar>
         </section>
       </div>
@@ -2112,9 +2153,15 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
           description={t("cleanup.reviewSubtitle")}
           className="cleanup-dialog"
         >
-          {shownPlan ? (
-            <>
-              <div className="dialog-body">
+          <div className="dialog-body review-dialog-body">
+            {shownPlan ? (
+              <>
+                <ReviewItemsSummary
+                  items={shownPlan.items}
+                  totalBytes={shownPlan.total_allocated}
+                  mode={mode}
+                  locale={locale}
+                />
                 <ReviewLedger>
                   {t(
                     pluralize(
@@ -2149,32 +2196,34 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   <ReviewWarning>{t("cleanup.leftoverWarning")}</ReviewWarning>
                 ) : null}
                 <DeleteModeField value={mode} onChange={setMode} />
-              </div>
-              <DialogActions>
-                <Dialog.Close asChild>
-                  <Button type="button" variant="ghost">
-                    {t("common.cancel")}
-                  </Button>
-                </Dialog.Close>
-                <Button
-                  variant={mode === "permanent" ? "danger" : "primary"}
-                  disabled={execute.isPending}
-                  loading={execute.isPending}
-                  onClick={() => void requestExecute()}
-                >
-                  {mode === "permanent"
-                    ? t("cleanup.executeDelete", {
-                        size: formatBytes(shownPlan.total_allocated, locale),
-                      })
-                    : t("cleanup.executeTrash", {
-                        size: formatBytes(shownPlan.total_allocated, locale),
-                      })}
-                </Button>
-              </DialogActions>
-            </>
-          ) : (
-            <InlineLoading label={t("cleanup.preflight")} />
-          )}
+              </>
+            ) : (
+              <InlineLoading label={t("cleanup.preflight")} />
+            )}
+          </div>
+          <DialogActions>
+            <Dialog.Close asChild>
+              <Button type="button" variant="ghost">
+                {t("common.cancel")}
+              </Button>
+            </Dialog.Close>
+            <Button
+              variant={mode === "permanent" ? "danger" : "primary"}
+              disabled={!shownPlan || execute.isPending}
+              loading={execute.isPending}
+              onClick={() => void requestExecute()}
+            >
+              {shownPlan
+                ? mode === "permanent"
+                  ? t("cleanup.executeDelete", {
+                      size: formatBytes(shownPlan.total_allocated, locale),
+                    })
+                  : t("cleanup.executeTrash", {
+                      size: formatBytes(shownPlan.total_allocated, locale),
+                    })
+                : t("cleanup.review")}
+            </Button>
+          </DialogActions>
         </DialogShell>
       </Dialog.Root>
 

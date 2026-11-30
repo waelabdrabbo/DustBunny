@@ -846,10 +846,22 @@ describe("AppsPage", () => {
     );
 
     const reviewDialog = await screen.findByRole("dialog");
+    expect(
+      within(reviewDialog)
+        .getByRole("heading")
+        .textContent?.replace(/[\u2066\u2069]/g, ""),
+    ).toBe("Uninstall 2 applications?");
     expect(within(reviewDialog).getByText("Photo Pro")).toBeInTheDocument();
     expect(within(reviewDialog).getByText("MailMate")).toBeInTheDocument();
     expect(
       within(reviewDialog).getByRole("button", { name: "Delete permanently" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(reviewDialog).getByRole("button", { name: /Photo Pro/ }),
+    );
+    expect(
+      within(reviewDialog).getByText("/Users/me/Library/Caches/com.acme.photo"),
     ).toBeInTheDocument();
 
     await user.click(
@@ -870,6 +882,53 @@ describe("AppsPage", () => {
     expect(
       within(resultDialog).getByRole("button", { name: "Done" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens the individual review dialog when one app is checked for batch uninstall", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    await user.click(
+      within(row(PHOTO_ID)).getByRole("checkbox", {
+        name: /Select Photo Pro/,
+      }),
+    );
+    expect(
+      screen
+        .getByText(/app selected/)
+        .textContent?.replace(/[\u2066\u2069]/g, ""),
+    ).toBe("1 app selected");
+
+    await user.click(
+      screen.getByRole("button", { name: "Uninstall selected" }),
+    );
+
+    const reviewDialog = await screen.findByRole("dialog");
+    expect(
+      within(reviewDialog).getByRole("heading", {
+        name: "Uninstall Photo Pro?",
+      }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(reviewDialog).getByText(
+          "/Users/me/Library/Caches/com.acme.photo",
+        ),
+      ).toBeInTheDocument(),
+    );
+
+    await user.click(
+      within(reviewDialog).getByRole("button", { name: /Uninstall .*GB/ }),
+    );
+    await waitFor(() =>
+      expect(apiMock.appsExecute).toHaveBeenCalledWith(
+        "token-uninstall",
+        "trash",
+        true,
+      ),
+    );
+    expect(screen.queryByText(/app selected/)).not.toBeInTheDocument();
   });
 
   it("returns focus to the row action that opened the review", async () => {
@@ -932,5 +991,29 @@ describe("AppsPage", () => {
       ).toBe(true),
     );
     expect(screen.getByText("Photo Pro")).toBeInTheDocument();
+  });
+
+  it("clears the previous app plan immediately when opening a second review dialog", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    const first = await openReview(PHOTO_ID, "Uninstall");
+    expect(
+      await within(first).findByText("/Users/me/Library/Caches/com.acme.photo"),
+    ).toBeInTheDocument();
+    await user.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    apiMock.appsPlan.mockImplementationOnce(() => new Promise(() => {}));
+    const second = await openReview(MAILMATE_ID, "Uninstall");
+    expect(
+      within(second).queryByText("/Users/me/Library/Caches/com.acme.photo"),
+    ).not.toBeInTheDocument();
+    expect(within(second).getByRole("status")).toHaveTextContent(
+      i18n.t("apps.planProgress"),
+    );
   });
 });

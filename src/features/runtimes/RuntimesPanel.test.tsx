@@ -213,6 +213,8 @@ describe("RuntimesPanel", () => {
       i18n.t("runtimes.probing"),
     );
     expect(container.querySelectorAll(".skeleton-row")).toHaveLength(4);
+    expect(container.querySelector(".runtimes-scroll")).not.toBeNull();
+    expect(container.querySelector(".runtimes-footer")).not.toBeNull();
   });
 
   it("groups models under their app, largest first, with shared-layer notes", async () => {

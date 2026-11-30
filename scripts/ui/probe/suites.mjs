@@ -11217,7 +11217,7 @@ export async function cleanupResultSuite(page) {
     })()`);
     await sleep(200);
     await page.evaluate(`(function(){
-      var btn = document.querySelector('.cleanup-ledger .selection-bar-actions button');
+      var btn = document.querySelector('.cleanup-ledger .selection-bar-actions .button.primary');
       if (btn) btn.click();
     })()`);
     await page.waitForSelector(

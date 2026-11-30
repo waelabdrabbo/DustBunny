@@ -52,9 +52,6 @@ import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
-import DeleteReviewDialog, {
-  type DeleteReviewItem,
-} from "@/components/DeleteReviewDialog";
 import SelectionBar from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
@@ -86,6 +83,7 @@ import {
   ReviewList,
   ReviewPath,
   ReviewRow,
+  ReviewSummary,
   ReviewWarning,
 } from "@/components/Review";
 import { DisclosureChevron } from "@/components/Disclosure";
@@ -197,6 +195,51 @@ function pathsForMode(
     }
   }
   return paths;
+}
+
+interface BatchReviewEntry {
+  app: InstalledAppRecord;
+  artifacts: AppArtifact[];
+  bytes: number;
+  bundleBytes: number;
+  dataBytes: number;
+}
+
+function selectedArtifactsForUninstall(
+  app: InstalledAppRecord,
+  selection: ReadonlySet<string>,
+): AppArtifact[] {
+  const included = new Set(pathsForMode(app, selection, "uninstall"));
+  return app.artifacts.filter((artifact) => included.has(artifact.path_b64));
+}
+
+function buildBatchEntry(
+  app: InstalledAppRecord,
+  selection: ReadonlySet<string>,
+): BatchReviewEntry {
+  const artifacts = selectedArtifactsForUninstall(app, selection);
+  if (artifacts.length === 0) {
+    return {
+      app,
+      artifacts,
+      bytes: app.total_bytes,
+      bundleBytes: app.bundle_bytes,
+      dataBytes: app.data_bytes,
+    };
+  }
+  let bundleBytes = 0;
+  let dataBytes = 0;
+  for (const artifact of artifacts) {
+    if (artifact.kind === "bundle") bundleBytes += artifact.allocated;
+    else dataBytes += artifact.allocated;
+  }
+  return {
+    app,
+    artifacts,
+    bytes: bundleBytes + dataBytes,
+    bundleBytes,
+    dataBytes,
+  };
 }
 
 function ArtifactRow({
@@ -321,7 +364,12 @@ function AppReviewDialog({
   const locale = i18n.language;
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
-  const [plan, setPlan] = useState<AppActionPlan | null>(null);
+  const [planState, setPlanState] = useState<{
+    request: AppReviewRequest;
+    plan: AppActionPlan;
+  } | null>(null);
+  const plan =
+    request && planState?.request === request ? planState.plan : null;
   const shownRequest = useHeldValue(Boolean(request), request);
   const shownPlan = useHeldValue(Boolean(request), plan);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -333,12 +381,13 @@ function AppReviewDialog({
     mutationFn: (next: AppReviewRequest) =>
       api.appsPlan(next.app.id, next.mode, next.selectedPathsB64),
     onMutate: () => {
-      setPlan(null);
+      setPlanState(null);
       setPlanError(null);
       setExecuteError(null);
       setDeleteMode(defaultDeleteMode);
     },
-    onSuccess: (next) => setPlan(next),
+    onSuccess: (next, variables) =>
+      setPlanState({ request: variables, plan: next }),
     onError: (error) => setPlanError(errorMessage(error)),
   });
 
@@ -363,7 +412,7 @@ function AppReviewDialog({
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      setPlan(null);
+      setPlanState(null);
       onClose();
       onResult({
         title: t(uninstall ? "apps.uninstalled" : "apps.resetDone", {
@@ -394,7 +443,7 @@ function AppReviewDialog({
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      setPlan(null);
+      setPlanState(null);
       onClose();
       onResult({
         title: t("apps.uninstalled", { name: request?.app.name ?? "" }),
@@ -461,145 +510,435 @@ function AppReviewDialog({
         if (!next && !executeMutation.isPending) onClose();
       }}
     >
-      {app ? (
-        <DialogShell
-          title={t(
-            shownRequest?.mode === "reset"
-              ? "apps.resetTitle"
-              : "apps.uninstallTitle",
-            { name: app.name },
-          )}
-          description={t(
-            shownRequest?.mode === "reset"
-              ? "apps.resetExplanation"
-              : "apps.uninstallExplanation",
-          )}
-          className="cleanup-dialog apps-review-dialog"
-        >
-          <div className="dialog-body apps-review-body">
-            <div className="cleanup-review-summary apps-review-summary">
-              <div className="apps-review-identity">
-                <AppIcon appId={app.id} size="lg" />
-                <div>
-                  <span className="field-label">{t("apps.appDetails")}</span>
-                  <strong dir="auto">{app.name}</strong>
-                  <small>
-                    {app.version
-                      ? t("apps.versionLabel", { version: app.version })
-                      : t("apps.versionUnknown")}
-                  </small>
-                </div>
-              </div>
-              <div>
-                <span className="field-label">
-                  {t("apps.installPathLabel")}
-                </span>
-                <ReviewPath
-                  className="apps-review-install-path"
-                  path={app.install_path}
-                  display={compactPath(app.install_path, 42)}
-                />
-              </div>
-            </div>
-
-            {running ? (
-              <Notice variant="inline" tone="warning" icon={WarningIcon}>
-                {t("apps.runningBlocked", { name: app.name })}
-              </Notice>
-            ) : null}
-
-            {planError ? (
-              <ReviewError
-                message={t("apps.planFailed")}
-                detail={planError}
-                onRetry={() => request && requestNext(request)}
+      <DialogShell
+        title={
+          app
+            ? t(
+                shownRequest?.mode === "reset"
+                  ? "apps.resetTitle"
+                  : "apps.uninstallTitle",
+                { name: app.name },
+              )
+            : undefined
+        }
+        description={
+          app
+            ? t(
+                shownRequest?.mode === "reset"
+                  ? "apps.resetExplanation"
+                  : "apps.uninstallExplanation",
+              )
+            : undefined
+        }
+        className="cleanup-dialog apps-review-dialog"
+      >
+        {app ? (
+          <>
+            <div className="dialog-body review-dialog-body">
+              <ReviewSummary
+                visual={<AppIcon appId={app.id} size="lg" />}
+                title={<span dir="auto">{app.name}</span>}
+                subtitle={
+                  app.version
+                    ? t("apps.versionLabel", { version: app.version })
+                    : t("apps.versionUnknown")
+                }
+                trailingLabel={t("apps.installPathLabel")}
+                trailingMeta={
+                  <ReviewPath
+                    className="apps-review-install-path"
+                    path={app.install_path}
+                    display={compactPath(app.install_path, 42)}
+                  />
+                }
               />
-            ) : shownPlan ? (
-              <>
-                <ReviewLedger>
-                  {t(
-                    shownPlan.items.length === 1
-                      ? "cleanup.ledgerOne"
-                      : "cleanup.ledgerMany",
-                    {
-                      count: formatCount(shownPlan.items.length, locale),
-                      size: formatBytes(shownPlan.total_allocated, locale),
-                      mode:
-                        deleteMode === "permanent"
-                          ? t("cleanup.deletePermanently")
-                          : t("cleanup.moveToTrash"),
-                    },
-                  )}
-                </ReviewLedger>
-                <ReviewList className="apps-review-list">
-                  {shownPlan.items.map((item) => (
-                    <ReviewRow
-                      key={item.path_b64 || item.path}
-                      safety={item.safety}
-                      path={<ReviewPath path={item.path} />}
-                      tag={
-                        <span className="apps-review-item-kind">
-                          {item.members?.length
-                            ? `${t(artifactKindKey[item.kind])} · ${t(
-                                "apps.groupCount",
-                                { count: item.members.length },
-                              )}`
-                            : t(artifactKindKey[item.kind])}
-                        </span>
-                      }
-                      size={
-                        item.unmeasured
-                          ? t("apps.notMeasured")
-                          : formatBytes(item.allocated, locale)
-                      }
-                    />
-                  ))}
-                </ReviewList>
-                {shownPlan.warnings.map((warning) => (
-                  <ReviewWarning key={warning}>{warning}</ReviewWarning>
-                ))}
-                <DeleteModeField value={deleteMode} onChange={setDeleteMode} />
-              </>
-            ) : (
-              <InlineLoading label={t("apps.planProgress")} />
-            )}
 
-            {executeError ? (
-              <p className="form-error" role="alert">
-                {executeError}
-              </p>
-            ) : null}
-          </div>
-          <DialogActions>
-            <Dialog.Close asChild>
-              <Button type="button" variant="ghost">
-                {t("common.cancel")}
-              </Button>
-            </Dialog.Close>
-            {shownRequest?.mode === "uninstall" &&
-            app.source === "homebrew_cask" &&
-            app.cask_name ? (
+              {running ? (
+                <Notice variant="inline" tone="warning" icon={WarningIcon}>
+                  {t("apps.runningBlocked", { name: app.name })}
+                </Notice>
+              ) : null}
+
+              {planError ? (
+                <ReviewError
+                  message={t("apps.planFailed")}
+                  detail={planError}
+                  onRetry={() => request && requestNext(request)}
+                />
+              ) : shownPlan ? (
+                <>
+                  <ReviewLedger>
+                    {t(
+                      shownPlan.items.length === 1
+                        ? "cleanup.ledgerOne"
+                        : "cleanup.ledgerMany",
+                      {
+                        count: formatCount(shownPlan.items.length, locale),
+                        size: formatBytes(shownPlan.total_allocated, locale),
+                        mode:
+                          deleteMode === "permanent"
+                            ? t("cleanup.deletePermanently")
+                            : t("cleanup.moveToTrash"),
+                      },
+                    )}
+                  </ReviewLedger>
+                  <ReviewList className="apps-review-list">
+                    {shownPlan.items.map((item) => (
+                      <ReviewRow
+                        key={item.path_b64 || item.path}
+                        safety={item.safety}
+                        path={<ReviewPath path={item.path} />}
+                        tag={
+                          <span className="apps-review-item-kind">
+                            {item.members?.length
+                              ? `${t(artifactKindKey[item.kind])} · ${t(
+                                  "apps.groupCount",
+                                  { count: item.members.length },
+                                )}`
+                              : t(artifactKindKey[item.kind])}
+                          </span>
+                        }
+                        size={
+                          item.unmeasured
+                            ? t("apps.notMeasured")
+                            : formatBytes(item.allocated, locale)
+                        }
+                      />
+                    ))}
+                  </ReviewList>
+                  {shownPlan.warnings.map((warning) => (
+                    <ReviewWarning key={warning}>{warning}</ReviewWarning>
+                  ))}
+                  <DeleteModeField
+                    value={deleteMode}
+                    onChange={setDeleteMode}
+                  />
+                </>
+              ) : (
+                <InlineLoading label={t("apps.planProgress")} />
+              )}
+
+              {executeError ? (
+                <p className="form-error" role="alert">
+                  {executeError}
+                </p>
+              ) : null}
+            </div>
+            <DialogActions>
+              <Dialog.Close asChild>
+                <Button type="button" variant="ghost">
+                  {t("common.cancel")}
+                </Button>
+              </Dialog.Close>
+              {shownRequest?.mode === "uninstall" &&
+              app.source === "homebrew_cask" &&
+              app.cask_name ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={running || executeMutation.isPending}
+                  loading={caskMutation.isPending}
+                  onClick={() => caskMutation.mutate()}
+                >
+                  {t("apps.uninstallCask")}
+                </Button>
+              ) : null}
               <Button
-                type="button"
-                variant="ghost"
-                disabled={running || executeMutation.isPending}
-                loading={caskMutation.isPending}
-                onClick={() => caskMutation.mutate()}
+                variant={deleteMode === "permanent" ? "danger" : "primary"}
+                disabled={!canConfirm || caskMutation.isPending}
+                loading={executeMutation.isPending}
+                onClick={() => void requestExecute()}
               >
-                {t("apps.uninstallCask")}
+                {actionLabel}
               </Button>
-            ) : null}
-            <Button
-              variant={deleteMode === "permanent" ? "danger" : "primary"}
-              disabled={!canConfirm || caskMutation.isPending}
-              loading={executeMutation.isPending}
-              onClick={() => void requestExecute()}
-            >
-              {actionLabel}
-            </Button>
-          </DialogActions>
-        </DialogShell>
-      ) : null}
+            </DialogActions>
+          </>
+        ) : null}
+      </DialogShell>
+    </Dialog.Root>
+  );
+}
+
+const MAX_BATCH_SUMMARY_ICONS = 4;
+
+function AppBatchReviewDialog({
+  open,
+  onOpenChange,
+  entries,
+  executing,
+  onExecute,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  entries: BatchReviewEntry[];
+  executing: boolean;
+  onExecute: (mode: DeleteMode) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const [deleteMode, setDeleteMode] = useState<DeleteMode>("trash");
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const shownEntries = useHeldValue(open && entries.length > 0, entries);
+
+  useEffect(() => {
+    if (!open) return;
+    setDeleteMode("trash");
+    setExpandedIds(new Set());
+  }, [open]);
+
+  const toggleExpanded = (appId: string) => {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
+
+  const totalBytes = shownEntries.reduce((sum, entry) => sum + entry.bytes, 0);
+  const bundleBytes = shownEntries.reduce(
+    (sum, entry) => sum + entry.bundleBytes,
+    0,
+  );
+  const dataBytes = shownEntries.reduce(
+    (sum, entry) => sum + entry.dataBytes,
+    0,
+  );
+  const totalFiles = shownEntries.reduce(
+    (sum, entry) => sum + entry.artifacts.length,
+    0,
+  );
+  const riskyCount = shownEntries.reduce(
+    (sum, entry) =>
+      sum +
+      entry.artifacts.filter(
+        (artifact) =>
+          artifact.safety === "risky" || artifact.shared_with.length > 0,
+      ).length,
+    0,
+  );
+
+  const size = formatBytes(totalBytes, locale);
+  const actionLabel = t(
+    deleteMode === "permanent"
+      ? "apps.executeUninstallPermanent"
+      : "apps.executeUninstall",
+    { size },
+  );
+
+  const requestExecute = async () => {
+    if (entries.length === 0 || executing) return;
+    if (deleteMode === "permanent") {
+      const returnFocusTarget =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const confirmed = await confirmDestructive({
+        title: t("cleanup.confirmPermanentTitle"),
+        message: t("cleanup.confirmPermanentBody", {
+          count: totalFiles > 0 ? totalFiles : entries.length,
+          size,
+        }),
+        okLabel: t("cleanup.deletePermanently"),
+        cancelLabel: t("common.cancel"),
+        tone: "danger",
+        returnFocus: returnFocusTarget,
+      });
+      if (!confirmed) return;
+    }
+    onExecute(deleteMode);
+  };
+
+  const iconEntries = shownEntries.slice(0, MAX_BATCH_SUMMARY_ICONS);
+  const extraIcons = Math.max(0, shownEntries.length - iconEntries.length);
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && executing) return;
+        onOpenChange(next);
+      }}
+    >
+      <DialogShell
+        title={
+          shownEntries.length > 0
+            ? t("apps.batchConfirmTitle", {
+                count: shownEntries.length,
+                formatted: formatCount(shownEntries.length, locale),
+              })
+            : undefined
+        }
+        description={
+          shownEntries.length > 0 ? t("apps.batchExplanation") : undefined
+        }
+        className="cleanup-dialog apps-review-dialog apps-batch-review-dialog"
+      >
+        {shownEntries.length > 0 ? (
+          <>
+            <div className="dialog-body review-dialog-body">
+              <ReviewSummary
+                visual={
+                  <div className="review-summary-stack" aria-hidden="true">
+                    {iconEntries.map((entry) => (
+                      <AppIcon
+                        key={entry.app.id}
+                        appId={entry.app.id}
+                        size="sm"
+                      />
+                    ))}
+                    {extraIcons > 0 ? (
+                      <span className="review-summary-stack-more">
+                        +{formatCount(extraIcons, locale)}
+                      </span>
+                    ) : null}
+                  </div>
+                }
+                title={t("apps.batchAppCount", {
+                  count: shownEntries.length,
+                  formatted: formatCount(shownEntries.length, locale),
+                })}
+                subtitle={
+                  totalFiles > 0
+                    ? t("apps.groupCount", { count: totalFiles })
+                    : undefined
+                }
+                trailingValue={size}
+                trailingMeta={t("apps.footprintSplit", {
+                  app: formatBytes(bundleBytes, locale),
+                  data: formatBytes(dataBytes, locale),
+                })}
+              />
+
+              <ReviewLedger>
+                {t("apps.batchLedger", {
+                  count: totalFiles > 0 ? totalFiles : shownEntries.length,
+                  formatted: formatCount(
+                    totalFiles > 0 ? totalFiles : shownEntries.length,
+                    locale,
+                  ),
+                  size,
+                  mode:
+                    deleteMode === "permanent"
+                      ? t("cleanup.deletePermanently")
+                      : t("cleanup.moveToTrash"),
+                })}
+              </ReviewLedger>
+
+              <ul className="apps-batch-list">
+                {shownEntries.map((entry) => {
+                  const expanded = expandedIds.has(entry.app.id);
+                  const expandable = entry.artifacts.length > 0;
+                  return (
+                    <li
+                      key={entry.app.id}
+                      className={cn("apps-batch-item", expanded && "is-open")}
+                    >
+                      <button
+                        type="button"
+                        className="apps-batch-row-toggle"
+                        aria-expanded={expandable ? expanded : undefined}
+                        disabled={!expandable}
+                        onClick={() => toggleExpanded(entry.app.id)}
+                      >
+                        <AppIcon appId={entry.app.id} size="md" />
+                        <span className="apps-batch-row-copy">
+                          <span className="apps-batch-row-head">
+                            <strong className="apps-batch-row-name" dir="auto">
+                              {entry.app.name}
+                            </strong>
+                            {entry.app.version ? (
+                              <span className="apps-batch-row-version">
+                                {entry.app.version}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="apps-batch-row-meta">
+                            <span className="apps-batch-row-path" dir="ltr">
+                              {compactPath(entry.app.install_path, 48)}
+                            </span>
+                            {expandable ? (
+                              <span className="apps-batch-row-count">
+                                {t("apps.groupCount", {
+                                  count: entry.artifacts.length,
+                                })}
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <span className="apps-batch-row-trailing">
+                          <span className="apps-batch-row-size">
+                            {formatBytes(entry.bytes, locale)}
+                          </span>
+                          <DisclosureChevron
+                            open={expanded}
+                            idle={!expandable}
+                            size={14}
+                          />
+                        </span>
+                      </button>
+                      {expandable ? (
+                        <Collapse open={expanded}>
+                          <div className="apps-batch-artifacts">
+                            {entry.artifacts.map((artifact) => (
+                              <ReviewRow
+                                key={artifact.path_b64 || artifact.path}
+                                safety={artifact.safety}
+                                path={<ReviewPath path={artifact.path} />}
+                                tag={
+                                  <span className="apps-review-item-kind">
+                                    {artifact.members?.length
+                                      ? `${t(artifactKindKey[artifact.kind])} · ${t(
+                                          "apps.groupCount",
+                                          { count: artifact.members.length },
+                                        )}`
+                                      : t(artifactKindKey[artifact.kind])}
+                                  </span>
+                                }
+                                size={
+                                  artifact.unmeasured
+                                    ? t("apps.notMeasured")
+                                    : formatBytes(artifact.allocated, locale)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </Collapse>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {riskyCount > 0 ? (
+                <ReviewWarning>
+                  {t("apps.batchRiskyWarning", {
+                    count: riskyCount,
+                    formatted: formatCount(riskyCount, locale),
+                  })}
+                </ReviewWarning>
+              ) : null}
+
+              <DeleteModeField value={deleteMode} onChange={setDeleteMode} />
+            </div>
+            <DialogActions>
+              <Dialog.Close asChild>
+                <Button type="button" variant="ghost" disabled={executing}>
+                  {t("common.cancel")}
+                </Button>
+              </Dialog.Close>
+              <Button
+                variant={deleteMode === "permanent" ? "danger" : "primary"}
+                disabled={entries.length === 0 || executing}
+                loading={executing}
+                onClick={() => void requestExecute()}
+              >
+                {actionLabel}
+              </Button>
+            </DialogActions>
+          </>
+        ) : null}
+      </DialogShell>
     </Dialog.Root>
   );
 }
@@ -700,21 +1039,16 @@ function AppsContent() {
       ),
     [apps, batchIds],
   );
-  const batchTotalBytes = useMemo(
-    () => batchApps.reduce((sum, app) => sum + app.total_bytes, 0),
-    [batchApps],
-  );
-
-  const batchReviewItems = useMemo<DeleteReviewItem[]>(
+  const batchEntries = useMemo(
     () =>
-      batchApps.map((app) => ({
-        key: app.id,
-        path: app.install_path,
-        display: app.name,
-        safety: "review",
-        size: formatBytes(app.total_bytes, locale),
-      })),
-    [batchApps, locale],
+      batchApps.map((app) =>
+        buildBatchEntry(app, selectedByApp[app.id] ?? EMPTY_SELECTION),
+      ),
+    [batchApps, selectedByApp],
+  );
+  const batchTotalBytes = useMemo(
+    () => batchEntries.reduce((sum, entry) => sum + entry.bytes, 0),
+    [batchEntries],
   );
 
   const batchMutation = useMutation({
@@ -754,7 +1088,8 @@ function AppsContent() {
       setBatchIds(new Set());
       setResultSummary({
         title: t("apps.batchDoneTitle", {
-          count: formatCount(summary.count, locale),
+          count: summary.count,
+          formatted: formatCount(summary.count, locale),
         }),
         removed: summary.removed,
         failed: summary.failed,
@@ -775,11 +1110,6 @@ function AppsContent() {
         tone: "danger",
       }),
   });
-
-  const openBatchReview = () => {
-    if (batchApps.length === 0 || batchMutation.isPending) return;
-    setBatchReviewOpen(true);
-  };
 
   useEffect(() => {
     if (!appsQuery.data) return;
@@ -931,12 +1261,27 @@ function AppsContent() {
     [selectedByApp],
   );
 
+  const openBatchReview = () => {
+    if (batchApps.length === 0 || batchMutation.isPending) return;
+    if (batchApps.length === 1) {
+      openReview(batchApps[0]!, "uninstall");
+      return;
+    }
+    setBatchReviewOpen(true);
+  };
+
   const handleCompleted = useCallback((appId: string) => {
     forceNextFetch.current = true;
     setSelectedByApp((current) => {
       if (!(appId in current)) return current;
       const next = { ...current };
       delete next[appId];
+      return next;
+    });
+    setBatchIds((current) => {
+      if (!current.has(appId)) return current;
+      const next = new Set(current);
+      next.delete(appId);
       return next;
     });
     setExpandedId((current) => (current === appId ? null : current));
@@ -1001,6 +1346,11 @@ function AppsContent() {
               label={t("common.loading")}
             />
           </div>
+          <SelectionBar
+            className="apps-footer"
+            density="compact"
+            hint={t("apps.footerIdle")}
+          />
         </section>
       </div>
     );
@@ -1379,7 +1729,8 @@ function AppsContent() {
           label={
             batchApps.length > 0
               ? t("apps.batchSelected", {
-                  count: formatCount(batchApps.length, locale),
+                  count: batchApps.length,
+                  formatted: formatCount(batchApps.length, locale),
                 })
               : expandedApp
                 ? t("apps.footerSelected", {
@@ -1439,25 +1790,12 @@ function AppsContent() {
           setResultOpen(true);
         }}
       />
-      <DeleteReviewDialog
+      <AppBatchReviewDialog
         open={batchReviewOpen}
         onOpenChange={setBatchReviewOpen}
-        title={t("apps.batchConfirmTitle", {
-          count: formatCount(batchApps.length, locale),
-        })}
-        description={t("apps.uninstallExplanation")}
-        items={batchReviewItems}
-        totalBytes={batchTotalBytes}
+        entries={batchEntries}
         executing={batchMutation.isPending}
         onExecute={(mode) => batchMutation.mutate({ targets: batchApps, mode })}
-        executeLabel={(mode, size) =>
-          t(
-            mode === "permanent"
-              ? "apps.executeUninstallPermanent"
-              : "apps.executeUninstall",
-            { size },
-          )
-        }
       />
       <CleanupResultDialog
         open={resultOpen}

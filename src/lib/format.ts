@@ -165,6 +165,14 @@ export function shortName(name: string): string {
   return parts[parts.length - 1] || name;
 }
 
+export function parentPath(path: string): string {
+  const clean = path.replace(/[\\/]+$/, "");
+  const index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  if (index < 0) return "";
+  if (index === 0) return clean.slice(0, 1);
+  return clean.slice(0, index);
+}
+
 export function compactPath(path: string, max = 56): string {
   if (path.length <= max) return path;
   const absolute = /^[\\/]/.test(path);
