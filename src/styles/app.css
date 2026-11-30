@@ -6513,6 +6513,20 @@ button.chip:hover svg {
   padding: var(--space-4);
 }
 
+.apps-skeleton {
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.apps-skeleton .skeleton-row {
+  min-block-size: 62px;
+  padding-inline: var(--space-4);
+}
+
+.apps-skeleton .skeleton-lead {
+  inline-size: 36px;
+  block-size: 36px;
+}
+
 .apps-row-slot {
   position: absolute;
   inset-block-start: 0;
@@ -6704,10 +6718,6 @@ button.chip:hover svg {
 .apps-row:focus-within .apps-row-actions {
   opacity: 1;
   pointer-events: auto;
-}
-
-.apps-row-blocked {
-  color: var(--warning);
 }
 
 .apps-drawer {

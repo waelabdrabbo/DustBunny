@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -490,8 +496,15 @@ describe("AppsPage", () => {
     const reason = within(lab).getByText(
       "Quit ImageLab before uninstalling or resetting it.",
     );
+    expect(reason).toHaveClass("sr-only");
     expect(reason.closest(".apps-row-meta")).not.toBeNull();
     expect(uninstall).toHaveAccessibleDescription(
+      "Quit ImageLab before uninstalling or resetting it.",
+    );
+    fireEvent.pointerMove(within(lab).getByText("Running"), {
+      pointerType: "mouse",
+    });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Quit ImageLab before uninstalling or resetting it.",
     );
 
@@ -515,7 +528,28 @@ describe("AppsPage", () => {
       within(calendar).getByText(
         "Protected system app. DustBunny will not remove it.",
       ),
+    ).toHaveClass("sr-only");
+    fireEvent.pointerMove(within(calendar).getByText("Protected"), {
+      pointerType: "mouse",
+    });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Protected system app. DustBunny will not remove it.",
+    );
+  });
+
+  it("keeps the toolbar while the inventory loads and fills it with rows", () => {
+    apiMock.appsList.mockImplementation(() => new Promise(() => {}));
+    renderApps();
+
+    const panel = screen.getByRole("region", { name: "Applications" });
+    expect(panel).toHaveAttribute("aria-busy", "true");
+    expect(
+      within(panel).getByRole("textbox", { name: "Search applications" }),
     ).toBeInTheDocument();
+    expect(panel.querySelectorAll(".apps-skeleton .skeleton-row")).toHaveLength(
+      8,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
   });
 
   it("starts shared artifacts unchecked and marks them with their neighbours", async () => {

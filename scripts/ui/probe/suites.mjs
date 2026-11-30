@@ -9492,6 +9492,12 @@ export async function appsSuite(page) {
         },
       ),
     );
+    await page.evaluate(`(function(){
+      var open = Array.prototype.slice.call(document.querySelectorAll('.apps-row-main[aria-expanded="true"]'));
+      open.forEach(function(main){ main.click(); });
+      return open.length;
+    })()`);
+    await sleep(400);
     const appsDisclosure = await probeDisclosure(page, {
       head: ".apps-row-main",
       item: ".apps-item",
@@ -9656,6 +9662,85 @@ export async function appsSuite(page) {
           target: "src/features/apps/AppsPage.tsx",
         },
       ),
+    );
+
+    const blocked = await page.evaluate(`(function(){
+      var tags = Array.prototype.slice.call(document.querySelectorAll('.apps-row .tag'));
+      var target = tags.filter(function(tag){
+        var text = tag.textContent.trim();
+        return text === 'Running' || text === 'Protected';
+      })[0] || null;
+      if (!target) return { found: false };
+      var row = target.closest('.apps-row');
+      var reason = row ? row.querySelector('.apps-row-meta .sr-only') : null;
+      return {
+        found: true,
+        tag: target.textContent.trim(),
+        reason: reason ? reason.textContent.trim() : null,
+        hidden: reason ? getComputedStyle(reason).position === 'absolute' : false,
+        inlineWarning: !!row && !!row.querySelector('.apps-row-blocked')
+      };
+    })()`);
+    let hintText = null;
+    if (blocked.found) {
+      hintText = await page.evaluate(`(function(){
+        var tag = Array.prototype.slice.call(document.querySelectorAll('.apps-row .tag')).filter(function(candidate){
+          var text = candidate.textContent.trim();
+          return text === 'Running' || text === 'Protected';
+        })[0];
+        if (!tag) return null;
+        var box = tag.getBoundingClientRect();
+        tag.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: box.x + 4, clientY: box.y + 4 }));
+        tag.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: box.x + 4, clientY: box.y + 4 }));
+        return new Promise(function(resolve){
+          var started = performance.now();
+          function sample(){
+            var open = Array.prototype.slice.call(document.querySelectorAll('.tooltip')).filter(function(tip){
+              return tip.getAttribute('data-state') !== 'closed';
+            })[0];
+            if (open) { resolve(open.textContent.trim()); return; }
+            if (performance.now() - started > 4000) { resolve(null); return; }
+            setTimeout(sample, 50);
+          }
+          sample();
+        });
+      })()`);
+      await page.evaluate(`(function(){
+        var tag = Array.prototype.slice.call(document.querySelectorAll('.apps-row .tag')).filter(function(candidate){
+          var text = candidate.textContent.trim();
+          return text === 'Running' || text === 'Protected';
+        })[0];
+        if (tag) {
+          tag.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+          tag.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
+        }
+        document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 2, clientY: 2 }));
+        return true;
+      })()`);
+      await sleep(400);
+    }
+    checks.push(
+      blocked.found
+        ? check(
+            "apps.blocked-hint",
+            blocked.hidden &&
+              !blocked.inlineWarning &&
+              Boolean(blocked.reason) &&
+              hintText === blocked.reason,
+            {
+              phase: 5,
+              expected:
+                "a blocked row's reason lives in the status tag's tooltip and stays in the DOM hidden, never as red text along the row",
+              actual: { ...blocked, hintText },
+              selector: ".apps-row .tag",
+              target: "src/features/apps/AppsPage.tsx",
+            },
+          )
+        : skipped("apps.blocked-hint", {
+            phase: 5,
+            expected: "this machine lists a running or protected app",
+            target: "src/features/apps/AppsPage.tsx",
+          }),
     );
   } catch (error) {
     checks.push(

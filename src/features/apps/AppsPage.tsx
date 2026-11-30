@@ -54,6 +54,7 @@ import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
+import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
@@ -62,6 +63,7 @@ import SearchField from "@/components/SearchField";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
+import Skeleton from "@/components/Skeleton";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -82,6 +84,7 @@ import {
 } from "@/components/Review";
 import { DisclosureChevron } from "@/components/Disclosure";
 import Toolbar from "@/components/Toolbar";
+import Tooltip from "@/components/Tooltip";
 
 type AppSort = "total" | "data" | "recent" | "name";
 type AppFilter = "all" | "large" | "unused";
@@ -927,8 +930,68 @@ function AppsContent() {
     setExpandedId((current) => (current === appId ? null : current));
   }, []);
 
+  const toolbar = (
+    <Toolbar className="apps-toolbar">
+      <SearchField
+        containerClassName="cleanup-search"
+        value={search}
+        onChange={setSearch}
+        placeholder={t("apps.searchPlaceholder")}
+        label={t("apps.searchLabel")}
+        clearLabel={t("common.clear")}
+      />
+      <SegmentedControl
+        className="apps-filters"
+        label={t("apps.filterLabel")}
+        value={filter}
+        onChange={setFilter}
+        options={(["all", "large", "unused"] as AppFilter[]).map((value) => ({
+          value,
+          label: t(filterKey[value]),
+        }))}
+      />
+      <Select
+        className="compact"
+        icon={SortAscendingIcon}
+        aria-label={t("apps.sortLabel")}
+        value={sort}
+        onValueChange={(value) => setSort(value as AppSort)}
+        options={sortOptions(t)}
+      />
+      <IconButton
+        type="button"
+        size="sm"
+        disabled={refresh.isPending}
+        onClick={() => refresh.mutate()}
+        label={t("apps.refresh")}
+      >
+        {refresh.isPending ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
+      </IconButton>
+    </Toolbar>
+  );
+
   if (appsQuery.isPending) {
-    return <div className="apps-view" aria-busy="true" />;
+    return (
+      <div className="apps-view">
+        <section
+          className="apps-panel"
+          aria-label={t("apps.title")}
+          aria-busy="true"
+        >
+          {toolbar}
+          <p className="apps-summary" aria-hidden="true">
+            <Skeleton width={168} height={10} />
+          </p>
+          <div className="apps-list">
+            <LoadingState
+              className="apps-skeleton"
+              rows={8}
+              label={t("common.loading")}
+            />
+          </div>
+        </section>
+      </div>
+    );
   }
 
   if (appsQuery.isError && !appsQuery.data) {
@@ -971,49 +1034,7 @@ function AppsContent() {
   return (
     <div className="apps-view">
       <section className="apps-panel" aria-label={t("apps.title")}>
-        <Toolbar className="apps-toolbar">
-          <SearchField
-            containerClassName="cleanup-search"
-            value={search}
-            onChange={setSearch}
-            placeholder={t("apps.searchPlaceholder")}
-            label={t("apps.searchLabel")}
-            clearLabel={t("common.clear")}
-          />
-          <SegmentedControl
-            className="apps-filters"
-            label={t("apps.filterLabel")}
-            value={filter}
-            onChange={setFilter}
-            options={(["all", "large", "unused"] as AppFilter[]).map(
-              (value) => ({
-                value,
-                label: t(filterKey[value]),
-              }),
-            )}
-          />
-          <Select
-            className="compact"
-            icon={SortAscendingIcon}
-            aria-label={t("apps.sortLabel")}
-            value={sort}
-            onValueChange={(value) => setSort(value as AppSort)}
-            options={sortOptions(t)}
-          />
-          <IconButton
-            type="button"
-            size="sm"
-            disabled={refresh.isPending}
-            onClick={() => refresh.mutate()}
-            label={t("apps.refresh")}
-          >
-            {refresh.isPending ? (
-              <Spinner size={12} />
-            ) : (
-              <ArrowsClockwiseIcon />
-            )}
-          </IconButton>
-        </Toolbar>
+        {toolbar}
         <p className="apps-summary">
           <span>
             {t("apps.summary", {
@@ -1135,6 +1156,7 @@ function AppsContent() {
                           className="apps-row-main"
                           aria-expanded={expanded}
                           aria-controls={`apps-files-${app.id}`}
+                          aria-describedby={blocked ? blockedId : undefined}
                           aria-label={t(
                             expanded ? "apps.collapseRow" : "apps.expandRow",
                             { name: app.name },
@@ -1156,10 +1178,18 @@ function AppsContent() {
                                 <Tag tone="quiet">{sourceLabel}</Tag>
                               ) : null}
                               {app.running ? (
-                                <Tag tone="warning">{t("apps.running")}</Tag>
+                                <Tooltip
+                                  hint={t("apps.runningBlocked", {
+                                    name: app.name,
+                                  })}
+                                >
+                                  <Tag tone="warning">{t("apps.running")}</Tag>
+                                </Tooltip>
                               ) : null}
                               {app.protected ? (
-                                <Tag tone="danger">{t("apps.protected")}</Tag>
+                                <Tooltip hint={t("apps.protectedBlocked")}>
+                                  <Tag tone="danger">{t("apps.protected")}</Tag>
+                                </Tooltip>
                               ) : null}
                             </span>
                             <span className="apps-row-meta">
@@ -1179,10 +1209,7 @@ function AppsContent() {
                                   : t("apps.neverUsed")}
                               </span>
                               {blocked ? (
-                                <span
-                                  className="apps-row-blocked"
-                                  id={blockedId}
-                                >
+                                <span className="sr-only" id={blockedId}>
                                   {blockedReasons.join(" ")}
                                 </span>
                               ) : null}
