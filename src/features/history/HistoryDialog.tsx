@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -24,8 +24,8 @@ import {
 import { runsByLocation } from "@/lib/history";
 import { volumeName } from "@/lib/volumes";
 import { liveLabelKey, liveState } from "@/lib/live";
-import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { confirmDestructive } from "@/lib/confirm";
 import { copyPath } from "@/lib/clipboard";
@@ -48,6 +48,7 @@ import { LiveMark } from "@/components/LiveMark";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
+import RowFeedback from "@/components/RowFeedback";
 import LoadingState from "@/components/LoadingState";
 import type { HistoryEntry } from "@/lib/types";
 
@@ -76,7 +77,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const { choose, choosing } = useStartScan();
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const rows = useRowFeedback<string>();
   const revealLabel = useRevealLabel();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
   const volumes = useQuery({
@@ -90,45 +91,45 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
       api.historyPin(id, pinned),
     onSuccess: () =>
       void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error) =>
-      toast({
+    onError: (error, variables) =>
+      rows.report(variables.id, {
+        tone: "error",
         title: t("errors.history"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
   const keepTree = useMutation({
     mutationFn: ({ id, keep }: { id: string; keep: boolean }) =>
       api.historyKeepTree(id, keep),
-    onSuccess: (meta) => {
+    onSuccess: (meta, variables) => {
       void queryClient.invalidateQueries({ queryKey: ["history"] });
-      toast({
+      rows.report(variables.id, {
+        tone: "success",
         title: meta.keep_tree
           ? t("history.keepTreeSaved")
           : t("history.keepTreeRemoved"),
         message:
           meta.keep_tree && meta.tree_bytes
             ? formatBytes(meta.tree_bytes, locale)
-            : undefined,
-        tone: "success",
+            : "",
       });
     },
-    onError: (error) =>
-      toast({
+    onError: (error, variables) =>
+      rows.report(variables.id, {
+        tone: "error",
         title: t("errors.history"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.historyDelete(id),
     onSuccess: () =>
       void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error) =>
-      toast({
+    onError: (error, id) =>
+      rows.report(id, {
+        tone: "error",
         title: t("errors.history"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -161,12 +162,12 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
       });
   };
 
-  const reveal = (path: string) => {
+  const reveal = (scanId: string, path: string) => {
     void api.revealPath(path).catch((error) =>
-      toast({
+      rows.report(scanId, {
+        tone: "error",
         title: t("errors.pathMissing"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -294,7 +295,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                 {
                   label: revealLabel,
                   disabled: !path || remote,
-                  onSelect: () => reveal(path),
+                  onSelect: () => reveal(scan.id, path),
                 },
                 {
                   label: t("shortcuts.copyPath"),
@@ -326,127 +327,134 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                 openMenu?.scanId === scan.id ? openMenu.kind : null;
 
               return (
-                <ContextMenu
-                  key={scan.id}
-                  items={menuItems}
-                  open={menuKind === "context"}
-                  onOpenChange={(open) => changeMenu(scan.id, "context", open)}
-                >
-                  <div className="history-table-row">
-                    <button
-                      type="button"
-                      className="history-table-link"
-                      data-name={rootsLabel}
-                      aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
-                      onClick={() => openScan(scan)}
-                    />
-                    <span className="history-table-cell history-table-identity">
-                      <span className="history-table-path">
-                        {scan.pinned ? (
-                          <>
-                            <PushPinIcon
-                              size={12}
-                              className="history-table-pin"
-                              aria-hidden="true"
-                            />
-                            <span className="sr-only">
-                              {t("history.pinned")}
-                            </span>
-                          </>
-                        ) : null}
-                        <span aria-hidden="true">{shownRoots}</span>
-                      </span>
-                      <span className="history-table-sub">
-                        {remote && scan.roots[0] ? (
-                          <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
-                        ) : null}
-                        <span>{formatDate(scan.created_at, locale)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {t("home.coverageLabel", {
-                            percent: formatPercent(
-                              scan.coverage.scope_completeness,
-                              locale,
-                            ),
-                          })}
-                        </span>
-                        {scan.coverage.confidence !== "high" ? (
-                          <span
-                            className={cn(
-                              "history-table-confidence",
-                              scan.coverage.confidence,
-                            )}
-                          >
-                            {t(`coverage.${scan.coverage.confidence}`)}
-                          </span>
-                        ) : null}
-                      </span>
-                    </span>
-                    <span className="history-table-cell history-table-size">
-                      {formatBytes(scan.totals.allocated, locale)}
-                      {runs.length > 1 ? (
-                        <TrendSparkline
-                          values={runs
-                            .slice(0, 12)
-                            .reverse()
-                            .map((run) => run.totals.allocated)}
-                          entries={runs
-                            .slice(0, 12)
-                            .reverse()
-                            .map((run) => ({
-                              bytes: run.totals.allocated,
-                              date: run.created_at,
-                            }))}
-                          locale={locale}
-                        />
-                      ) : null}
-                    </span>
-                    <span
-                      className={cn(
-                        "history-table-cell history-table-change",
-                        delta != null && delta > 0 && "growth",
-                        delta != null && delta < 0 && "shrink",
-                      )}
-                    >
-                      <strong>
-                        {delta == null || delta === 0
-                          ? "—"
-                          : signedText(
-                              delta > 0 ? "+" : "−",
-                              formatBytes(Math.abs(delta), locale),
-                            )}
-                      </strong>
-                      {delta != null && delta !== 0 ? (
-                        <small>{t("home.changeVsPrevious")}</small>
-                      ) : null}
-                    </span>
-                    <span className="history-table-cell history-table-state">
-                      <LiveMark state={scanLive} />
-                      {t(liveLabelKey(scanLive))}
-                    </span>
-                    <span className="history-table-cell history-table-actions">
-                      <TextButton
+                <Fragment key={scan.id}>
+                  <ContextMenu
+                    items={menuItems}
+                    open={menuKind === "context"}
+                    onOpenChange={(open) =>
+                      changeMenu(scan.id, "context", open)
+                    }
+                  >
+                    <div className="history-table-row">
+                      <button
                         type="button"
+                        className="history-table-link"
+                        data-name={rootsLabel}
+                        aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
                         onClick={() => openScan(scan)}
-                        className="history-table-open"
-                      >
-                        {action}
-                      </TextButton>
-                      <RowMenu
-                        items={menuItems}
-                        open={menuKind === "row"}
-                        onOpenChange={(open) =>
-                          changeMenu(scan.id, "row", open)
-                        }
-                        triggerRef={(element) => {
-                          if (element)
-                            rowActionRefs.current.set(scan.id, element);
-                          else rowActionRefs.current.delete(scan.id);
-                        }}
                       />
-                    </span>
-                  </div>
-                </ContextMenu>
+                      <span className="history-table-cell history-table-identity">
+                        <span className="history-table-path">
+                          {scan.pinned ? (
+                            <>
+                              <PushPinIcon
+                                size={12}
+                                className="history-table-pin"
+                                aria-hidden="true"
+                              />
+                              <span className="sr-only">
+                                {t("history.pinned")}
+                              </span>
+                            </>
+                          ) : null}
+                          <span aria-hidden="true">{shownRoots}</span>
+                        </span>
+                        <span className="history-table-sub">
+                          {remote && scan.roots[0] ? (
+                            <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
+                          ) : null}
+                          <span>{formatDate(scan.created_at, locale)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t("home.coverageLabel", {
+                              percent: formatPercent(
+                                scan.coverage.scope_completeness,
+                                locale,
+                              ),
+                            })}
+                          </span>
+                          {scan.coverage.confidence !== "high" ? (
+                            <span
+                              className={cn(
+                                "history-table-confidence",
+                                scan.coverage.confidence,
+                              )}
+                            >
+                              {t(`coverage.${scan.coverage.confidence}`)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                      <span className="history-table-cell history-table-size">
+                        {formatBytes(scan.totals.allocated, locale)}
+                        {runs.length > 1 ? (
+                          <TrendSparkline
+                            values={runs
+                              .slice(0, 12)
+                              .reverse()
+                              .map((run) => run.totals.allocated)}
+                            entries={runs
+                              .slice(0, 12)
+                              .reverse()
+                              .map((run) => ({
+                                bytes: run.totals.allocated,
+                                date: run.created_at,
+                              }))}
+                            locale={locale}
+                          />
+                        ) : null}
+                      </span>
+                      <span
+                        className={cn(
+                          "history-table-cell history-table-change",
+                          delta != null && delta > 0 && "growth",
+                          delta != null && delta < 0 && "shrink",
+                        )}
+                      >
+                        <strong>
+                          {delta == null || delta === 0
+                            ? "—"
+                            : signedText(
+                                delta > 0 ? "+" : "−",
+                                formatBytes(Math.abs(delta), locale),
+                              )}
+                        </strong>
+                        {delta != null && delta !== 0 ? (
+                          <small>{t("home.changeVsPrevious")}</small>
+                        ) : null}
+                      </span>
+                      <span className="history-table-cell history-table-state">
+                        <LiveMark state={scanLive} />
+                        {t(liveLabelKey(scanLive))}
+                      </span>
+                      <span className="history-table-cell history-table-actions">
+                        <TextButton
+                          type="button"
+                          onClick={() => openScan(scan)}
+                          className="history-table-open"
+                        >
+                          {action}
+                        </TextButton>
+                        <RowMenu
+                          items={menuItems}
+                          open={menuKind === "row"}
+                          onOpenChange={(open) =>
+                            changeMenu(scan.id, "row", open)
+                          }
+                          triggerRef={(element) => {
+                            if (element)
+                              rowActionRefs.current.set(scan.id, element);
+                            else rowActionRefs.current.delete(scan.id);
+                          }}
+                        />
+                      </span>
+                    </div>
+                  </ContextMenu>
+                  <RowFeedback
+                    feedback={rows.items.get(scan.id) ?? null}
+                    onDismiss={() => rows.clear(scan.id)}
+                  />
+                </Fragment>
               );
             })}
           </div>

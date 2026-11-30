@@ -20,7 +20,6 @@ import {
 import i18n from "@/i18n";
 import { runCommand } from "@/lib/commands";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
-import { useAppStore } from "@/lib/store";
 import type { ExtensionFileRow, LayoutNode, NodeRow } from "@/lib/types";
 import type { ListSort, ListSortField } from "./listItems";
 import ScanListView from "./ScanListView";
@@ -33,6 +32,7 @@ const apiMock = vi.hoisted(() => ({
   scanExtensionFiles: vi.fn(),
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
+  revealPath: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -176,7 +176,6 @@ function renderList(
     root?: LayoutNode;
     readOnly?: boolean;
     onFocus?: (id: number) => void;
-    onReveal?: (path: string) => void;
     complete?: boolean;
     sort?: ListSort;
     onToggleSort?: (field: ListSortField) => void;
@@ -207,7 +206,6 @@ function renderList(
           onHoverId={() => {}}
           onSelectionIdsChange={() => {}}
           onFocus={options.onFocus ?? (() => {})}
-          onReveal={options.onReveal ?? (() => {})}
           sort={options.sort ?? { field: "size", desc: true }}
           onToggleSort={options.onToggleSort ?? (() => {})}
           complete={options.complete ?? false}
@@ -261,7 +259,6 @@ afterAll(() => {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  useAppStore.setState({ toasts: [] });
   useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   apiMock.scanChildren.mockReset();
   apiMock.scanNode.mockReset();
@@ -368,16 +365,19 @@ describe("ScanListView table", () => {
     await user.keyboard("{Delete}");
 
     expect(tray).toHaveTextContent("3 items");
+    expect(
+      screen.getByRole("combobox", { name: "Collector delete mode" }),
+    ).toHaveTextContent("Move to Trash");
   });
 
   it("opens a file by revealing its looked-up path", async () => {
-    const onReveal = vi.fn();
-    renderList("table", { onReveal });
+    apiMock.revealPath.mockResolvedValue(undefined);
+    renderList("table");
 
     fireEvent.doubleClick(tableRow("movie.mov"));
 
     await waitFor(() =>
-      expect(onReveal).toHaveBeenCalledWith("/fixture/movie.mov"),
+      expect(apiMock.revealPath).toHaveBeenCalledWith("/fixture/movie.mov"),
     );
   });
 

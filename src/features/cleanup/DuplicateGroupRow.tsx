@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import type { FeedbackItem } from "@/lib/feedback";
 import {
   cn,
   compactPath,
@@ -25,7 +26,7 @@ import {
   signedText,
 } from "@/lib/format";
 import { canQuickLook, previewPaths } from "@/lib/quickLook";
-import { useAppStore } from "@/lib/store";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import type {
   DuplicateGroupDetail,
   DuplicateMember,
@@ -46,6 +47,7 @@ import { DisclosureChevron } from "@/components/Disclosure";
 import SizeFigure from "@/components/SizeFigure";
 import StatList from "@/components/StatList";
 import RowMark from "@/components/RowMark";
+import RowFeedback from "@/components/RowFeedback";
 
 const THUMBNAIL_MAX_PX = 160;
 const THUMBNAIL_CACHE_LIMIT = 256;
@@ -396,6 +398,8 @@ function CompareSide({
   revealLabel,
   onReveal,
   onPreview,
+  feedback,
+  onDismissFeedback,
 }: {
   label: string;
   member: DuplicateMember;
@@ -404,6 +408,8 @@ function CompareSide({
   revealLabel: string;
   onReveal: (path: string) => void;
   onPreview: (member: DuplicateMember) => void;
+  feedback: FeedbackItem | null;
+  onDismissFeedback: () => void;
 }) {
   const { t } = useTranslation();
   const modified =
@@ -466,6 +472,7 @@ function CompareSide({
           <FolderOpenIcon />
         </IconButton>
       </div>
+      <RowFeedback feedback={feedback} onDismiss={onDismissFeedback} />
     </section>
   );
 }
@@ -488,7 +495,7 @@ function DuplicateCompareDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const rows = useRowFeedback<number>();
   const kept = keptMember(group);
   const similarity = groupSimilarity(group);
   if (!kept) return null;
@@ -497,10 +504,10 @@ function DuplicateCompareDialog({
   const preview = (member: DuplicateMember) => {
     const index = member.node_id === kept.node_id ? 0 : 1;
     void previewPaths([kept.path, candidate.path], index).catch((error) =>
-      toast({
+      rows.report(member.node_id, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -531,6 +538,8 @@ function DuplicateCompareDialog({
               revealLabel={revealLabel}
               onReveal={onReveal}
               onPreview={preview}
+              feedback={rows.items.get(kept.node_id) ?? null}
+              onDismissFeedback={() => rows.clear(kept.node_id)}
             />
             <CompareSide
               label={t("cleanup.compareCandidate")}
@@ -540,6 +549,8 @@ function DuplicateCompareDialog({
               revealLabel={revealLabel}
               onReveal={onReveal}
               onPreview={preview}
+              feedback={rows.items.get(candidate.node_id) ?? null}
+              onDismissFeedback={() => rows.clear(candidate.node_id)}
             />
           </div>
           <p className="duplicate-compare-delta">

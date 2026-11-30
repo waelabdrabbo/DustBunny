@@ -64,4 +64,19 @@ describe("SelectionBar", () => {
     expect(document.querySelector(".selection-bar-figure")).toBeNull();
     expect(screen.getByText("Open an app to choose.")).toBeVisible();
   });
+
+  it("shows running work in place of the figure and actions", () => {
+    render(
+      <SelectionBar
+        label="2 pending changes"
+        status={<span role="status">Restoring… 2 of 4</span>}
+      >
+        <Button type="button">Review</Button>
+      </SelectionBar>,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Restoring… 2 of 4");
+    expect(screen.queryByText("2 pending changes")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  });
 });

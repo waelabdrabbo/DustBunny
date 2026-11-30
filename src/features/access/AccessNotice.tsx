@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import {
   ArrowsClockwiseIcon,
   CheckCircleIcon,
@@ -7,11 +7,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { useFeedback } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import { useStartScan } from "@/features/scan/useStartScan";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import Notice from "@/components/Notice";
+import SectionFeedback from "@/components/SectionFeedback";
 import { SettingsGroup, SettingsRow } from "@/components/Settings";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
@@ -39,7 +41,8 @@ export default function AccessNotice({
 }) {
   const { t } = useTranslation();
   const status = useAccessStatus();
-  const toast = useAppStore((state) => state.toast);
+  const { notifySection } = useFeedback();
+  const anchor = useId();
   const { scan } = useStartScan();
   const [dismissed, setDismissed] = useState(() => {
     const at = readTimestamp(DISMISSED_KEY);
@@ -62,13 +65,13 @@ export default function AccessNotice({
 
   const openSettings = useCallback(() => {
     void api.openPrivacySettings().catch((error) =>
-      toast({
+      notifySection(anchor, {
+        tone: "error",
         title: t("access.openError"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
-  }, [t, toast]);
+  }, [anchor, notifySection, t]);
 
   const checkAgain = useCallback(() => {
     void status.refetch();
@@ -99,9 +102,12 @@ export default function AccessNotice({
         tone="warning"
         icon={ShieldWarningIcon}
         actions={
-          <TextButton type="button" onClick={openSettings}>
-            {t("access.openSettings")}
-          </TextButton>
+          <div className="access-notice-actions">
+            <TextButton type="button" onClick={openSettings}>
+              {t("access.openSettings")}
+            </TextButton>
+            <SectionFeedback anchor={anchor} />
+          </div>
         }
       >
         {t("access.inlineBody")}
@@ -119,7 +125,7 @@ export default function AccessNotice({
         title={t("access.title")}
         hint={t("access.body")}
         actions={
-          <>
+          <div className="access-notice-actions">
             <Button
               type="button"
               variant="primary"
@@ -134,7 +140,8 @@ export default function AccessNotice({
             <TextButton type="button" onClick={hideDenied}>
               {t("access.notNow")}
             </TextButton>
-          </>
+            <SectionFeedback anchor={anchor} />
+          </div>
         }
       />
     );
@@ -178,7 +185,7 @@ export function AccessSettings() {
   const { t } = useTranslation();
   const status = useAccessStatus();
   const platform = useAppStore((state) => state.platform);
-  const toast = useAppStore((state) => state.toast);
+  const { notifySection } = useFeedback();
   const state = status.data?.full_disk_access;
   const label = status.isLoading
     ? t("common.loading")
@@ -190,20 +197,20 @@ export function AccessSettings() {
 
   const openSettings = () => {
     void api.openPrivacySettings().catch((error) =>
-      toast({
+      notifySection("access-settings-open", {
+        tone: "error",
         title: t("access.openError"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
 
   const relaunch = () => {
     void api.relaunch().catch((error) =>
-      toast({
+      notifySection("access-settings-relaunch", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -260,6 +267,8 @@ export function AccessSettings() {
               <ArrowsClockwiseIcon />
             )}
           </IconButton>
+          <SectionFeedback anchor="access-settings-open" />
+          <SectionFeedback anchor="access-settings-relaunch" />
         </div>
       </SettingsRow>
     </SettingsGroup>

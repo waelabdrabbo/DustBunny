@@ -9,6 +9,7 @@ import { HashRouter } from "react-router-dom";
 import App from "./app/App";
 import AppErrorBoundary from "./app/AppErrorBoundary";
 import installInputModality from "./lib/inputModality";
+import { installInteractionOrigin } from "./lib/interactionOrigin";
 import "./i18n";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -34,6 +35,7 @@ document.addEventListener("dragover", (event) => event.preventDefault());
 document.addEventListener("drop", (event) => event.preventDefault());
 
 installInputModality();
+installInteractionOrigin();
 
 const queryClient = new QueryClient({
   defaultOptions: {

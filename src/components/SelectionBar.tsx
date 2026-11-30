@@ -10,6 +10,8 @@ interface Props {
   hint?: ReactNode;
   /** The trailing actions, right-aligned. */
   children?: ReactNode;
+  /** Live work shown in place of the figure and actions while it runs. */
+  status?: ReactNode;
   /** Floats over a scrolling page instead of closing a pane. */
   sticky?: boolean;
   /** `compact` closes a dense list: one line, the figure before its count. */
@@ -26,6 +28,7 @@ export default function SelectionBar({
   value,
   hint,
   children,
+  status,
   sticky = false,
   density = "compact",
   className,
@@ -43,16 +46,22 @@ export default function SelectionBar({
         className,
       )}
     >
-      {count || figure ? (
-        <div className="selection-bar-figure">
-          {compact ? figure : count}
-          {compact ? count : figure}
-        </div>
-      ) : null}
-      {hint ? <p className="selection-bar-hint">{hint}</p> : null}
-      {children ? (
-        <div className="selection-bar-actions">{children}</div>
-      ) : null}
+      {status ? (
+        <div className="selection-bar-status">{status}</div>
+      ) : (
+        <>
+          {count || figure ? (
+            <div className="selection-bar-figure">
+              {compact ? figure : count}
+              {compact ? count : figure}
+            </div>
+          ) : null}
+          {hint ? <p className="selection-bar-hint">{hint}</p> : null}
+          {children ? (
+            <div className="selection-bar-actions">{children}</div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

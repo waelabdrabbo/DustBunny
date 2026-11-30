@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
 import { e2eState } from "@/lib/e2e";
 import { errorMessage } from "@/lib/errors";
+import { useSurfaceFeedback } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import { isReadOnlyVolumeSummary } from "@/lib/remote";
 import type { ScanSummary } from "@/lib/types";
@@ -25,7 +26,7 @@ export function useSmartCleanup() {
   const queryClient = useQueryClient();
   const scanId = useAppStore((state) => state.cleanupScanId);
   const setScanId = useAppStore((state) => state.setCleanupScanId);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useSurfaceFeedback();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -64,10 +65,10 @@ export function useSmartCleanup() {
       void scan.refetch();
     },
     onError: (error) =>
-      toast({
+      feedback.notify({
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -90,14 +91,14 @@ export function useSmartCleanup() {
           void api.releaseScan(previous).catch(() => {});
         }
       } catch (error) {
-        toast({
+        feedback.notify({
+          tone: "error",
           title: t("errors.scanStart"),
           message: errorMessage(error),
-          tone: "danger",
         });
       }
     },
-    [queryClient, setScanId, t, toast],
+    [feedback, queryClient, setScanId, t],
   );
 
   const begin = useCallback(async (work: () => Promise<void>) => {
@@ -127,14 +128,14 @@ export function useSmartCleanup() {
         const folder = await api.pickFolder(t("cleanup.chooseFolderTitle"));
         if (folder) await runStart([folder]);
       } catch (error) {
-        toast({
+        feedback.notify({
+          tone: "error",
           title: t("errors.generic"),
           message: errorMessage(error),
-          tone: "danger",
         });
       }
     });
-  }, [begin, runStart, t, toast]);
+  }, [begin, feedback, runStart, t]);
 
   const startHome = useCallback(() => {
     if (homeDir) start([homeDir]);

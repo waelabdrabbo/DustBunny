@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { api, isTauri, onReclaimProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatCount } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
 import type {
   ArchiveFormat,
   ReclaimProgress,
@@ -82,7 +81,6 @@ export default function ReclaimDialog({
 }: ReclaimDialogProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((state) => state.toast);
 
   const [destDir, setDestDir] = useState("");
   const [archiveFormat, setArchiveFormat] = useState<ArchiveFormat>("tar_zst");
@@ -175,21 +173,6 @@ export default function ReclaimDialog({
               archiveFormat,
               trashOriginals,
             );
-      toast({
-        title: t(
-          mode === "offload"
-            ? "reclaim.offloadDoneTitle"
-            : "reclaim.archiveDoneTitle",
-        ),
-        message: result.trashed_originals
-          ? t("reclaim.reclaimedSummary", {
-              size: formatBytes(result.bytes_reclaimed, locale),
-            })
-          : t("reclaim.savedAt", {
-              path: result.destination_path ?? "",
-            }),
-        tone: result.warnings.length > 0 ? "neutral" : "success",
-      });
       onCompleted?.(result);
       onOpenChange(false);
     } catch (err) {

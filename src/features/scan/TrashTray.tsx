@@ -92,8 +92,8 @@ export default function TrashTray({
               }
               aria-label={t("inspector.collectorMode")}
               options={[
-                { value: "trash", label: t("cleanup.modeTrash") },
-                { value: "permanent", label: t("cleanup.modePermanent") },
+                { value: "trash", label: t("cleanup.moveToTrash") },
+                { value: "permanent", label: t("cleanup.deletePermanently") },
                 { value: "offload", label: t("reclaim.moveToFolderMenu") },
                 { value: "archive", label: t("reclaim.compressMenu") },
               ]}

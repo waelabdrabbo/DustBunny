@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { FeedbackProvider } from "@/lib/feedback";
 import ProjectArtifactsPanel from "./ProjectArtifactsPanel";
 
 const apiMock = vi.hoisted(() => ({
@@ -33,7 +34,9 @@ function renderPanel() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <ProjectArtifactsPanel />
+      <FeedbackProvider>
+        <ProjectArtifactsPanel />
+      </FeedbackProvider>
     </QueryClientProvider>,
   );
 }
@@ -138,5 +141,47 @@ describe("ProjectArtifactsPanel", () => {
       within(result).getByRole("button", { name: "Show Trash" }),
     ).toBeInTheDocument();
     await user.click(within(result).getByRole("button", { name: "Done" }));
+  });
+
+  it("keeps a failed cleanup in the panel", async () => {
+    const user = userEvent.setup();
+    apiMock.runtimesSweepProjects.mockResolvedValue({
+      roots: ["/Users/me/work"],
+      artifacts: [
+        {
+          id: "proj-1",
+          kind: "node_modules",
+          project_name: "demo-app",
+          project_path: "/Users/me/work/demo-app",
+          artifact_name: "node_modules",
+          artifact_path: "/Users/me/work/demo-app/node_modules",
+          bytes: 512_000_000,
+          project_mtime: 1_700_000_000,
+        },
+      ],
+      total_bytes: 512_000_000,
+    });
+    apiMock.runtimesCleanProjectArtifacts.mockRejectedValue(
+      new Error("disk busy"),
+    );
+    renderPanel();
+
+    await user.click(
+      await screen.findByRole("checkbox", {
+        name: "Select all in Project Artifacts",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    await user.click(
+      within(review).getByRole("button", { name: /Move .* to Trash/ }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong.");
+    expect(alert).toHaveTextContent("disk busy");
+    expect(alert.closest(".runtimes-panel")).not.toBeNull();
   });
 });

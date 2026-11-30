@@ -54,3 +54,8 @@ export async function clearBackgroundSignal(): Promise<void> {
 export function isInBackground(): boolean {
   return document.hidden || !document.hasFocus();
 }
+
+/** Signals the Dock only when the work finished while the window was away. */
+export function signalIfInBackground(title: string): void {
+  if (isInBackground()) void signalBackgroundCompletion(title);
+}

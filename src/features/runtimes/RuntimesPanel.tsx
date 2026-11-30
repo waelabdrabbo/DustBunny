@@ -17,6 +17,14 @@ import { useTranslation } from "react-i18next";
 import { api, onRuntimesProgress } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
+import {
+  outcomeTone,
+  useFeedback,
+  useFeedbackState,
+  type FeedbackItem,
+} from "@/lib/feedback";
+import { signalIfInBackground } from "@/lib/window";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -47,6 +55,8 @@ import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
+import RowFeedback from "@/components/RowFeedback";
+import SectionFeedback from "@/components/SectionFeedback";
 import RuntimeMark from "./RuntimeMark";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
@@ -146,12 +156,16 @@ function RuntimeRow({
   item,
   checked,
   revealLabel,
+  feedback,
+  onDismissFeedback,
   onToggle,
   onReveal,
 }: {
   item: RuntimeItem;
   checked: boolean;
   revealLabel: string;
+  feedback: FeedbackItem | null;
+  onDismissFeedback: () => void;
   onToggle: (id: string) => void;
   onReveal: (path: string) => void;
 }) {
@@ -240,6 +254,7 @@ function RuntimeRow({
           </IconButton>
         </span>
       ) : null}
+      <RowFeedback feedback={feedback} onDismiss={onDismissFeedback} />
     </li>
   );
 }
@@ -341,6 +356,8 @@ function GroupHead({
   open,
   selected,
   revealLabel,
+  feedback,
+  onDismissFeedback,
   onToggleOpen,
   onToggleItems,
   onReveal,
@@ -350,6 +367,8 @@ function GroupHead({
   open: boolean;
   selected: Set<string>;
   revealLabel: string;
+  feedback: FeedbackItem | null;
+  onDismissFeedback: () => void;
   onToggleOpen: () => void;
   onToggleItems: (on: boolean) => void;
   onReveal: (path: string) => void;
@@ -441,6 +460,7 @@ function GroupHead({
           </IconButton>
         </span>
       ) : null}
+      <RowFeedback feedback={feedback} onDismiss={onDismissFeedback} />
     </div>
   );
 }
@@ -507,7 +527,7 @@ function RuntimeReviewDialog({
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
   const [planState, setPlanState] = useState<{
@@ -613,13 +633,14 @@ function RuntimeReviewDialog({
           count: result.removed,
           size: formatBytes(result.bytes, locale),
         });
-        toast({
+        signalIfInBackground(t("runtimes.resultTitle"));
+        feedback.notifySection("runtimes-removal", {
+          tone: outcomeTone(result.removed, result.failed),
           title: t("runtimes.resultTitle"),
           message:
             result.failed > 0
               ? `${message} · ${t("cleanup.resultFailed", { count: result.failed })}`
               : message,
-          tone: result.failed > 0 ? "neutral" : "success",
         });
         if (result.failed > 0) {
           const failures = result.steps
@@ -683,6 +704,7 @@ function RuntimeReviewDialog({
         title={t("runtimes.reviewTitle")}
         description={t("runtimes.reviewExplanation")}
         className="cleanup-dialog runtimes-review-dialog"
+        feedback={feedback}
       >
         {shownIds ? (
           <>
@@ -857,6 +879,7 @@ function RuntimeReviewDialog({
                   ))}
                 </div>
               ) : null}
+              <SectionFeedback anchor="runtimes-removal" />
             </div>
             <DialogActions>
               <Dialog.Close asChild>
@@ -892,7 +915,8 @@ export default function RuntimesPanel() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const { notifySection } = useFeedback();
+  const rows = useRowFeedback<string>();
   const query = useQuery({
     queryKey: runtimesQueryKey,
     queryFn: () => api.runtimesProbe(false),
@@ -909,10 +933,10 @@ export default function RuntimesPanel() {
     },
     onError: (error) => {
       setAwaitingRefresh(false);
-      toast({
+      notifySection("runtimes-refresh", {
+        tone: "error",
         title: t("runtimes.errorTitle"),
         message: errorMessage(error),
-        tone: "danger",
       });
     },
   });
@@ -948,12 +972,12 @@ export default function RuntimesPanel() {
   );
   const revealLabel = useRevealLabel();
 
-  const revealLocation = (path: string) => {
+  const revealLocation = (path: string, rowId: string) => {
     void api.revealPath(path).catch((error: unknown) =>
-      toast({
+      rows.report(rowId, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -1132,6 +1156,7 @@ export default function RuntimesPanel() {
             onClick: () => refresh.mutate(),
           }}
         />
+        <SectionFeedback anchor="runtimes-refresh" />
       </div>
     );
   }
@@ -1176,9 +1201,11 @@ export default function RuntimesPanel() {
             open={open}
             selected={selected}
             revealLabel={revealLabel}
+            feedback={rows.items.get(`group:${key}`) ?? null}
+            onDismissFeedback={() => rows.clear(`group:${key}`)}
             onToggleOpen={() => toggleGroup(key)}
             onToggleItems={(on) => setMany(ids, on)}
-            onReveal={revealLocation}
+            onReveal={(path) => revealLocation(path, `group:${key}`)}
           />
           <GroupStatus group={group} />
           {group.items.length === 0 && note ? (
@@ -1196,8 +1223,10 @@ export default function RuntimesPanel() {
                     item={item}
                     checked={selected.has(item.id)}
                     revealLabel={revealLabel}
+                    feedback={rows.items.get(item.id) ?? null}
+                    onDismissFeedback={() => rows.clear(item.id)}
                     onToggle={toggle}
-                    onReveal={revealLocation}
+                    onReveal={(path) => revealLocation(path, item.id)}
                   />
                 ))}
               </ul>
@@ -1349,6 +1378,7 @@ export default function RuntimesPanel() {
             {panelControls}
           </div>
         </Toolbar>
+        <SectionFeedback anchor="runtimes-refresh" />
         {cardHeading ? (
           <SectionHead
             className="runtimes-panel-title"

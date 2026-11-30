@@ -86,4 +86,16 @@ describe("Notice", () => {
     );
     expect(screen.getByText("Full Disk Access is on.")).toBeInTheDocument();
   });
+
+  it("carries a failed action's error as a danger notice", () => {
+    render(
+      <Notice variant="inline" tone="danger" role="alert">
+        Could not read /Users/me/Library.
+      </Notice>,
+    );
+
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveClass("notice-inline", "is-danger");
+    expect(notice).toHaveTextContent("Could not read /Users/me/Library.");
+  });
 });

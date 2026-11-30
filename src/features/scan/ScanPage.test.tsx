@@ -79,6 +79,7 @@ vi.mock("@/charts/TreemapCanvas", () => ({
 
 const nodeMock = vi.hoisted(() => ({
   scanNode: vi.fn(),
+  scanSetLive: vi.fn(),
   revealPath: vi.fn(),
 }));
 
@@ -111,6 +112,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.api,
       scanGet: async () => feed.summary,
       scanNode: nodeMock.scanNode,
+      scanSetLive: nodeMock.scanSetLive,
       revealPath: nodeMock.revealPath,
       scanLayout: async (_scanId: string, focusId: number | null) =>
         layoutGate.pending.get(focusId) ?? feed.layout,
@@ -736,6 +738,39 @@ describe("ScanPage header", () => {
     })) as unknown as typeof window.matchMedia;
   });
 
+  it("confirms a copied path in the breadcrumb, not at the top of the page", async () => {
+    feed.summary = makeSummary("complete");
+    feed.layout = makeLayout("complete");
+    nodeMock.scanNode.mockResolvedValue({ id: 1, path: "/fixture/projects" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    useAppStore.setState({ platform: "macos" });
+    renderScanPage();
+    await screen.findByRole("button", { name: "Search here" });
+    const crumbs = screen.getByRole("navigation", { name: "Scope" });
+
+    fireEvent.keyDown(window, {
+      key: "c",
+      metaKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("/fixture/projects"),
+    );
+    const callout = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".floating-callout");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(callout).toHaveTextContent("Path copied");
+    expect(crumbs.querySelector(".floating-callout-mark")).not.toBeNull();
+    expect(document.querySelector(".page-feedback")).toBeNull();
+  });
+
   it("opens a search scoped to the focused folder", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
@@ -1000,7 +1035,7 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-clean-state")).toBeNull();
   });
 
-  it("puts the status and live control beside the title and the secondary actions in the menu", async () => {
+  it("keeps a read-only status beside the title and the live switch with the actions", async () => {
     feed.summary = {
       ...makeSummary("complete"),
       live: {
@@ -1017,13 +1052,17 @@ describe("ScanPage header", () => {
     renderScanPage();
 
     const status = await screen.findByText("Scan complete");
-    const live = screen.getByRole("button", { name: "Pause live updates" });
+    const live = screen.getByRole("switch", { name: "Live updates" });
     const menu = screen.getByRole("button", { name: "More scan actions" });
     const heading = document.querySelector(".scan-head-heading") as HTMLElement;
+    const row = document.querySelector(".scan-head-status") as HTMLElement;
 
     expect(document.querySelector(".scan-rail")).toBeNull();
     expect(heading).toContainElement(status);
-    expect(heading).toContainElement(live);
+    expect(row).toHaveTextContent("Live");
+    expect(row.querySelector("button, [role='switch']")).toBeNull();
+    expect(live).toBeChecked();
+    expect(live.closest(".scan-head-actions")).not.toBeNull();
     expect(menu.closest(".scan-head-actions")).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: "Open scan root" }),
@@ -1041,7 +1080,8 @@ describe("ScanPage header", () => {
     ).toBeInTheDocument();
   });
 
-  it("names the paused live control and keeps the state in text", async () => {
+  it("states a paused feed in words and resumes it from the switch", async () => {
+    nodeMock.scanSetLive.mockReset().mockResolvedValue(undefined);
     feed.summary = {
       ...makeSummary("complete"),
       live: {
@@ -1057,12 +1097,80 @@ describe("ScanPage header", () => {
     feed.layout = makeLayout("complete");
     renderScanPage();
 
-    const live = await screen.findByRole("button", {
-      name: "Resume live updates",
-    });
+    const live = await screen.findByRole("switch", { name: "Live updates" });
+    expect(live).not.toBeChecked();
+    expect(document.querySelector(".scan-head-status")).toHaveTextContent(
+      "Live updates paused",
+    );
 
-    expect(live.closest(".scan-head-status")).not.toBeNull();
-    expect(screen.getByText("Paused")).toBeInTheDocument();
+    fireEvent.click(live);
+    await waitFor(() =>
+      expect(nodeMock.scanSetLive).toHaveBeenCalledWith("scan-1", true),
+    );
+  });
+
+  it("offers no live switch while the scan runs", async () => {
+    feed.summary = {
+      ...makeSummary("scanning"),
+      live: {
+        enabled: true,
+        state: "pending",
+        added: 0,
+        removed: 0,
+        modified: 0,
+        net_allocated: 0,
+        updated_at: null,
+      },
+    };
+    feed.layout = makeLayout("scanning");
+    renderScanPage();
+
+    await screen.findByRole("button", { name: "Stop scan" });
+    expect(screen.queryByRole("switch", { name: "Live updates" })).toBeNull();
+  });
+
+  it("shows a failed scan once, in the chart pane, in plain words", async () => {
+    const layout = makeLayout("failed");
+    feed.summary = {
+      ...makeSummary("failed"),
+      error: "permission denied: /private/var/db",
+      error_code: "permission_denied",
+      live: {
+        ...makeSummary("complete").live,
+        enabled: true,
+        state: "pending",
+      },
+    };
+    feed.layout = { ...layout, focus: { ...layout.focus, children: [] } };
+    renderScanPage();
+
+    const pane = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".chart-outcome");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(pane).toHaveTextContent("Scan failed");
+    expect(pane).toHaveTextContent(/Full Disk Access/);
+    expect(pane).toHaveTextContent("permission denied: /private/var/db");
+    expect(document.querySelector(".chart-scan-overlay")).toBeNull();
+    expect(document.querySelector(".inspector")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Live updates" })).toBeNull();
+    expect(document.querySelector(".scan-live-state")).toBeNull();
+  });
+
+  it("calls a stopped scan stopped, not failed", async () => {
+    const layout = makeLayout("canceled");
+    feed.summary = makeSummary("canceled");
+    feed.layout = { ...layout, focus: { ...layout.focus, children: [] } };
+    renderScanPage();
+
+    const pane = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".chart-outcome");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(pane).toHaveTextContent("Scan stopped");
+    expect(pane).not.toHaveTextContent(/failed|went wrong/i);
   });
 
   it("returns focus to the menu trigger when the menu closes", async () => {

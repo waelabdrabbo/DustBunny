@@ -26,6 +26,8 @@ import {
 } from "@/lib/format";
 import { hiddenKindLabelKey } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
+import { useFeedback } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import type {
   CoverageIssue,
   HiddenKind,
@@ -40,6 +42,8 @@ import EmptyState from "@/components/EmptyState";
 import FormField from "@/components/FormField";
 import InlineLoading from "@/components/InlineLoading";
 import Notice from "@/components/Notice";
+import RowFeedback from "@/components/RowFeedback";
+import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
@@ -137,7 +141,8 @@ export default function CoveragePanel({
 }) {
   const { t } = useTranslation();
   const platform = useAppStore((state) => state.platform);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const snapshotFeedback = useRowFeedback<string>();
   const queryClient = useQueryClient();
   const snapshotsPanelId = useId();
   const issueListId = useId();
@@ -214,10 +219,10 @@ export default function CoveragePanel({
     mount !== null && (snapshotRows.length > 0 || (macos && volumeAtRoot));
   const openPrivacy = () =>
     void api.openPrivacySettings().catch((error) =>
-      toast({
+      feedback.notifySection("coverage-privacy", {
+        tone: "error",
         title: t("access.openError"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   const advice: AdviceItem[] = [];
@@ -293,15 +298,11 @@ export default function CoveragePanel({
     setBusySnapshotId(snapshot.id);
     try {
       applySpace(await api.snapshotDelete(mount, snapshot.id));
-      toast({
-        title: t("coverage.snapshotDeleted", { name: snapshot.name }),
-        tone: "success",
-      });
     } catch (error) {
-      toast({
+      snapshotFeedback.report(snapshot.id, {
+        tone: "error",
         title: t("coverage.snapshotDeleteError"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setBusySnapshotId(null);
@@ -314,17 +315,17 @@ export default function CoveragePanel({
     try {
       applySpace(await api.snapshotsThin(mount, thinBytes));
       setThinOpen(false);
-      toast({
+      feedback.notifySection("coverage-snapshots", {
+        tone: "success",
         title: t("coverage.snapshotsThinned", {
           size: formatBytes(thinBytes, locale),
         }),
-        tone: "success",
       });
     } catch (error) {
-      toast({
+      feedback.notifySection("coverage-snapshots", {
+        tone: "error",
         title: t("coverage.snapshotsThinError"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setThinning(false);
@@ -405,6 +406,8 @@ export default function CoveragePanel({
         </div>
       </div>
 
+      <SectionFeedback anchor="coverage-privacy" />
+
       {remote ? (
         <Notice variant="note" className="coverage-remote-note">
           {t("coverage.remoteNote")}
@@ -473,6 +476,7 @@ export default function CoveragePanel({
               <Collapse open={snapshotsOpen}>
                 <div id={snapshotsPanelId} className="snapshot-body">
                   <p className="coverage-copy">{t("coverage.snapshotsHint")}</p>
+                  <SectionFeedback anchor="coverage-snapshots" />
                   {snapshotsQuery.isError ? (
                     <p className="form-error" role="alert">
                       {t("coverage.snapshotsListError")}
@@ -523,6 +527,14 @@ export default function CoveragePanel({
                               {t("coverage.snapshotDelete")}
                             </Button>
                           ) : null}
+                          <RowFeedback
+                            feedback={
+                              snapshotFeedback.items.get(snapshot.id) ?? null
+                            }
+                            onDismiss={() =>
+                              snapshotFeedback.clear(snapshot.id)
+                            }
+                          />
                         </li>
                       ))}
                     </ul>

@@ -27,6 +27,7 @@ import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
+import { useFeedbackState } from "@/lib/feedback";
 import DialogActions from "@/components/DialogActions";
 interface FormState {
   host: string;
@@ -70,7 +71,8 @@ export default function RemoteReconnectDialog() {
   const { t } = useTranslation();
   const origin = useAppStore((state) => state.reconnectOrigin);
   const close = useAppStore((state) => state.closeReconnect);
-  const { start } = useRemoteScan();
+  const feedback = useFeedbackState();
+  const { start } = useRemoteScan(feedback);
   const sshOrigin = origin?.kind === "ssh" ? origin : null;
   const [form, setForm] = useState<FormState | null>(
     sshOrigin ? fromOrigin(sshOrigin) : null,
@@ -149,6 +151,7 @@ export default function RemoteReconnectDialog() {
         title={t("connections.reconnectTitle")}
         description={t("connections.reconnectHint")}
         className="reconnect-dialog"
+        feedback={feedback}
       >
         {shownForm ? (
           <div className="connection-form dialog-body">

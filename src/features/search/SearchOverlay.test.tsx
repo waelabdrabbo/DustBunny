@@ -487,4 +487,64 @@ describe("SearchOverlay", () => {
       expect(apiMock.indexSearch).toHaveBeenCalledWith("photo", 80),
     );
   });
+
+  it("reports a failed index refresh in the index area", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(),
+      roots: [{ display_path: "/Users/me/Documents" }],
+      progress: null,
+      error: null,
+    });
+    apiMock.indexBuild.mockRejectedValue(new Error("index busy"));
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: null,
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Refresh index" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong.");
+    expect(alert).toHaveTextContent("index busy");
+  });
+
+  it("reports a failed open on the result's own line", async () => {
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: "index",
+      searchFolder: null,
+    });
+    apiMock.indexSearch.mockResolvedValue({
+      query: "photo",
+      hits: [hit],
+      total_matched: 1,
+      took_ms: 1,
+      truncated: false,
+    });
+    apiMock.openPath.mockRejectedValue(new Error("no app"));
+    renderOverlay();
+
+    fireEvent.change(await screen.findByRole("combobox"), {
+      target: { value: "photo" },
+    });
+    fireEvent.click(await screen.findByText("photo.jpg"));
+
+    const feedback = (await screen.findByRole("alert")).closest(
+      ".row-feedback",
+    );
+    expect(feedback).not.toBeNull();
+    expect(feedback).toHaveTextContent("That path no longer exists.");
+    expect(feedback).toHaveTextContent("no app");
+    expect(feedback?.previousElementSibling).toHaveClass("search-result");
+  });
 });

@@ -60,6 +60,13 @@ import RowMark from "@/components/RowMark";
 import TrashTray from "./TrashTray";
 import { useQueuedRows, useTrashQueue } from "./trashQueue";
 import { rowBytes, useRowActions, useRowCommands } from "./useRowActions";
+import {
+  useFeedback,
+  type FeedbackItem,
+  type FeedbackNotice,
+} from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
+import RowFeedback from "@/components/RowFeedback";
 import { useRowCarry } from "./useRowCarry";
 
 /** The settled filter text and the listing it answered with. */
@@ -77,7 +84,6 @@ interface Props {
   metric: ChartMetric;
   locale: string;
   onFocus: (id: number) => void;
-  onReveal: (path: string) => void;
   hoveredId?: number | null;
   onHoverId?: (id: number | null) => void;
   externalSelection?: { id: number | null; token: number } | null;
@@ -131,6 +137,9 @@ interface ChildRowProps {
   onHover?: (hovering: boolean) => void;
   onSelect: (mode: SelectMode) => void;
   onActivate: () => void;
+  /** The row's own inline report, when it has one. */
+  feedback?: FeedbackItem | null;
+  onDismissFeedback?: () => void;
   /** Queuing into the trash tray; absent on a read-only scan. */
   stage?: {
     /** This row is already queued. */
@@ -147,7 +156,6 @@ export default function Inspector({
   metric,
   locale,
   onFocus,
-  onReveal,
   hoveredId = null,
   onHoverId,
   externalSelection = null,
@@ -266,13 +274,22 @@ export default function Inspector({
       roving: true,
     });
   const hasHiddenRow = Boolean(hiddenSpace);
+  const feedback = useFeedback();
+  const rowFeedback = useRowFeedback<number>();
+  const onRowFeedback = useCallback(
+    (rows: readonly NodeRow[], notice: FeedbackNotice) => {
+      if (rows.length === 1) rowFeedback.report(rows[0]!.id, notice);
+      else feedback.notify(notice);
+    },
+    [feedback, rowFeedback],
+  );
   const actions = useRowActions({
     scanId,
     metric,
     locale,
     readOnly,
     onFocus,
-    onReveal,
+    onFeedback: onRowFeedback,
   });
   const queueRows = useCallback(
     (rows: NodeRow[]) => addQueued(scanId, rows),
@@ -598,6 +615,8 @@ export default function Inspector({
             selected={selectedSet.has(row.id)}
             chartHovered={hoveredId === row.id}
             swatch={swatchById?.get(row.id)}
+            feedback={rowFeedback.items.get(row.id) ?? null}
+            onDismissFeedback={() => rowFeedback.clear(row.id)}
             onHover={
               onHoverId
                 ? (hovering) => onHoverId(hovering ? row.id : null)
@@ -780,6 +799,8 @@ const ChildRow = memo(function ChildRow({
   onHover,
   onSelect,
   onActivate,
+  feedback,
+  onDismissFeedback,
   stage,
 }: ChildRowProps) {
   const { t } = useTranslation();
@@ -861,6 +882,7 @@ const ChildRow = memo(function ChildRow({
           </Tooltip>
         </button>
       </ContextMenu>
+      <RowFeedback feedback={feedback ?? null} onDismiss={onDismissFeedback} />
     </div>
   );
 });

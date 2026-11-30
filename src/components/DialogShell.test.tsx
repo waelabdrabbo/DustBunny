@@ -4,8 +4,37 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import "@/i18n";
+import { useFeedback } from "@/lib/feedback";
 import DialogActions from "./DialogActions";
 import DialogShell from "./DialogShell";
+
+function FailingAction() {
+  const { notify } = useFeedback();
+  return (
+    <button
+      type="button"
+      onClick={() => notify({ tone: "error", title: "Rescan failed" })}
+    >
+      Rescan
+    </button>
+  );
+}
+
+function FeedbackHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open history
+      </button>
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <DialogShell title="History">
+          <FailingAction />
+        </DialogShell>
+      </Dialog.Root>
+    </>
+  );
+}
 
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -58,5 +87,21 @@ describe("DialogShell", () => {
     const dialog = screen.getByRole("dialog", { name: "Own title" });
     expect(dialog).toHaveClass("dialog-content", "custom");
     expect(screen.queryByRole("button", { name: /close/i })).toBeNull();
+  });
+
+  it("drops the dialog's own feedback when it closes", async () => {
+    const user = userEvent.setup();
+    render(<FeedbackHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Open history" }));
+    await user.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Rescan failed");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Open history" }));
+    await screen.findByRole("dialog", { name: "History" });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

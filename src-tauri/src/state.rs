@@ -50,6 +50,7 @@ pub struct ScanView {
     pub meta: Mutex<Option<SnapshotMeta>>,
     pub coverage: Mutex<Option<CoverageReport>>,
     pub error: Mutex<Option<String>>,
+    pub error_code: Mutex<Option<String>>,
     pub prepared: Mutex<Option<Arc<PreparedScan>>>,
     pub live: Mutex<LiveStateMeta>,
     pub live_stop: Mutex<Option<Arc<AtomicBool>>>,
@@ -86,6 +87,7 @@ impl ScanView {
             meta: Mutex::new(None),
             coverage: Mutex::new(None),
             error: Mutex::new(None),
+            error_code: Mutex::new(None),
             prepared: Mutex::new(Some(prepared)),
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
@@ -114,6 +116,7 @@ impl ScanView {
             meta: Mutex::new(Some(snapshot.meta)),
             coverage: Mutex::new(Some(snapshot.coverage)),
             error: Mutex::new(None),
+            error_code: Mutex::new(None),
             prepared: Mutex::new(None),
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
@@ -193,6 +196,18 @@ impl ScanView {
 
     pub fn error(&self) -> Option<String> {
         self.error.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Records a failure with the stable code the UI chooses its wording by.
+    pub fn set_failure(&self, code: &str, message: String) {
+        self.set_error(message);
+        if let Ok(mut slot) = self.error_code.lock() {
+            *slot = Some(code.to_owned());
+        }
+    }
+
+    pub fn error_code(&self) -> Option<String> {
+        self.error_code.lock().ok().and_then(|slot| slot.clone())
     }
 
     pub fn live(&self) -> LiveStateMeta {

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { FeedbackProvider } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import type { AccessStatus } from "@/lib/types";
 import AccessNotice, { AccessSettings } from "./AccessNotice";
@@ -41,7 +42,9 @@ function renderNotice(variant: "banner" | "inline", homeDir?: string) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <AccessNotice variant={variant} homeDir={homeDir} />
+        <FeedbackProvider>
+          <AccessNotice variant={variant} homeDir={homeDir} />
+        </FeedbackProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -55,7 +58,9 @@ function renderSettings() {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <AccessSettings />
+        <FeedbackProvider>
+          <AccessSettings />
+        </FeedbackProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -65,7 +70,7 @@ describe("AccessNotice", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     localStorage.clear();
-    useAppStore.setState({ platform: "macos", toasts: [] });
+    useAppStore.setState({ platform: "macos" });
     feed.isTauri = true;
     feed.access = {
       platform: "macos",
@@ -96,6 +101,21 @@ describe("AccessNotice", () => {
       screen.getByRole("button", { name: "Open System Settings" }),
     );
     expect(feed.openPrivacySettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a settings failure beside the notice's action", async () => {
+    feed.openPrivacySettings.mockRejectedValue(new Error("no settings"));
+    renderNotice("banner");
+    await screen.findByText("DustBunny can see only part of this computer");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open System Settings" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("System Settings did not open");
+    expect(alert).toHaveTextContent("no settings");
+    expect(alert.closest(".access-notice-actions")).not.toBeNull();
   });
 
   it("swaps to the success line once access is granted", async () => {
@@ -173,7 +193,7 @@ describe("AccessSettings", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     localStorage.clear();
-    useAppStore.setState({ platform: "macos", toasts: [] });
+    useAppStore.setState({ platform: "macos" });
     feed.access = {
       platform: "macos",
       full_disk_access: false,
@@ -199,6 +219,21 @@ describe("AccessSettings", () => {
       screen.getByRole("button", { name: "Relaunch DustBunny" }),
     );
     expect(feed.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a relaunch failure beside its controls", async () => {
+    feed.relaunch.mockRejectedValue(new Error("no relaunch"));
+    renderSettings();
+    await screen.findByText("Not granted");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Relaunch DustBunny" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong.");
+    expect(alert).toHaveTextContent("no relaunch");
+    expect(alert.closest(".access-settings-actions")).not.toBeNull();
   });
 
   it("shows a live status tag and filled controls once access is granted", async () => {

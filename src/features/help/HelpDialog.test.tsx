@@ -25,7 +25,6 @@ beforeEach(async () => {
     shortcutsOpen: false,
     helpOpen: true,
     settingsSection: null,
-    toasts: [],
   });
 });
 
@@ -126,7 +125,7 @@ describe("HelpDialog", () => {
     expect(useAppStore.getState().searchOpen).toBe(true);
   });
 
-  it("copies CLI examples when clicking the copy button", async () => {
+  it("copies CLI examples and confirms it in place", async () => {
     renderPage();
     fireEvent.click(screen.getByRole("tab", { name: "System" }));
     fireEvent.click(screen.getByRole("button", { name: "Copy commands" }));
@@ -135,6 +134,7 @@ describe("HelpDialog", () => {
     expect(writeText).toHaveBeenCalledWith(
       "dustbunny scan ~/Projects\ndustbunny history\ndustbunny coverage latest",
     );
+    expect(await screen.findByText("Commands copied")).toBeInTheDocument();
   });
 
   it("combines shortcut sheet triggers onto one row without duplicate keys", () => {

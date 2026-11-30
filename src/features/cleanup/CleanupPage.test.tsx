@@ -237,7 +237,6 @@ describe("CleanupPage", () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     await i18n.changeLanguage("en");
     useAppStore.getState().setCleanupScanId(null);
-    useAppStore.setState({ toasts: [] });
     feed.isTauri = true;
     feed.startScan.mockReset();
     feed.scanGet.mockReset();
@@ -526,6 +525,30 @@ describe("CleanupPage", () => {
     await waitFor(() =>
       expect(feed.appsQuit).toHaveBeenCalledWith("com.google.Chrome"),
     );
+  });
+
+  it("keeps a still-running app's report on its group row", async () => {
+    feed.domainCleanersScan.mockResolvedValue(domainScan());
+    feed.appsList.mockResolvedValue([installedApp()]);
+    feed.appsQuit.mockResolvedValue(installedApp({ running: true }));
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "App & System Junk" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Quit Google Chrome" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("row-feedback");
+    expect(alert).toHaveTextContent("Quit application");
+    expect(alert).toHaveTextContent("is still running");
+    expect(
+      alert
+        .closest(".pro-cleanup-group")
+        ?.querySelector(".pro-cleanup-group-head"),
+    ).not.toBeNull();
   });
 
   it("renders domain cleaner groups collapsed by default and expands items on click", async () => {

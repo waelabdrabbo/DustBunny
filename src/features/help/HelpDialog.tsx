@@ -7,9 +7,11 @@ import { api, isTauri } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/format";
+import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useModifierLabel } from "@/lib/useNativeLabels";
 import { useHeldValue } from "@/lib/useHeldValue";
+import { useTransientFlag } from "@/lib/useTransientFlag";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
@@ -17,6 +19,7 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import SearchField from "@/components/SearchField";
+import SrStatus from "@/components/SrStatus";
 import Tabs from "@/components/Tabs";
 import Tag from "@/components/Tag";
 import TextButton from "@/components/TextButton";
@@ -68,6 +71,11 @@ export default function HelpDialog() {
   const open = useAppStore((state) => state.helpOpen);
   const closeHelp = useAppStore((state) => state.closeHelp);
   const showBody = useHeldValue(open, open);
+  const feedback = useFeedbackState();
+  const clearFeedback = feedback.clear;
+  useEffect(() => {
+    if (open) clearFeedback();
+  }, [open, clearFeedback]);
 
   return (
     <Dialog.Root
@@ -76,7 +84,11 @@ export default function HelpDialog() {
         if (!next) closeHelp();
       }}
     >
-      <DialogShell className="help-dialog" aria-describedby={undefined}>
+      <DialogShell
+        className="help-dialog"
+        aria-describedby={undefined}
+        feedback={feedback}
+      >
         {showBody ? <HelpBody /> : null}
       </DialogShell>
     </Dialog.Root>
@@ -89,7 +101,7 @@ function HelpBody() {
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
   const setSearchOpen = useAppStore((state) => state.setSearchOpen);
   const platform = useAppStore((state) => state.platform);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
   const openSettings = useAppStore((state) => state.openSettings);
   const closeHelp = useAppStore((state) => state.closeHelp);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -107,8 +119,7 @@ function HelpBody() {
 
   const [query, setQuery] = useState("");
   const [activeGroup, setActiveGroup] = useState<TopicGroupKey>("start");
-  const [copiedCli, setCopiedCli] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
+  const [copiedCli, markCopiedCli] = useTransientFlag();
   const [openTrouble, setOpenTrouble] = useState<Record<string, boolean>>(
     () => ({
       [platform === "macos" ? "fda" : "watcher"]: true,
@@ -122,15 +133,6 @@ function HelpBody() {
       );
     }
   }, [fdaState]);
-
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    },
-    [],
-  );
 
   const topics: Topic[] = useMemo(() => {
     const fdaTopic: Topic = {
@@ -325,15 +327,7 @@ function HelpBody() {
   const handleCopyCli = async () => {
     const ok = await copyText(CLI_EXAMPLES);
     if (!ok) return;
-    setCopiedCli(true);
-    toast({ title: t("help.commandsCopied"), tone: "success" });
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopiedCli(false);
-    }, 1800);
+    markCopiedCli();
   };
 
   const trySearchExample = (example: string) => {
@@ -347,10 +341,10 @@ function HelpBody() {
       return;
     }
     void api.openPrivacySettings().catch((error) =>
-      toast({
+      feedback.notify({
         title: t("access.openError"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
     );
   };
@@ -585,6 +579,9 @@ function HelpBody() {
                                   )}
                                 </IconButton>
                               </Tooltip>
+                              <SrStatus>
+                                {copiedCli ? t("help.commandsCopied") : null}
+                              </SrStatus>
                             </div>
                           ) : null}
 

@@ -10,6 +10,11 @@ import { formatBytes } from "@/lib/format";
 import { canQuickLook, previewPaths } from "@/lib/quickLook";
 import { useScanActions } from "@/lib/scan-actions";
 import { useAppStore } from "@/lib/store";
+import {
+  useFeedbackState,
+  useSurfaceFeedback,
+  type FeedbackNotice,
+} from "@/lib/feedback";
 import type {
   ChartMetric,
   CleanupPlan,
@@ -21,6 +26,7 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
+import Button from "@/components/Button";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import DeleteReviewDialog, {
   type DeleteReviewItem,
@@ -66,7 +72,8 @@ interface Options {
   locale: string;
   readOnly: boolean;
   onFocus: (id: number) => void;
-  onReveal: (path: string) => void;
+  /** Where a row action's outcome belongs; falls back to the surface slot. */
+  onFeedback?: (rows: readonly NodeRow[], notice: FeedbackNotice) => void;
 }
 
 export type RowActions = ReturnType<typeof useRowActions>;
@@ -82,11 +89,11 @@ export function useRowActions({
   locale,
   readOnly,
   onFocus,
-  onReveal,
+  onFeedback,
 }: Options) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const surfaceNotify = useSurfaceFeedback().notify;
   const deleteMode = useAppStore((state) => state.deleteMode);
   const revealLabel = useRevealLabel();
   const { scan } = useStartScan();
@@ -107,6 +114,13 @@ export function useRowActions({
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
+  const [reclaimResult, setReclaimResult] = useState<{
+    summary: CleanupResultSummary;
+    warnings: string[];
+    destination: string | null;
+  } | null>(null);
+  const [reclaimResultOpen, setReclaimResultOpen] = useState(false);
+  const reclaimFeedback = useFeedbackState();
 
   const withPaths = useCallback(
     <T,>(
@@ -133,24 +147,35 @@ export function useRowActions({
     [queryClient, scanId],
   );
 
+  const report = useCallback(
+    (rows: readonly NodeRow[], notice: FeedbackNotice) => {
+      if (onFeedback) onFeedback(rows, notice);
+      else surfaceNotify(notice);
+    },
+    [onFeedback, surfaceNotify],
+  );
+
   const fail = useCallback(
-    (error: unknown, title = t("errors.generic")) =>
-      toast({ title, message: errorMessage(error), tone: "danger" }),
-    [t, toast],
+    (
+      error: unknown,
+      title = t("errors.generic"),
+      rows: readonly NodeRow[] = [],
+    ) => report(rows, { tone: "error", title, message: errorMessage(error) }),
+    [report, t],
   );
 
   const reveal = useCallback(
     async (row: NodeRow) => {
       if (readOnly) return;
       try {
-        await withPaths([row], ([resolved]) => {
-          if (resolved) onReveal(resolved.path);
+        await withPaths([row], async ([resolved]) => {
+          if (resolved) await api.revealPath(resolved.path);
         });
       } catch (error) {
-        fail(error, t("errors.pathMissing"));
+        fail(error, t("errors.pathMissing"), [row]);
       }
     },
-    [fail, onReveal, readOnly, t, withPaths],
+    [fail, readOnly, t, withPaths],
   );
 
   const activate = useCallback(
@@ -168,19 +193,19 @@ export function useRowActions({
         const resolved = await withPaths(rows, (found) => found);
         const written = await copyPaths(resolved.map((row) => row.path));
         if (!written) return;
-        toast({
+        report(resolved, {
+          tone: "success",
           title:
             resolved.length === 1
               ? t("common.pathCopied")
               : t("common.pathsCopied", { count: resolved.length }),
           message: resolved.length === 1 ? resolved[0]!.name : undefined,
-          tone: "success",
         });
       } catch (error) {
-        fail(error);
+        fail(error, t("errors.generic"), rows);
       }
     },
-    [fail, t, toast, withPaths],
+    [fail, report, t, withPaths],
   );
 
   const preview = useCallback(
@@ -194,10 +219,10 @@ export function useRowActions({
           ),
         );
       } catch (error) {
-        fail(error);
+        fail(error, t("errors.generic"), rows);
       }
     },
-    [fail, readOnly, withPaths],
+    [fail, readOnly, t, withPaths],
   );
 
   const openReclaim = useCallback(
@@ -208,10 +233,10 @@ export function useRowActions({
           setReclaim({ open: true, mode, rows: resolved }),
         );
       } catch (error) {
-        fail(error);
+        fail(error, t("errors.generic"), rows);
       }
     },
-    [fail, readOnly, withPaths],
+    [fail, readOnly, t, withPaths],
   );
 
   const invalidateTree = useCallback(() => {
@@ -227,7 +252,8 @@ export function useRowActions({
     async (row: NodeRow) => {
       try {
         const result = await api.reclaimEvictCloud(scanId, [row.id]);
-        toast({
+        report([row], {
+          tone: result.warnings.length > 0 ? "warning" : "success",
           title: t("reclaim.evictDoneTitle"),
           message:
             result.warnings.length > 0
@@ -235,15 +261,14 @@ export function useRowActions({
               : t("reclaim.reclaimedSummary", {
                   size: formatBytes(result.bytes_reclaimed, locale),
                 }),
-          tone: result.warnings.length > 0 ? "neutral" : "success",
         });
         await queryClient.invalidateQueries({ queryKey: ["children", scanId] });
         await queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
       } catch (error) {
-        fail(error, t("reclaim.evictFailed"));
+        fail(error, t("reclaim.evictFailed"), [row]);
       }
     },
-    [fail, locale, queryClient, scanId, t, toast],
+    [fail, locale, queryClient, report, scanId, t],
   );
 
   const previewDelete = useMutation({
@@ -301,7 +326,8 @@ export function useRowActions({
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
-    onError: (error) => fail(error),
+    onError: (error, variables) =>
+      fail(error, t("errors.generic"), variables.rows),
   });
 
   const previewMutate = previewDelete.mutate;
@@ -352,7 +378,7 @@ export function useRowActions({
               if (resolved) {
                 useAppStore.getState().openSearchInFolder(resolved.path);
               }
-            }).catch(fail),
+            }).catch((error) => fail(error, t("errors.generic"), [row])),
         });
         if (!readOnly) {
           items.push({
@@ -360,7 +386,7 @@ export function useRowActions({
             onSelect: () =>
               void withPaths([row], ([resolved]) => {
                 if (resolved) scan([resolved.path]);
-              }).catch(fail),
+              }).catch((error) => fail(error, t("errors.generic"), [row])),
           });
         }
       }
@@ -445,6 +471,32 @@ export function useRowActions({
         onCompleted={(result) => {
           if (result.trashed_originals) clearQueue(scanId);
           invalidateTree();
+          setReclaimResult({
+            summary: {
+              title: t(
+                reclaim.mode === "offload"
+                  ? "reclaim.offloadDoneTitle"
+                  : "reclaim.archiveDoneTitle",
+              ),
+              description: result.trashed_originals
+                ? t("reclaim.reclaimedSummary", {
+                    size: formatBytes(result.bytes_reclaimed, locale),
+                  })
+                : t("reclaim.savedAt", {
+                    path: result.destination_path ?? "",
+                  }),
+              tone: result.warnings.length > 0 ? "warning" : "success",
+              removed: reclaim.rows.length,
+              failed: 0,
+              bytes: 0,
+              hideZeroBytes: true,
+              mode: "permanent",
+              showTrash: result.trashed_originals,
+            },
+            warnings: result.warnings,
+            destination: result.destination_path,
+          });
+          setReclaimResultOpen(true);
         }}
       />
       <DeleteReviewDialog
@@ -472,6 +524,44 @@ export function useRowActions({
         open={resultOpen}
         onOpenChange={setResultOpen}
         summary={resultSummary}
+      />
+      <CleanupResultDialog
+        open={reclaimResultOpen}
+        onOpenChange={setReclaimResultOpen}
+        summary={reclaimResult?.summary ?? null}
+        activity={null}
+        feedback={reclaimFeedback}
+        details={
+          reclaimResult && reclaimResult.warnings.length > 0 ? (
+            <div className="cleanup-result-errors">
+              {reclaimResult.warnings.slice(0, 8).map((warning, index) => (
+                <div key={`${warning}-${index}`}>
+                  <small>{warning}</small>
+                </div>
+              ))}
+            </div>
+          ) : null
+        }
+        actions={
+          reclaimResult?.destination ? (
+            <Button
+              type="button"
+              onClick={() => {
+                const destination = reclaimResult.destination;
+                if (!destination) return;
+                void api.revealPath(destination).catch((error: unknown) =>
+                  reclaimFeedback.notify({
+                    tone: "error",
+                    title: t("errors.pathMissing"),
+                    message: errorMessage(error),
+                  }),
+                );
+              }}
+            >
+              {revealLabel}
+            </Button>
+          ) : null
+        }
       />
     </>
   );

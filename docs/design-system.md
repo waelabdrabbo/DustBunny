@@ -78,7 +78,7 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
   takes an `icon` and an `aria-label` instead of a visible label.
 - **Cards and panels** — `--surface`, 14px radius, no border, `--shadow-card` at rest. A
   clickable card may raise its shadow on hover to `--shadow-raised`. A floating layer
-  (dialog, menu, tooltip, toast, popover) uses `--shadow-soft` or `--shadow-dialog`. A page
+  (dialog, menu, tooltip, popover) uses `--shadow-soft` or `--shadow-dialog`. A page
   head takes `--shadow-head` only once the body scrolls under it. A full-height pane that meets
   a footer keeps a `--space-5` block-end inset in the page body, so its bottom shadow can paint
   instead of being clipped at the footer. Nothing else casts.
@@ -97,6 +97,8 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 
 ## What the system bans
 
+- Floating messages. An action's outcome is inline: on the control, in the row, in the section
+  that owns it, in the dialog, or at the page head — never in a corner of the window.
 - Borders, hairlines, rules and dashed boxes.
 - A shadow outside the scale, a coloured glow, or a shadow on a control that is not the
   primary pill, a switch thumb or a floating layer.

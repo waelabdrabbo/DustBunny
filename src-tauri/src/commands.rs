@@ -7,7 +7,6 @@ use crate::state::{
     AppState, CleanupCache, CloudConnectJob, IndexData, IndexStatus, ScanView, SshChallenge,
 };
 use crate::window_chrome;
-use dustbunny_core::Error;
 use dustbunny_core::apps::{
     AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
     discover_apps_fast, execute_app_action, execute_app_actions_batch, finish_pending_sizes,
@@ -70,6 +69,7 @@ use dustbunny_core::trash_ops::{
 };
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use dustbunny_core::volumes::VolumeInfo;
+use dustbunny_core::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::io::{BufRead, BufReader};
@@ -270,6 +270,8 @@ pub struct ScanSummary {
     pub meta: Option<SnapshotMeta>,
     pub coverage_summary: Option<CoverageSummary>,
     pub error: Option<String>,
+    /// The `ErrorKind` code of `error`, so the UI words it without matching text.
+    pub error_code: Option<String>,
     pub live: LiveStateMeta,
     pub saved: bool,
     pub created_at: Option<String>,
@@ -1665,7 +1667,7 @@ fn start_scan(
                                 true
                             }
                             Err(err) => {
-                                view_for_thread.set_error(err.to_string());
+                                view_for_thread.set_failure(err.kind().code(), err.to_string());
                                 false
                             }
                         }
@@ -1694,8 +1696,11 @@ fn start_scan(
                     );
                 }
                 Err(err) => {
-                    view_for_thread.set_status(ScanStatus::Failed);
-                    view_for_thread.set_error(err.to_string());
+                    let (status, failure) = scan_error_outcome(&err);
+                    view_for_thread.set_status(status);
+                    if let Some((code, message)) = failure {
+                        view_for_thread.set_failure(code, message);
+                    }
                     view_for_thread.bump_revision();
                     let summary = summary_from_view(&view_for_thread, false);
                     let _ = app_handle.emit(
@@ -1712,7 +1717,7 @@ fn start_scan(
     if let Err(err) = spawned {
         let message = format!("cannot start scanner thread: {err}");
         view.set_status(ScanStatus::Failed);
-        view.set_error(message.clone());
+        view.set_failure(ErrorKind::Internal.code(), message.clone());
         state.remove(&view.id);
         return Err(ApiError::from(message));
     }
@@ -4877,6 +4882,15 @@ fn append_trash_empty_journal(data_root: &Path, result: &TrashEmptyResult) -> st
     Ok(())
 }
 
+/// A stop is not a failure: a scan canceled before it produced a result ends
+/// as canceled with no error, everything else fails with its kind's code.
+fn scan_error_outcome(err: &Error) -> (ScanStatus, Option<(&'static str, String)>) {
+    match err.kind() {
+        ErrorKind::Canceled => (ScanStatus::Canceled, None),
+        kind => (ScanStatus::Failed, Some((kind.code(), err.to_string()))),
+    }
+}
+
 fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
     let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
     let progress = view.progress.lock().ok().and_then(|slot| slot.clone());
@@ -4894,6 +4908,7 @@ fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
         meta: meta.clone(),
         coverage_summary,
         error: view.error(),
+        error_code: view.error_code(),
         live,
         saved: saved && meta.is_some(),
         created_at: meta
@@ -6628,5 +6643,27 @@ mod privileged_scan_tests {
         );
         assert!(ps.contains("-Verb RunAs"));
         assert!(ps.contains("o''neil"));
+    }
+}
+
+#[cfg(test)]
+mod scan_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_scan_is_canceled_without_an_error() {
+        let (status, failure) = scan_error_outcome(&Error::Canceled);
+        assert_eq!(status, ScanStatus::Canceled);
+        assert!(failure.is_none());
+    }
+
+    #[test]
+    fn a_failed_scan_keeps_its_kind_code_and_message() {
+        let err = Error::Permission("/private/var/db".to_owned());
+        let (status, failure) = scan_error_outcome(&err);
+        assert_eq!(status, ScanStatus::Failed);
+        let (code, message) = failure.expect("a failure");
+        assert_eq!(code, "permission_denied");
+        assert_eq!(message, "permission denied: /private/var/db");
     }
 }

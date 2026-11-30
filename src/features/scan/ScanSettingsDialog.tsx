@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/lib/store";
+import { useFeedbackState } from "@/lib/feedback";
 import type { Settings } from "@/lib/types";
 import ScanSettingsFields from "./ScanSettingsFields";
 
@@ -24,7 +25,7 @@ interface Props {
 export default function ScanSettingsDialog({ trigger }: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
   const [open, setOpen] = useState(false);
   const query = useQuery({
@@ -40,14 +41,13 @@ export default function ScanSettingsDialog({ trigger }: Props) {
     onSuccess: (settings) => {
       queryClient.setQueryData(["settings"], settings);
       hydrate(settings);
-      toast({ title: t("settings.saved"), tone: "success" });
       setOpen(false);
     },
     onError: (error) =>
-      toast({
+      feedback.notify({
+        tone: "error",
         title: t("settings.saveError"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -73,6 +73,7 @@ export default function ScanSettingsDialog({ trigger }: Props) {
         description={t("home.scanSettingsHint")}
         className="scan-settings-dialog"
         returnFocus={false}
+        feedback={feedback}
       >
         <div className="dialog-body">
           {ready && currentSettings ? (

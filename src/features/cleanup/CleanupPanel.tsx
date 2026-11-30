@@ -28,7 +28,6 @@ import {
   onDuplicatesProgress,
   type CleanupProgressEvent,
 } from "@/lib/api";
-import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -40,11 +39,13 @@ import {
 } from "@/lib/format";
 import { cleanupCategoryKey, cleanupDefinitionKey } from "@/lib/cleanupLabels";
 import { copyPath } from "@/lib/clipboard";
+import { outcomeTone, useFeedback } from "@/lib/feedback";
 import { categoryIcon } from "./categoryIcons";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { confirmDestructive } from "@/lib/confirm";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
+import SectionFeedback from "@/components/SectionFeedback";
 import SearchField from "@/components/SearchField";
 import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
@@ -106,7 +107,6 @@ import RowMark from "@/components/RowMark";
 import Toolbar from "@/components/Toolbar";
 interface Props {
   scanId: string;
-  embedded?: boolean;
 }
 
 const categoryOrder: CleanupCategory[] = [
@@ -266,13 +266,13 @@ function pickDefaultCategory(
   );
 }
 
-export default function CleanupPanel({ scanId, embedded = false }: Props) {
+export default function CleanupPanel({ scanId }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
   const defaultDeleteMode = useAppStore((state) => state.deleteMode);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
   const queryClient = useQueryClient();
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -814,13 +814,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
-      toast({
-        title: t("cleanup.ignoredToast"),
+      feedback.notifySection("cleanup-ignore", {
+        tone: "success",
+        title: t("cleanup.ignored"),
         message: path,
-        tone: "neutral",
         action: {
           label: t("cleanup.undo"),
           onClick: () => {
+            feedback.dismissSection("cleanup-ignore");
             setIgnoredPaths((current) => {
               const next = new Set(current);
               next.delete(path);
@@ -1023,13 +1024,13 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         bytesReclaimed += res.bytes_reclaimed;
         failed += res.failed;
       }
-      toast({
+      feedback.notifySection("cleanup-zero-loss", {
+        tone: outcomeTone(replaced, failed),
         title: t("cleanup.zeroLossDoneTitle"),
         message: t("cleanup.zeroLossDoneBody", {
           count: formatCount(replaced, locale),
           size: formatBytes(bytesReclaimed, locale),
         }),
-        tone: failed > 0 ? "neutral" : "success",
       });
       setSelected(new Set());
       setDuplicateData(null);
@@ -1043,12 +1044,12 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     }
   }, [
     fail,
+    feedback,
     locale,
     queryClient,
     scanId,
     selectedExactGroups,
     t,
-    toast,
     zeroLossBusy,
   ]);
 
@@ -1363,7 +1364,8 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     setEvictingCloud(true);
     try {
       const result = await api.reclaimEvictCloud(scanId, cloudIds);
-      toast({
+      feedback.notifySection("cleanup-cloud-evict", {
+        tone: result.warnings.length > 0 ? "warning" : "success",
         title: t("reclaim.evictDoneTitle"),
         message:
           result.warnings.length > 0
@@ -1371,7 +1373,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             : t("reclaim.reclaimedSummary", {
                 size: formatBytes(result.bytes_reclaimed, locale),
               }),
-        tone: result.warnings.length > 0 ? "neutral" : "success",
       });
       setSelected(new Set());
       await queryClient.invalidateQueries({
@@ -1379,10 +1380,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       });
       await queryClient.invalidateQueries({ queryKey: ["children", scanId] });
     } catch (error) {
-      toast({
+      feedback.notifySection("cleanup-cloud-evict", {
+        tone: "error",
         title: t("reclaim.evictFailed"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setEvictingCloud(false);
@@ -1453,9 +1454,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setReviewOpen(false);
       setSelected(new Set());
       void reuseDuplicatesAfterCleanup();
-      if (isInBackground()) {
-        void signalBackgroundCompletion(t("cleanup.resultTitle"));
-      }
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
@@ -1765,6 +1763,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             </div>
           </div>
 
+          <SectionFeedback
+            anchor="cleanup-ignore"
+            className="cleanup-scan-note"
+          />
+
           {category === "duplicates" ? (
             <>
               <div
@@ -1879,6 +1882,10 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </span>
                 ) : null}
               </div>
+              <SectionFeedback
+                anchor="cleanup-zero-loss"
+                className="cleanup-scan-note"
+              />
               {duplicateBusy === "scan" ? (
                 <div className="duplicate-progress">
                   <div className="duplicate-progress-head">
@@ -2129,6 +2136,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
             />
           )}
 
+          <SectionFeedback
+            anchor="cleanup-cloud-evict"
+            className="cleanup-scan-note"
+          />
+
           <SelectionBar
             label={
               selectedItems.length > 0
@@ -2162,7 +2174,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                 {category === "cloud_local_copies" ? (
                   <Button
                     size="sm"
-                    variant={embedded ? "ghost" : "primary"}
+                    variant="primary"
                     disabled={evictingCloud}
                     loading={evictingCloud}
                     onClick={() => void evictSelectedCloud()}
@@ -2171,9 +2183,11 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   </Button>
                 ) : (
                   <Button
+                    type="button"
                     size="sm"
-                    variant={embedded ? "ghost" : "primary"}
+                    variant="primary"
                     disabled={preview.isPending}
+                    loading={preview.isPending}
                     onClick={() => preview.mutate()}
                   >
                     {t("cleanup.review")}

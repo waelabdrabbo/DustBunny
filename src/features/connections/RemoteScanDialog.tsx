@@ -17,8 +17,8 @@ import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
+import { useFeedbackState } from "@/lib/feedback";
 import { providerLabel } from "@/lib/remote";
-import { useAppStore } from "@/lib/store";
 import type {
   CloudDir,
   SshAuthMethod,
@@ -95,7 +95,8 @@ export default function RemoteScanDialog({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { start } = useRemoteScan();
+  const feedback = useFeedbackState();
+  const { start } = useRemoteScan(feedback);
   const [mode, setMode] = useState<"ssh" | "cloud">("ssh");
   const cloud = useQuery({
     queryKey: ["cloudStatus"],
@@ -116,7 +117,7 @@ export default function RemoteScanDialog({
   const [cloudRemote, setCloudRemote] = useState<string | null>(null);
   const [connectProvider, setConnectProvider] = useState<string | null>(null);
   const [commandCopied, setCommandCopied] = useState(false);
-  const toast = useAppStore((state) => state.toast);
+  const clearFeedback = feedback.clear;
 
   useEffect(() => {
     if (!commandCopied) return;
@@ -127,7 +128,6 @@ export default function RemoteScanDialog({
   const copyInstallCommand = async () => {
     if (!(await copyText(installCommand))) return;
     setCommandCopied(true);
-    toast({ title: t("connections.commandCopied"), tone: "success" });
   };
 
   const update = <K extends keyof SshForm>(key: K, value: SshForm[K]) => {
@@ -179,7 +179,7 @@ export default function RemoteScanDialog({
       passphrase: request.passphrase,
       password: request.password,
     });
-    if (summary) onOpenChange(false);
+    if (summary) handleOpenChange(false);
   };
 
   const scanCloud = async (
@@ -188,7 +188,7 @@ export default function RemoteScanDialog({
     provider?: string | null,
   ) => {
     const summary = await start({ kind: "cloud", remote, path, provider });
-    if (summary) onOpenChange(false);
+    if (summary) handleOpenChange(false);
   };
 
   const loadSshDirs = async (path: string) => {
@@ -248,7 +248,7 @@ export default function RemoteScanDialog({
     try {
       const summary = await api.startScan({ roots: [path], save: true });
       if (summary) {
-        onOpenChange(false);
+        handleOpenChange(false);
         navigate(`/scan/${summary.id}`);
       }
     } catch (err) {
@@ -273,7 +273,8 @@ export default function RemoteScanDialog({
     setProbe(null);
     setError(null);
     setMessage(null);
-  }, [open]);
+    clearFeedback();
+  }, [clearFeedback, open]);
 
   const handleOpenChange = (next: boolean) => {
     if (!next && connectProvider) {
@@ -281,6 +282,7 @@ export default function RemoteScanDialog({
         .cloudConnectCancel()
         .catch((error) => console.warn("cloud connect cancel failed", error));
     }
+    if (!next) feedback.clear();
     onOpenChange(next);
   };
 
@@ -311,6 +313,7 @@ export default function RemoteScanDialog({
           </div>
         }
         className="remote-scan-dialog"
+        feedback={feedback}
       >
         <Tabs
           className="remote-scan-tabs"

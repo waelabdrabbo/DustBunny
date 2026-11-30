@@ -33,6 +33,13 @@ const apiMock = vi.hoisted(() => ({
   pickFolder: vi.fn(),
 }));
 
+const quickLookMock = vi.hoisted(() => ({
+  canQuickLook: vi.fn(() => true),
+  previewPaths: vi.fn(),
+}));
+
+vi.mock("@/lib/quickLook", () => quickLookMock);
+
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
@@ -218,6 +225,9 @@ describe("DuplicateGroupRow", () => {
     apiMock.duplicatesApplyRule.mockResolvedValue(result([group()]));
     apiMock.duplicatesCancel.mockResolvedValue(undefined);
     apiMock.pickFolder.mockResolvedValue(null);
+    quickLookMock.canQuickLook.mockReturnValue(true);
+    quickLookMock.previewPaths.mockReset();
+    quickLookMock.previewPaths.mockRejectedValue(new Error("preview failed"));
   });
 
   afterEach(() => {
@@ -411,6 +421,39 @@ describe("DuplicateGroupRow", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(compare).toHaveFocus();
+  });
+
+  it("keeps a failed quick look on the member row it belongs to", async () => {
+    const user = userEvent.setup();
+    render(
+      <DuplicateGroupList
+        groups={[group()]}
+        expandedGroups={new Set([1])}
+        selected={new Set()}
+        locale="en"
+        truncated={false}
+        onToggleGroup={() => {}}
+        onToggleMember={() => {}}
+        onKeep={() => {}}
+        onReveal={() => {}}
+        revealLabel="Reveal in Finder"
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    const dialog = await screen.findByRole("dialog");
+    const previewButtons = within(dialog).getAllByRole("button", {
+      name: "Quick Look",
+    });
+    await user.click(previewButtons[1]!);
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveClass("row-feedback");
+    expect(alert).toHaveTextContent("preview failed");
+    expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+    expect(
+      alert.closest(".duplicate-compare-side.is-candidate"),
+    ).not.toBeNull();
   });
 
   it("re-elects a kept copy, unchecks it, and moves the selected total", async () => {

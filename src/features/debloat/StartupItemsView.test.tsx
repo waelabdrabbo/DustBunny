@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { FeedbackProvider } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import type {
   InstalledAppRecord,
@@ -52,7 +53,9 @@ function renderView(onHistoryUpdated?: () => void) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <StartupItemsView onHistoryUpdated={onHistoryUpdated} />
+      <FeedbackProvider>
+        <StartupItemsView onHistoryUpdated={onHistoryUpdated} />
+      </FeedbackProvider>
     </QueryClientProvider>,
   );
 }
@@ -170,6 +173,15 @@ describe("StartupItemsView", () => {
       expect(feed.startupApply).toHaveBeenCalledWith("plan-1"),
     );
     expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText("Startup changes applied"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (content) =>
+          content.replace(/[\u2066\u2069]/g, "") === "Updated 1 startup item.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("trashes user-scope orphaned entries through confirmation dialog", async () => {
@@ -294,6 +306,44 @@ describe("StartupItemsView", () => {
         false,
       ),
     );
+  });
+
+  it("reports a failed extension toggle on its row and a failed plan in the panel", async () => {
+    feed.extensions = [
+      {
+        id: "pluginkit:com.raycast.macos.safari",
+        name: "Raycast Safari Helper",
+        kind: "safari_extension",
+        scope: "user",
+        enabled: true,
+        toggleable: true,
+        removable: false,
+        path: "/Applications/Raycast.app/Contents/PlugIns/Safari.appex",
+        detail: "com.raycast.macos.safari",
+        bundle_id: "com.raycast.macos.safari",
+      },
+    ];
+    feed.appsExtensionToggle.mockRejectedValue(new Error("toggle denied"));
+    feed.startupPlan.mockRejectedValue(new Error("plan denied"));
+
+    renderView();
+
+    await screen.findByText("Raycast Safari Helper");
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Toggle Raycast Safari Helper" }),
+    );
+    const rowReport = await screen.findByText("toggle denied");
+    expect(rowReport.closest(".row-feedback")).not.toBeNull();
+    expect(rowReport.closest(".startup-row")).toBeNull();
+
+    await userEvent.click(screen.getByRole("switch", { name: "Toggle Adobe" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /Review changes/i }),
+    );
+    expect(
+      await screen.findByText("Could not prepare startup plan"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("plan denied")).toBeInTheDocument();
   });
 
   it("hides the Extensions filter on non-macOS platforms", async () => {

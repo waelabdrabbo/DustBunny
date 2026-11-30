@@ -17,7 +17,6 @@ import type {
   CleanupResult,
   InstalledAppRecord,
 } from "@/lib/types";
-import { useAppStore } from "@/lib/store";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import AppsPage from "./AppsPage";
 
@@ -27,6 +26,7 @@ const apiMock = vi.hoisted(() => ({
   appsPlan: vi.fn(),
   appsExecute: vi.fn(),
   appsExecuteBatch: vi.fn(),
+  appsQuit: vi.fn(),
   revealPath: vi.fn(),
   quickLook: vi.fn(),
 }));
@@ -43,6 +43,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       appsPlan: apiMock.appsPlan,
       appsExecute: apiMock.appsExecute,
       appsExecuteBatch: apiMock.appsExecuteBatch,
+      appsQuit: apiMock.appsQuit,
       revealPath: apiMock.revealPath,
       quickLook: apiMock.quickLook,
     },
@@ -329,12 +330,12 @@ describe("AppsPage", () => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
     await i18n.changeLanguage("en");
-    useAppStore.setState({ toasts: [] });
     apiMock.appsList.mockReset();
     apiMock.appsIcon.mockReset();
     apiMock.appsPlan.mockReset();
     apiMock.appsExecute.mockReset();
     apiMock.appsExecuteBatch.mockReset();
+    apiMock.appsQuit.mockReset();
     apiMock.revealPath.mockReset();
     apiMock.quickLook.mockReset();
     apiMock.appsList.mockResolvedValue(installedApps());
@@ -975,7 +976,19 @@ describe("AppsPage", () => {
     expect(await screen.findByText("Photo Pro")).toBeInTheDocument();
   });
 
-  it("keeps the last inventory when a forced refresh fails", async () => {
+  it("reports a completed refresh in the toolbar band", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(
+      await screen.findByText("Application list refreshed"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the last inventory and reports a failed refresh in the toolbar band", async () => {
     const user = userEvent.setup();
     renderApps();
     await screen.findByText("Photo Pro");
@@ -983,14 +996,54 @@ describe("AppsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
-    await waitFor(() =>
-      expect(
-        useAppStore
-          .getState()
-          .toasts.some((toast) => toast.message === "refresh failed"),
-      ).toBe(true),
-    );
+    expect(await screen.findByText("refresh failed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("refresh failed");
     expect(screen.getByText("Photo Pro")).toBeInTheDocument();
+  });
+
+  it("reports a quit that left the app running on its row", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("ImageLab");
+    const quit = () =>
+      within(row(LAB_ID)).getByRole("button", { name: "Quit application" });
+
+    apiMock.appsQuit.mockRejectedValueOnce(new Error("quit blocked"));
+    await user.click(quit());
+    const failure = await screen.findByText("quit blocked");
+    expect(failure.closest(".row-feedback")).not.toBeNull();
+    expect(failure.closest(".apps-row")).toBeNull();
+
+    apiMock.appsQuit.mockResolvedValue(
+      installedApps().find((app) => app.id === LAB_ID),
+    );
+    await user.click(quit());
+    const stillRunning = await screen.findByText(
+      "ImageLab is still running. Close it manually and try again.",
+    );
+    expect(stillRunning.closest(".row-feedback")).not.toBeNull();
+    expect(quit()).toBeInTheDocument();
+  });
+
+  it("reports a failed reveal on the artifact row it belongs to", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+    await user.click(rowMain(PHOTO_ID));
+
+    const shared = within(row(PHOTO_ID)).getByRole("checkbox", {
+      name: "Select acme.shared",
+    });
+    const artifactRow = shared.closest(".apps-artifact-row") as HTMLElement;
+    apiMock.revealPath.mockRejectedValueOnce(new Error("reveal denied"));
+    const [reveal] = within(artifactRow).getAllByRole("button", {
+      name: /acme\.shared/,
+    });
+    await user.click(reveal!);
+
+    const report = await screen.findByText("reveal denied");
+    expect(report.closest(".row-feedback")).not.toBeNull();
+    expect(report.closest(".apps-artifact-row")).toBeNull();
   });
 
   it("clears the previous app plan immediately when opening a second review dialog", async () => {

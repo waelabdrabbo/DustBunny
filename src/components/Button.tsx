@@ -1,5 +1,6 @@
 import { type ComponentPropsWithRef } from "react";
 import { cn } from "@/lib/format";
+import { useDelayedBusy } from "@/lib/useDelayedBusy";
 import Spinner from "./Spinner";
 
 export type ButtonVariant =
@@ -9,6 +10,10 @@ export type ButtonSize = "md" | "sm";
 interface Props extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /**
+   * Blocks the action at once; the spinner and dimmed state appear only when
+   * the wait is long enough to notice.
+   */
   loading?: boolean;
 }
 
@@ -24,8 +29,10 @@ export default function Button({
   className,
   children,
   type = "button",
+  onClick,
   ...rest
 }: Props) {
+  const showBusy = useDelayedBusy(loading);
   return (
     <button
       {...rest}
@@ -36,10 +43,18 @@ export default function Button({
         size === "sm" && "small",
         className,
       )}
-      disabled={disabled || loading}
+      disabled={disabled || showBusy}
+      aria-disabled={loading && !showBusy ? true : undefined}
       aria-busy={loading || undefined}
+      onClick={(event) => {
+        if (loading) {
+          event.preventDefault();
+          return;
+        }
+        onClick?.(event);
+      }}
     >
-      {loading ? <Spinner size={size === "sm" ? 13 : 14} /> : null}
+      {showBusy ? <Spinner size={size === "sm" ? 13 : 14} /> : null}
       {children}
     </button>
   );

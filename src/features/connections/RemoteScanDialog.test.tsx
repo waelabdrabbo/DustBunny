@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import { useAppStore } from "@/lib/store";
 import type { CloudStatus, SshProbeResponse } from "@/lib/types";
 import RemoteScanDialog from "./RemoteScanDialog";
 
@@ -79,7 +78,6 @@ async function openCloudTab() {
 describe("RemoteScanDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
-    useAppStore.setState({ toasts: [] });
     feed.status = missing;
     feed.startScan.mockReset();
     feed.sshTest.mockReset();
@@ -114,7 +112,7 @@ describe("RemoteScanDialog", () => {
     ).toHaveLength(1);
   });
 
-  it("copies the install command and confirms it", async () => {
+  it("copies the install command and swaps the control to its copied state", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     renderDialog();
@@ -122,16 +120,15 @@ describe("RemoteScanDialog", () => {
     const command = await within(cloud).findByText(/rclone/i, {
       selector: "code",
     });
-    await user.click(
-      within(cloud).getByRole("button", { name: /copy install command/i }),
-    );
+    const copy = within(cloud).getByRole("button", {
+      name: /copy install command/i,
+    });
+    const before = copy.innerHTML;
+
+    await user.click(copy);
 
     expect(writeText).toHaveBeenCalledWith(command.textContent);
-    await waitFor(() =>
-      expect(useAppStore.getState().toasts[0]?.title).toBe(
-        "Install command copied",
-      ),
-    );
+    await waitFor(() => expect(copy.innerHTML).not.toBe(before));
   });
 
   it("shows configured cloud remotes and scans one", async () => {
@@ -149,6 +146,21 @@ describe("RemoteScanDialog", () => {
       source: { kind: "cloud", remote: "gdrive", path: "", provider: "drive" },
       save: true,
     });
+  });
+
+  it("reports a failed remote scan inline in the dialog", async () => {
+    feed.status = installed;
+    feed.startScan.mockRejectedValue(new Error("could not reach server"));
+    renderDialog();
+    const cloud = await openCloudTab();
+    await userEvent.click(
+      within(cloud).getAllByRole("button", { name: /^scan$/i })[0]!,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The scan could not be started.");
+    expect(alert).toHaveTextContent("could not reach server");
+    expect(screen.getByRole("dialog")).toContainElement(alert);
   });
 
   it("reuses an existing rclone remote instead of recreating it", async () => {

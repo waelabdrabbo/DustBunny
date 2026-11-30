@@ -1,9 +1,9 @@
-import { useId, type ReactNode } from "react";
+import { useId, type HTMLAttributes, type ReactNode } from "react";
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/format";
 import Tooltip from "./Tooltip";
 
-export type NoticeTone = "warning" | "positive" | "neutral";
+export type NoticeTone = "warning" | "positive" | "neutral" | "danger";
 
 interface Props {
   /** `banner` heads a page, `inline` sits in a section, `note` is a quiet line. */
@@ -18,6 +18,10 @@ interface Props {
   actions?: ReactNode;
   role?: "status" | "alert";
   className?: string;
+  onPointerEnter?: HTMLAttributes<HTMLElement>["onPointerEnter"];
+  onPointerLeave?: HTMLAttributes<HTMLElement>["onPointerLeave"];
+  onFocus?: HTMLAttributes<HTMLElement>["onFocus"];
+  onBlur?: HTMLAttributes<HTMLElement>["onBlur"];
 }
 
 /**
@@ -35,6 +39,7 @@ export default function Notice({
   actions,
   role,
   className,
+  ...handlers
 }: Props) {
   const generatedId = useId();
   const titleId = title ? `${generatedId}-title` : undefined;
@@ -45,6 +50,7 @@ export default function Notice({
       className={cn("notice", `notice-${variant}`, `is-${tone}`, className)}
       aria-labelledby={titleId}
       role={role}
+      {...handlers}
     >
       {Icon ? (
         <span className="notice-icon" aria-hidden="true">

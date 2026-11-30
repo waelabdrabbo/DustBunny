@@ -1,15 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon } from "@phosphor-icons/react";
+import {
+  CheckIcon,
+  WarningCircleIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { useFeedbackState, type FeedbackApi } from "@/lib/feedback";
+import { cn } from "@/lib/format";
 import { formatBytes, formatCount, pluralize } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
 import type { CleanupActivity, DeleteMode } from "@/lib/types";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useReducedMotion } from "@/lib/useReducedMotion";
+import { signalIfInBackground } from "@/lib/window";
 import Button from "./Button";
 import DialogActions from "./DialogActions";
 import DialogCloseButton from "./DialogCloseButton";
@@ -45,6 +57,8 @@ function useAnimatedNumber(
 export interface CleanupResultSummary {
   title?: string;
   description?: string;
+  /** The outcome drawn by the mark: a completed, partial or failed run. */
+  tone?: "success" | "warning" | "error";
   removed: number;
   failed: number;
   bytes: number;
@@ -60,6 +74,14 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   summary: CleanupResultSummary | null;
   activity?: CleanupActivity | null;
+  /** Extra actions before Done, for a follow-up the run makes possible. */
+  actions?: ReactNode;
+  /** What the run changed, for a result that is a set of edits, not bytes. */
+  details?: ReactNode;
+  /** A caller variant of the shared dialog's width or spacing. */
+  className?: string;
+  /** The caller's dialog slot, when its own component draws the actions. */
+  feedback?: FeedbackApi;
 }
 
 function AnimatedFreedBytes({
@@ -83,11 +105,17 @@ export default function CleanupResultDialog({
   onOpenChange,
   summary,
   activity: activityProp,
+  actions,
+  details,
+  className,
+  feedback: feedbackProp,
 }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const reducedMotion = useReducedMotion();
-  const toast = useAppStore((state) => state.toast);
+  const owned = useFeedbackState();
+  const feedback = feedbackProp ?? owned;
+  const { notify, clear } = feedback;
   const shown = useHeldValue(open, summary);
 
   const activityQuery = useQuery({
@@ -106,13 +134,30 @@ export default function CleanupResultDialog({
 
   const showTrashAction = useCallback(() => {
     void api.openTrash().catch((err: unknown) => {
-      toast({
+      notify({
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     });
-  }, [t, toast]);
+  }, [notify, t]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) clear();
+    onOpenChange(next);
+  };
+
+  useEffect(() => {
+    if (open) clear();
+  }, [clear, open]);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      signalIfInBackground(summary?.title ?? t("cleanup.resultTitle"));
+    }
+    wasOpen.current = open;
+  }, [open, summary, t]);
 
   const showTrash = shown
     ? (shown.showTrash ?? (shown.mode === "trash" && shown.removed > 0))
@@ -143,12 +188,27 @@ export default function CleanupResultDialog({
     : "";
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <DialogShell className="cleanup-result-dialog">
+    <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+      <DialogShell
+        className={cn("cleanup-result-dialog", className)}
+        feedback={feedback}
+      >
         <DialogCloseButton className="dialog-close-corner" />
         <div className="dialog-body cleanup-result-body">
-          <div className="result-icon">
-            <CheckIcon size={22} />
+          <div
+            className={cn(
+              "result-icon",
+              shown?.tone === "error" && "is-error",
+              shown?.tone === "warning" && "is-warning",
+            )}
+          >
+            {shown?.tone === "error" ? (
+              <WarningCircleIcon size={22} />
+            ) : shown?.tone === "warning" ? (
+              <WarningIcon size={22} />
+            ) : (
+              <CheckIcon size={22} />
+            )}
           </div>
           <Dialog.Title className="dialog-title">
             {shown?.title ?? t("cleanup.resultTitle")}
@@ -194,6 +254,7 @@ export default function CleanupResultDialog({
           {showTrash ? (
             <p className="result-note">{t("cleanup.resultTrashNote")}</p>
           ) : null}
+          {details}
           {shown && shown.failed > 0 ? (
             <div className="cleanup-result-errors">
               <p className="form-error">
@@ -223,6 +284,7 @@ export default function CleanupResultDialog({
           ) : null}
         </div>
         <DialogActions>
+          {actions}
           {showTrash ? (
             <Button type="button" onClick={showTrashAction}>
               {t("cleanup.showTrash")}
@@ -230,7 +292,7 @@ export default function CleanupResultDialog({
           ) : null}
           <Button
             type="button"
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             variant="primary"
           >
             {t("cleanup.done")}

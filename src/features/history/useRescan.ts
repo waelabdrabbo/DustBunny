@@ -3,12 +3,17 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { useAppStore } from "@/lib/store";
+import { useSurfaceFeedback, type FeedbackNotice } from "@/lib/feedback";
 import type { ScanOptions } from "@/lib/types";
 
 export interface RescanRequest {
   roots: string[];
   options?: Partial<ScanOptions>;
+}
+
+export interface RescanOptions {
+  /** Receives failures when the caller owns the surface slot itself. */
+  onError?: (notice: FeedbackNotice) => void;
 }
 
 /**
@@ -18,10 +23,11 @@ export interface RescanRequest {
  * again: the recorded roots and options seed the new run, and the app
  * navigates to its live results.
  */
-export function useRescan() {
+export function useRescan(options: RescanOptions = {}) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const surface = useSurfaceFeedback();
+  const notify = options.onError ?? surface.notify;
   const pending = useRef(false);
 
   return useCallback(
@@ -29,10 +35,10 @@ export function useRescan() {
       if (pending.current) return;
       const paths = roots.filter(Boolean);
       if (paths.length === 0) {
-        toast({
+        notify({
+          tone: "error",
           title: t("errors.scanStart"),
           message: t("history.noPath"),
-          tone: "danger",
         });
         return;
       }
@@ -50,16 +56,16 @@ export function useRescan() {
           navigate(`/scan/${summary.id}`);
         })
         .catch((error) => {
-          toast({
+          notify({
+            tone: "error",
             title: t("errors.scanStart"),
             message: errorMessage(error),
-            tone: "danger",
           });
         })
         .finally(() => {
           pending.current = false;
         });
     },
-    [navigate, t, toast],
+    [navigate, t, notify],
   );
 }

@@ -22,6 +22,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
+const windowMock = vi.hoisted(() => ({ signalIfInBackground: vi.fn() }));
+
+vi.mock("@/lib/window", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/window")>();
+  return { ...actual, signalIfInBackground: windowMock.signalIfInBackground };
+});
+
 function renderDialog(props: Parameters<typeof CleanupResultDialog>[0]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -118,5 +125,62 @@ describe("CleanupResultDialog", () => {
     ).not.toBeInTheDocument();
     expect(within(dialog).getByText("/tmp/locked")).toBeInTheDocument();
     expect(within(dialog).getByText("Permission denied")).toBeInTheDocument();
+  });
+
+  it("reports a Finder failure to open the Trash in the dialog", async () => {
+    const user = userEvent.setup();
+    apiMock.openTrash.mockRejectedValueOnce(new Error("Finder is busy"));
+    renderDialog({
+      open: true,
+      onOpenChange: vi.fn(),
+      summary: {
+        removed: 2,
+        failed: 0,
+        bytes: 402_000_000,
+        mode: "trash",
+      },
+    });
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Show Trash" }),
+    );
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong.");
+    expect(alert).toHaveTextContent("Finder is busy");
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeVisible();
+  });
+
+  it("signals the Dock once when a run finishes while the app is away", () => {
+    windowMock.signalIfInBackground.mockClear();
+    const summary = {
+      title: "Offload complete",
+      removed: 2,
+      failed: 0,
+      bytes: 0,
+      mode: "permanent" as const,
+      hideZeroBytes: true,
+    };
+    const view = renderDialog({
+      open: true,
+      onOpenChange: () => {},
+      summary,
+      activity: null,
+    });
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <CleanupResultDialog
+          open
+          onOpenChange={() => {}}
+          summary={{ ...summary }}
+          activity={null}
+        />
+      </QueryClientProvider>,
+    );
+    expect(windowMock.signalIfInBackground).toHaveBeenCalledTimes(1);
+    expect(windowMock.signalIfInBackground).toHaveBeenCalledWith(
+      "Offload complete",
+    );
   });
 });

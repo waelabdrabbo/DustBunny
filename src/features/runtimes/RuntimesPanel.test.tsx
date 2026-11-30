@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { onRuntimesUpdated } from "@/lib/api";
+import { FeedbackProvider } from "@/lib/feedback";
 import { formatBytes } from "@/lib/format";
 import type {
   RuntimeExecuteResult,
@@ -24,6 +25,7 @@ const apiMock = vi.hoisted(() => ({
   runtimesExecute: vi.fn(),
   progress: vi.fn(),
   updates: vi.fn(),
+  revealPath: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -38,6 +40,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       runtimesProbe: apiMock.runtimesProbe,
       runtimesPlan: apiMock.runtimesPlan,
       runtimesExecute: apiMock.runtimesExecute,
+      revealPath: apiMock.revealPath,
     },
   };
 });
@@ -185,7 +188,9 @@ function renderPanel() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <UpdatedPanel />
+      <FeedbackProvider>
+        <UpdatedPanel />
+      </FeedbackProvider>
     </QueryClientProvider>,
   );
 }
@@ -678,5 +683,44 @@ describe("RuntimesPanel", () => {
     });
     expect(await within(resultDialog).findByText("first failure")).toBeTruthy();
     expect(within(resultDialog).getByText("second failure")).toBeTruthy();
+  });
+
+  it("keeps a failed refresh in the panel", async () => {
+    apiMock.runtimesProbe
+      .mockResolvedValueOnce(groups())
+      .mockRejectedValueOnce(new Error("probe failed"));
+    renderPanel();
+    await screen.findByRole("button", { name: /Ollama/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Runtimes could not be read.");
+    expect(alert).toHaveTextContent("probe failed");
+    expect(alert.closest(".runtimes-panel")).not.toBeNull();
+  });
+
+  it("keeps a failed reveal on the runtime row", async () => {
+    const user = userEvent.setup();
+    const withPaths = groups();
+    withPaths[0]!.items[0]!.path = "/Users/me/.ollama/models/qwen";
+    apiMock.runtimesProbe.mockResolvedValue(withPaths);
+    apiMock.revealPath.mockRejectedValue(new Error("gone"));
+    renderPanel();
+
+    await expandGroup(user, /Ollama/);
+    const row = (await screen.findByText("qwen2.5-coder:7b")).closest(
+      ".runtimes-row",
+    ) as HTMLElement;
+    const reveal = row.querySelector<HTMLElement>(
+      ".runtimes-row-action button",
+    );
+    if (!reveal) throw new Error("row has no reveal control");
+    await user.click(reveal);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong.");
+    expect(alert).toHaveTextContent("gone");
+    expect(alert.closest(".runtimes-row")).toBe(row);
   });
 });

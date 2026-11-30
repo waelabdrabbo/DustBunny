@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -28,6 +29,7 @@ import Page from "@/app/Page";
 import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
+import { useFeedback } from "@/lib/feedback";
 import {
   cn,
   compactPath,
@@ -39,6 +41,7 @@ import {
 import { canQuickLook } from "@/lib/quickLook";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import type {
   AppActionMode,
   AppActionPlan,
@@ -62,7 +65,9 @@ import Notice from "@/components/Notice";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import RetryAction from "@/components/RetryAction";
+import RowFeedback from "@/components/RowFeedback";
 import SearchField from "@/components/SearchField";
+import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
@@ -260,8 +265,8 @@ function ArtifactRow({
   revealLabel: string;
   showQuickLook: boolean;
   onToggle: (pathB64: string) => void;
-  onReveal: (path: string) => void;
-  onQuickLook: (path: string) => void;
+  onReveal: (path: string, pathB64: string) => void;
+  onQuickLook: (path: string, pathB64: string) => void;
 }) {
   const { t } = useTranslation();
   const name = shortName(artifact.path);
@@ -324,7 +329,7 @@ function ArtifactRow({
         <IconButton
           size="sm"
           label={`${revealLabel} — ${name}`}
-          onClick={() => onReveal(location)}
+          onClick={() => onReveal(location, artifact.path_b64)}
         >
           <FolderOpenIcon />
         </IconButton>
@@ -332,7 +337,7 @@ function ArtifactRow({
           <IconButton
             size="sm"
             label={`${t("common.quickLook")} — ${name}`}
-            onClick={() => onQuickLook(artifact.path)}
+            onClick={() => onQuickLook(artifact.path, artifact.path_b64)}
           >
             <EyeIcon />
           </IconButton>
@@ -946,7 +951,13 @@ function AppBatchReviewDialog({
 function AppsContent() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const appRows = useRowFeedback<string>();
+  const {
+    items: artifactReports,
+    report: reportArtifactRow,
+    clear: clearArtifactRow,
+  } = useRowFeedback<string>();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -980,13 +991,16 @@ function AppsContent() {
     mutationFn: () => api.appsList(true),
     onSuccess: (next) => {
       queryClient.setQueryData(["apps"], next);
-      toast({ title: t("apps.refreshed"), tone: "success" });
+      feedback.notifySection("apps.refresh", {
+        tone: "success",
+        message: t("apps.refreshed"),
+      });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("apps.refresh", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -1006,24 +1020,18 @@ function AppsContent() {
       queryClient.setQueryData<InstalledAppRecord[]>(["apps"], (current) =>
         current?.map((entry) => (entry.id === updated.id ? updated : entry)),
       );
-      if (updated.running) {
-        toast({
-          title: t("apps.quit"),
-          message: t("apps.quitStillRunning", { name: app.name }),
-          tone: "neutral",
-        });
-      } else {
-        toast({
-          title: t("apps.quitSuccess", { name: app.name }),
-          tone: "success",
-        });
-      }
+      if (!updated.running) return;
+      appRows.report(app.id, {
+        tone: "error",
+        title: t("apps.quit"),
+        message: t("apps.quitStillRunning", { name: app.name }),
+      });
     },
-    onError: (error) =>
-      toast({
+    onError: (error, app) =>
+      appRows.report(app.id, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -1098,10 +1106,10 @@ function AppsContent() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("apps.batch", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -1217,29 +1225,29 @@ function AppsContent() {
   }, []);
 
   const revealArtifact = useCallback(
-    (path: string) => {
+    (path: string, pathB64: string) => {
       void api.revealPath(path).catch((error: unknown) =>
-        toast({
+        reportArtifactRow(pathB64, {
+          tone: "error",
           title: t("errors.generic"),
           message: errorMessage(error),
-          tone: "danger",
         }),
       );
     },
-    [t, toast],
+    [reportArtifactRow, t],
   );
 
   const quickLookArtifact = useCallback(
-    (path: string) => {
+    (path: string, pathB64: string) => {
       void api.quickLook([path], 0).catch((error: unknown) =>
-        toast({
+        reportArtifactRow(pathB64, {
+          tone: "error",
           title: t("errors.generic"),
           message: errorMessage(error),
-          tone: "danger",
         }),
       );
     },
-    [t, toast],
+    [reportArtifactRow, t],
   );
 
   const openReview = useCallback(
@@ -1281,43 +1289,46 @@ function AppsContent() {
   }, []);
 
   const toolbar = (
-    <Toolbar className="apps-toolbar">
-      <SearchField
-        containerClassName="cleanup-search"
-        value={search}
-        onChange={setSearch}
-        placeholder={t("apps.searchPlaceholder")}
-        label={t("apps.searchLabel")}
-        clearLabel={t("common.clear")}
-      />
-      <SegmentedControl
-        className="apps-filters"
-        label={t("apps.filterLabel")}
-        value={filter}
-        onChange={setFilter}
-        options={(["all", "large", "unused"] as AppFilter[]).map((value) => ({
-          value,
-          label: t(filterKey[value]),
-        }))}
-      />
-      <Select
-        className="compact"
-        icon={SortAscendingIcon}
-        aria-label={t("apps.sortLabel")}
-        value={sort}
-        onValueChange={(value) => setSort(value as AppSort)}
-        options={sortOptions(t)}
-      />
-      <IconButton
-        type="button"
-        size="sm"
-        disabled={refresh.isPending}
-        onClick={() => refresh.mutate()}
-        label={t("apps.refresh")}
-      >
-        {refresh.isPending ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
-      </IconButton>
-    </Toolbar>
+    <>
+      <Toolbar className="apps-toolbar">
+        <SearchField
+          containerClassName="cleanup-search"
+          value={search}
+          onChange={setSearch}
+          placeholder={t("apps.searchPlaceholder")}
+          label={t("apps.searchLabel")}
+          clearLabel={t("common.clear")}
+        />
+        <SegmentedControl
+          className="apps-filters"
+          label={t("apps.filterLabel")}
+          value={filter}
+          onChange={setFilter}
+          options={(["all", "large", "unused"] as AppFilter[]).map((value) => ({
+            value,
+            label: t(filterKey[value]),
+          }))}
+        />
+        <Select
+          className="compact"
+          icon={SortAscendingIcon}
+          aria-label={t("apps.sortLabel")}
+          value={sort}
+          onValueChange={(value) => setSort(value as AppSort)}
+          options={sortOptions(t)}
+        />
+        <IconButton
+          type="button"
+          size="sm"
+          disabled={refresh.isPending}
+          onClick={() => refresh.mutate()}
+          label={t("apps.refresh")}
+        >
+          {refresh.isPending ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
+        </IconButton>
+      </Toolbar>
+      <SectionFeedback className="apps-stale" anchor="apps.refresh" />
+    </>
   );
 
   if (appsQuery.isPending) {
@@ -1371,6 +1382,7 @@ function AppsContent() {
   if (apps.length === 0) {
     return (
       <div className="apps-view">
+        <SectionFeedback className="apps-stale" anchor="apps.refresh" />
         <EmptyState
           size="large"
           icon={PackageIcon}
@@ -1634,6 +1646,10 @@ function AppsContent() {
                           </IconButton>
                         </div>
                       </div>
+                      <RowFeedback
+                        feedback={appRows.items.get(app.id) ?? null}
+                        onDismiss={() => appRows.clear(app.id)}
+                      />
                       <Collapse open={expanded}>
                         <div
                           className="apps-drawer"
@@ -1666,20 +1682,33 @@ function AppsContent() {
                                   </span>
                                 </header>
                                 {group.artifacts.map((artifact) => (
-                                  <ArtifactRow
+                                  <Fragment
                                     key={`${artifact.kind}-${artifact.path_b64}`}
-                                    artifact={artifact}
-                                    checked={selection.has(artifact.path_b64)}
-                                    locked={artifact.kind === "bundle"}
-                                    locale={locale}
-                                    revealLabel={revealLabel}
-                                    showQuickLook={quickLookVisible}
-                                    onToggle={(pathB64) =>
-                                      toggleArtifact(app.id, pathB64)
-                                    }
-                                    onReveal={revealArtifact}
-                                    onQuickLook={quickLookArtifact}
-                                  />
+                                  >
+                                    <ArtifactRow
+                                      artifact={artifact}
+                                      checked={selection.has(artifact.path_b64)}
+                                      locked={artifact.kind === "bundle"}
+                                      locale={locale}
+                                      revealLabel={revealLabel}
+                                      showQuickLook={quickLookVisible}
+                                      onToggle={(pathB64) =>
+                                        toggleArtifact(app.id, pathB64)
+                                      }
+                                      onReveal={revealArtifact}
+                                      onQuickLook={quickLookArtifact}
+                                    />
+                                    <RowFeedback
+                                      feedback={
+                                        artifactReports.get(
+                                          artifact.path_b64,
+                                        ) ?? null
+                                      }
+                                      onDismiss={() =>
+                                        clearArtifactRow(artifact.path_b64)
+                                      }
+                                    />
+                                  </Fragment>
                                 ))}
                               </section>
                             ))
@@ -1715,6 +1744,8 @@ function AppsContent() {
             </div>
           </div>
         )}
+
+        <SectionFeedback className="apps-stale" anchor="apps.batch" />
 
         <SelectionBar
           className="apps-footer"

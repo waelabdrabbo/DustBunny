@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useConfirmStore } from "@/lib/confirm";
 import { useAppStore } from "@/lib/store";
+import { FeedbackProvider } from "@/lib/feedback";
 import type {
   CoverageReport,
   LocalSnapshotInfo,
@@ -156,13 +157,15 @@ function renderPanel(remote = false) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <CoveragePanel
-        scanId="scan-1"
-        locale="en"
-        scanning={false}
-        remote={remote}
-      />
-      <ConfirmDialog />
+      <FeedbackProvider>
+        <CoveragePanel
+          scanId="scan-1"
+          locale="en"
+          scanning={false}
+          remote={remote}
+        />
+        <ConfirmDialog />
+      </FeedbackProvider>
     </QueryClientProvider>,
   );
 }
@@ -361,7 +364,7 @@ describe("CoveragePanel issue list", () => {
 describe("CoveragePanel hidden space breakdown", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
-    useAppStore.setState({ platform: "other", toasts: [] });
+    useAppStore.setState({ platform: "other" });
     useConfirmStore.setState({ request: null, resolve: null });
     feed.snapshots.mockReset();
     feed.snapshotDelete.mockReset();
@@ -468,9 +471,7 @@ describe("CoveragePanel hidden space breakdown", () => {
       ),
     );
     await waitFor(() =>
-      expect(
-        useAppStore.getState().toasts.map((toast) => toast.title),
-      ).toContain("Snapshot deleted"),
+      expect(screen.queryByText("com.apple.TimeMachine.2026-11-23")).toBeNull(),
     );
     expect(
       screen.getByText(
@@ -505,18 +506,9 @@ describe("CoveragePanel hidden space breakdown", () => {
     await waitFor(() =>
       expect(feed.snapshotsThin).toHaveBeenCalledWith("/", 5 * GB),
     );
-    await waitFor(() =>
-      expect(
-        useAppStore
-          .getState()
-          .toasts.some(
-            (toast) =>
-              toast.title.includes("Requested") &&
-              toast.title.includes("5 GB") &&
-              toast.title.includes("local snapshots"),
-          ),
-      ).toBe(true),
-    );
+    expect(
+      await screen.findByText(/Requested.*5 GB.*local snapshots/),
+    ).toBeInTheDocument();
   });
 
   it("hides destructive controls for remote scans", async () => {

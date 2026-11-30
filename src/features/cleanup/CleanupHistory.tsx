@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatCount, formatRelative } from "@/lib/format";
 import { cleanupCategoryKey } from "@/lib/cleanupLabels";
-import { useAppStore } from "@/lib/store";
+import { useFeedbackState } from "@/lib/feedback";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type {
   CleanupCategory,
@@ -18,6 +18,7 @@ import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import SearchField from "@/components/SearchField";
+import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
 import Tag, { type TagTone } from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
@@ -59,7 +60,7 @@ function entryCategoryKey(category: string | null | undefined): string | null {
 
 export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
   const revealLabel = useRevealLabel();
   const [limit, setLimit] = useState(25);
   const [query, setQuery] = useState("");
@@ -91,13 +92,13 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
     },
     onSuccess: (stats) => {
       if (!stats) return;
-      toast({
+      feedback.notifySection("cleanup-history-export", {
+        tone: "success",
         title: t("export.successTitle"),
         message: t("export.successBody", {
           rows: formatCount(stats.rows, locale),
           size: formatBytes(stats.bytes_written, locale),
         }),
-        tone: "success",
         action: {
           label: revealLabel,
           onClick: () => void api.revealPath(stats.path).catch(() => {}),
@@ -105,10 +106,10 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
       });
     },
     onError: (err) => {
-      toast({
+      feedback.notifySection("cleanup-history-export", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -147,6 +148,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
         title={t("cleanup.historyTitle")}
         description={t("cleanup.historySubtitle")}
         className="cleanup-dialog cleanup-history-dialog"
+        feedback={feedback}
       >
         <div className="dialog-body">
           {activity.data && activity.data.session_count > 0 ? (
@@ -291,6 +293,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
             </div>
           ) : null}
         </div>
+        <SectionFeedback anchor="cleanup-history-export" />
         <DialogActions>
           {entries.length > 0 ? (
             <>

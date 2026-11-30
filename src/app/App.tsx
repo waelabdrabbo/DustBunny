@@ -34,7 +34,6 @@ import {
 import { trayActionTarget } from "@/lib/tray";
 import { errorMessage } from "@/lib/errors";
 import { dirForLocale } from "@/lib/format";
-import { volumeChangeLabels } from "@/lib/volumes";
 import {
   discardInvalidations,
   flushInvalidations,
@@ -58,9 +57,11 @@ import {
 import { applyTheme, settingsSectionFromHash, useAppStore } from "@/lib/store";
 import { useScanActions } from "@/lib/scan-actions";
 import { isRemoteSummary } from "@/lib/remote";
+import { scanFailureKey } from "@/lib/scanFailure";
 import { useRescan } from "@/features/history/useRescan";
 import { confirmDestructive } from "@/lib/confirm";
 import { TooltipProvider } from "@/components/Tooltip";
+import { AppFeedbackProvider, useFeedbackState } from "@/lib/feedback";
 import { IconContext, type IconProps } from "@phosphor-icons/react";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
@@ -94,12 +95,13 @@ export default function App() {
   const locale = useAppStore((state) => state.locale);
   const theme = useAppStore((state) => state.theme);
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
-  const toast = useAppStore((state) => state.toast);
+  const appFeedback = useFeedbackState();
+  const { notify: notifyApp, dismiss: dismissApp } = appFeedback;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
-  const { choose, scan } = useStartScan();
+  const { choose, scan } = useStartScan({ onError: appFeedback.notify });
 
   const restoredRoute = useRef(false);
   const readySentRef = useRef(false);
@@ -113,7 +115,7 @@ export default function App() {
   const menuReadOnly = useScanActions((state) => state.readOnly);
   const menuChart = useScanActions((state) => state.chart);
   const menuLive = useScanActions((state) => state.live);
-  const rescan = useRescan();
+  const rescan = useRescan({ onError: appFeedback.notify });
 
   const settingsQuery = useQuery({
     queryKey: ["settings"],
@@ -317,6 +319,14 @@ export default function App() {
   }, [menuController, menuRows, menuReadOnly, platform]);
 
   useEffect(() => {
+    const running = appInfo.data?.version;
+    const store = useAppStore.getState();
+    if (running && store.availableUpdate === running) {
+      store.setAvailableUpdate(null);
+    }
+  }, [appInfo.data?.version]);
+
+  useEffect(() => {
     const settings = settingsQuery.data;
     if (!settings?.auto_update_check || !isTauri()) return;
     const last = Number(
@@ -327,16 +337,10 @@ export default function App() {
     void api
       .updateCheck()
       .then((update) => {
-        if (update) {
-          toast({
-            title: t("settings.updateAvailable"),
-            message: `DustBunny ${update.version} — ${t("settings.updateNow")}`,
-            tone: "neutral",
-          });
-        }
+        useAppStore.getState().setAvailableUpdate(update?.version ?? null);
       })
       .catch(() => {});
-  }, [settingsQuery.data, t, toast]);
+  }, [settingsQuery.data]);
 
   useEffect(() => {
     if (appInfo.data?.startup_route) {
@@ -433,10 +437,10 @@ export default function App() {
           .startScan({ roots: [path], save: true })
           .then((summary) => navigate(`/scan/${summary.id}`))
           .catch((error) =>
-            toast({
+            notifyApp({
+              tone: "error",
               title: tRef.current("errors.scanStart"),
               message: errorMessage(error),
-              tone: "danger",
             }),
           );
       }),
@@ -544,43 +548,20 @@ export default function App() {
         void queryClient.invalidateQueries({
           queryKey: ["appsOrphanedLeftovers"],
         });
-        toast({
-          title: tRef.current("apps.smartDeleteTitle", {
-            name: event.app_name,
-          }),
-          message: tRef.current("apps.smartDeleteBody", {
-            count: event.artifact_count,
-          }),
-          tone: "neutral",
-          action: {
-            label: tRef.current("apps.smartDeleteReview"),
-            onClick: () => navigate("/apps?view=leftovers"),
-          },
+        useAppStore.getState().setAppsLeftoversNotice({
+          app: event.app_name,
+          count: event.artifact_count,
         });
       }),
       onRuntimesUpdated((groups) => {
         if (disposed) return;
         queryClient.setQueryData(["runtimes"], groups);
       }),
-      onVolumesChanged(({ added, removed }) => {
+      onVolumesChanged(() => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
-        if (added.length > 0) {
-          toast({
-            title: tRef.current("volumes.connected"),
-            message: volumeChangeLabels(added),
-            tone: "success",
-          });
-        }
-        if (removed.length > 0) {
-          toast({
-            title: tRef.current("volumes.disconnected"),
-            message: volumeChangeLabels(removed),
-            tone: "neutral",
-          });
-        }
       }),
-      onScanFinished(({ scan_id, summary, saved }) => {
+      onScanFinished(({ scan_id, summary }) => {
         if (disposed) return;
         queryClient.setQueryData(["scan", scan_id], summary);
         dropRunningScan(queryClient, scan_id);
@@ -592,17 +573,19 @@ export default function App() {
           queryKey: ["cleanupScan", scan_id],
         });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
-        if (summary.error) {
-          toast({
-            title: tRef.current("errors.generic"),
-            message: summary.error,
-            tone: "danger",
-          });
-        } else if (summary.status === "complete" && saved) {
-          toast({
-            title: tRef.current("scan.saved"),
-            message: summary.roots.map((root) => root.display_path).join(", "),
-            tone: "success",
+        const onThisScan = window.location.hash.startsWith(`#/scan/${scan_id}`);
+        if (summary.status === "failed" && !onThisScan) {
+          notifyApp({
+            tone: "error",
+            title: tRef.current("scan.failed"),
+            message: tRef.current(scanFailureKey(summary.error_code)),
+            action: {
+              label: tRef.current("scan.openScan"),
+              onClick: () => {
+                dismissApp();
+                navigate(`/scan/${scan_id}`);
+              },
+            },
           });
         }
         if (summary.status === "complete" && isInBackground()) {
@@ -628,7 +611,7 @@ export default function App() {
       for (const cleanup of unlisten) cleanup();
       unlisten.length = 0;
     };
-  }, [navigate, queryClient, toast]);
+  }, [dismissApp, navigate, notifyApp, queryClient]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -661,23 +644,27 @@ export default function App() {
   return (
     <DirectionProvider dir={dirForLocale(locale)}>
       <IconContext.Provider value={ICON_DEFAULTS}>
-        <TooltipProvider>
-          <Routes>
-            <Route
-              element={<AppShell version={appInfo.data?.version ?? "0.1.0"} />}
-            >
-              <Route index element={<HomePage />} />
-              <Route path="scan/:scanId" element={<ScanPage />} />
-              <Route path="cleanup" element={<CleanupPage />} />
-              <Route path="apps" element={<AppsPage />} />
-              <Route path="runtimes" element={<RuntimesPage />} />
-              <Route path="debloat" element={<DebloatPage />} />
-              <Route path="settings" element={<SettingsRedirect />} />
-              <Route path="help" element={<HelpRedirect />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </TooltipProvider>
+        <AppFeedbackProvider value={appFeedback}>
+          <TooltipProvider>
+            <Routes>
+              <Route
+                element={
+                  <AppShell version={appInfo.data?.version ?? "0.1.0"} />
+                }
+              >
+                <Route index element={<HomePage />} />
+                <Route path="scan/:scanId" element={<ScanPage />} />
+                <Route path="cleanup" element={<CleanupPage />} />
+                <Route path="apps" element={<AppsPage />} />
+                <Route path="runtimes" element={<RuntimesPage />} />
+                <Route path="debloat" element={<DebloatPage />} />
+                <Route path="settings" element={<SettingsRedirect />} />
+                <Route path="help" element={<HelpRedirect />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </TooltipProvider>
+        </AppFeedbackProvider>
       </IconContext.Provider>
     </DirectionProvider>
   );

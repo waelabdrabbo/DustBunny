@@ -2,13 +2,19 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import {
+  categoryLabelKey,
+  groupByCategory,
   localizedState,
   localizedTweakCopy,
   restartKey,
   riskKey,
 } from "@/lib/debloat";
 import { useHeldValue } from "@/lib/useHeldValue";
-import type { DebloatHistoryRecord, DebloatPlan } from "@/lib/types";
+import type {
+  DebloatHistoryRecord,
+  DebloatPlan,
+  DebloatProgressEvent,
+} from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
@@ -18,6 +24,7 @@ import StatList from "@/components/StatList";
 import Tag, { type TagTone } from "@/components/Tag";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
+import DebloatProgress from "./DebloatProgress";
 
 const riskTone: Record<string, TagTone> = {
   medium: "warning",
@@ -30,6 +37,8 @@ interface Props {
   consent: boolean;
   createRestorePoint?: boolean;
   busy: boolean;
+  /** The step the running apply reports; nothing shows until the first one. */
+  progress?: DebloatProgressEvent | null;
   dryRunBusy?: boolean;
   dryRunResult?: DebloatHistoryRecord | null;
   error: string | null;
@@ -46,6 +55,7 @@ export default function DebloatReviewDialog({
   consent,
   createRestorePoint = false,
   busy,
+  progress = null,
   dryRunBusy = false,
   dryRunResult = null,
   error,
@@ -58,6 +68,9 @@ export default function DebloatReviewDialog({
   const { t } = useTranslation();
   const [skippedOpen, setSkippedOpen] = useState(false);
   const shownPlan = useHeldValue(open, plan);
+  const changeGroups = shownPlan
+    ? groupByCategory(shownPlan.changes, (change) => change.tweak.category)
+    : [];
   const canApply = Boolean(
     plan && plan.changes.length > 0 && (!plan.requires_consent || consent),
   );
@@ -118,42 +131,66 @@ export default function DebloatReviewDialog({
                 {t("debloat.noChangesBody")}
               </p>
             ) : (
-              <ul
-                className="debloat-review-list"
-                aria-label={t("debloat.reviewListLabel")}
-              >
-                {shownPlan.changes.map((change) => {
-                  const copy = localizedTweakCopy(t, change.tweak);
+              <div className="debloat-review-groups">
+                {changeGroups.map((group) => {
+                  const label = t(categoryLabelKey(group.category));
                   return (
-                    <li key={change.tweak.id} className="debloat-review-item">
-                      <div className="debloat-review-item-head">
-                        <strong>{copy.name}</strong>
-                        {change.tweak.risk !== "low" ? (
-                          <Tag tone={riskTone[change.tweak.risk] ?? "neutral"}>
-                            {t(riskKey[change.tweak.risk])}
-                          </Tag>
-                        ) : null}
-                      </div>
-                      <p className="debloat-review-change">
-                        <span>{localizedState(t, change.before_label)}</span>
-                        <span aria-hidden="true">→</span>
-                        <span>{localizedState(t, change.after_label)}</span>
-                      </p>
-                      <p className="debloat-review-side">{copy.side_effect}</p>
-                      {change.tweak.targets &&
-                      change.tweak.targets.length > 0 ? (
-                        <ul className="debloat-target-list">
-                          {change.tweak.targets.map((target) => (
-                            <li key={target}>
-                              <code dir="ltr">{target}</code>
+                    <section
+                      key={group.category}
+                      className="debloat-review-group"
+                      aria-label={label}
+                    >
+                      <h3 className="debloat-review-group-title">{label}</h3>
+                      <ul className="debloat-review-list">
+                        {group.items.map((change) => {
+                          const copy = localizedTweakCopy(t, change.tweak);
+                          return (
+                            <li
+                              key={change.tweak.id}
+                              className="debloat-review-item"
+                            >
+                              <div className="debloat-review-item-head">
+                                <strong>{copy.name}</strong>
+                                {change.tweak.risk !== "low" ? (
+                                  <Tag
+                                    tone={
+                                      riskTone[change.tweak.risk] ?? "neutral"
+                                    }
+                                  >
+                                    {t(riskKey[change.tweak.risk])}
+                                  </Tag>
+                                ) : null}
+                              </div>
+                              <p className="debloat-review-change">
+                                <span>
+                                  {localizedState(t, change.before_label)}
+                                </span>
+                                <span aria-hidden="true">→</span>
+                                <span>
+                                  {localizedState(t, change.after_label)}
+                                </span>
+                              </p>
+                              <p className="debloat-review-side">
+                                {copy.side_effect}
+                              </p>
+                              {change.tweak.targets &&
+                              change.tweak.targets.length > 0 ? (
+                                <ul className="debloat-target-list">
+                                  {change.tweak.targets.map((target) => (
+                                    <li key={target}>
+                                      <code dir="ltr">{target}</code>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : null}
                             </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
                   );
                 })}
-              </ul>
+              </div>
             )}
 
             {dryRunResult ? (
@@ -243,6 +280,7 @@ export default function DebloatReviewDialog({
           </div>
         ) : null}
         <DialogActions className="debloat-review-actions">
+          {busy && progress ? <DebloatProgress progress={progress} /> : null}
           <Button
             type="button"
             variant="ghost"

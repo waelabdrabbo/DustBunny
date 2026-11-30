@@ -14,7 +14,11 @@ import {
   localizedState,
   riskKey,
 } from "@/lib/debloat";
-import type { DebloatBaselineView, DebloatHistoryRecord } from "@/lib/types";
+import type {
+  DebloatBaselineView,
+  DebloatHistoryRecord,
+  DebloatProgressEvent,
+} from "@/lib/types";
 import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import DialogCloseButton from "@/components/DialogCloseButton";
@@ -22,6 +26,9 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import Tag, { type TagTone } from "@/components/Tag";
 import DialogShell from "@/components/DialogShell";
+import type { FeedbackApi, FeedbackItem } from "@/lib/feedback";
+import RowFeedback from "@/components/RowFeedback";
+import DebloatProgress from "./DebloatProgress";
 import { useToggleSet } from "@/lib/useToggleSet";
 
 const statusTone: Record<string, TagTone> = {
@@ -49,6 +56,15 @@ interface Props {
   onRestoreAll: () => void;
   onRestoreRecord: (record: DebloatHistoryRecord, tweakIds: string[]) => void;
   onRestoreItem: (record: DebloatHistoryRecord, tweakId: string) => void;
+  /** The dialog's slot, for a restore that failed before reaching any row. */
+  feedback: FeedbackApi;
+  /** One item's restore outcome, keyed `${record.id}:${tweak_id}`. */
+  itemFeedback?: ReadonlyMap<string, FeedbackItem>;
+  onDismissItemFeedback?: (key: string) => void;
+  /** The step of the restore running from here, while `busy`. */
+  progress?: DebloatProgressEvent | null;
+  /** The `${record.id}:${tweak_id}` of the single item being restored. */
+  restoringKey?: string | null;
 }
 
 export default function DebloatHistory({
@@ -61,6 +77,11 @@ export default function DebloatHistory({
   onRestoreAll,
   onRestoreRecord,
   onRestoreItem,
+  feedback,
+  itemFeedback,
+  onDismissItemFeedback,
+  progress = null,
+  restoringKey = null,
 }: Props) {
   const { t } = useTranslation();
   const [expanded, toggle] = useToggleSet<string>();
@@ -83,7 +104,13 @@ export default function DebloatHistory({
         description={t("debloat.historySubtitle")}
         headerActions={
           <div className="debloat-history-dialog-actions">
-            {baseline.length > 0 ? (
+            {busy && progress && !restoringKey ? (
+              <DebloatProgress
+                progress={progress}
+                short
+                className="debloat-history-progress"
+              />
+            ) : baseline.length > 0 ? (
               <Button
                 type="button"
                 variant="subtle"
@@ -98,6 +125,7 @@ export default function DebloatHistory({
           </div>
         }
         className="debloat-history-dialog"
+        feedback={feedback}
       >
         <div className="dialog-body debloat-history-body">
           {records.length === 0 ? (
@@ -181,6 +209,7 @@ export default function DebloatHistory({
                         {record.items.map((item) => {
                           const itemRestore =
                             restoreState?.items.get(item.tweak_id) ?? "none";
+                          const rowKey = `${record.id}:${item.tweak_id}`;
                           return (
                             <li key={`${record.id}-${item.tweak_id}`}>
                               <div className="debloat-history-item-main">
@@ -213,6 +242,7 @@ export default function DebloatHistory({
                                       variant="ghost"
                                       size="sm"
                                       disabled={busy}
+                                      loading={restoringKey === rowKey}
                                       onClick={() =>
                                         onRestoreItem(record, item.tweak_id)
                                       }
@@ -231,6 +261,14 @@ export default function DebloatHistory({
                                   {item.message}
                                 </p>
                               ) : null}
+                              <RowFeedback
+                                feedback={itemFeedback?.get(rowKey) ?? null}
+                                onDismiss={
+                                  onDismissItemFeedback
+                                    ? () => onDismissItemFeedback(rowKey)
+                                    : undefined
+                                }
+                              />
                             </li>
                           );
                         })}

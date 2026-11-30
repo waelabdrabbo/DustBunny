@@ -13,9 +13,12 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { outcomeTone, useFeedback } from "@/lib/feedback";
+import { signalIfInBackground } from "@/lib/window";
 import { cn, compactPath, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import type {
   DeleteMode,
   InstalledAppRecord,
@@ -44,7 +47,9 @@ import {
   ReviewPath,
   ReviewRow,
 } from "@/components/Review";
+import RowFeedback from "@/components/RowFeedback";
 import SearchField from "@/components/SearchField";
+import SectionFeedback from "@/components/SectionFeedback";
 import SegmentedControl, {
   type SegmentedOption,
 } from "@/components/SegmentedControl";
@@ -174,7 +179,8 @@ export default function StartupItemsView({
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const rows = useRowFeedback<string>();
   const platform = useAppStore((state) => state.platform);
   const revealLabel = useRevealLabel();
 
@@ -222,11 +228,11 @@ export default function StartupItemsView({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
     },
-    onError: (err) =>
-      toast({
+    onError: (err, ext) =>
+      rows.report(`ext:${ext.id}`, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -249,10 +255,10 @@ export default function StartupItemsView({
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) =>
-      toast({
+      feedback.notifySection("debloat.startup.extension", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -378,10 +384,10 @@ export default function StartupItemsView({
       setPlan(nextPlan);
       setReviewOpen(true);
     } catch (error) {
-      toast({
+      feedback.notifySection("debloat.startup.plan", {
+        tone: "error",
         title: t("debloat.startup.planError"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setPlanBusy(false);
@@ -401,7 +407,8 @@ export default function StartupItemsView({
       setPending({});
       await queryClient.invalidateQueries({ queryKey: ["startupItems"] });
       onHistoryUpdated?.();
-      toast({
+      signalIfInBackground(t("debloat.startup.appliedTitle"));
+      feedback.notifySection("debloat.startup.apply", {
         title: t("debloat.startup.appliedTitle"),
         message:
           failed > 0
@@ -413,7 +420,7 @@ export default function StartupItemsView({
                 count: changed,
                 formatted: formatCount(changed, locale),
               }),
-        tone: failed > 0 ? "neutral" : "success",
+        tone: outcomeTone(changed, failed),
       });
     } catch (error) {
       setApplyError(errorMessage(error));
@@ -444,22 +451,22 @@ export default function StartupItemsView({
       });
       setResultOpen(true);
     } catch (error) {
-      toast({
+      feedback.notifySection("debloat.startup.orphans", {
+        tone: "error",
         title: t("debloat.startup.orphansError"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setTrashBusy(false);
     }
   };
 
-  const reveal = (path: string) => {
+  const reveal = (path: string, rowId: string) => {
     void api.revealPath(path).catch((error) =>
-      toast({
+      rows.report(rowId, {
+        tone: "error",
         title: t("errors.pathMissing"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -558,6 +565,23 @@ export default function StartupItemsView({
         </div>
       </Toolbar>
 
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.apply"
+      />
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.plan"
+      />
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.extension"
+      />
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.orphans"
+      />
+
       <div className="startup-scroll">
         {startupQuery.isError ? (
           <EmptyState
@@ -605,74 +629,79 @@ export default function StartupItemsView({
                 }
                 const detailLine = detailParts.join(" · ");
                 return (
-                  <li
-                    key={row.id}
-                    className={cn(
-                      "startup-row",
-                      isQueued && "is-queued",
-                      item.orphaned && "is-orphaned",
-                    )}
-                  >
-                    <AppIcon
-                      appId={ownerId}
-                      fallback={<PuzzlePieceIcon size={18} />}
-                    />
-                    <div className="startup-row-main">
-                      <div className="startup-row-head">
-                        <span className="startup-row-title" dir="auto">
-                          {title}
-                        </span>
-                        {isQueued ? (
-                          <Tag tone="neutral">{t("debloat.pendingBadge")}</Tag>
-                        ) : null}
-                        <Tag tone="quiet">{t(kindLabelKey(item.kind))}</Tag>
-                        {item.requires_admin ? (
-                          <Tooltip hint={t("debloat.startup.adminHint")}>
-                            <Tag tone="neutral" tabIndex={0}>
-                              {t("debloat.startup.scopeSystem")}
+                  <li key={row.id} className="startup-item">
+                    <div
+                      className={cn(
+                        "startup-row",
+                        isQueued && "is-queued",
+                        item.orphaned && "is-orphaned",
+                      )}
+                    >
+                      <AppIcon
+                        appId={ownerId}
+                        fallback={<PuzzlePieceIcon size={18} />}
+                      />
+                      <div className="startup-row-main">
+                        <div className="startup-row-head">
+                          <span className="startup-row-title" dir="auto">
+                            {title}
+                          </span>
+                          {isQueued ? (
+                            <Tag tone="neutral">{t("debloat.pending")}</Tag>
+                          ) : null}
+                          <Tag tone="quiet">{t(kindLabelKey(item.kind))}</Tag>
+                          {item.requires_admin ? (
+                            <Tooltip hint={t("debloat.startup.adminHint")}>
+                              <Tag tone="neutral" tabIndex={0}>
+                                {t("debloat.startup.scopeSystem")}
+                              </Tag>
+                            </Tooltip>
+                          ) : null}
+                          {item.keep_alive ? (
+                            <Tag tone="neutral">
+                              {t("debloat.startup.keepAlive")}
                             </Tag>
-                          </Tooltip>
-                        ) : null}
-                        {item.keep_alive ? (
-                          <Tag tone="neutral">
-                            {t("debloat.startup.keepAlive")}
-                          </Tag>
-                        ) : null}
-                        {item.orphaned ? (
-                          <Tooltip hint={t("debloat.startup.orphanedHint")}>
-                            <Tag tone="warning" tabIndex={0}>
-                              {t("debloat.startup.orphaned")}
-                            </Tag>
-                          </Tooltip>
+                          ) : null}
+                          {item.orphaned ? (
+                            <Tooltip hint={t("debloat.startup.orphanedHint")}>
+                              <Tag tone="warning" tabIndex={0}>
+                                {t("debloat.startup.orphaned")}
+                              </Tag>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                        {detailLine ? (
+                          <span className="startup-row-detail" dir="ltr">
+                            {detailLine}
+                          </span>
                         ) : null}
                       </div>
-                      {detailLine ? (
-                        <span className="startup-row-detail" dir="ltr">
-                          {detailLine}
+                      <div className="startup-row-controls">
+                        <span className="startup-row-actions">
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            label={revealLabel}
+                            onClick={() => reveal(item.definition_path, row.id)}
+                          >
+                            <FolderOpenIcon size={14} />
+                          </IconButton>
                         </span>
-                      ) : null}
+                        <Switch
+                          checked={effectiveEnabled}
+                          aria-label={t("debloat.startup.toggleItem", {
+                            name: title,
+                          })}
+                          onCheckedChange={(checked) =>
+                            toggleStartupItem(item, checked)
+                          }
+                        />
+                      </div>
                     </div>
-                    <div className="startup-row-controls">
-                      <span className="startup-row-actions">
-                        <IconButton
-                          type="button"
-                          size="sm"
-                          label={revealLabel}
-                          onClick={() => reveal(item.definition_path)}
-                        >
-                          <FolderOpenIcon size={14} />
-                        </IconButton>
-                      </span>
-                      <Switch
-                        checked={effectiveEnabled}
-                        aria-label={t("debloat.startup.toggleItem", {
-                          name: title,
-                        })}
-                        onCheckedChange={(checked) =>
-                          toggleStartupItem(item, checked)
-                        }
-                      />
-                    </div>
+                    <RowFeedback
+                      feedback={rows.items.get(row.id) ?? null}
+                      onDismiss={() => rows.clear(row.id)}
+                    />
                   </li>
                 );
               }
@@ -685,65 +714,75 @@ export default function StartupItemsView({
                 installedApps,
               );
               return (
-                <li key={row.id} className="startup-row">
-                  <AppIcon
-                    appId={ownerId}
-                    fallback={<PuzzlePieceIcon size={18} />}
-                  />
-                  <div className="startup-row-main">
-                    <div className="startup-row-head">
-                      <span className="startup-row-title" dir="auto">
-                        {ext.name}
-                      </span>
-                      <Tag tone="quiet">{t(extensionKindKey[ext.kind])}</Tag>
-                      {ext.scope === "system" ? (
-                        <Tag tone="neutral">
-                          {t("debloat.startup.scopeSystem")}
-                        </Tag>
+                <li key={row.id} className="startup-item">
+                  <div className="startup-row">
+                    <AppIcon
+                      appId={ownerId}
+                      fallback={<PuzzlePieceIcon size={18} />}
+                    />
+                    <div className="startup-row-main">
+                      <div className="startup-row-head">
+                        <span className="startup-row-title" dir="auto">
+                          {ext.name}
+                        </span>
+                        <Tag tone="quiet">{t(extensionKindKey[ext.kind])}</Tag>
+                        {ext.scope === "system" ? (
+                          <Tag tone="neutral">
+                            {t("debloat.startup.scopeSystem")}
+                          </Tag>
+                        ) : null}
+                      </div>
+                      {ext.detail ? (
+                        <span className="startup-row-detail" dir="ltr">
+                          {compactPath(ext.detail, 76)}
+                        </span>
                       ) : null}
                     </div>
-                    {ext.detail ? (
-                      <span className="startup-row-detail" dir="ltr">
-                        {compactPath(ext.detail, 76)}
+                    <div className="startup-row-controls">
+                      <span className="startup-row-actions">
+                        {ext.path ? (
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            label={revealLabel}
+                            onClick={() => reveal(ext.path!, row.id)}
+                          >
+                            <FolderOpenIcon size={14} />
+                          </IconButton>
+                        ) : null}
+                        {ext.removable && ext.path ? (
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            tone="danger"
+                            label={t("apps.extensionRemove", {
+                              name: ext.name,
+                            })}
+                            disabled={removeExtensionMutation.isPending}
+                            onClick={() => void requestRemoveExtension(ext)}
+                          >
+                            <TrashIcon size={14} />
+                          </IconButton>
+                        ) : null}
                       </span>
-                    ) : null}
+                      <Switch
+                        checked={ext.enabled}
+                        disabled={
+                          !ext.toggleable || toggleExtensionMutation.isPending
+                        }
+                        aria-label={t("apps.extensionToggle", {
+                          name: ext.name,
+                        })}
+                        onCheckedChange={() =>
+                          toggleExtensionMutation.mutate(ext)
+                        }
+                      />
+                    </div>
                   </div>
-                  <div className="startup-row-controls">
-                    <span className="startup-row-actions">
-                      {ext.path ? (
-                        <IconButton
-                          type="button"
-                          size="sm"
-                          label={revealLabel}
-                          onClick={() => reveal(ext.path!)}
-                        >
-                          <FolderOpenIcon size={14} />
-                        </IconButton>
-                      ) : null}
-                      {ext.removable && ext.path ? (
-                        <IconButton
-                          type="button"
-                          size="sm"
-                          tone="danger"
-                          label={t("apps.extensionRemove", { name: ext.name })}
-                          disabled={removeExtensionMutation.isPending}
-                          onClick={() => void requestRemoveExtension(ext)}
-                        >
-                          <TrashIcon size={14} />
-                        </IconButton>
-                      ) : null}
-                    </span>
-                    <Switch
-                      checked={ext.enabled}
-                      disabled={
-                        !ext.toggleable || toggleExtensionMutation.isPending
-                      }
-                      aria-label={t("apps.extensionToggle", { name: ext.name })}
-                      onCheckedChange={() =>
-                        toggleExtensionMutation.mutate(ext)
-                      }
-                    />
-                  </div>
+                  <RowFeedback
+                    feedback={rows.items.get(row.id) ?? null}
+                    onDismiss={() => rows.clear(row.id)}
+                  />
                 </li>
               );
             })}

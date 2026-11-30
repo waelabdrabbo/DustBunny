@@ -53,9 +53,13 @@ import {
 } from "@/lib/selection";
 import { fileTypeColor } from "@/charts/lenses";
 import { useAppStore } from "@/lib/store";
+import { useFeedback } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
+import RowFeedback from "@/components/RowFeedback";
+import SectionFeedback from "@/components/SectionFeedback";
 import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
 import type {
   ChartMetric,
@@ -172,7 +176,7 @@ export default function ExtensionsPanel({
   onOpenFolder,
 }: Props) {
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
   const queryClient = useQueryClient();
 
   const [queue, setQueue] = useState<{ scope: string; rows: StagedItem[] }>({
@@ -430,10 +434,10 @@ export default function ExtensionsPanel({
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (err) =>
-      toast({
+      feedback.notifySection("extensions-cleanup", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -835,6 +839,9 @@ function ExtensionsList({
         </div>
       </Toolbar>
 
+      <SectionFeedback anchor="extensions-cleanup" />
+      <SectionFeedback anchor="extensions-copy" />
+
       {query.isLoading ? (
         <div className="child-list ext-list">
           <LoadingState rows={7} label={t("inspector.loading")} />
@@ -1051,7 +1058,8 @@ function ExtensionFilesInspector({
   const { t } = useTranslation();
   const theme = useResolvedTheme();
   const platform = useAppStore((state) => state.platform);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const rowFeedback = useRowFeedback<number>();
   const revealLabel = useRevealLabel();
   const [sort, setSort] = useState<FileSort>("size");
   const [filter, setFilter] = useState("");
@@ -1208,16 +1216,18 @@ function ExtensionFilesInspector({
       if (picked.length === 0) return;
       const written = await copyPaths(picked.map((row) => row.path));
       if (!written) return;
-      toast({
+      const notice = {
+        tone: "success" as const,
         title:
           picked.length === 1
             ? t("common.pathCopied")
             : t("common.pathsCopied", { count: picked.length }),
         message: picked.length === 1 ? picked[0]!.name : undefined,
-        tone: "success",
-      });
+      };
+      if (picked.length === 1) rowFeedback.report(picked[0]!.id, notice);
+      else feedback.notifySection("extensions-copy", notice);
     },
-    [rowsById, t, toast],
+    [feedback, rowFeedback, rowsById, t],
   );
 
   const previewRow = useCallback(
@@ -1235,14 +1245,14 @@ function ExtensionFilesInspector({
         items.map((item) => item.path),
         index,
       ).catch((error) =>
-        toast({
+        rowFeedback.report(row.id, {
+          tone: "error",
           title: t("errors.generic"),
           message: errorMessage(error),
-          tone: "danger",
         }),
       );
     },
-    [rowsById, t, toast],
+    [rowFeedback, rowsById, t],
   );
 
   const setRowActions = useScanActions((state) => state.setRows);
@@ -1358,10 +1368,10 @@ function ExtensionFilesInspector({
           label: t("common.open"),
           onSelect: () =>
             void api.openPath(row.path).catch((err) =>
-              toast({
+              rowFeedback.report(row.id, {
+                tone: "error",
                 title: t("errors.pathMissing"),
                 message: errorMessage(err),
-                tone: "danger",
               }),
             ),
         },
@@ -1430,6 +1440,9 @@ function ExtensionFilesInspector({
           />
         </div>
       </Toolbar>
+
+      <SectionFeedback anchor="extensions-cleanup" />
+      <SectionFeedback anchor="extensions-copy" />
 
       {query.isLoading ? (
         <div className="child-list ext-list">
@@ -1550,6 +1563,10 @@ function ExtensionFilesInspector({
                     </Tooltip>
                   </button>
                 </ContextMenu>
+                <RowFeedback
+                  feedback={rowFeedback.items.get(row.id) ?? null}
+                  onDismiss={() => rowFeedback.clear(row.id)}
+                />
               </div>
             );
           })}

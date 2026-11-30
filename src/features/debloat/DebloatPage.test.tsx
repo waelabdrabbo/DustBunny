@@ -1,14 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useConfirmStore } from "@/lib/confirm";
 import DebloatPage from "./DebloatPage";
 import type {
   DebloatHistoryRecord,
   DebloatOverview,
   DebloatPlan,
+  DebloatProgressEvent,
   DebloatTweak,
 } from "@/lib/types";
 
@@ -21,6 +23,8 @@ const feed = vi.hoisted(() => ({
   debloatApply: vi.fn(),
   debloatRestore: vi.fn(),
   debloatRestoreAll: vi.fn(),
+  debloatRelaunchShell: vi.fn(),
+  onProgress: null as ((event: DebloatProgressEvent) => void) | null,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -28,7 +32,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => feed.isTauri,
-    onDebloatProgress: async () => () => {},
+    onDebloatProgress: async (
+      callback: (event: DebloatProgressEvent) => void,
+    ) => {
+      feed.onProgress = callback;
+      return () => {};
+    },
     api: {
       ...actual.api,
       debloatOverview: async () => feed.overview,
@@ -36,6 +45,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       debloatApply: feed.debloatApply,
       debloatRestore: feed.debloatRestore,
       debloatRestoreAll: feed.debloatRestoreAll,
+      debloatRelaunchShell: feed.debloatRelaunchShell,
       startupList: async () => [],
     },
   };
@@ -358,6 +368,28 @@ describe("DebloatPage", () => {
     expect(screen.getByText("Diagnostic reporting")).toBeInTheDocument();
     expect(screen.getByText("Siri agent")).toBeInTheDocument();
 
+    feed.plan = plan({
+      changes: [
+        {
+          tweak: diagnostic,
+          from_enabled: true,
+          to_enabled: false,
+          before_label: "Enabled",
+          after_label: "Disabled",
+          skipped: false,
+          blocked_reason: null,
+        },
+        {
+          tweak: siri,
+          from_enabled: true,
+          to_enabled: false,
+          before_label: "Enabled",
+          after_label: "Disabled",
+          skipped: false,
+          blocked_reason: null,
+        },
+      ],
+    });
     await user.click(screen.getByRole("button", { name: "Review changes" }));
     await waitFor(() =>
       expect(feed.debloatPlan).toHaveBeenCalledWith([
@@ -369,6 +401,13 @@ describe("DebloatPage", () => {
     expect(
       screen.queryByRole("button", { name: /preview only/i }),
     ).not.toBeInTheDocument();
+    const review = screen.getByRole("dialog");
+    expect(
+      within(review).getByText("Telemetry and diagnostics"),
+    ).toBeInTheDocument();
+    expect(
+      within(review).getByText("Siri and Apple Intelligence"),
+    ).toBeInTheDocument();
   });
 
   it("requires consent before applying a high-risk change", async () => {
@@ -409,6 +448,26 @@ describe("DebloatPage", () => {
     expect(applyButton).toBeEnabled();
   });
 
+  it("clears the pending selection from the bottom bar", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+
+    const bar = screen
+      .getByText("1 pending change")
+      .closest(".selection-bar") as HTMLElement;
+    expect(
+      screen.queryByRole("button", { name: "Clear selection" }),
+    ).toBeNull();
+    await user.click(within(bar).getByRole("button", { name: "Clear" }));
+
+    expect(screen.queryByText("1 pending change")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  });
+
   it("applies a reviewed plan and clears the pending selection", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -428,6 +487,176 @@ describe("DebloatPage", () => {
       expect(screen.queryByText("Apply changes")).not.toBeInTheDocument(),
     );
     expect(screen.queryByText("1 pending changes")).not.toBeInTheDocument();
+  });
+
+  it("keeps a fast run's progress in the button row long enough to read", async () => {
+    const user = userEvent.setup();
+    let finish: (value: DebloatHistoryRecord) => void = () => {};
+    feed.debloatApply.mockImplementation(
+      () => new Promise<DebloatHistoryRecord>((resolve) => (finish = resolve)),
+    );
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    );
+    const review = await screen.findByRole("dialog");
+    await waitFor(() => expect(feed.onProgress).not.toBeNull());
+
+    act(() =>
+      feed.onProgress?.({
+        run_id: "run-1",
+        kind: "apply",
+        index: 0,
+        total: 2,
+        tweak_id: diagnostic.id,
+        name: diagnostic.name,
+        status: "starting",
+        message: "",
+      }),
+    );
+    const bar = await within(review).findByRole("progressbar");
+    expect(bar.closest(".dialog-actions")).not.toBeNull();
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+
+    await act(async () => finish(record));
+    await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "100"));
+    expect(
+      screen.queryByRole("dialog", { name: "Changes applied" }),
+    ).not.toBeInTheDocument();
+
+    expect(
+      await screen.findByRole(
+        "dialog",
+        { name: "Changes applied" },
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("reports applied changes in a result dialog and keeps the relaunch action", async () => {
+    const user = userEvent.setup();
+    feed.debloatApply.mockResolvedValue({
+      ...record,
+      requires_restart: "restart",
+      items: [
+        historyItem,
+        {
+          ...historyItem,
+          tweak_id: siri.id,
+          name: siri.name,
+          category: siri.category,
+          before_label: "Disabled",
+          after_label: "Enabled",
+        },
+      ],
+    });
+    feed.debloatRelaunchShell.mockRejectedValueOnce(
+      new Error("relaunch denied"),
+    );
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Changes applied")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/2 changed, 0 failed\./),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Applied changes")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Telemetry and diagnostics"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Siri and Apple Intelligence"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Diagnostic reporting"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Siri agent")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("Enabled")).toHaveLength(2);
+    expect(within(dialog).getAllByText("Disabled")).toHaveLength(2);
+    expect(
+      within(dialog).getByText(/to finish applying these changes/),
+    ).toBeInTheDocument();
+    expect(dialog.querySelector(".result-icon")).not.toHaveClass("is-error");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Relaunch Finder & Dock" }),
+    );
+    expect(
+      await within(dialog).findByText("relaunch denied"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Changes applied")).toBeInTheDocument();
+  });
+
+  it("reports a failed apply in the result dialog with its failed changes", async () => {
+    const user = userEvent.setup();
+    feed.debloatApply.mockResolvedValue({
+      ...record,
+      status: "failed",
+      items: [
+        {
+          ...historyItem,
+          status: "failed",
+          message: "Apple diagnostics daemon is protected",
+        },
+      ],
+    });
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Changes failed")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/0 changed, 1 failed\./),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Apple diagnostics daemon is protected"),
+    ).toBeInTheDocument();
+    expect(dialog.querySelector(".result-icon")).toHaveClass("is-error");
+    expect(within(dialog).queryByText("Applied changes")).toBeNull();
+    expect(
+      within(dialog).queryByText(/to finish applying these changes/),
+    ).toBeNull();
+    expect(
+      within(dialog).queryByRole("button", { name: "Relaunch Finder & Dock" }),
+    ).toBeNull();
+  });
+
+  it("reports a failed plan beside the pending action bar", async () => {
+    const user = userEvent.setup();
+    feed.debloatPlan.mockRejectedValueOnce(new Error("plan denied"));
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
+
+    expect(
+      await screen.findByText("Changes could not be reviewed"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("plan denied")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("1 pending change")).toBeInTheDocument();
   });
 
   it("opens the change history dialog from the header and shows saved baseline", async () => {
@@ -486,6 +715,81 @@ describe("DebloatPage", () => {
     ).not.toBeInTheDocument();
     expect(
       within(historyDialog).queryByRole("button", { name: "Restore" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ends a run restore in the shared result dialog after closing history", async () => {
+    const user = userEvent.setup();
+    feed.debloatRestore.mockReset().mockResolvedValue({
+      ...record,
+      id: "run-restore",
+      kind: "restore",
+      items: [
+        { ...historyItem, before_label: "Disabled", after_label: "Enabled" },
+      ],
+    });
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(screen.getByRole("button", { name: /History \(1\)/ }));
+    const history = await screen.findByRole("dialog", {
+      name: "Change history",
+    });
+    await user.click(within(history).getByRole("button", { name: /Apply/i }));
+    await user.click(
+      within(history).getByRole("button", { name: "Restore this run" }),
+    );
+    await waitFor(() =>
+      expect(useConfirmStore.getState().request).not.toBeNull(),
+    );
+    useConfirmStore.getState().settle(true);
+
+    const result = await screen.findByRole("dialog", {
+      name: "Restore finished",
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "Change history" }),
+    ).not.toBeInTheDocument();
+    expect(within(result).getByText("1 restored, 0 failed.")).toBeVisible();
+    expect(within(result).getByText("Restored settings")).toBeVisible();
+    expect(feed.debloatRestore).toHaveBeenCalledWith(
+      "run-1",
+      [historyItem.tweak_id],
+      true,
+    );
+  });
+
+  it("reports a single-item restore on that item's row and keeps history open", async () => {
+    const user = userEvent.setup();
+    feed.debloatRestore.mockReset().mockResolvedValue({
+      ...record,
+      id: "run-restore",
+      kind: "restore",
+      items: [
+        { ...historyItem, before_label: "Disabled", after_label: "Enabled" },
+      ],
+    });
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(screen.getByRole("button", { name: /History \(1\)/ }));
+    const history = await screen.findByRole("dialog", {
+      name: "Change history",
+    });
+    await user.click(within(history).getByRole("button", { name: /Apply/i }));
+    await user.click(within(history).getByRole("button", { name: "Restore" }));
+    await waitFor(() =>
+      expect(useConfirmStore.getState().request).not.toBeNull(),
+    );
+    useConfirmStore.getState().settle(true);
+
+    const callout = await waitFor(() => {
+      const node = history.querySelector<HTMLElement>(".floating-callout");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(callout).toHaveAttribute("role", "status");
+    expect(callout).toHaveTextContent("Restored to Enabled.");
+    expect(
+      screen.queryByRole("dialog", { name: "Restore finished" }),
     ).not.toBeInTheDocument();
   });
 

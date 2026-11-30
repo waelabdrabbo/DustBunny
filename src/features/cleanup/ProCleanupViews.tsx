@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowCounterClockwiseIcon,
@@ -24,6 +24,8 @@ import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
+import { useFeedback } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import {
   cn,
   compactPath,
@@ -31,7 +33,6 @@ import {
   formatCount,
   formatRelative,
 } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type {
   DeleteMode,
@@ -61,7 +62,9 @@ import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
+import RowFeedback from "@/components/RowFeedback";
 import RowMark from "@/components/RowMark";
+import SectionFeedback from "@/components/SectionFeedback";
 import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
@@ -118,7 +121,8 @@ function findInstalledApp(
 export function DomainCleanersView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((s) => s.toast);
+  const feedback = useFeedback();
+  const rows = useRowFeedback<string>();
   const queryClient = useQueryClient();
   const revealLabel = useRevealLabel();
   const [filter, setFilter] = useState<DomainFilter>("all");
@@ -330,10 +334,10 @@ export function DomainCleanersView() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) => {
-      toast({
+      feedback.notifySection("domain-cleaners", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -345,24 +349,21 @@ export function DomainCleanersView() {
         current?.map((entry) => (entry.id === updated.id ? updated : entry)),
       );
       if (updated.running) {
-        toast({
+        rows.report(app.id, {
+          tone: "error",
           title: t("apps.quit"),
           message: t("apps.quitStillRunning", { name: app.name }),
-          tone: "neutral",
         });
         return;
       }
-      toast({
-        title: t("apps.quitSuccess", { name: app.name }),
-        tone: "success",
-      });
+      rows.clear(app.id);
       void queryClient.invalidateQueries({ queryKey: ["domainCleaners"] });
     },
-    onError: (err) => {
-      toast({
+    onError: (err, app) => {
+      rows.report(app.id, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -444,6 +445,11 @@ export function DomainCleanersView() {
             </div>
           </Toolbar>
         )}
+
+        <SectionFeedback
+          anchor="domain-cleaners"
+          className="cleanup-scan-note"
+        />
 
         <div className="pro-cleanup-scroll">
           {scan.isLoading ? (
@@ -646,6 +652,12 @@ export function DomainCleanersView() {
                         />
                       </div>
                     </div>
+                    {browserApp ? (
+                      <RowFeedback
+                        feedback={rows.items.get(browserApp.id) ?? null}
+                        onDismiss={() => rows.clear(browserApp.id)}
+                      />
+                    ) : null}
                     <Collapse open={open}>
                       <ul className="pro-cleanup-items" id={controlsId}>
                         {groupItems.map((item) => {
@@ -801,7 +813,8 @@ export function DomainCleanersView() {
 export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((s) => s.toast);
+  const feedback = useFeedback();
+  const rows = useRowFeedback<string>();
   const queryClient = useQueryClient();
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [emptyingMount, setEmptyingMount] = useState<string | null>(null);
@@ -819,25 +832,19 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
 
   const restore = useMutation({
     mutationFn: (pathB64: string) => api.trashRestore(pathB64),
-    onSuccess: (res) => {
+    onSuccess: (_res, pathB64) => {
       setRestoringPath(null);
-      toast({
-        title: t("cleanup.trashRestoredTitle"),
-        message: t("cleanup.trashRestoredBody", {
-          path: compactPath(res.restored_path, 52),
-        }),
-        tone: "success",
-      });
+      rows.clear(pathB64);
       void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
       onChanged();
     },
-    onError: (err) => {
+    onError: (err, pathB64) => {
       setRestoringPath(null);
-      toast({
+      rows.report(pathB64, {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -865,10 +872,10 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
     },
     onError: (err) => {
       setEmptyingMount(null);
-      toast({
+      feedback.notifySection("trash-empty-volume", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -880,6 +887,10 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
 
   return (
     <div className="trash-browser">
+      <SectionFeedback
+        anchor="trash-empty-volume"
+        className="cleanup-scan-note"
+      />
       {externalVolumes.length > 0 ? (
         <section className="trash-section">
           <SectionHeading
@@ -943,53 +954,59 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
       {data.entries.length > 0 ? (
         <div className="trash-list">
           {data.entries.map((entry) => (
-            <div key={entry.path_b64} className="trash-row">
-              <RowMark>
-                {entry.is_dir ? (
-                  <FolderIcon size={15} />
-                ) : (
-                  <FileIcon size={15} />
-                )}
-              </RowMark>
-              <div className="trash-row-copy">
-                <span className="trash-row-name" dir="auto">
-                  {entry.name}
-                  {entry.is_external ? (
-                    <Tag tone="quiet">{entry.volume_name}</Tag>
-                  ) : null}
-                </span>
-                {entry.original_path ? (
-                  <span className="trash-row-path" dir="ltr">
-                    {compactPath(entry.original_path, 72)}
+            <Fragment key={entry.path_b64}>
+              <div className="trash-row">
+                <RowMark>
+                  {entry.is_dir ? (
+                    <FolderIcon size={15} />
+                  ) : (
+                    <FileIcon size={15} />
+                  )}
+                </RowMark>
+                <div className="trash-row-copy">
+                  <span className="trash-row-name" dir="auto">
+                    {entry.name}
+                    {entry.is_external ? (
+                      <Tag tone="quiet">{entry.volume_name}</Tag>
+                    ) : null}
                   </span>
-                ) : null}
+                  {entry.original_path ? (
+                    <span className="trash-row-path" dir="ltr">
+                      {compactPath(entry.original_path, 72)}
+                    </span>
+                  ) : null}
+                </div>
+                <SizeFigure
+                  value={formatBytes(entry.bytes, locale)}
+                  caption={
+                    entry.deleted_at
+                      ? formatRelative(
+                          new Date(entry.deleted_at * 1000).toISOString(),
+                          locale,
+                        )
+                      : undefined
+                  }
+                  size="sm"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={restoringPath === entry.path_b64}
+                  loading={restoringPath === entry.path_b64}
+                  onClick={() => {
+                    setRestoringPath(entry.path_b64);
+                    restore.mutate(entry.path_b64);
+                  }}
+                >
+                  {t("cleanup.trashRestore")}
+                </Button>
               </div>
-              <SizeFigure
-                value={formatBytes(entry.bytes, locale)}
-                caption={
-                  entry.deleted_at
-                    ? formatRelative(
-                        new Date(entry.deleted_at * 1000).toISOString(),
-                        locale,
-                      )
-                    : undefined
-                }
-                size="sm"
+              <RowFeedback
+                feedback={rows.items.get(entry.path_b64) ?? null}
+                onDismiss={() => rows.clear(entry.path_b64)}
               />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={restoringPath === entry.path_b64}
-                loading={restoringPath === entry.path_b64}
-                onClick={() => {
-                  setRestoringPath(entry.path_b64);
-                  restore.mutate(entry.path_b64);
-                }}
-              >
-                {t("cleanup.trashRestore")}
-              </Button>
-            </div>
+            </Fragment>
           ))}
         </div>
       ) : data.restricted ? null : (
@@ -1013,7 +1030,7 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
 export function AutomationView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((s) => s.toast);
+  const feedback = useFeedback();
   const queryClient = useQueryClient();
 
   const settingsQuery = useQuery({
@@ -1043,10 +1060,10 @@ export function AutomationView() {
       queryClient.setQueryData(["settings"], saved);
     },
     onError: (err) => {
-      toast({
+      feedback.notifySection("automation-settings", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -1054,19 +1071,19 @@ export function AutomationView() {
   const runScheduledNow = useMutation({
     mutationFn: () => api.scheduledScanRunNow(),
     onSuccess: () => {
-      toast({
+      feedback.notifySection("automation-schedule", {
+        tone: "success",
         title: t("cleanup.scheduledScanRanTitle"),
         message: t("cleanup.scheduledScanRanBody"),
-        tone: "success",
       });
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (err) => {
-      toast({
+      feedback.notifySection("automation-schedule", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -1075,10 +1092,10 @@ export function AutomationView() {
     mutationFn: (rule: HygieneRule) => api.hygieneRulePreview(rule),
     onSuccess: (res) => setPreview(res),
     onError: (err) => {
-      toast({
+      feedback.notifySection("automation-rules", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -1097,13 +1114,13 @@ export function AutomationView() {
         });
         setResultOpen(true);
       } else {
-        toast({
+        feedback.notifySection("automation-rules", {
+          tone: "success",
           title: t("cleanup.hygieneRuleRanTitle"),
           message: t("cleanup.hygieneRuleRanBody", {
             count: formatCount(res.trashed, locale),
             size: formatBytes(res.bytes, locale),
           }),
-          tone: "neutral",
         });
       }
       setPreview(null);
@@ -1112,10 +1129,10 @@ export function AutomationView() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) => {
-      toast({
+      feedback.notifySection("automation-rules", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -1166,6 +1183,10 @@ export function AutomationView() {
 
   return (
     <div className="pro-cleanup-view">
+      <SectionFeedback
+        anchor="automation-settings"
+        className="cleanup-scan-note"
+      />
       <section className="pro-cleanup-card">
         <header className="pro-cleanup-card-head">
           <div className="pro-cleanup-card-title">
@@ -1189,6 +1210,7 @@ export function AutomationView() {
             {t("cleanup.runScanNow")}
           </Button>
         </header>
+        <SectionFeedback anchor="automation-schedule" />
         <div className="pro-automation-grid">
           <label className="pro-cleanup-toggle">
             <Checkbox
@@ -1241,6 +1263,8 @@ export function AutomationView() {
             </div>
           </div>
         </header>
+
+        <SectionFeedback anchor="automation-rules" />
 
         <div className="pro-rule-builder">
           <div className="pro-rule-identity">

@@ -1,10 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { XIcon } from "@phosphor-icons/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BUSY_MIN_VISIBLE_MS, BUSY_SHOW_DELAY_MS } from "@/lib/useDelayedBusy";
 import Button from "./Button";
 import IconButton from "./IconButton";
 import TextButton from "./TextButton";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("Button", () => {
   it("keeps the shared skin and variant classes", () => {
@@ -28,19 +33,45 @@ describe("Button", () => {
     );
   });
 
-  it("marks a pending action busy and blocks a second click", async () => {
+  it("blocks a pending action at once without flashing a spinner", () => {
+    vi.useFakeTimers();
     const onClick = vi.fn();
-    render(
+    const view = render(
       <Button loading onClick={onClick}>
         Save
       </Button>,
     );
 
     const button = screen.getByRole("button", { name: "Save" });
-    expect(button).toBeDisabled();
     expect(button).toHaveAttribute("aria-busy", "true");
-    await userEvent.click(button);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();
+    expect(button.querySelector(".spin")).toBeNull();
+    fireEvent.click(button);
     expect(onClick).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(BUSY_SHOW_DELAY_MS - 50));
+    view.rerender(<Button onClick={onClick}>Save</Button>);
+    act(() => vi.advanceTimersByTime(BUSY_MIN_VISIBLE_MS));
+    expect(button.querySelector(".spin")).toBeNull();
+    expect(button).not.toBeDisabled();
+  });
+
+  it("shows the spinner for a wait long enough to notice, without blinking", () => {
+    vi.useFakeTimers();
+    const view = render(<Button loading>Save</Button>);
+    const button = screen.getByRole("button", { name: "Save" });
+
+    act(() => vi.advanceTimersByTime(BUSY_SHOW_DELAY_MS));
+    expect(button).toBeDisabled();
+    expect(button.querySelector(".spin")).not.toBeNull();
+
+    view.rerender(<Button>Save</Button>);
+    act(() => vi.advanceTimersByTime(BUSY_MIN_VISIBLE_MS - 100));
+    expect(button.querySelector(".spin")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(100));
+    expect(button.querySelector(".spin")).toBeNull();
+    expect(button).not.toBeDisabled();
   });
 
   it("keeps the words the action is known by", () => {

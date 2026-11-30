@@ -14,7 +14,6 @@ import i18n from "@/i18n";
 import { runCommand } from "@/lib/commands";
 import { FILTER_MORE_NODE_ID } from "@/lib/moreGroup";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
-import { useAppStore } from "@/lib/store";
 import { useConfirmStore } from "@/lib/confirm";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Inspector from "./Inspector";
@@ -26,6 +25,7 @@ const apiMock = vi.hoisted(() => ({
   cleanupPreview: vi.fn(),
   cleanupExecute: vi.fn(),
   quickLook: vi.fn(),
+  revealPath: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -153,7 +153,6 @@ function inspectorTree(
     readOnly?: boolean;
     focus?: LayoutNode;
     onFocus?: () => void;
-    onReveal?: () => void;
     onHoverId?: (id: number | null) => void;
     onFilterChange?: NonNullable<
       ComponentProps<typeof Inspector>["onFilterChange"]
@@ -168,7 +167,6 @@ function inspectorTree(
     readOnly = false,
     focus: node = focus,
     onFocus = () => {},
-    onReveal = () => {},
     onHoverId,
     onFilterChange,
     pageSlice = null,
@@ -184,7 +182,6 @@ function inspectorTree(
           locale="en"
           readOnly={readOnly}
           onFocus={onFocus}
-          onReveal={onReveal}
           onHoverId={onHoverId}
           onFilterChange={onFilterChange}
           pageSlice={pageSlice}
@@ -220,7 +217,6 @@ function renderInspectorWith(
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   useConfirmStore.setState({ request: null, resolve: null });
-  useAppStore.setState({ toasts: [] });
   useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   apiMock.scanChildren.mockReset();
   apiMock.scanChildrenFiltered.mockReset();
@@ -318,9 +314,8 @@ describe("Inspector", () => {
 
   it("selects a row instead of opening it", async () => {
     const user = userEvent.setup();
-    const onReveal = vi.fn();
     const onFocus = vi.fn();
-    renderInspectorWith({ onReveal, onFocus });
+    renderInspectorWith({ onFocus });
 
     const item = await screen.findByRole("button", {
       name: /Screen_Studio\.dmg/,
@@ -329,21 +324,21 @@ describe("Inspector", () => {
 
     expect(item).toHaveAttribute("aria-pressed", "true");
     expect(item.closest(".child-row")).toHaveAttribute("data-selected", "true");
-    expect(onReveal).not.toHaveBeenCalled();
+    expect(apiMock.revealPath).not.toHaveBeenCalled();
     expect(onFocus).not.toHaveBeenCalled();
   });
 
   it("opens a file on double-click", async () => {
     const user = userEvent.setup();
-    const onReveal = vi.fn();
-    renderInspectorWith({ onReveal });
+    apiMock.revealPath.mockResolvedValue(undefined);
+    renderInspectorWith({});
 
     const item = await screen.findByRole("button", {
       name: /Screen_Studio\.dmg/,
     });
     await user.dblClick(item);
 
-    expect(onReveal).toHaveBeenCalledTimes(1);
+    expect(apiMock.revealPath).toHaveBeenCalledTimes(1);
   });
 
   it("opens a folder with Enter rather than a click", async () => {

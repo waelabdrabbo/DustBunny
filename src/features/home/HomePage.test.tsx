@@ -31,6 +31,8 @@ const feed = vi.hoisted(() => ({
   startScan: vi.fn(),
   pickFolder: vi.fn(),
   accessStatus: vi.fn(),
+  revealPath: vi.fn(),
+  startupPath: null as string | null,
   isTauri: true,
 }));
 
@@ -48,7 +50,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         home_dir: "/Users/me",
         common_dirs: [{ kind: "downloads", path: "/Users/me/Downloads" }],
         startup_scan: null,
-        startup_path: null,
+        startup_path: feed.startupPath,
         startup_tab: null,
         startup_search: false,
         startup_search_query: null,
@@ -68,6 +70,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       startScan: feed.startScan,
       pickFolder: feed.pickFolder,
       accessStatus: feed.accessStatus,
+      revealPath: feed.revealPath,
     },
   };
 });
@@ -111,6 +114,11 @@ const volume = (
 /** Text with the bidi isolates formatBytes/formatCount add around figures. */
 const plain = (element: HTMLElement) =>
   (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
+
+afterEach(() => {
+  feed.startupPath = null;
+  feed.revealPath.mockReset();
+});
 
 function LocationProbe() {
   const location = useLocation();
@@ -195,6 +203,19 @@ describe("HomePage scan actions", () => {
         expect.objectContaining({ roots: ["/tmp/picked"], save: true }),
       ),
     );
+  });
+
+  it("reports a startup scan failure on the page", async () => {
+    feed.startupPath = "/Users/me/Downloads";
+    feed.startScan.mockRejectedValue(new Error("denied"));
+    renderHome();
+
+    const alert = await screen.findByRole("alert", undefined, {
+      timeout: 3000,
+    });
+    expect(alert).toHaveTextContent("The scan could not be started.");
+    expect(alert).toHaveTextContent("denied");
+    expect(alert.closest(".page-feedback")).not.toBeNull();
   });
 
   it("starts a volume scan immediately", async () => {
@@ -884,6 +905,26 @@ describe("HomePage recent scans", () => {
     ).not.toBeInTheDocument();
     expect(plain(rows[0]!)).not.toMatch(/accounted|coverage/i);
     expect(plain(rows[0]!)).not.toMatch(/videos|photos/);
+  });
+
+  it("keeps a failed reveal on the recent row", async () => {
+    feed.history = [
+      scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
+    ];
+    feed.revealPath.mockRejectedValue(new Error("gone"));
+    const rows = await renderRecentRows();
+
+    fireEvent.contextMenu(rows[0]!);
+    const items = await screen.findAllByRole("menuitem");
+    fireEvent.click(items[1]!);
+
+    const feedback = (await screen.findByRole("alert")).closest(
+      ".row-feedback",
+    );
+    expect(feedback).not.toBeNull();
+    expect(feedback).toHaveTextContent("That path no longer exists.");
+    expect(feedback).toHaveTextContent("gone");
+    expect(feedback?.previousElementSibling).toBe(rows[0]);
   });
 
   it("shows the cached reclaimable total for the newest in-memory run", async () => {

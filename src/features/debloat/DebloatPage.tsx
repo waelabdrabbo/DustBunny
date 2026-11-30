@@ -16,22 +16,23 @@ import {
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import SearchField from "@/components/SearchField";
-import ProgressBar from "@/components/ProgressBar";
 import SelectionBar from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import { api, isTauri, onDebloatProgress } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
-import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
+import { signalIfInBackground } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
+import { useFeedbackState, type FeedbackNotice } from "@/lib/feedback";
 import { cn, formatCount } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
 import {
   capabilityLabelKey,
   categoryLabelKey,
   debloatOverviewQuery,
   filterTweaks,
+  groupByCategory,
   isPostureEligible,
   isTweakApplied,
+  localizedState,
   matchesStatus,
   pendingCount,
   presetSelection,
@@ -57,10 +58,15 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
+import SectionFeedback from "@/components/SectionFeedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import Tag from "@/components/Tag";
-import TextButton from "@/components/TextButton";
 import Tooltip from "@/components/Tooltip";
 import DebloatHistory from "./DebloatHistory";
+import DebloatProgress from "./DebloatProgress";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import DebloatReviewDialog from "./DebloatReviewDialog";
 import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
@@ -84,11 +90,14 @@ function recordCounts(record: DebloatHistoryRecord) {
   };
 }
 
+const MIN_PROGRESS_MS = 1400;
+const FULL_HOLD_MS = 450;
+
 export default function DebloatPage() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
   const [activeTab, setActiveTab] = useState<"tweaks" | "startup">("tweaks");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<DebloatStatusFilter>("all");
@@ -142,6 +151,21 @@ export default function DebloatPage() {
   const [planBusy, setPlanBusy] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DebloatProgressEvent | null>(null);
+  const runStartedAt = useRef(0);
+  const progressSeen = useRef(false);
+  const [result, setResult] = useState<CleanupResultSummary | null>(null);
+  const [resultRecord, setResultRecord] = useState<DebloatHistoryRecord | null>(
+    null,
+  );
+  const [resultOpen, setResultOpen] = useState(false);
+  const [resultKind, setResultKind] = useState<"apply" | "restore">("apply");
+  const [resultRelaunch, setResultRelaunch] = useState<{
+    windows: boolean;
+  } | null>(null);
+  const resultFeedback = useFeedbackState();
+  const historyFeedback = useFeedbackState();
+  const historyRows = useRowFeedback<string>();
+  const [restoringKey, setRestoringKey] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const desktop = isTauri();
@@ -162,6 +186,14 @@ export default function DebloatPage() {
     [categories],
   );
   const pending = pendingCount(selection);
+  const resultGroups = useMemo(
+    () =>
+      groupByCategory(
+        (resultRecord?.items ?? []).filter((item) => item.status === "changed"),
+        (item) => item.category,
+      ),
+    [resultRecord],
+  );
   const effectiveStatus: DebloatStatusFilter =
     statusFilter === "pending" && pending === 0 ? "all" : statusFilter;
 
@@ -297,7 +329,9 @@ export default function DebloatPage() {
     let disposed = false;
     let unlisten = () => {};
     void onDebloatProgress((event) => {
-      if (!disposed) setProgress(event);
+      if (disposed) return;
+      progressSeen.current = true;
+      setProgress(event);
     }).then((cleanup) => {
       if (disposed) cleanup();
       else unlisten = cleanup;
@@ -378,10 +412,10 @@ export default function DebloatPage() {
       setConsent(false);
       setReviewOpen(true);
     } catch (error) {
-      toast({
+      feedback.notifySection("debloat.plan", {
+        tone: "error",
         title: t("debloat.planFailed"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setPlanBusy(false);
@@ -433,70 +467,111 @@ export default function DebloatPage() {
     [],
   );
 
+  const beginRun = () => {
+    runStartedAt.current = Date.now();
+    progressSeen.current = false;
+    setProgress(null);
+  };
+
+  /**
+   * A fast run would flash its progress; once it has shown, fill the bar and
+   * keep it up long enough to be read before the result replaces it.
+   */
+  const settleProgress = async () => {
+    if (!progressSeen.current) return;
+    setProgress((current) =>
+      current && current.status !== "authorizing"
+        ? { ...current, index: current.total - 1 }
+        : current,
+    );
+    const elapsed = Date.now() - runStartedAt.current;
+    await new Promise((resolve) =>
+      window.setTimeout(
+        resolve,
+        Math.max(MIN_PROGRESS_MS - elapsed, FULL_HOLD_MS),
+      ),
+    );
+  };
+
+  const showRecordResult = (
+    record: DebloatHistoryRecord,
+    kind: "apply" | "restore",
+  ) => {
+    const counts = recordCounts(record);
+    const titles =
+      kind === "apply"
+        ? {
+            failed: "debloat.applyFailed",
+            partial: "debloat.applyPartial",
+            done: "debloat.applyComplete",
+          }
+        : {
+            failed: "debloat.restoreFailed",
+            partial: "debloat.restorePartial",
+            done: "debloat.restoreComplete",
+          };
+    const canRelaunchShell =
+      counts.changed > 0 &&
+      record.requires_restart !== "none" &&
+      (record.platform === "windows" || record.platform === "macos");
+    setResult({
+      title: t(
+        record.status === "failed"
+          ? titles.failed
+          : record.status === "partial"
+            ? titles.partial
+            : titles.done,
+      ),
+      description: t(
+        kind === "apply" ? "debloat.applySummary" : "debloat.restoreSummary",
+        { changed: counts.changed, failed: counts.failed },
+      ),
+      tone:
+        record.status === "failed"
+          ? "error"
+          : record.status === "partial"
+            ? "warning"
+            : "success",
+      removed: counts.changed,
+      failed: counts.failed,
+      bytes: 0,
+      mode: "permanent",
+      hideZeroBytes: true,
+      errors: record.items
+        .filter((item) => item.status === "failed")
+        .map((item) => ({
+          path: item.name,
+          message: item.message || item.status,
+        })),
+    });
+    setResultKind(kind);
+    setResultRecord(record);
+    setResultRelaunch(
+      canRelaunchShell ? { windows: record.platform === "windows" } : null,
+    );
+    setResultOpen(true);
+  };
+
   const applyPlan = async () => {
     if (!plan) return;
     setBusy(true);
     setApplyError(null);
-    setProgress(null);
+    beginRun();
+    setResult(null);
+    setResultRecord(null);
+    setResultRelaunch(null);
     try {
       const record = createRestorePoint
         ? await api.debloatApply(plan.token, consent, false, true)
         : await api.debloatApply(plan.token, consent, false);
+      await settleProgress();
       setReviewOpen(false);
       setPlan(null);
       setConsent(false);
       setCreateRestorePoint(false);
       setSelection({});
-      if (isInBackground()) {
-        void signalBackgroundCompletion(t("debloat.applyComplete"));
-      }
       await queryClient.invalidateQueries({ queryKey: ["debloat"] });
-      const tone =
-        record.status === "failed"
-          ? "danger"
-          : record.status === "partial"
-            ? "neutral"
-            : "success";
-      const counts = recordCounts(record);
-      const summary = t("debloat.applySummary", {
-        changed: counts.changed,
-        failed: counts.failed,
-      });
-      const restartNote =
-        record.requires_restart !== "none"
-          ? ` · ${t(restartKey[record.requires_restart])}`
-          : "";
-      const canRelaunchShell =
-        counts.changed > 0 &&
-        record.requires_restart !== "none" &&
-        (record.platform === "windows" || record.platform === "macos");
-      toast({
-        title:
-          record.status === "failed"
-            ? t("debloat.applyFailed")
-            : record.status === "partial"
-              ? t("debloat.applyPartial")
-              : t("debloat.applyComplete"),
-        message: `${summary}${restartNote}`,
-        tone,
-        action: canRelaunchShell
-          ? {
-              label: t(
-                record.platform === "windows"
-                  ? "debloat.relaunchExplorer"
-                  : "debloat.relaunchFinderDock",
-              ),
-              onClick: () =>
-                void api.debloatRelaunchShell().catch((err: unknown) =>
-                  toast({
-                    title: t("errors.generic"),
-                    message: errorMessage(err),
-                    tone: "danger",
-                  }),
-                ),
-            }
-          : undefined,
-      });
+      showRecordResult(record, "apply");
     } catch (error) {
       setApplyError(errorMessage(error));
     } finally {
@@ -532,7 +607,7 @@ export default function DebloatPage() {
       );
       if (!destPath) return;
       const count = await api.debloatExportProfile(destPath, reqs);
-      toast({
+      feedback.notifySection("debloat.export", {
         title: t("debloat.exportProfileDone"),
         message: t("debloat.profileCount", {
           count: formatCount(count, locale),
@@ -540,10 +615,10 @@ export default function DebloatPage() {
         tone: "success",
       });
     } catch (error) {
-      toast({
+      feedback.notifySection("debloat.export", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       });
     }
   };
@@ -559,7 +634,7 @@ export default function DebloatPage() {
         if (tweak.enabled !== req.enabled) next[req.id] = req.enabled;
       }
       setSelection(next);
-      toast({
+      feedback.notifySection("debloat.import", {
         title: t("debloat.importProfileDone"),
         message: t("debloat.profileCount", {
           count: formatCount(Object.keys(next).length, locale),
@@ -567,12 +642,28 @@ export default function DebloatPage() {
         tone: "success",
       });
     } catch (error) {
-      toast({
+      feedback.notifySection("debloat.import", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       });
     }
+  };
+
+  const reportRestoreError = (error: unknown) => {
+    const notice: FeedbackNotice = {
+      tone: "error",
+      title: t("debloat.restoreFailed"),
+      message: errorMessage(error),
+    };
+    if (historyOpen) historyFeedback.notify(notice);
+    else feedback.notifySection("debloat.restore", notice);
+  };
+
+  const finishBatchRestore = async (record: DebloatHistoryRecord) => {
+    await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+    setHistoryOpen(false);
+    showRecordResult(record, "restore");
   };
 
   const restoreAll = async () => {
@@ -587,24 +678,13 @@ export default function DebloatPage() {
     });
     if (!confirmed) return;
     setBusy(true);
+    beginRun();
     try {
       const record = await api.debloatRestoreAll(true);
-      const counts = recordCounts(record);
-      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
-      toast({
-        title: t("debloat.restoreComplete"),
-        message: t("debloat.restoreSummary", {
-          changed: counts.changed,
-          failed: counts.failed,
-        }),
-        tone: counts.failed > 0 ? "neutral" : "success",
-      });
+      await settleProgress();
+      await finishBatchRestore(record);
     } catch (error) {
-      toast({
-        title: t("debloat.restoreFailed"),
-        message: errorMessage(error),
-        tone: "danger",
-      });
+      reportRestoreError(error);
     } finally {
       setBusy(false);
       setProgress(null);
@@ -625,32 +705,70 @@ export default function DebloatPage() {
     });
     if (!confirmed) return;
     setBusy(true);
+    beginRun();
     try {
       const restored = await api.debloatRestore(record.id, tweakIds, true);
-      const counts = recordCounts(restored);
-      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
-      toast({
-        title: t("debloat.restoreComplete"),
-        message: t("debloat.restoreSummary", {
-          changed: counts.changed,
-          failed: counts.failed,
-        }),
-        tone: counts.failed > 0 ? "neutral" : "success",
-      });
+      await settleProgress();
+      await finishBatchRestore(restored);
     } catch (error) {
-      toast({
-        title: t("debloat.restoreFailed"),
-        message: errorMessage(error),
-        tone: "danger",
-      });
+      reportRestoreError(error);
     } finally {
       setBusy(false);
       setProgress(null);
     }
   };
 
+  const itemRestoreNotice = (
+    restored: DebloatHistoryRecord,
+    tweakId: string,
+  ): FeedbackNotice => {
+    const entry = restored.items.find((item) => item.tweak_id === tweakId);
+    if (!entry || entry.status !== "changed") {
+      return {
+        tone: "error",
+        title: t("debloat.restoreFailed"),
+        message: entry?.message || undefined,
+      };
+    }
+    const relaunch =
+      restored.requires_restart !== "none" &&
+      (restored.platform === "windows" || restored.platform === "macos");
+    return {
+      tone: "success",
+      message: [
+        t("debloat.restoreItemDone", {
+          state: localizedState(t, entry.after_label),
+        }),
+        restored.requires_restart !== "none"
+          ? t(restartKey[restored.requires_restart])
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      action: relaunch
+        ? {
+            label: t(
+              restored.platform === "windows"
+                ? "debloat.relaunchExplorer"
+                : "debloat.relaunchFinderDock",
+            ),
+            onClick: () =>
+              void api.debloatRelaunchShell().catch((error: unknown) =>
+                historyRows.report(`${restored.id}:${tweakId}`, {
+                  tone: "error",
+                  title: t("errors.generic"),
+                  message: errorMessage(error),
+                }),
+              ),
+          }
+        : undefined,
+    };
+  };
+
   const restoreItem = async (record: DebloatHistoryRecord, tweakId: string) => {
     const item = record.items.find((entry) => entry.tweak_id === tweakId);
+    const rowKey = `${record.id}:${tweakId}`;
+    historyRows.clear(rowKey);
     const confirmed = await confirmDestructive({
       title: t("debloat.restoreItemConfirmTitle"),
       message: t("debloat.restoreItemConfirmBody", {
@@ -662,30 +780,28 @@ export default function DebloatPage() {
     });
     if (!confirmed) return;
     setBusy(true);
+    setProgress(null);
+    setRestoringKey(rowKey);
     try {
       const restored = await api.debloatRestore(record.id, [tweakId], true);
-      const counts = recordCounts(restored);
       await queryClient.invalidateQueries({ queryKey: ["debloat"] });
-      toast({
-        title: t("debloat.restoreComplete"),
-        message: t("debloat.restoreSummary", {
-          changed: counts.changed,
-          failed: counts.failed,
-        }),
-        tone: counts.failed > 0 ? "neutral" : "success",
-      });
+      historyRows.report(rowKey, itemRestoreNotice(restored, tweakId));
+      signalIfInBackground(t("debloat.restoreComplete"));
     } catch (error) {
-      toast({
+      historyRows.report(rowKey, {
+        tone: "error",
         title: t("debloat.restoreFailed"),
         message: errorMessage(error),
-        tone: "danger",
       });
     } finally {
       setBusy(false);
       setProgress(null);
+      setRestoringKey(null);
     }
   };
 
+  const pageRunProgress =
+    busy && progress && !reviewOpen && !historyOpen ? progress : null;
   const supported = Boolean(desktop && data?.os.supported);
   const fillMode = desktop && (overviewQuery.isPending || supported);
 
@@ -803,6 +919,7 @@ export default function DebloatPage() {
   return (
     <Page
       className="debloat-page"
+      feedback={feedback}
       mode={fillMode ? "fill" : "scroll"}
       header={
         <PageHeader
@@ -1233,18 +1350,11 @@ export default function DebloatPage() {
                             : []),
                         ]}
                       />
-                      <div className="debloat-toolbar-end">
-                        {pending > 0 ? (
-                          <TextButton
-                            type="button"
-                            onClick={() => setSelection({})}
-                          >
-                            {t("debloat.clearSelection")}
-                          </TextButton>
-                        ) : null}
-                        {panelActions}
-                      </div>
+                      <div className="debloat-toolbar-end">{panelActions}</div>
                     </Toolbar>
+                    <SectionFeedback anchor="debloat.export" />
+                    <SectionFeedback anchor="debloat.import" />
+                    <SectionFeedback anchor="debloat.restore" />
                   </div>
 
                   <div className="debloat-ledger-scroll" ref={ledgerScrollRef}>
@@ -1309,50 +1419,30 @@ export default function DebloatPage() {
                     )}
                   </div>
 
-                  {busy || progress ? (
-                    <section
-                      className="debloat-progress"
-                      role="status"
-                      aria-live="polite"
-                      aria-busy={busy}
-                    >
-                      <div className="debloat-progress-copy">
-                        <strong>
-                          {progress ? progress.name : t("debloat.applying")}
-                        </strong>
-                        <span>
-                          {progress
-                            ? t("debloat.progressCount", {
-                                done: Math.min(
-                                  progress.index + 1,
-                                  progress.total,
-                                ),
-                                total: progress.total,
-                              })
-                            : t("debloat.preparing")}
-                        </span>
-                      </div>
-                      <ProgressBar
-                        value={
-                          progress
-                            ? (progress.index + 1) / Math.max(progress.total, 1)
-                            : 0
-                        }
-                        label={t("debloat.applying")}
-                      />
-                      {progress?.message ? (
-                        <p className="debloat-progress-message">
-                          {progress.message}
-                        </p>
-                      ) : null}
-                    </section>
-                  ) : null}
+                  <SectionFeedback
+                    anchor="debloat.plan"
+                    className="debloat-inline-feedback"
+                  />
 
-                  {pending > 0 ? (
+                  {pending > 0 || pageRunProgress ? (
                     <SelectionBar
                       className="debloat-selection-bar"
                       label={t("debloat.pendingSummary", { count: pending })}
+                      status={
+                        pageRunProgress ? (
+                          <DebloatProgress progress={pageRunProgress} />
+                        ) : undefined
+                      }
                     >
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || planBusy}
+                        onClick={() => setSelection({})}
+                      >
+                        {t("common.clear")}
+                      </Button>
                       {effectiveStatus !== "pending" ? (
                         <Button
                           type="button"
@@ -1391,7 +1481,10 @@ export default function DebloatPage() {
       {desktop && data ? (
         <DebloatHistory
           open={historyOpen}
-          onOpenChange={setHistoryOpen}
+          onOpenChange={(open) => {
+            setHistoryOpen(open);
+            if (!open) historyRows.clearAll();
+          }}
           history={data.history}
           baseline={data.baseline}
           busy={busy}
@@ -1401,6 +1494,11 @@ export default function DebloatPage() {
             void restoreRecord(record, tweakIds)
           }
           onRestoreItem={(record, tweakId) => void restoreItem(record, tweakId)}
+          feedback={historyFeedback}
+          itemFeedback={historyRows.items}
+          progress={busy ? progress : null}
+          restoringKey={restoringKey}
+          onDismissItemFeedback={historyRows.clear}
         />
       ) : null}
 
@@ -1410,6 +1508,7 @@ export default function DebloatPage() {
         consent={consent}
         createRestorePoint={createRestorePoint}
         busy={busy}
+        progress={progress}
         dryRunBusy={dryRunBusy}
         dryRunResult={dryRunResult}
         error={applyError}
@@ -1418,6 +1517,108 @@ export default function DebloatPage() {
         onClose={closeReview}
         onDryRun={() => void runDryRun()}
         onApply={() => void applyPlan()}
+      />
+
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={(open) => {
+          setResultOpen(open);
+          if (!open) {
+            setResultRelaunch(null);
+            setResultRecord(null);
+          }
+        }}
+        summary={result}
+        activity={null}
+        className="debloat-result-dialog"
+        feedback={resultFeedback}
+        details={
+          resultRecord ? (
+            <>
+              {resultGroups.length > 0 ? (
+                <section className="debloat-result-changes">
+                  <h3>
+                    {t(
+                      resultKind === "restore"
+                        ? "debloat.resultRestored"
+                        : "debloat.resultChanges",
+                    )}
+                  </h3>
+                  <div className="debloat-result-groups">
+                    {resultGroups.map((group) => (
+                      <section
+                        key={group.category}
+                        className="debloat-result-group"
+                        aria-label={t(categoryLabelKey(group.category))}
+                      >
+                        <h4>{t(categoryLabelKey(group.category))}</h4>
+                        <ul>
+                          {group.items.map((item) => (
+                            <li key={item.tweak_id}>
+                              <CheckIcon
+                                size={13}
+                                aria-hidden="true"
+                                className="debloat-result-mark"
+                              />
+                              <span className="debloat-result-name" dir="auto">
+                                {item.name}
+                              </span>
+                              <span className="debloat-result-shift">
+                                <span>
+                                  {localizedState(t, item.before_label)}
+                                </span>
+                                <span aria-hidden="true">→</span>
+                                <span>
+                                  {localizedState(t, item.after_label)}
+                                </span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+              {resultGroups.length === 0 &&
+              !resultRecord.items.some((item) => item.status === "failed") ? (
+                <p className="debloat-result-note">
+                  {t("debloat.resultNoChanges")}
+                </p>
+              ) : null}
+              {resultRecord.requires_restart !== "none" ? (
+                <p className="debloat-result-restart">
+                  <ArrowsClockwiseIcon size={13} aria-hidden="true" />
+                  {t("debloat.resultRestartHint", {
+                    action: t(restartKey[resultRecord.requires_restart]),
+                  })}
+                </p>
+              ) : null}
+            </>
+          ) : null
+        }
+        actions={
+          resultRelaunch ? (
+            <Button
+              type="button"
+              onClick={() =>
+                void api.debloatRelaunchShell().catch((error: unknown) =>
+                  resultFeedback.notify({
+                    tone: "error",
+                    title: t("errors.generic"),
+                    message: errorMessage(error),
+                  }),
+                )
+              }
+            >
+              {t(
+                resultRelaunch.windows
+                  ? "debloat.relaunchExplorer"
+                  : "debloat.relaunchFinderDock",
+              )}
+            </Button>
+          ) : undefined
+        }
       />
     </Page>
   );

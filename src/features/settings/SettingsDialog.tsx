@@ -42,9 +42,11 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore, type SettingsSection } from "@/lib/store";
+import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useHeldValue } from "@/lib/useHeldValue";
+import { useTransientFlag } from "@/lib/useTransientFlag";
 import TextField from "@/components/TextField";
 import ProgressBar from "@/components/ProgressBar";
 import Select from "@/components/Select";
@@ -65,6 +67,8 @@ import Notice from "@/components/Notice";
 import Switch from "@/components/Switch";
 import DialogShell from "@/components/DialogShell";
 import SegmentedControl from "@/components/SegmentedControl";
+import SectionFeedback from "@/components/SectionFeedback";
+import SrStatus from "@/components/SrStatus";
 import { SettingsGroup, SettingsRow } from "@/components/Settings";
 
 const AUTHOR_NAME = "Wael Abdrabbo";
@@ -81,6 +85,7 @@ function clampThreshold(value: number, min: number, max: number): number {
 type ToggleRowProps = {
   title: string;
   hint?: ReactNode;
+  note?: ReactNode;
   checked: boolean;
   disabled?: boolean;
   subdued?: boolean;
@@ -92,6 +97,7 @@ type ToggleRowProps = {
 function ToggleRow({
   title,
   hint,
+  note,
   checked,
   disabled,
   subdued,
@@ -114,6 +120,7 @@ function ToggleRow({
             </p>
           ) : null}
           {error ? <p className="form-error">{error}</p> : null}
+          {note}
         </div>
         <Switch
           id={id}
@@ -133,6 +140,7 @@ export default function SettingsDialog() {
   const openSettings = useAppStore((state) => state.openSettings);
   const closeSettings = useAppStore((state) => state.closeSettings);
   const shownSection = useHeldValue(section !== null, section);
+  const feedback = useFeedbackState();
 
   return (
     <Dialog.Root
@@ -141,7 +149,11 @@ export default function SettingsDialog() {
         if (!open) closeSettings();
       }}
     >
-      <DialogShell className="settings-dialog" aria-describedby={undefined}>
+      <DialogShell
+        className="settings-dialog"
+        aria-describedby={undefined}
+        feedback={feedback}
+      >
         {shownSection ? (
           <SettingsBody section={shownSection} onSectionChange={openSettings} />
         ) : null}
@@ -158,7 +170,8 @@ interface SettingsBodyProps {
 function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const [dataDirCopied, markDataDirCopied] = useTransientFlag();
   const hydrate = useAppStore((state) => state.hydrateFromSettings);
   const setTheme = useAppStore((state) => state.setTheme);
   const setLocale = useAppStore((state) => state.setLocale);
@@ -219,18 +232,12 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     onSuccess: (status) => {
       queryClient.setQueryData(["shellIntegrationStatus"], status);
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
-      toast({
-        title: status.enabled
-          ? t("settings.contextMenuEnabled")
-          : t("settings.contextMenuDisabled"),
-        tone: "success",
-      });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-context-menu", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
@@ -375,16 +382,16 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-index-build", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
   const clearHistory = useMutation({
     mutationFn: () => api.historyClear(),
-    onSuccess: (removed) => {
+    onSuccess: () => {
       for (const key of [
         "scan",
         "layout",
@@ -396,19 +403,12 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       }
       void queryClient.invalidateQueries({ queryKey: ["history"] });
       void queryClient.invalidateQueries({ queryKey: ["appInfo"] });
-      toast({
-        title:
-          removed > 0
-            ? t("settings.historyCleared", { count: removed })
-            : t("settings.historyEmpty"),
-        tone: removed > 0 ? "success" : "neutral",
-      });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-clear-history", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
@@ -456,6 +456,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     onSuccess: (nextInfo) => {
       setUpdateInfo(nextInfo);
       setUpdateState(nextInfo ? "available" : "upToDate");
+      useAppStore.getState().setAvailableUpdate(nextInfo?.version ?? null);
     },
     onError: (error) => {
       setUpdateState("error");
@@ -483,10 +484,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       setIndexRoots([]);
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-index-clear", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
@@ -529,10 +530,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     onError: (error, _variables, context) => {
       if (context?.seq !== saveSeq.current) return;
       setSaveState("error");
-      toast({
+      feedback.notifySection("settings-save", {
         title: t("settings.saveError"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       });
     },
   });
@@ -543,10 +544,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       queryClient.setQueryData(["autostartStatus"], enabled);
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-autostart", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
@@ -554,31 +555,27 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     mutationFn: api.notificationRequestPermission,
     onSuccess: (status) => {
       queryClient.setQueryData(["notificationsStatus"], status);
-      toast({
-        title:
-          status === "granted"
-            ? t("settings.notificationsAllowed")
-            : t("settings.notificationsNotGranted"),
-        tone: status === "granted" ? "success" : "neutral",
-      });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-notifications", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
   const sendTestNotification = useMutation({
     mutationFn: api.notificationTest,
     onSuccess: () =>
-      toast({ title: t("settings.testNotificationSent"), tone: "success" }),
+      feedback.notifySection("settings-test-notification", {
+        message: t("settings.testNotificationSent"),
+        tone: "success",
+      }),
     onError: (error) =>
-      toast({
+      feedback.notifySection("settings-test-notification", {
         title: t("settings.testNotificationFailed"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
   });
 
@@ -766,18 +763,16 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
   const copyDataDir = async () => {
     if (!dataDir) return;
-    if (await copyPath(dataDir)) {
-      toast({ title: t("common.pathCopied"), tone: "success" });
-    }
+    if (await copyPath(dataDir)) markDataDirCopied();
   };
 
   const revealDataDir = () => {
     if (!dataDir) return;
     void api.revealPath(dataDir).catch((error) =>
-      toast({
+      feedback.notifySection("settings-data-dir", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
     );
   };
@@ -788,10 +783,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       return;
     }
     void api.openUrl(url).catch((error) =>
-      toast({
+      feedback.notifySection("settings-open-url", {
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
+        tone: "error",
       }),
     );
   };
@@ -847,6 +842,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
           <DialogCloseButton />
         </div>
         <div className="settings-scroll" ref={scrollRef}>
+          <SectionFeedback anchor="settings-save" />
           <div
             className="settings-panel"
             role="tabpanel"
@@ -921,6 +917,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         ? `${shellIntegration.data.platform_label} · ${shellIntegration.data.detail}`
                         : t("settings.contextMenuHint")
                     }
+                    note={<SectionFeedback anchor="settings-context-menu" />}
                     checked={Boolean(
                       shellIntegration.data?.enabled ??
                       draft.os_context_menu_enabled,
@@ -1020,6 +1017,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         ? t("settings.launchAtLoginHint")
                         : t("settings.launchAtLoginNeedsTray")
                     }
+                    note={<SectionFeedback anchor="settings-autostart" />}
                     error={
                       autostartUnavailable
                         ? t("settings.autostartUnavailable")
@@ -1150,6 +1148,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                             : t("settings.notificationsPermissionPrompt")}
                         </Notice>
                       ) : null}
+                      <SectionFeedback anchor="settings-notifications" />
                       <div className="settings-action-row">
                         <IconButton
                           type="button"
@@ -1172,6 +1171,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                           )}
                         </IconButton>
                       </div>
+                      <SectionFeedback anchor="settings-test-notification" />
                     </div>
                   </ToggleRow>
 
@@ -1357,11 +1357,18 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         <IconButton
                           type="button"
                           size="sm"
-                          label={t("shortcuts.copyPath")}
+                          label={
+                            dataDirCopied
+                              ? t("common.pathCopied")
+                              : t("shortcuts.copyPath")
+                          }
                           onClick={() => void copyDataDir()}
                         >
-                          <CopyIcon />
+                          {dataDirCopied ? <CheckIcon /> : <CopyIcon />}
                         </IconButton>
+                        <SrStatus>
+                          {dataDirCopied ? t("common.pathCopied") : null}
+                        </SrStatus>
                         {isTauri() ? (
                           <IconButton
                             type="button"
@@ -1375,6 +1382,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       </div>
                     ) : null}
                   </div>
+                  <SectionFeedback anchor="settings-data-dir" />
 
                   <div className="settings-row">
                     <div className="settings-readonly">
@@ -1402,6 +1410,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                   <SettingsRow
                     title={t("settings.dangerZone")}
                     hint={t("settings.dangerDescription")}
+                    note={<SectionFeedback anchor="settings-clear-history" />}
                   >
                     <Button
                       type="button"
@@ -1538,6 +1547,8 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       </Button>
                     </div>
                   </div>
+                  <SectionFeedback anchor="settings-index-build" />
+                  <SectionFeedback anchor="settings-index-clear" />
                   {indexStatus.data?.state === "building" &&
                   indexStatus.data.progress ? (
                     <div className="index-build-status">
@@ -1741,10 +1752,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         type="button"
                         onClick={() =>
                           void api.updateRestart().catch((error) =>
-                            toast({
+                            feedback.notifySection("settings-update-restart", {
                               title: t("errors.generic"),
                               message: errorMessage(error),
-                              tone: "danger",
+                              tone: "error",
                             }),
                           )
                         }
@@ -1755,6 +1766,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       </Button>
                     </div>
                   ) : null}
+                  <SectionFeedback anchor="settings-update-restart" />
                 </div>
 
                 <ToggleRow
@@ -1769,6 +1781,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                 <SettingsRow
                   title={t("settings.developedBy", { name: AUTHOR_NAME })}
                   hint={<span dir="ltr">{AUTHOR_GITHUB_DISPLAY}</span>}
+                  note={<SectionFeedback anchor="settings-open-url" />}
                 >
                   <div className="settings-action-row">
                     <IconButton

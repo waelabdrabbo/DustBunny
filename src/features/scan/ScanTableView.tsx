@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import RowFeedback from "@/components/RowFeedback";
 import { useTranslation } from "react-i18next";
 import {
   FileIcon,
@@ -328,6 +329,7 @@ export default function ScanTableView({
                   aria-level={depth + 1}
                   data-index={vRow.index}
                   data-name={label}
+                  ref={virtualizer.measureElement}
                   className="pro-table-row is-summary is-hidden-space"
                   style={position}
                   onClick={() => activate(item)}
@@ -376,6 +378,7 @@ export default function ScanTableView({
                 }
                 data-index={vRow.index}
                 data-name={row.name}
+                ref={virtualizer.measureElement}
                 className={cn(
                   "pro-table-row",
                   isSelected && "is-selected",
@@ -468,6 +471,10 @@ export default function ScanTableView({
                       )
                     : "—"}
                 </div>
+                <RowFeedback
+                  feedback={kit.feedback.get(row.id) ?? null}
+                  onDismiss={() => kit.clearRowFeedback(row.id)}
+                />
               </div>
             );
           })}

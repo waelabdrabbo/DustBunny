@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { useFeedback } from "@/lib/feedback";
 import {
   cn,
   compactPath,
@@ -17,7 +18,6 @@ import {
   formatCount,
   formatRelative,
 } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
 import Button from "@/components/Button";
@@ -33,6 +33,7 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
 import SearchField from "@/components/SearchField";
+import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
 import SelectionBar from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
@@ -47,7 +48,7 @@ export default function ProjectArtifactsPanel() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const revealLabel = useRevealLabel();
-  const toast = useAppStore((s) => s.toast);
+  const { notifySection } = useFeedback();
   const queryClient = useQueryClient();
 
   const [customRoots, setCustomRoots] = useState<string[] | null>(null);
@@ -215,10 +216,10 @@ export default function ProjectArtifactsPanel() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) => {
-      toast({
+      notifySection("project-artifacts-clean", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       });
     },
   });
@@ -431,6 +432,8 @@ export default function ProjectArtifactsPanel() {
             </ul>
           )}
         </div>
+
+        <SectionFeedback anchor="project-artifacts-clean" />
 
         <SelectionBar
           className="runtimes-footer"

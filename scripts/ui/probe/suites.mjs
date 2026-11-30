@@ -405,14 +405,14 @@ async function closeDialogs(page) {
   }
 }
 
-/** Wait for the scan header's live control to report the expected label. */
-async function waitForLiveLabel(page, label, timeout = 8000) {
+/** Wait for the scan header's live switch to report on (`"true"`) or off. */
+async function waitForLiveChecked(page, checked, timeout = 8000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const current = await page.evaluate(
-      `(function(){ var button = document.querySelector('.scan-live-button'); return button ? button.getAttribute('aria-label') : null; })()`,
+      `(function(){ var control = document.querySelector('.scan-live-switch [role="switch"]'); return control ? control.getAttribute('aria-checked') : null; })()`,
     );
-    if (current === label) return true;
+    if (current === checked) return true;
     await sleep(120);
   }
   return false;
@@ -874,6 +874,50 @@ export async function interactionsSuite(page) {
       target: "src/app/App.tsx",
     }),
   );
+  if (settingsDialog) {
+    await page.evaluate(`(() => {
+      var nav = [...document.querySelectorAll('.settings-nav button, .settings-nav [role="tab"]')]
+        .find((el) => el.textContent.trim() === "Cleanup & data");
+      if (nav) nav.click();
+    })()`);
+    await sleep(300);
+    await page.evaluate(`(() => {
+      var button = [...document.querySelectorAll('.settings-dialog button')]
+        .find((el) => el.textContent.trim() === "Clear history" && !el.disabled);
+      if (button) button.click();
+    })()`);
+    await sleep(400);
+    const nested = await page.evaluate(`(() => {
+      var confirm = document.querySelector('.confirm-dialog');
+      var settings = document.querySelector('.settings-dialog').getBoundingClientRect();
+      var hit = document.elementFromPoint(settings.left + 24, settings.top + 24);
+      return {
+        confirm: !!confirm,
+        covering: hit ? String(hit.className) : null,
+        dimmed: !!(hit && hit.classList && hit.classList.contains('dialog-overlay')),
+      };
+    })()`);
+    if (nested.confirm) {
+      checks.push(
+        check("dialog.nested-dims-parent", nested.dimmed, {
+          phase: 5,
+          expected:
+            "a dialog opened over another dims the one underneath with its own overlay",
+          actual: nested.covering,
+          target: "src/styles/app.css",
+        }),
+      );
+      await page.keyboard.press("Escape");
+      await sleep(300);
+    } else {
+      checks.push(
+        skipped("dialog.nested-dims-parent", {
+          phase: 5,
+          detail: "no enabled Clear history action in the fixture",
+        }),
+      );
+    }
+  }
   await closeDialogs(page);
   await goRoute(page, "#/", ".app-shell");
 
@@ -1885,9 +1929,6 @@ export async function interactionsSuite(page) {
   const overlayVisible = await page.evaluate(
     `!!document.querySelector('.drop-overlay')`,
   );
-  await page.evaluate(`(function(){
-    document.querySelectorAll('.toast button').forEach(function (button) { button.click(); });
-  })()`);
   const dropState = await page.evaluate(`(function(){
     var state = window.__DUSTBUNNY_E2E__;
     if (!state || !state.simulateDrop) return { available: false };
@@ -1895,10 +1936,10 @@ export async function interactionsSuite(page) {
     return { available: true };
   })()`);
   await sleep(1400);
-  const dropToast = dropState.available
+  const dropNotice = dropState.available
     ? await page.evaluate(`(function(){
-        var toast = document.querySelector('.toast');
-        return toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : null;
+        var notice = document.querySelector('.page-feedback .notice');
+        return notice ? notice.textContent.replace(/\\s+/g, ' ').trim() : null;
       })()`)
     : null;
   checks.push(
@@ -1912,16 +1953,16 @@ export async function interactionsSuite(page) {
     check(
       "drop.starts-scan",
       dropState.available &&
-        dropToast != null &&
-        /could not be started/i.test(dropToast) &&
-        /missing-folder/i.test(dropToast),
+        dropNotice != null &&
+        /could not be started/i.test(dropNotice) &&
+        /missing-folder/i.test(dropNotice),
       {
         phase: 4,
         expected:
-          "a dropped folder starts a scan; an unreadable path reports a scan-start error naming it",
-        actual: { available: dropState.available, toast: dropToast },
-        selector: ".toast",
-        target: "src/lib/useDragDrop.ts",
+          "a dropped folder starts a scan; an unreadable path reports a scan-start error inline at the page head, naming it",
+        actual: { available: dropState.available, notice: dropNotice },
+        selector: ".page-feedback .notice",
+        target: "src/features/scan/useStartScan.ts",
       },
     ),
   );
@@ -3605,12 +3646,14 @@ export async function densitySuite(page) {
     );
     const scanHeaderState = await page.evaluate(`(function(){
       var status = document.querySelector('.scan-head-status');
-      var live = document.querySelector('.scan-live-button');
-      var paused = document.querySelector('.live-control-state');
+      var live = document.querySelector('.scan-live-switch [role="switch"]');
+      var paused = document.querySelector('.scan-live-state[data-state="paused"]');
       var title = document.querySelector('.scan-head-title');
       return {
         status: document.querySelectorAll('.scan-status').length,
-        liveName: live ? (live.getAttribute('aria-label') || '') : null,
+        liveChecked: live ? live.getAttribute('aria-checked') : null,
+        liveInActions: !!(live && live.closest('.scan-head-actions')),
+        statusInteractive: !!(status && status.querySelector('button, [role="switch"]')),
         paused: paused ? paused.textContent.trim() : null,
         statusSize: status ? parseFloat(getComputedStyle(status).fontSize) : null,
         statusBesideTitle: !!status && !!title &&
@@ -3625,14 +3668,16 @@ export async function densitySuite(page) {
       check(
         "density.scan-status-line",
         scanHeaderState.status === 1 &&
-          scanHeaderState.liveName === "Resume live updates" &&
-          scanHeaderState.paused === "Paused" &&
+          scanHeaderState.liveChecked === "false" &&
+          scanHeaderState.liveInActions &&
+          !scanHeaderState.statusInteractive &&
+          scanHeaderState.paused === "Live updates paused" &&
           scanHeaderState.statusSize === 12 &&
           scanHeaderState.statusBesideTitle,
         {
           phase: 5,
           expected:
-            "one 12px status line beside the title with a named live control and its paused state",
+            "one read-only 12px status line beside the title that names the paused feed, and the live switch with the scan actions",
           actual: scanHeaderState,
           selector: ".scan-head-status",
           target: "src/features/scan/ScanPage.tsx",
@@ -5361,22 +5406,22 @@ export async function densitySuite(page) {
       await goRoute(
         page,
         `#/scan/${liveScanId}?tab=results`,
-        ".scan-live-button",
+        '.scan-live-switch [role="switch"]',
       );
       await sleep(600);
-      await page.click(".scan-live-button");
-      await waitForLiveLabel(page, "Resume live updates");
+      await page.click('.scan-live-switch [role="switch"]');
+      await waitForLiveChecked(page, "false");
       await sleep(400);
       liveState.summary = await appCommand(page, "scan_get", {
         scanId: liveScanId,
       });
       liveState.scan = await page.evaluate(`(function(){
-        var paused = document.querySelector('.live-control-state');
-        var control = document.querySelector('.scan-live-button');
+        var paused = document.querySelector('.scan-live-state[data-state="paused"]');
+        var control = document.querySelector('.scan-live-switch [role="switch"]');
         return {
           paused: paused ? paused.textContent.trim() : null,
           live: (document.querySelector('.scan-head-status') || {}).textContent || '',
-          liveName: control ? control.getAttribute('aria-label') : null
+          checked: control ? control.getAttribute('aria-checked') : null
         };
       })()`);
 
@@ -5424,21 +5469,21 @@ export async function densitySuite(page) {
       await goRoute(
         page,
         `#/scan/${liveScanId}?tab=results`,
-        ".scan-live-button",
+        '.scan-live-switch [role="switch"]',
       );
       await sleep(700);
-      await page.click(".scan-live-button");
-      await waitForLiveLabel(page, "Pause live updates");
+      await page.click('.scan-live-switch [role="switch"]');
+      await waitForLiveChecked(page, "true");
       await sleep(400);
       liveState.resumed = await appCommand(page, "scan_get", {
         scanId: liveScanId,
       });
       liveState.scanWatching = await page.evaluate(`(function(){
-        var control = document.querySelector('.scan-live-button');
-        var paused = document.querySelector('.live-control-state');
+        var control = document.querySelector('.scan-live-switch [role="switch"]');
+        var paused = document.querySelector('.scan-live-state[data-state="paused"]');
         return {
           paused: paused ? paused.textContent.trim() : null,
-          liveName: control ? control.getAttribute('aria-label') : null
+          checked: control ? control.getAttribute('aria-checked') : null
         };
       })()`);
 
@@ -5505,7 +5550,7 @@ export async function densitySuite(page) {
       liveState.error == null &&
         liveState.summary?.live?.state === "paused" &&
         liveState.scan?.paused != null &&
-        liveState.scan?.liveName === "Resume live updates" &&
+        liveState.scan?.checked === "false" &&
         liveState.home != null &&
         !liveState.home.dot &&
         liveState.home.paused &&
@@ -5515,7 +5560,7 @@ export async function densitySuite(page) {
         !liveState.history.live &&
         !liveState.home.live &&
         liveState.resumed?.live?.state === "watching" &&
-        liveState.scanWatching?.liveName === "Pause live updates" &&
+        liveState.scanWatching?.checked === "true" &&
         liveState.scanWatching?.paused == null &&
         liveState.homeWatching?.dot === true &&
         liveState.homeWatching?.live === true &&
@@ -5527,7 +5572,7 @@ export async function densitySuite(page) {
         expected:
           "a paused watcher reads paused on the scan, Home and History with no green dot, and resume restores Live on all three",
         actual: liveState,
-        selector: ".live-control-state, .recent-row, .history-table-state",
+        selector: ".scan-live-state, .recent-row, .history-table-state",
         target:
           "src/features/home/HomePage.tsx, src/features/history/HistoryPage.tsx",
       },
@@ -6717,56 +6762,60 @@ export async function rtlSuite(page) {
         },
       ),
     );
-    // A toast docks at the inline-end corner, so it mirrors left in Arabic.
+    // An action's result is inline, so it mirrors with the toolbar that ran it.
     await page.click(".apps-toolbar .icon-button");
-    const toastSeen = await page
-      .waitForSelector(".toast", 10000)
+    const feedbackSeen = await page
+      .waitForSelector(".apps-stale", 10000)
       .then(() => true)
       .catch(() => false);
-    if (toastSeen) {
-      const toastRtl = await page.evaluate(`(function(){
-        var toast = document.querySelector('.toast');
-        var rect = toast.getBoundingClientRect();
+    if (feedbackSeen) {
+      const feedbackRtl = await page.evaluate(`(function(){
+        var notice = document.querySelector('.apps-stale');
+        var toolbar = document.querySelector('.apps-toolbar');
+        var rect = notice.getBoundingClientRect();
+        var toolbarRect = toolbar ? toolbar.getBoundingClientRect() : null;
         return {
           dir: document.documentElement.dir,
-          top: Math.round(rect.top),
+          direction: getComputedStyle(notice).direction,
+          localeEdges: getComputedStyle(notice).left,
           left: Math.round(rect.left),
           right: Math.round(rect.right),
+          top: Math.round(rect.top),
+          toolbarBottom: toolbarRect ? Math.round(toolbarRect.bottom) : null,
           innerWidth: innerWidth,
-          innerHeight: innerHeight,
-          text: toast.textContent.trim()
+          text: notice.textContent.trim()
         };
       })()`);
       checks.push(
         check(
-          "rtl.toasts",
-          toastRtl.dir === "rtl" &&
-            toastRtl.top >= 0 &&
-            toastRtl.top < toastRtl.innerHeight / 2 &&
-            toastRtl.left >= 0 &&
-            toastRtl.left <= 40 &&
-            toastRtl.innerWidth - toastRtl.right > toastRtl.innerWidth / 2 &&
-            /[\u0600-\u06FF]/.test(toastRtl.text),
+          "rtl.feedback",
+          feedbackRtl.dir === "rtl" &&
+            feedbackRtl.direction === "rtl" &&
+            feedbackRtl.left >= 0 &&
+            feedbackRtl.right <= feedbackRtl.innerWidth &&
+            feedbackRtl.toolbarBottom != null &&
+            feedbackRtl.top >= feedbackRtl.toolbarBottom - 1 &&
+            /[\u0600-\u06FF]/.test(feedbackRtl.text),
           {
             phase: 5,
             expected:
-              "a toast mirrors to the top leading corner in RTL and keeps its Arabic copy",
-            actual: toastRtl,
-            selector: ".toast-viewport",
-            target: "src/components/ToastViewport.tsx",
+              "an action's result stays inline under the toolbar in RTL, inside the page, with Arabic copy",
+            actual: feedbackRtl,
+            selector: ".apps-stale",
+            target: "src/features/apps/AppsPage.tsx",
           },
         ),
       );
       await page.evaluate(
-        `document.querySelectorAll('.toast button').forEach(function(button){ button.click(); })`,
+        `document.querySelectorAll('.apps-stale button').forEach(function(button){ button.click(); })`,
       );
       await sleep(350);
     } else {
       checks.push(
-        skipped("rtl.toasts", {
+        skipped("rtl.feedback", {
           phase: 5,
-          detail: "the applications refresh did not raise a toast",
-          target: "src/components/ToastViewport.tsx",
+          detail: "the applications refresh did not raise an inline result",
+          target: "src/features/apps/AppsPage.tsx",
         }),
       );
     }
@@ -6947,13 +6996,6 @@ function listedRecentRows(page) {
   )`);
 }
 
-function visibleToastText(page) {
-  return page.evaluate(`(function(){
-    var viewport = document.querySelector('.toast-viewport');
-    return viewport ? viewport.textContent : '';
-  })()`);
-}
-
 /**
  * Attaches a disk image and ejects it again: the home disk list and a change
  * notice must follow without navigating or reloading. Opt-in because it mounts
@@ -7036,7 +7078,6 @@ export async function volumesSuite(page) {
       attached.match(/\/Volumes\/[^\n]+$/m)?.[0].trim() ?? `/Volumes/${label}`;
 
     const appeared = await waitForListedVolume(page, label, true);
-    const mountNotice = await visibleToastText(page);
     checks.push(
       check(
         "volumes.probe-absent",
@@ -7056,17 +7097,6 @@ export async function volumesSuite(page) {
         selector: ".disk-volume-name",
         target: "src-tauri/src/volumes.rs",
       }),
-      check(
-        "volumes.mount-notice",
-        mountNotice.includes(label) && /connected/i.test(mountNotice),
-        {
-          phase: 2,
-          expected: "a connected notice names the volume",
-          actual: mountNotice,
-          selector: ".toast-viewport",
-          target: "src/app/App.tsx",
-        },
-      ),
     );
 
     const started = await appCommand(page, "scan_start", {
@@ -7216,7 +7246,6 @@ export async function volumesSuite(page) {
     mountPoint = null;
 
     const disappeared = await waitForListedVolume(page, label, false);
-    const unmountNotice = await visibleToastText(page);
     const detachedRow = await waitForRecentRun(page, ejected);
     checks.push(
       check("volumes.unmount-detected", disappeared, {
@@ -7226,17 +7255,6 @@ export async function volumesSuite(page) {
         selector: ".disk-volume-name",
         target: "src-tauri/src/volumes.rs",
       }),
-      check(
-        "volumes.unmount-notice",
-        unmountNotice.includes(label) && /disconnected/i.test(unmountNotice),
-        {
-          phase: 2,
-          expected: "a disconnected notice names the volume",
-          actual: unmountNotice,
-          selector: ".toast-viewport",
-          target: "src/app/App.tsx",
-        },
-      ),
       check("volumes.run-returns-when-ejected", detachedRow, {
         phase: 5,
         expected:
@@ -8674,18 +8692,17 @@ async function desktopSelectionChecks(page) {
   await sleep(250);
   await page.keyboard.press(`${primaryMod()}+Shift+c`);
   await sleep(700);
-  const copiedToast = await page.evaluate(`(function(){
-    return Array.prototype.slice
-      .call(document.querySelectorAll(".toast"))
-      .map(function (toast) { return toast.textContent.trim(); })
-      .join(" | ");
+  const copiedNotice = await page.evaluate(`(function(){
+    var notice = document.querySelector('.page-feedback .notice');
+    return notice ? notice.textContent.replace(/\\s+/g, ' ').trim() : '';
   })()`);
   checks.push(
-    check("edit.copy-path-shortcut", /copied/i.test(copiedToast), {
+    check("edit.copy-path-shortcut", /copied/i.test(copiedNotice), {
       phase: 2,
-      expected: "Shift+Cmd/Ctrl+C copies the selection's path",
-      actual: copiedToast,
-      selector: ".toast",
+      expected:
+        "Shift+Cmd/Ctrl+C copies the selection's path and reports it inline",
+      actual: copiedNotice,
+      selector: ".page-feedback .notice",
       target: "src/features/scan/ScanPage.tsx",
     }),
   );
@@ -10858,97 +10875,6 @@ export async function runtimesSuite(page) {
             target: "src/features/runtimes/RuntimesPanel.tsx",
           }),
     );
-
-    // Toasts dock at the window's top trailing corner, clear of the page
-    // footer, so a selection bar's primary action stays reachable.
-    const toastScanId = firstScanId();
-    if (toastScanId) {
-      await goRoute(page, `#/scan/${toastScanId}?tab=results`, ".scan-tabs");
-      await page.click("#scan-tab-results").catch(() => {});
-      await sleep(250);
-      await page.evaluate(`(function(){
-        var row = document.querySelector('.child-main');
-        if (row) { row.focus(); row.click(); }
-      })()`);
-      await sleep(200);
-      await page.keyboard.press(`${primaryMod()}+Shift+c`);
-      await sleep(250);
-      await goRoute(page, "#/runtimes", ".runtimes-page");
-      await sleep(400);
-      const toastFit = await page.evaluate(`(function(){
-        var toast = document.querySelector('.toast');
-        var bar = document.querySelector('.selection-bar');
-        var primary = bar ? bar.querySelector('.button.primary') : null;
-        var viewport = document.querySelector('.toast-viewport');
-        var box = function(el){
-          if (!el) return null;
-          var r = el.getBoundingClientRect();
-          return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) };
-        };
-        var overlap = function(a, b){
-          return !!a && !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-        };
-        var toastBox = box(toast);
-        var barBox = box(bar);
-        var primaryBox = box(primary);
-        return {
-          toast: toastBox,
-          bar: barBox,
-          primary: primaryBox,
-          viewport: { width: innerWidth, height: innerHeight },
-          topInset: toastBox ? toastBox.top : null,
-          trailingInset: toastBox ? innerWidth - toastBox.right : null,
-          coversPrimary: overlap(toastBox, primaryBox),
-          coversBar: overlap(toastBox, barBox),
-          anchored: viewport
-            ? getComputedStyle(viewport).insetBlockStart
-            : null
-        };
-      })()`);
-      if (toastFit.toast && toastFit.bar) {
-        checks.push(
-          check(
-            "runtimes.toast-top-trailing",
-            toastFit.topInset != null &&
-              toastFit.topInset < toastFit.viewport.height / 2 &&
-              toastFit.trailingInset != null &&
-              toastFit.trailingInset >= 0 &&
-              toastFit.trailingInset <= 40 &&
-              !toastFit.coversPrimary &&
-              !toastFit.coversBar,
-            {
-              phase: 5,
-              expected:
-                "a toast docks at the top trailing corner of the window, at most 40px in, clear of the selection footer",
-              actual: toastFit,
-              selector: ".toast-viewport",
-              target: "src/components/ToastViewport.tsx",
-            },
-          ),
-        );
-        await page.evaluate(
-          `document.querySelectorAll('.toast button').forEach(function(button){ button.click(); })`,
-        );
-        await sleep(400);
-      } else {
-        checks.push(
-          skipped("runtimes.toast-top-trailing", {
-            phase: 5,
-            detail:
-              "the scan copy toast or the selection footer did not render",
-            target: "src/components/ToastViewport.tsx",
-          }),
-        );
-      }
-    } else {
-      checks.push(
-        skipped("runtimes.toast-top-trailing", {
-          phase: 5,
-          detail: "no seeded scan to copy a path from",
-          target: "src/components/ToastViewport.tsx",
-        }),
-      );
-    }
 
     const reviewReady =
       layout.checked > 0 &&

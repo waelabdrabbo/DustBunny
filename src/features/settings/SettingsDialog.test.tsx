@@ -23,6 +23,7 @@ import SettingsDialog from "./SettingsDialog";
 
 const feed = vi.hoisted(() => ({
   settingsFails: true,
+  settingsSetFails: false,
   savedSettings: [] as Settings[],
   openedUrls: [] as string[],
   shortcut: {
@@ -120,6 +121,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return settings;
       },
       settingsSet: async (next: Settings) => {
+        if (feed.settingsSetFails) throw new Error("disk full");
         feed.savedSettings.push(next);
         return next;
       },
@@ -193,6 +195,7 @@ describe("SettingsDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     feed.settingsFails = true;
+    feed.settingsSetFails = false;
     feed.savedSettings = [];
     feed.shortcut = {
       supported: true,
@@ -665,11 +668,23 @@ describe("SettingsDialog", () => {
     );
 
     expect(feed.notificationTests).toBe(1);
-    await waitFor(() =>
-      expect(useAppStore.getState().toasts.at(-1)?.title).toBe(
-        "Test notification sent",
-      ),
-    );
+    expect(
+      await screen.findByText("Test notification sent"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a save failure in the head and shows its detail inline", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    feed.settingsSetFails = true;
+    renderPage();
+
+    const group = await screen.findByRole("group", { name: "Theme" });
+    await user.click(within(group).getByRole("button", { name: "Dark" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not save settings.");
+    expect(alert).toHaveTextContent("disk full");
   });
 
   it("maps every cleanup reminder choice to its day count", async () => {

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,9 @@ import CleanupHistory from "./CleanupHistory";
 const mockApi = vi.hoisted(() => ({
   cleanupActivity: vi.fn(),
   cleanupJournal: vi.fn(),
+  pickSaveFile: vi.fn(),
+  cleanupJournalExport: vi.fn(),
+  revealPath: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -30,6 +33,14 @@ describe("CleanupHistory", () => {
       session_count: 2,
       last_at: "2026-11-24T12:00:00Z",
     });
+    mockApi.pickSaveFile.mockResolvedValue("/tmp/history.csv");
+    mockApi.cleanupJournalExport.mockResolvedValue({
+      rows: 2,
+      bytes_written: 120,
+      format: "csv",
+      path: "/tmp/history.csv",
+    });
+    mockApi.revealPath.mockResolvedValue(undefined);
     mockApi.cleanupJournal.mockResolvedValue({
       total: 2,
       has_more: false,
@@ -79,5 +90,48 @@ describe("CleanupHistory", () => {
     expect(
       await screen.findByText("/Users/me/Library/Caches/app"),
     ).toBeInTheDocument();
+  });
+
+  it("reports an export in the dialog with a Reveal action", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CleanupHistory open onOpenChange={() => {}} locale="en" />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    const status = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".floating-callout");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toHaveTextContent("Report exported");
+    expect(status).toHaveTextContent(/2.*rows/);
+    fireEvent.click(status.querySelector(".floating-callout-action")!);
+    expect(mockApi.revealPath).toHaveBeenCalledWith("/tmp/history.csv");
+  });
+
+  it("keeps an export failure in the dialog with its detail", async () => {
+    const user = userEvent.setup();
+    mockApi.cleanupJournalExport.mockRejectedValue(new Error("disk is full"));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CleanupHistory open onOpenChange={() => {}} locale="en" />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("disk is full");
   });
 });

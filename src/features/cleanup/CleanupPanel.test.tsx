@@ -21,6 +21,7 @@ import type {
   Settings,
 } from "@/lib/types";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { FeedbackProvider } from "@/lib/feedback";
 import CleanupPanel from "./CleanupPanel";
 
 const apiMock = vi.hoisted(() => ({
@@ -38,6 +39,9 @@ const apiMock = vi.hoisted(() => ({
   duplicatesApplyRule: vi.fn(),
   duplicatesCancel: vi.fn(),
   duplicatesCached: vi.fn().mockResolvedValue(null),
+  cleanupIgnoreAdd: vi.fn(),
+  cleanupIgnoreRemove: vi.fn(),
+  reclaimEvictCloud: vi.fn(),
   onDuplicatesProgress: vi.fn(),
   trashInfo: vi.fn(),
   trashOverview: vi.fn(),
@@ -66,6 +70,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
       duplicatesApplyRule: apiMock.duplicatesApplyRule,
       duplicatesCancel: apiMock.duplicatesCancel,
       duplicatesCached: apiMock.duplicatesCached,
+      cleanupIgnoreAdd: apiMock.cleanupIgnoreAdd,
+      cleanupIgnoreRemove: apiMock.cleanupIgnoreRemove,
+      reclaimEvictCloud: apiMock.reclaimEvictCloud,
       trashInfo: apiMock.trashInfo,
       trashOverview: apiMock.trashOverview,
       mediaThumbnail: apiMock.mediaThumbnail,
@@ -287,8 +294,10 @@ function renderPanel() {
   });
   render(
     <QueryClientProvider client={client}>
-      <CleanupPanel scanId="scan-1" />
-      <ConfirmDialog />
+      <FeedbackProvider>
+        <CleanupPanel scanId="scan-1" />
+        <ConfirmDialog />
+      </FeedbackProvider>
     </QueryClientProvider>,
   );
 }
@@ -669,7 +678,11 @@ describe("CleanupPanel", () => {
     fireEvent.click(keptCheckbox);
     expect(keptCheckbox).toBeChecked();
 
-    fireEvent.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const reviewButton = screen.getByRole("button", {
+      name: "Review cleanup",
+    });
+    expect(reviewButton).toHaveClass("primary", "small");
+    fireEvent.click(reviewButton);
     expect(
       await screen.findByText(/Every copy in a duplicate group is selected/),
     ).toBeInTheDocument();
@@ -1257,6 +1270,82 @@ describe("CleanupPanel", () => {
     expect(
       await screen.findByLabelText("Select for cleanup old.log"),
     ).toBeChecked();
+  });
+
+  it("reports an ignored path in the ledger line with an undo", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupIgnoreAdd.mockResolvedValue(settings);
+    apiMock.cleanupIgnoreRemove.mockResolvedValue(settings);
+    renderPanel();
+
+    const checkbox = await screen.findByLabelText(
+      "Select for cleanup archive-a.mov",
+    );
+    const row = checkbox.closest('[role="listitem"]')!;
+    fireEvent.contextMenu(row.firstElementChild!);
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Ignore this path" }),
+    );
+
+    const notice = await waitFor(() => {
+      const node = document.querySelector(".floating-callout");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("Path added to protected list");
+    expect(notice).toHaveTextContent("/fixture/dupes/archive-a.mov");
+    expect(apiMock.cleanupIgnoreAdd).toHaveBeenCalledWith(
+      "/fixture/dupes/archive-a.mov",
+    );
+
+    fireEvent.click(within(notice).getByText("Undo"));
+    await waitFor(() =>
+      expect(apiMock.cleanupIgnoreRemove).toHaveBeenCalledWith(
+        "/fixture/dupes/archive-a.mov",
+      ),
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".floating-callout")).toBeNull(),
+    );
+  });
+
+  it("reports a failed cloud eviction in the ledger", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "cloud_local_copies",
+            label: "Downloaded cloud copies",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 0,
+          },
+        ],
+        items: [
+          item({
+            node_id: 11,
+            category: "cloud_local_copies",
+            name: "cloud.mov",
+            path: "/fixture/cloud.mov",
+          }),
+        ],
+      }),
+    );
+    apiMock.reclaimEvictCloud.mockRejectedValue(new Error("eviction failed"));
+    renderPanel();
+
+    await user.click(
+      await screen.findByLabelText("Select for cleanup cloud.mov"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Evict local copies" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("inline-feedback");
+    expect(alert).toHaveTextContent("Could not evict cloud copies");
+    expect(alert).toHaveTextContent("eviction failed");
   });
 });
 

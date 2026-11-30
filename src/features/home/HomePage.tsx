@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
@@ -22,7 +22,8 @@ import {
   formatRelative,
   signedText,
 } from "@/lib/format";
-import { useAppStore } from "@/lib/store";
+import { useFeedback } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
@@ -77,6 +78,7 @@ import TextButton from "@/components/TextButton";
 import RetryAction from "@/components/RetryAction";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
+import RowFeedback from "@/components/RowFeedback";
 import PageHeader from "@/components/PageHeader";
 import SectionHeading from "@/components/SectionHeading";
 import SizeFigure from "@/components/SizeFigure";
@@ -139,7 +141,7 @@ export default function HomePage() {
   const rescan = useRescan();
   const { openOrigin } = useRemoteScan();
   const { scan, choose, choosing } = useStartScan();
-  const toast = useAppStore((state) => state.toast);
+  const rows = useRowFeedback<string>();
   const [remoteOpen, setRemoteOpen] = useState(false);
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
@@ -208,12 +210,12 @@ export default function HomePage() {
     }
   };
 
-  const reveal = (path: string) => {
+  const reveal = (scanId: string, path: string) => {
     void api.revealPath(path).catch((error) =>
-      toast({
+      rows.report(scanId, {
+        tone: "error",
         title: t("errors.pathMissing"),
         message: errorMessage(error),
-        tone: "danger",
       }),
     );
   };
@@ -226,34 +228,6 @@ export default function HomePage() {
       );
     }
   }, [info.data?.startup_scan, info.data?.startup_tab, navigate]);
-
-  useEffect(() => {
-    if (!info.data?.startup_path) return;
-    // Let the global scan event listeners mount before auto-starting.
-
-    let active = true;
-    const startupPath = info.data.startup_path;
-    const timer = window.setTimeout(() => {
-      void api
-        .startScan({ roots: [startupPath], save: true })
-        .then((summary) => {
-          if (active) navigate(`/scan/${summary.id}`);
-        })
-        .catch((error) => {
-          if (active) {
-            useAppStore.getState().toast({
-              title: t("errors.scanStart"),
-              message: errorMessage(error),
-              tone: "danger",
-            });
-          }
-        });
-    }, 700);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [info.data?.startup_path, navigate, t]);
 
   const revealLabel = useRevealLabel();
   const { containerRef: recentRef, onKeyDown: onRecentKeyDown } =
@@ -358,7 +332,7 @@ export default function HomePage() {
               {
                 label: revealLabel,
                 disabled: !path,
-                onSelect: () => reveal(path),
+                onSelect: () => reveal(scan.id, path),
               },
               {
                 label: t("shortcuts.copyPath"),
@@ -367,16 +341,21 @@ export default function HomePage() {
               },
             ];
             return (
-              <RecentRow
-                key={scan.id}
-                scan={scan}
-                previous={previous}
-                locale={locale}
-                volumes={volumes.data}
-                reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
-                menuItems={menuItems}
-                onOpen={() => openScan(scan)}
-              />
+              <Fragment key={scan.id}>
+                <RecentRow
+                  scan={scan}
+                  previous={previous}
+                  locale={locale}
+                  volumes={volumes.data}
+                  reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
+                  menuItems={menuItems}
+                  onOpen={() => openScan(scan)}
+                />
+                <RowFeedback
+                  feedback={rows.items.get(scan.id) ?? null}
+                  onDismiss={() => rows.clear(scan.id)}
+                />
+              </Fragment>
             );
           })}
         </div>
@@ -438,6 +417,10 @@ export default function HomePage() {
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
         />
+      ) : null}
+
+      {info.data?.startup_path ? (
+        <StartupScan path={info.data.startup_path} />
       ) : null}
 
       {isTauri() ? (
@@ -962,6 +945,40 @@ function RecentRow({
       </button>
     </ContextMenu>
   );
+}
+
+/** Starts the scan the app was launched with, once the page frame is mounted. */
+function StartupScan({ path }: { path: string }) {
+  const { notify } = useFeedback();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    // Let the global scan event listeners mount before auto-starting.
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api
+        .startScan({ roots: [path], save: true })
+        .then((summary) => {
+          if (active) navigate(`/scan/${summary.id}`);
+        })
+        .catch((error) => {
+          if (active) {
+            notify({
+              tone: "error",
+              title: t("errors.scanStart"),
+              message: errorMessage(error),
+            });
+          }
+        });
+    }, 700);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [navigate, notify, path, t]);
+
+  return null;
 }
 
 function baseName(path: string): string {

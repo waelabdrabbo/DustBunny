@@ -280,6 +280,8 @@ export interface ScanSummary {
   meta: SnapshotMeta | null;
   coverage_summary: CoverageSummary | null;
   error: string | null;
+  /** The error's kind code, e.g. `permission_denied`; absent from older builds. */
+  error_code?: string | null;
   live: LiveStateMeta;
   saved: boolean;
   created_at: string | null;

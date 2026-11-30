@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -43,6 +43,8 @@ import {
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore } from "@/lib/store";
+import { useFeedbackState } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import { usePresence } from "@/lib/usePresence";
 import SearchField from "@/components/SearchField";
 import ProgressBar from "@/components/ProgressBar";
@@ -57,6 +59,8 @@ import {
 } from "@/lib/recentSearches";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
+import RowFeedback from "@/components/RowFeedback";
+import SectionFeedback from "@/components/SectionFeedback";
 import type {
   HistoryEntry,
   IndexStatus,
@@ -107,7 +111,8 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const searchSourceHint = useAppStore((state) => state.searchSourceHint);
   const searchFolder = useAppStore((state) => state.searchFolder);
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
+  const rows = useRowFeedback<number>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
@@ -377,10 +382,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
       setSource("index");
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("search-index", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -395,10 +400,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
       void queryClient.invalidateQueries({ queryKey: ["search"] });
     },
     onError: (error) =>
-      toast({
+      feedback.notifySection("search-index", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(error),
-        tone: "danger",
       }),
   });
 
@@ -431,10 +436,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     try {
       await api.openPath(hit.path);
     } catch (error) {
-      toast({
+      rows.report(hit.node_id, {
+        tone: "error",
         title: t("errors.pathMissing"),
         message: errorMessage(error),
-        tone: "danger",
       });
     }
   };
@@ -444,10 +449,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     try {
       await api.revealPath(hit.path);
     } catch (error) {
-      toast({
+      rows.report(hit.node_id, {
+        tone: "error",
         title: t("errors.pathMissing"),
         message: errorMessage(error),
-        tone: "danger",
       });
     }
   };
@@ -510,7 +515,11 @@ function SearchOverlayContent({ open }: { open: boolean }) {
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <DialogShell className="search-dialog" onKeyDown={onKeyDown}>
+      <DialogShell
+        className="search-dialog"
+        feedback={feedback}
+        onKeyDown={onKeyDown}
+      >
         <Dialog.Title className="sr-only">{t("search.launcher")}</Dialog.Title>
         <div
           className={cn("search-bar", entry === "keyboard" && "is-keyboard")}
@@ -573,6 +582,8 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             ]}
           />
         </div>
+
+        <SectionFeedback anchor="search-index" />
 
         {scope && source === "scan" ? (
           <div className="search-scope">
@@ -931,46 +942,52 @@ function SearchOverlayContent({ open }: { open: boolean }) {
                 },
               ];
               return (
-                <ContextMenu key={hit.node_id} items={menuItems}>
-                  <div
-                    id={`search-hit-${hit.node_id}`}
-                    className={cn(
-                      "search-result",
-                      index === active && "is-active",
-                    )}
-                    role="option"
-                    aria-selected={index === active}
-                    onMouseEnter={() => {
-                      navByKeyboardRef.current = false;
-                      setActive(index);
-                    }}
-                    onClick={() => void openHit(hit)}
-                  >
-                    <RowMark
+                <Fragment key={hit.node_id}>
+                  <ContextMenu items={menuItems}>
+                    <div
+                      id={`search-hit-${hit.node_id}`}
                       className={cn(
-                        "search-result-icon",
-                        hit.is_dir && "folder",
+                        "search-result",
+                        index === active && "is-active",
                       )}
-                      tile
-                      size="md"
+                      role="option"
+                      aria-selected={index === active}
+                      onMouseEnter={() => {
+                        navByKeyboardRef.current = false;
+                        setActive(index);
+                      }}
+                      onClick={() => void openHit(hit)}
                     >
-                      <Icon size={15} />
-                    </RowMark>
-                    <span className="search-result-copy">
-                      <span className="search-result-name" dir="auto">
-                        {hit.name}
+                      <RowMark
+                        className={cn(
+                          "search-result-icon",
+                          hit.is_dir && "folder",
+                        )}
+                        tile
+                        size="md"
+                      >
+                        <Icon size={15} />
+                      </RowMark>
+                      <span className="search-result-copy">
+                        <span className="search-result-name" dir="auto">
+                          {hit.name}
+                        </span>
+                        <span className="search-result-path" dir="ltr">
+                          {hit.path}
+                        </span>
                       </span>
-                      <span className="search-result-path" dir="ltr">
-                        {hit.path}
-                      </span>
-                    </span>
-                    <SizeFigure
-                      className="search-result-figures"
-                      value={formatBytes(hit.allocated, i18n.language)}
-                      caption={t(kindKey(hit))}
-                    />
-                  </div>
-                </ContextMenu>
+                      <SizeFigure
+                        className="search-result-figures"
+                        value={formatBytes(hit.allocated, i18n.language)}
+                        caption={t(kindKey(hit))}
+                      />
+                    </div>
+                  </ContextMenu>
+                  <RowFeedback
+                    feedback={rows.items.get(hit.node_id) ?? null}
+                    onDismiss={() => rows.clear(hit.node_id)}
+                  />
+                </Fragment>
               );
             })}
             {hits.length === 0 && !search.isLoading ? (

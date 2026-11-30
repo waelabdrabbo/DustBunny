@@ -19,6 +19,8 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   historyError: null as Error | null,
+  keepTree: vi.fn(),
+  revealPath: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -33,6 +35,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return feed.history;
       },
       volumes: async () => feed.volumes,
+      historyKeepTree: feed.keepTree,
+      revealPath: feed.revealPath,
     },
   };
 });
@@ -118,6 +122,8 @@ describe("HistoryDialog", () => {
     feed.history = [];
     feed.volumes = [];
     feed.historyError = null;
+    feed.keepTree.mockReset();
+    feed.revealPath.mockReset();
   });
 
   it("names a whole-volume record by its volume instead of its mount", async () => {
@@ -336,5 +342,42 @@ describe("HistoryDialog", () => {
     );
     expect(rows[0]).toHaveTextContent("/Users/me/Downloads");
     expect(more).toHaveFocus();
+  });
+
+  it("reports a retained tree on the row it was kept for", async () => {
+    feed.history = twoLocations();
+    feed.keepTree.mockResolvedValue({ keep_tree: true, tree_bytes: 5 * GB });
+    renderHistory();
+    const rows = await historyRows();
+
+    fireEvent.pointerDown(moreButton(rows[1]!), { button: 0 });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Keep tree for exact diff" }),
+    );
+
+    const title = await screen.findByText("Tree retained for exact diffs", {
+      ignore: false,
+    });
+    const feedback = title.closest(".floating-callout");
+    expect(feedback).not.toBeNull();
+    expect(rows[1]!.nextElementSibling).toHaveClass("floating-callout-mark");
+    expect(plain(feedback as HTMLElement)).toContain("5 GB");
+  });
+
+  it("reports a failed reveal on the row's own line", async () => {
+    feed.history = twoLocations();
+    feed.revealPath.mockRejectedValue(new Error("gone"));
+    renderHistory();
+    const rows = await historyRows();
+
+    fireEvent.contextMenu(rows[0]!);
+    const items = await screen.findAllByRole("menuitem");
+    fireEvent.click(items[1]!);
+
+    const message = await screen.findByText("gone");
+    const feedback = message.closest(".row-feedback");
+    expect(feedback).not.toBeNull();
+    expect(feedback?.previousElementSibling).toBe(rows[0]);
+    expect(feedback).toHaveTextContent("That path no longer exists.");
   });
 });

@@ -6,10 +6,12 @@ import {
   FolderOpenIcon,
   PackageIcon,
   WarningIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -35,6 +37,7 @@ import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import { ReviewPath } from "@/components/Review";
 import SearchField from "@/components/SearchField";
+import SectionFeedback from "@/components/SectionFeedback";
 import SelectionBar from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
@@ -44,7 +47,11 @@ import Toolbar from "@/components/Toolbar";
 export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedback();
+  const leftoversNotice = useAppStore((state) => state.appsLeftoversNotice);
+  const clearLeftoversNotice = useAppStore(
+    (state) => state.clearAppsLeftoversNotice,
+  );
   const queryClient = useQueryClient();
   const revealLabel = useRevealLabel();
   const [search, setSearch] = useState("");
@@ -89,10 +96,10 @@ export function OrphanedLeftoversView() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) =>
-      toast({
+      feedback.notifySection("apps.leftovers", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -219,6 +226,28 @@ export function OrphanedLeftoversView() {
             {query.isFetching ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
           </IconButton>
         </Toolbar>
+        <SectionFeedback className="apps-stale" anchor="apps.leftovers" />
+        {leftoversNotice ? (
+          <Notice
+            variant="inline"
+            tone="neutral"
+            icon={PackageIcon}
+            className="apps-stale"
+            title={t("apps.smartDeleteTitle", { name: leftoversNotice.app })}
+            actions={
+              <IconButton
+                type="button"
+                size="sm"
+                label={t("common.dismiss")}
+                onClick={() => clearLeftoversNotice()}
+              >
+                <XIcon />
+              </IconButton>
+            }
+          >
+            {t("apps.smartDeleteBody", { count: leftoversNotice.count })}
+          </Notice>
+        ) : null}
         <div className="apps-maint-scroll">
           {query.isPending ? (
             <LoadingState
@@ -438,7 +467,7 @@ export function AppSpaceToolsDialog({
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const toast = useAppStore((state) => state.toast);
+  const feedback = useFeedbackState();
   const deleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
   const shownApp = useHeldValue(Boolean(app), app);
@@ -480,10 +509,10 @@ export function AppSpaceToolsDialog({
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
     },
     onError: (err) =>
-      toast({
+      feedback.notifySection("apps.spaceTools.thin", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -508,10 +537,10 @@ export function AppSpaceToolsDialog({
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
     },
     onError: (err) =>
-      toast({
+      feedback.notifySection("apps.spaceTools.lproj", {
+        tone: "error",
         title: t("errors.generic"),
         message: errorMessage(err),
-        tone: "danger",
       }),
   });
 
@@ -541,6 +570,7 @@ export function AppSpaceToolsDialog({
           }
           description={shownApp ? t("apps.spaceToolsBody") : undefined}
           className="apps-space-tools-dialog"
+          feedback={feedback}
         >
           {shownApp ? (
             <>
@@ -605,6 +635,7 @@ export function AppSpaceToolsDialog({
                               })}
                             </Button>
                           </div>
+                          <SectionFeedback anchor="apps.spaceTools.thin" />
                         </>
                       ) : (
                         <p className="apps-space-tools-muted">
@@ -639,6 +670,7 @@ export function AppSpaceToolsDialog({
                               {t("apps.lprojAction")}
                             </Button>
                           </div>
+                          <SectionFeedback anchor="apps.spaceTools.lproj" />
                         </>
                       ) : (
                         <p className="apps-space-tools-muted">

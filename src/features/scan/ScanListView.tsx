@@ -11,6 +11,8 @@ import { SortAscendingIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import type { ChartMetric, LayoutNode, NodeRow } from "@/lib/types";
+import { useFeedback, type FeedbackNotice } from "@/lib/feedback";
+import { useRowFeedback } from "@/lib/useRowFeedback";
 import ContextMenu from "@/components/ContextMenu";
 import Select from "@/components/Select";
 import ExtensionListView from "./ExtensionListView";
@@ -26,6 +28,7 @@ import {
   type RowActions,
 } from "./useRowActions";
 import { useRowCarry } from "./useRowCarry";
+import SectionFeedback from "@/components/SectionFeedback";
 
 /** What a full-width scan list gets from its host to act on its rows. */
 export interface ListKit {
@@ -46,6 +49,9 @@ export interface ListKit {
   toggleSort: (field: ListSortField) => void;
   /** Rows come from full folder listings rather than the chart's slice. */
   complete: boolean;
+  /** The inline report of each row that has one. */
+  feedback: ReadonlyMap<number, import("@/lib/feedback").FeedbackItem>;
+  clearRowFeedback: (id: number) => void;
 }
 
 interface Props {
@@ -62,7 +68,6 @@ interface Props {
   onHoverId: (id: number | null) => void;
   onSelectionIdsChange: (ids: number[]) => void;
   onFocus: (id: number) => void;
-  onReveal: (path: string) => void;
   sort: ListSort;
   onToggleSort: (field: ListSortField) => void;
   complete: boolean;
@@ -117,20 +122,28 @@ export default function ScanListView({
   onHoverId,
   onSelectionIdsChange,
   onFocus,
-  onReveal,
   sort,
   onToggleSort,
   complete,
   matches,
   trayContainer,
 }: Props) {
+  const feedback = useFeedback();
+  const rowFeedback = useRowFeedback<number>();
+  const onRowFeedback = useCallback(
+    (rows: readonly NodeRow[], notice: FeedbackNotice) => {
+      if (rows.length === 1) rowFeedback.report(rows[0]!.id, notice);
+      else feedback.notifySection("scan-list", notice);
+    },
+    [feedback, rowFeedback],
+  );
   const actions = useRowActions({
     scanId,
     metric,
     locale,
     readOnly,
     onFocus,
-    onReveal,
+    onFeedback: onRowFeedback,
   });
   const queued = useQueuedRows(scanId);
   const addQueued = useTrashQueue((state) => state.add);
@@ -193,10 +206,13 @@ export default function ScanListView({
     sort,
     toggleSort: onToggleSort,
     complete,
+    feedback: rowFeedback.items,
+    clearRowFeedback: rowFeedback.clear,
   };
 
   return (
     <>
+      <SectionFeedback anchor="scan-list" />
       <ContextMenu items={menuItems}>
         <div
           className="scan-list-host"

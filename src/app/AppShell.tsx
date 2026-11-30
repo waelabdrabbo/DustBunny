@@ -20,8 +20,8 @@ import HelpDialog from "@/features/help/HelpDialog";
 import ShortcutSheet from "@/features/help/ShortcutSheet";
 import SettingsDialog from "@/features/settings/SettingsDialog";
 import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
-import ToastViewport from "@/components/ToastViewport";
 import IconButton from "@/components/IconButton";
+import Tooltip from "@/components/Tooltip";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -68,6 +68,8 @@ export default function AppShell({ version }: Props) {
   const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
   const settingsOpen = useAppStore((state) => state.settingsSection !== null);
   const openSettings = useAppStore((state) => state.openSettings);
+  const availableUpdate = useAppStore((state) => state.availableUpdate);
+  const gearMarksUpdate = collapsed && availableUpdate !== null;
   const helpOpen = useAppStore((state) => state.helpOpen);
   const openHelp = useAppStore((state) => state.openHelp);
   const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
@@ -150,10 +152,19 @@ export default function AppShell({ version }: Props) {
           </button>
           <button
             type="button"
-            className={cn("rail-link", settingsOpen && "is-active")}
+            className={cn(
+              "rail-link",
+              settingsOpen && "is-active",
+              gearMarksUpdate && "has-update",
+            )}
+            aria-label={
+              gearMarksUpdate
+                ? `${t("nav.settings")} · ${t("settings.updateAvailable")}`
+                : undefined
+            }
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
-            onClick={() => openSettings()}
+            onClick={() => openSettings(gearMarksUpdate ? "about" : undefined)}
           >
             <GearSixIcon size={18} weight="duotone" aria-hidden="true" />
             <span>{t("nav.settings")}</span>
@@ -169,7 +180,26 @@ export default function AppShell({ version }: Props) {
               <KeyboardIcon size={18} weight="duotone" aria-hidden="true" />
               <span>{t("help.shortcutsTitle")}</span>
             </button>
-            <span className="rail-version">v{version}</span>
+            {availableUpdate ? (
+              <Tooltip
+                label={t("settings.updateAvailable")}
+                value={`DustBunny ${availableUpdate}`}
+              >
+                <button
+                  type="button"
+                  className="rail-version has-update"
+                  aria-label={`v${version} · ${t("settings.updateAvailable")}`}
+                  tabIndex={collapsed ? -1 : undefined}
+                  aria-hidden={collapsed || undefined}
+                  onClick={() => openSettings("about")}
+                >
+                  v{version}
+                  <span className="rail-update-dot" aria-hidden="true" />
+                </button>
+              </Tooltip>
+            ) : (
+              <span className="rail-version">v{version}</span>
+            )}
           </div>
         </div>
       </aside>
@@ -185,7 +215,6 @@ export default function AppShell({ version }: Props) {
       <HelpDialog />
       <SettingsDialog />
       <DropOverlay active={dragging} />
-      <ToastViewport />
     </div>
   );
 }

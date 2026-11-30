@@ -3,13 +3,20 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { useSurfaceFeedback, type FeedbackApi } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import type { ScanOrigin, ScanSummary, StartSource } from "@/lib/types";
 
-export function useRemoteScan() {
+/**
+ * Starts a remote scan and reports a failure in the surface that asked for it.
+ * A caller that renders its own dialog shell sits above that shell's provider,
+ * so it passes the slot it owns instead of relying on the nearest one.
+ */
+export function useRemoteScan(scope?: FeedbackApi) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const surface = useSurfaceFeedback();
+  const feedback = scope ?? surface;
   const pending = useRef(false);
 
   const start = useCallback(
@@ -21,17 +28,17 @@ export function useRemoteScan() {
         navigate(`/scan/${summary.id}`);
         return summary;
       } catch (error) {
-        toast({
+        feedback.notify({
+          tone: "error",
           title: t("errors.scanStart"),
           message: errorMessage(error),
-          tone: "danger",
         });
         return null;
       } finally {
         pending.current = false;
       }
     },
-    [navigate, t, toast],
+    [feedback, navigate, t],
   );
 
   const openOrigin = useCallback(

@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import RowFeedback from "@/components/RowFeedback";
 import { useTranslation } from "react-i18next";
 import {
   CaretRightIcon,
@@ -424,6 +425,7 @@ function ExtensionTable({
                     aria-selected={isSelected}
                     data-index={vRow.index}
                     data-name={label}
+                    ref={virtualizer.measureElement}
                     className={cn("pro-table-row", isSelected && "is-selected")}
                     style={position}
                     onClick={(event) =>
@@ -496,6 +498,7 @@ function ExtensionTable({
                   aria-keyshortcuts={kit.readOnly ? undefined : "Delete"}
                   data-index={vRow.index}
                   data-name={row.name}
+                  ref={virtualizer.measureElement}
                   className={cn(
                     "pro-table-row",
                     isSelected && "is-selected",
@@ -564,6 +567,10 @@ function ExtensionTable({
                         )
                       : "—"}
                   </div>
+                  <RowFeedback
+                    feedback={kit.feedback.get(row.id) ?? null}
+                    onDismiss={() => kit.clearRowFeedback(row.id)}
+                  />
                 </div>
               );
             })}
@@ -985,6 +992,12 @@ function ExtensionColumn({
                     />
                   ) : null}
                 </button>
+                {row ? (
+                  <RowFeedback
+                    feedback={kit.feedback.get(row.id) ?? null}
+                    onDismiss={() => kit.clearRowFeedback(row.id)}
+                  />
+                ) : null}
               </li>
             );
           })

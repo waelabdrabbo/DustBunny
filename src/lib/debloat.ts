@@ -84,6 +84,31 @@ export function categoryLabelKey(id: string): string {
   return `debloat.categories.${id}`;
 }
 
+export interface CategoryGroup<T> {
+  category: string;
+  items: T[];
+}
+
+/** Splits items into their categories, keeping first-appearance order. */
+export function groupByCategory<T>(
+  items: readonly T[],
+  categoryOf: (item: T) => string,
+): CategoryGroup<T>[] {
+  const groups: CategoryGroup<T>[] = [];
+  const index = new Map<string, CategoryGroup<T>>();
+  for (const item of items) {
+    const category = categoryOf(item);
+    let group = index.get(category);
+    if (!group) {
+      group = { category, items: [] };
+      index.set(category, group);
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+  return groups;
+}
+
 export function matchesTweak(
   tweak: DebloatTweak,
   query: string,

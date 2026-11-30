@@ -14,6 +14,7 @@ import {
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useListNavigation } from "@/hooks/useListNavigation";
+import RowFeedback from "@/components/RowFeedback";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import { cn, formatBytes, percentOf } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
@@ -444,6 +445,10 @@ function MillerColumn({
                     />
                   ) : null}
                 </button>
+                <RowFeedback
+                  feedback={kit.feedback.get(row.id) ?? null}
+                  onDismiss={() => kit.clearRowFeedback(row.id)}
+                />
               </li>
             );
           })

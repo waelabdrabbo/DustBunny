@@ -12,19 +12,6 @@ import type {
   Theme,
 } from "./types";
 
-export type ToastTone = "neutral" | "success" | "danger";
-export interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
-export interface Toast {
-  id: number;
-  title: string;
-  message?: string;
-  tone: ToastTone;
-  action?: ToastAction;
-}
-
 export type SettingsSection =
   "general" | "scanning" | "cleanup" | "index" | "about";
 
@@ -60,7 +47,10 @@ interface AppUiState {
   activeScanId: string | null;
   cleanupScanId: string | null;
   reconnectOrigin: ScanOrigin | null;
-  toasts: Toast[];
+  /** Leftovers the OS smart-delete found, shown in the Apps leftovers view. */
+  appsLeftoversNotice: { app: string; count: number } | null;
+  /** The newer version the last update check found, if any. */
+  availableUpdate: string | null;
   setTheme: (theme: Theme) => void;
   setLocale: (locale: string) => void;
   setPlatform: (platform: Os) => void;
@@ -83,13 +73,10 @@ interface AppUiState {
   setCleanupScanId: (scanId: string | null) => void;
   openReconnect: (origin: ScanOrigin) => void;
   closeReconnect: () => void;
+  setAppsLeftoversNotice: (notice: { app: string; count: number }) => void;
+  clearAppsLeftoversNotice: () => void;
+  setAvailableUpdate: (version: string | null) => void;
   hydrateFromSettings: (settings: Settings) => void;
-  toast: (toast: Omit<Toast, "id">) => void;
-  dismissToast: (id: number) => void;
-  /** Holds a toast open while the pointer or focus is on it. */
-  pauseToast: (id: number) => void;
-  /** Re-arms the auto-dismiss after a pause. */
-  resumeToast: (id: number) => void;
 }
 
 const storedTheme =
@@ -118,8 +105,7 @@ export function applyTheme(theme: Theme): void {
   localStorage.setItem("dustbunny.theme", theme);
 }
 
-let toastId = 0;
-const toastTimers = new Map<number, number>();
+const AVAILABLE_UPDATE_KEY = "dustbunny.availableUpdate";
 
 export const useAppStore = create<AppUiState>((set, get) => ({
   theme: storedTheme,
@@ -144,7 +130,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   activeScanId: null,
   cleanupScanId: null,
   reconnectOrigin: null,
-  toasts: [],
+  appsLeftoversNotice: null,
+  availableUpdate: localStorage.getItem(AVAILABLE_UPDATE_KEY),
   setTheme: (theme) => {
     applyTheme(theme);
     set({ theme });
@@ -195,6 +182,16 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
   openReconnect: (reconnectOrigin) => set({ reconnectOrigin }),
   closeReconnect: () => set({ reconnectOrigin: null }),
+  setAppsLeftoversNotice: (appsLeftoversNotice) => set({ appsLeftoversNotice }),
+  clearAppsLeftoversNotice: () => set({ appsLeftoversNotice: null }),
+  setAvailableUpdate: (availableUpdate) => {
+    if (availableUpdate) {
+      localStorage.setItem(AVAILABLE_UPDATE_KEY, availableUpdate);
+    } else {
+      localStorage.removeItem(AVAILABLE_UPDATE_KEY);
+    }
+    set({ availableUpdate });
+  },
   hydrateFromSettings: (settings) => {
     const current = get();
     const locale = settings.locale ?? current.locale;
@@ -229,55 +226,6 @@ export const useAppStore = create<AppUiState>((set, get) => ({
       deleteMode: settings.delete_mode,
       liveUpdates: settings.live_updates,
     });
-  },
-  toast: (toast) => {
-    const id = ++toastId;
-    const toasts = [...get().toasts, { ...toast, id }].slice(-4);
-    const kept = new Set(toasts.map((item) => item.id));
-    for (const [entryId, timer] of toastTimers) {
-      if (kept.has(entryId)) continue;
-      window.clearTimeout(timer);
-      toastTimers.delete(entryId);
-    }
-    set({ toasts });
-    toastTimers.set(
-      id,
-      window.setTimeout(() => {
-        toastTimers.delete(id);
-        set((state) => ({
-          toasts: state.toasts.filter((item) => item.id !== id),
-        }));
-      }, 5000),
-    );
-  },
-  dismissToast: (id) => {
-    const timer = toastTimers.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      toastTimers.delete(id);
-    }
-    set((state) => ({
-      toasts: state.toasts.filter((toast) => toast.id !== id),
-    }));
-  },
-  pauseToast: (id) => {
-    const timer = toastTimers.get(id);
-    if (timer === undefined) return;
-    window.clearTimeout(timer);
-    toastTimers.delete(id);
-  },
-  resumeToast: (id) => {
-    if (toastTimers.has(id)) return;
-    if (!get().toasts.some((toast) => toast.id === id)) return;
-    toastTimers.set(
-      id,
-      window.setTimeout(() => {
-        toastTimers.delete(id);
-        set((state) => ({
-          toasts: state.toasts.filter((toast) => toast.id !== id),
-        }));
-      }, 5000),
-    );
   },
 }));
 

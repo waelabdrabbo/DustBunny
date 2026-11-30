@@ -1,9 +1,20 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import {
+  useEffect,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/format";
+import {
+  FeedbackProvider,
+  useFeedback,
+  useFeedbackState,
+  type FeedbackApi,
+} from "@/lib/feedback";
 import { useReturnFocus } from "@/lib/useReturnFocus";
 import DialogCloseButton from "./DialogCloseButton";
 import DialogHeader from "./DialogHeader";
+import InlineFeedback from "./InlineFeedback";
 
 type ContentProps = Omit<
   ComponentPropsWithoutRef<typeof Dialog.Content>,
@@ -18,6 +29,11 @@ interface Props extends ContentProps {
   headerActions?: ReactNode;
   /** A dialog opened by a `Dialog.Trigger` gets Radix's own focus restore. */
   returnFocus?: boolean;
+  /**
+   * The dialog's own slot, for a component that defines its mutations beside
+   * this shell; the shell clears it whenever the dialog closes.
+   */
+  feedback?: FeedbackApi;
   children: ReactNode;
 }
 
@@ -30,6 +46,7 @@ export default function DialogShell({
   description,
   headerActions,
   returnFocus = true,
+  feedback,
   className,
   onOpenAutoFocus,
   onCloseAutoFocus,
@@ -37,6 +54,8 @@ export default function DialogShell({
   ...rest
 }: Props) {
   const focus = useReturnFocus();
+  const owned = useFeedbackState();
+  const scope = feedback ?? owned;
   const describedBy =
     title && !description && !("aria-describedby" in rest)
       ? { "aria-describedby": undefined }
@@ -62,21 +81,36 @@ export default function DialogShell({
           }
         }}
       >
-        {title ? (
-          <DialogHeader
-            title={title}
-            description={description}
-            actions={
-              headerActions === undefined ? (
-                <DialogCloseButton />
-              ) : (
-                headerActions
-              )
-            }
-          />
-        ) : null}
-        {children}
+        <FeedbackProvider value={scope}>
+          {title ? (
+            <DialogHeader
+              title={title}
+              description={description}
+              actions={
+                headerActions === undefined ? (
+                  <DialogCloseButton />
+                ) : (
+                  headerActions
+                )
+              }
+            />
+          ) : null}
+          <DialogFeedback />
+          {children}
+        </FeedbackProvider>
       </Dialog.Content>
     </Dialog.Portal>
+  );
+}
+
+/**
+ * The dialog's own feedback, directly under its title band. It lives inside
+ * the content, which unmounts on close while the shell itself stays mounted.
+ */
+function DialogFeedback() {
+  const { feedback, dismiss, clear } = useFeedback();
+  useEffect(() => clear, [clear]);
+  return (
+    <InlineFeedback variant="dialog" feedback={feedback} onDismiss={dismiss} />
   );
 }

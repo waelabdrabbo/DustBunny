@@ -60,14 +60,6 @@
   }
 }
 
-@keyframes motion-toast-in {
-  from {
-    opacity: 0;
-    translate: 0 -8px;
-    scale: 0.98;
-  }
-}
-
 @keyframes motion-drop-card-in {
   from {
     opacity: 0;
@@ -149,33 +141,6 @@
 .tooltip[data-state="closed"] {
   animation: motion-tooltip-out var(--motion-instant) var(--ease-in) both;
   transform-origin: var(--radix-tooltip-content-transform-origin, center);
-}
-
-/* ---------- Toasts ---------- */
-
-.toast-slot {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition: grid-template-rows var(--motion-base) var(--ease-out);
-}
-
-.toast-slot > .toast {
-  min-block-size: 0;
-  animation: motion-toast-in var(--motion-base) var(--ease-out);
-}
-
-.toast-slot.is-leaving {
-  grid-template-rows: 0fr;
-  pointer-events: none;
-}
-
-.toast-slot.is-leaving > .toast {
-  overflow: hidden;
-  opacity: 0;
-  translate: 0 -4px;
-  transition:
-    opacity var(--motion-fast) var(--ease-in),
-    translate var(--motion-fast) var(--ease-in);
 }
 
 /* ---------- Collapsible sections ---------- */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   filterTweaks,
+  groupByCategory,
   historyRestoreStates,
   matchesStatus,
   pendingCount,
@@ -264,5 +265,30 @@ describe("historyRestoreStates", () => {
     expect(states.get("r3")?.items.get("siri")).toBe("none");
     expect(states.get("r1")?.restorableIds).toEqual([]);
     expect(states.get("r1")?.items.get("diag")).toBe("none");
+  });
+});
+
+describe("groupByCategory", () => {
+  it("keeps first-appearance order and groups later items with their category", () => {
+    const items = [
+      { id: "a", category: "telemetry" },
+      { id: "b", category: "siri_ai" },
+      { id: "c", category: "telemetry" },
+      { id: "d", category: "background" },
+    ];
+
+    const groups = groupByCategory(items, (item) => item.category);
+
+    expect(groups.map((group) => group.category)).toEqual([
+      "telemetry",
+      "siri_ai",
+      "background",
+    ]);
+    expect(groups[0]!.items.map((item) => item.id)).toEqual(["a", "c"]);
+    expect(groups[1]!.items.map((item) => item.id)).toEqual(["b"]);
+  });
+
+  it("returns no groups for an empty list", () => {
+    expect(groupByCategory([], () => "telemetry")).toEqual([]);
   });
 });

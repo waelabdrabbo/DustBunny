@@ -676,6 +676,16 @@ impl DebloatExecutor for MacExecutor {
                 outputs.push((user_represented, self.run_user_shell(&user_script)));
             }
             if !priv_script.is_empty() {
+                if uid != 0 {
+                    let (index, item) = privileged[0];
+                    progress(PlatformProgress {
+                        index,
+                        total,
+                        tweak: item.tweak.clone(),
+                        status: "authorizing".to_owned(),
+                        message: String::new(),
+                    });
+                }
                 outputs.push((priv_represented, self.run_privileged(uid, &priv_script)));
             }
             let cache = self.refresh_cache(uid);
@@ -1222,9 +1232,20 @@ mod tests {
             desired_enabled: false,
             restore: false,
         }];
-        let mut progress = |_update: PlatformProgress| {};
+        let mut statuses: Vec<(String, bool)> = Vec::new();
+        let mut progress = |update: PlatformProgress| {
+            let prompted = runner
+                .calls()
+                .iter()
+                .any(|(program, _)| program == OSASCRIPT);
+            statuses.push((update.status, prompted));
+        };
         let results = executor.execute(&items, false, &mut progress).unwrap();
         assert_eq!(results[0].status, ItemStatus::Changed);
+        assert!(
+            statuses.contains(&("authorizing".to_owned(), false)),
+            "the prompt is announced before osascript runs: {statuses:?}"
+        );
         let calls = runner.calls();
         assert!(calls.iter().any(|(program, args)| {
             program == OSASCRIPT

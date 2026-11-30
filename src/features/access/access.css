@@ -24,3 +24,22 @@
   flex: 0 0 auto;
   justify-content: flex-end;
 }
+
+.access-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3-5);
+}
+
+.access-notice-actions .inline-feedback,
+.access-settings-actions .inline-feedback {
+  flex-basis: 100%;
+  margin-block: 0;
+}
+
+.access-notice-actions .inline-feedback .notice-body,
+.access-settings-actions .inline-feedback .notice-body {
+  overflow-wrap: anywhere;
+}

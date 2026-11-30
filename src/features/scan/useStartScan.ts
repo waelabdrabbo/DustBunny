@@ -3,16 +3,19 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { useAppStore } from "@/lib/store";
+import { useSurfaceFeedback, type FeedbackNotice } from "@/lib/feedback";
 
 /**
  * Starts a scan from a folder the user picks, or from paths already in hand
  * (a dropped folder, a row in the explorer). The saved scanning options apply.
  */
-export function useStartScan() {
+export function useStartScan(
+  options: { onError?: (notice: FeedbackNotice) => void } = {},
+) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const toast = useAppStore((state) => state.toast);
+  const surface = useSurfaceFeedback();
+  const notify = options.onError ?? surface.notify;
   const pending = useRef(false);
   const [choosing, setChoosing] = useState(false);
 
@@ -27,17 +30,17 @@ export function useStartScan() {
           navigate(`/scan/${summary.id}`);
         })
         .catch((error) => {
-          toast({
+          notify({
+            tone: "error",
             title: t("errors.scanStart"),
             message: errorMessage(error),
-            tone: "danger",
           });
         })
         .finally(() => {
           pending.current = false;
         });
     },
-    [navigate, t, toast],
+    [navigate, notify, t],
   );
 
   const choose = useCallback(
@@ -48,16 +51,16 @@ export function useStartScan() {
         const folder = await api.pickFolder(title ?? t("common.chooseFolder"));
         if (folder) scan([folder]);
       } catch (error) {
-        toast({
+        notify({
+          tone: "error",
           title: t("errors.generic"),
           message: errorMessage(error),
-          tone: "danger",
         });
       } finally {
         setChoosing(false);
       }
     },
-    [choosing, scan, t, toast],
+    [choosing, notify, scan, t],
   );
 
   return { scan, choose, choosing };

@@ -3,6 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { FeedbackProvider } from "@/lib/feedback";
+import { useAppStore } from "@/lib/store";
 import { OrphanedLeftoversView } from "./AppMaintenanceViews";
 
 const apiMock = vi.hoisted(() => ({
@@ -26,13 +28,16 @@ function renderWithQuery(node: React.ReactElement) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>{node}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <FeedbackProvider>{node}</FeedbackProvider>
+    </QueryClientProvider>,
   );
 }
 
 describe("AppMaintenanceViews", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    useAppStore.setState({ appsLeftoversNotice: null });
   });
 
   afterEach(() => {
@@ -53,6 +58,21 @@ describe("AppMaintenanceViews", () => {
     );
     expect(container.querySelectorAll(".skeleton-row")).toHaveLength(6);
     expect(container.querySelector(".inline-loading")).toBeNull();
+  });
+
+  it("dismisses the smart-delete notice without leaving the leftovers view", async () => {
+    const user = userEvent.setup();
+    apiMock.appsOrphanedLeftovers.mockResolvedValue([]);
+    useAppStore.setState({
+      appsLeftoversNotice: { app: "OldApp", count: 3 },
+    });
+    renderWithQuery(<OrphanedLeftoversView />);
+
+    await screen.findByText("OldApp moved to Trash");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(screen.queryByText("OldApp moved to Trash")).not.toBeInTheDocument();
+    expect(useAppStore.getState().appsLeftoversNotice).toBeNull();
   });
 
   it("collapses leftover groups by default and expands child paths on toggle", async () => {
