@@ -802,6 +802,7 @@
     "domainScanning": "Inspecting browser profiles, messaging caches, and device backups…",
     "domainEmptyTitle": "No app or system junk found",
     "domainEmptyBody": "No reclaimable browser caches, messaging attachments, or device backups were detected.",
+    "domainGroupSafe": "{{size}} safe",
     "reviewLabel": "Review",
     "adminRequired": "Admin",
     "browserRunning": "Running",

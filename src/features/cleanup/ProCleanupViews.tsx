@@ -32,6 +32,7 @@ import {
   formatRelative,
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { useRevealLabel } from "@/lib/useNativeLabels";
 import type {
   DeleteMode,
   DomainCleanerItem,
@@ -48,11 +49,14 @@ import Checkbox from "@/components/Checkbox";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
+import Collapse from "@/components/Collapse";
 import DeleteReviewDialog, {
   type DeleteReviewGroup,
   type DeleteReviewItem,
 } from "@/components/DeleteReviewDialog";
+import { DisclosureChevron } from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
+import FormField from "@/components/FormField";
 import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
@@ -116,9 +120,11 @@ export function DomainCleanersView() {
   const locale = i18n.language;
   const toast = useAppStore((s) => s.toast);
   const queryClient = useQueryClient();
+  const revealLabel = useRevealLabel();
   const [filter, setFilter] = useState<DomainFilter>("all");
   const [includeSystemWide, setIncludeSystemWide] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [reviewOpen, setReviewOpen] = useState(false);
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
@@ -172,6 +178,39 @@ export function DomainCleanersView() {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleGroupSelection = useCallback(
+    (groupItems: DomainCleanerItem[]) => {
+      const selectable = groupItems.filter(
+        (item) => !item.blocked_by_running_app,
+      );
+      if (selectable.length === 0) return;
+      const safe = selectable.filter((item) => item.safety === "safe");
+      const nonRisky = selectable.filter((item) => item.safety !== "risky");
+      const targets =
+        safe.length > 0 ? safe : nonRisky.length > 0 ? nonRisky : selectable;
+      setSelected((prev) => {
+        const next = new Set(prev);
+        const anySelected = selectable.some((item) => next.has(item.id));
+        if (anySelected) {
+          for (const item of selectable) next.delete(item.id);
+        } else {
+          for (const item of targets) next.add(item.id);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const toggleExpanded = useCallback((groupName: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupName)) next.delete(groupName);
+      else next.add(groupName);
       return next;
     });
   }, []);
@@ -439,6 +478,32 @@ export function DomainCleanersView() {
                 if (!firstItem) return null;
                 const GroupIcon = domainIcon(firstItem.domain);
                 const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
+                const safeBytes = groupItems
+                  .filter((i) => i.safety === "safe")
+                  .reduce((s, i) => s + i.bytes, 0);
+                const selectable = groupItems.filter(
+                  (item) => !item.blocked_by_running_app,
+                );
+                const safeSelectable = selectable.filter(
+                  (item) => item.safety === "safe",
+                );
+                const nonRiskySelectable = selectable.filter(
+                  (item) => item.safety !== "risky",
+                );
+                const checkTargets =
+                  safeSelectable.length > 0
+                    ? safeSelectable
+                    : nonRiskySelectable.length > 0
+                      ? nonRiskySelectable
+                      : selectable;
+                const checkedCount = selectable.filter((item) =>
+                  selected.has(item.id),
+                ).length;
+                const allTargetsChecked =
+                  checkTargets.length > 0 &&
+                  checkTargets.every((item) => selected.has(item.id));
+                const open = expanded.has(groupName);
+                const controlsId = `domain-group-${groupName.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
                 const browserName =
                   firstItem.domain === "browser"
                     ? (firstItem.metadata?.browser_name ?? null)
@@ -452,115 +517,220 @@ export function DomainCleanersView() {
                 const quitting =
                   quitApp.isPending && quitApp.variables?.id === browserApp?.id;
                 return (
-                  <section key={groupName} className="pro-cleanup-group">
-                    <header className="pro-cleanup-group-head">
-                      <div className="pro-cleanup-card-title">
+                  <section
+                    key={groupName}
+                    className={cn("pro-cleanup-group", open && "is-open")}
+                  >
+                    <div
+                      className="pro-cleanup-group-head"
+                      onClick={(event) => {
+                        if (
+                          (event.target as Element).closest(
+                            "button, input, label, a",
+                          )
+                        ) {
+                          return;
+                        }
+                        toggleExpanded(groupName);
+                      }}
+                    >
+                      <label className="pro-cleanup-group-check">
+                        <Checkbox
+                          checked={checkedCount > 0 && allTargetsChecked}
+                          indeterminate={checkedCount > 0 && !allTargetsChecked}
+                          disabled={selectable.length === 0}
+                          onChange={() => toggleGroupSelection(groupItems)}
+                          aria-label={groupName}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="pro-cleanup-group-main"
+                        aria-expanded={open}
+                        aria-controls={controlsId}
+                        onClick={() => toggleExpanded(groupName)}
+                      >
                         {browserName ? (
                           <AppIcon
                             appId={browserApp?.id ?? null}
-                            size="sm"
-                            fallback={<GroupIcon size={15} />}
+                            size="md"
+                            fallback={<GroupIcon size={18} />}
                           />
                         ) : (
-                          <RowMark>
-                            <GroupIcon size={15} />
-                          </RowMark>
-                        )}
-                        <strong>{groupName}</strong>
-                        {browserRunning && browserName ? (
-                          <Tooltip
-                            hint={t("cleanup.browserRunningHint", {
-                              app: browserName,
-                            })}
+                          <span
+                            className="pro-cleanup-group-mark"
+                            aria-hidden="true"
                           >
-                            <Tag tone="warning">
-                              {t("cleanup.browserRunning")}
-                            </Tag>
-                          </Tooltip>
-                        ) : null}
-                      </div>
+                            <GroupIcon size={18} />
+                          </span>
+                        )}
+                        <span className="pro-cleanup-group-copy">
+                          <span className="pro-cleanup-group-title">
+                            <strong>{groupName}</strong>
+                            {browserRunning && browserName ? (
+                              <Tooltip
+                                hint={t("cleanup.browserRunningHint", {
+                                  app: browserName,
+                                })}
+                              >
+                                <Tag tone="warning">
+                                  {t("cleanup.browserRunning")}
+                                </Tag>
+                              </Tooltip>
+                            ) : null}
+                            {checkedCount > 0 ? (
+                              <span className="pro-cleanup-group-selected">
+                                {t("runtimes.groupSelected", {
+                                  count: checkedCount,
+                                  formatted: formatCount(checkedCount, locale),
+                                })}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="pro-cleanup-group-subtitle">
+                            <span>
+                              {t("runtimes.groupItems", {
+                                count: groupItems.length,
+                                formatted: formatCount(
+                                  groupItems.length,
+                                  locale,
+                                ),
+                              })}
+                            </span>
+                            {safeBytes > 0 ? (
+                              <>
+                                <span
+                                  className="pro-cleanup-group-dot"
+                                  aria-hidden="true"
+                                >
+                                  ·
+                                </span>
+                                <span>
+                                  {t("cleanup.domainGroupSafe", {
+                                    size: formatBytes(safeBytes, locale),
+                                  })}
+                                </span>
+                              </>
+                            ) : null}
+                          </span>
+                        </span>
+                      </button>
                       <div className="pro-cleanup-group-actions">
                         {browserRunning && browserApp ? (
-                          <IconButton
-                            size="sm"
-                            disabled={quitApp.isPending}
-                            onClick={() => quitApp.mutate(browserApp)}
-                            label={t("cleanup.browserQuit", {
-                              app: browserName,
-                            })}
+                          <span
+                            className={cn(
+                              "pro-cleanup-group-quit",
+                              quitting && "is-busy",
+                            )}
                           >
-                            {quitting ? <Spinner size={12} /> : <PowerIcon />}
-                          </IconButton>
+                            <IconButton
+                              size="sm"
+                              disabled={quitApp.isPending}
+                              onClick={() => quitApp.mutate(browserApp)}
+                              label={t("cleanup.browserQuit", {
+                                app: browserName,
+                              })}
+                            >
+                              {quitting ? <Spinner size={12} /> : <PowerIcon />}
+                            </IconButton>
+                          </span>
                         ) : null}
                         <SizeFigure
+                          className="pro-cleanup-group-size"
                           value={formatBytes(groupTotal, locale)}
                           size="sm"
                         />
+                        <DisclosureChevron
+                          className="pro-cleanup-group-chevron"
+                          open={open}
+                        />
                       </div>
-                    </header>
-                    <div className="pro-cleanup-card-list">
-                      {groupItems.map((item) => {
-                        const checked = selected.has(item.id);
-                        const blocked = Boolean(item.blocked_by_running_app);
-                        return (
-                          <div
-                            key={item.id}
-                            className={cn(
-                              "pro-cleanup-row",
-                              checked && "is-selected",
-                              blocked && "is-blocked",
-                            )}
-                          >
-                            <label className="cleanup-check">
-                              <Checkbox
-                                checked={checked}
-                                disabled={blocked}
-                                onChange={() => toggleItem(item.id)}
-                                aria-label={item.label}
-                              />
-                            </label>
-                            <div className="pro-cleanup-row-copy">
-                              <div className="pro-cleanup-row-title">
-                                <span>{item.label}</span>
-                                <Tag
-                                  tone={
-                                    item.safety === "safe"
-                                      ? "live"
-                                      : item.safety === "risky"
-                                        ? "warning"
-                                        : "neutral"
-                                  }
-                                >
-                                  {item.safety === "safe"
-                                    ? t("cleanup.safe")
-                                    : item.safety === "risky"
-                                      ? t("cleanup.risky")
-                                      : t("cleanup.reviewLabel")}
-                                </Tag>
-                                {item.action === "sqlite_vacuum" ? (
-                                  <Tag tone="quiet">SQLite VACUUM</Tag>
-                                ) : null}
-                                {item.requires_elevation ? (
-                                  <Tag tone="warning">
-                                    {t("cleanup.adminRequired")}
-                                  </Tag>
-                                ) : null}
-                              </div>
-                              <p className="pro-cleanup-row-detail">
-                                {item.detail}
-                              </p>
-                              <p className="pro-cleanup-row-path" dir="ltr">
-                                {compactPath(item.path, 80)}
-                              </p>
-                            </div>
-                            <SizeFigure
-                              value={formatBytes(item.bytes, locale)}
-                              size="sm"
-                            />
-                          </div>
-                        );
-                      })}
                     </div>
+                    <Collapse open={open}>
+                      <ul className="pro-cleanup-items" id={controlsId}>
+                        {groupItems.map((item) => {
+                          const checked = selected.has(item.id);
+                          const blocked = Boolean(item.blocked_by_running_app);
+                          return (
+                            <li
+                              key={item.id}
+                              className={cn(
+                                "pro-cleanup-row",
+                                checked && "is-selected",
+                                blocked && "is-blocked",
+                              )}
+                              onClick={(event) => {
+                                if (blocked) return;
+                                if (
+                                  (event.target as Element).closest(
+                                    "button, input, label, a",
+                                  )
+                                ) {
+                                  return;
+                                }
+                                toggleItem(item.id);
+                              }}
+                            >
+                              <label className="cleanup-check">
+                                <Checkbox
+                                  checked={checked}
+                                  disabled={blocked}
+                                  onChange={() => toggleItem(item.id)}
+                                  aria-label={item.label}
+                                />
+                              </label>
+                              <div className="pro-cleanup-row-copy">
+                                <div className="pro-cleanup-row-title">
+                                  <span>{item.label}</span>
+                                  <Tag
+                                    tone={
+                                      item.safety === "safe"
+                                        ? "live"
+                                        : item.safety === "risky"
+                                          ? "warning"
+                                          : "neutral"
+                                    }
+                                  >
+                                    {item.safety === "safe"
+                                      ? t("cleanup.safe")
+                                      : item.safety === "risky"
+                                        ? t("cleanup.risky")
+                                        : t("cleanup.reviewLabel")}
+                                  </Tag>
+                                  {item.action === "sqlite_vacuum" ? (
+                                    <Tag tone="quiet">SQLite VACUUM</Tag>
+                                  ) : null}
+                                  {item.requires_elevation ? (
+                                    <Tag tone="warning">
+                                      {t("cleanup.adminRequired")}
+                                    </Tag>
+                                  ) : null}
+                                </div>
+                                <Tooltip value={item.path}>
+                                  <p className="pro-cleanup-row-detail">
+                                    {item.detail}
+                                  </p>
+                                </Tooltip>
+                              </div>
+                              <span className="pro-cleanup-row-actions">
+                                <IconButton
+                                  type="button"
+                                  size="sm"
+                                  label={revealLabel}
+                                  onClick={() => void api.revealPath(item.path)}
+                                >
+                                  <FolderOpenIcon size={14} />
+                                </IconButton>
+                              </span>
+                              <SizeFigure
+                                value={formatBytes(item.bytes, locale)}
+                                size="sm"
+                              />
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </Collapse>
                   </section>
                 );
               })}
@@ -1073,30 +1243,34 @@ export function AutomationView() {
         </header>
 
         <div className="pro-rule-builder">
-          <TextField
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            label={t("cleanup.ruleNameLabel")}
-            placeholder={t("cleanup.ruleNamePlaceholder")}
-          />
-          <div className="pro-rule-folder-row">
+          <div className="pro-rule-identity">
+            <TextField
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              label={t("cleanup.ruleNameLabel")}
+              placeholder={t("cleanup.ruleNamePlaceholder")}
+            />
             <TextField
               value={newFolder}
               onChange={(e) => setNewFolder(e.target.value)}
               label={t("cleanup.ruleFolderLabel")}
               placeholder={t("cleanup.ruleFolderPlaceholder")}
+              action={
+                <IconButton
+                  type="button"
+                  size="sm"
+                  label={t("common.chooseFolder")}
+                  onClick={async () => {
+                    const picked = await api.pickFolder(
+                      t("common.chooseFolder"),
+                    );
+                    if (picked) setNewFolder(picked);
+                  }}
+                >
+                  <FolderOpenIcon />
+                </IconButton>
+              }
             />
-            <IconButton
-              type="button"
-              size="sm"
-              label={t("common.chooseFolder")}
-              onClick={async () => {
-                const picked = await api.pickFolder(t("common.chooseFolder"));
-                if (picked) setNewFolder(picked);
-              }}
-            >
-              <FolderOpenIcon />
-            </IconButton>
           </div>
           <div className="pro-rule-params">
             <TextField
@@ -1119,15 +1293,20 @@ export function AutomationView() {
               label={t("cleanup.ruleExtensionsLabel")}
               placeholder="dmg, pkg, zip"
             />
-            <Select
-              aria-label={t("cleanup.ruleActionLabel")}
-              value={newAction}
-              onValueChange={(v) => setNewAction(v as RuleAction)}
-              options={[
-                { value: "trash", label: t("cleanup.moveToTrash") },
-                { value: "preview_only", label: t("cleanup.rulePreviewOnly") },
-              ]}
-            />
+            <FormField as="div" label={t("cleanup.ruleActionLabel")}>
+              <Select
+                aria-label={t("cleanup.ruleActionLabel")}
+                value={newAction}
+                onValueChange={(v) => setNewAction(v as RuleAction)}
+                options={[
+                  { value: "trash", label: t("cleanup.moveToTrash") },
+                  {
+                    value: "preview_only",
+                    label: t("cleanup.rulePreviewOnly"),
+                  },
+                ]}
+              />
+            </FormField>
           </div>
           <div className="pro-rule-builder-footer">
             <label className="pro-cleanup-toggle">
@@ -1152,6 +1331,7 @@ export function AutomationView() {
 
         {rules.length === 0 ? (
           <EmptyState
+            className="pro-rule-empty"
             icon={PlusIcon}
             title={t("cleanup.hygieneRulesEmptyTitle")}
             body={t("cleanup.hygieneRulesEmptyBody")}

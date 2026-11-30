@@ -921,16 +921,6 @@ export default function RuntimesPanel() {
       setAwaitingRefresh(false);
     }
   }, [awaitingRefresh, query.data]);
-  const initialAutoExpanded = useMemo(() => {
-    const keys = new Set<string>();
-    for (const group of query.data ?? []) {
-      if (group.items.some((item) => item.default_selected)) {
-        keys.add(groupKey(group));
-      }
-    }
-    return keys;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const [selected, setSelected] = useState<Set<string>>(() => {
     const initial = new Set<string>();
     for (const group of query.data ?? []) {
@@ -940,9 +930,7 @@ export default function RuntimesPanel() {
     }
     return initial;
   });
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () => new Set(initialAutoExpanded),
-  );
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [sort, setSort] = useState<ModelSort>("size");
   const [search, setSearch] = useState("");
   const [safetyFilter, setSafetyFilter] = useState<"all" | SafetyLevel>("all");
@@ -958,7 +946,6 @@ export default function RuntimesPanel() {
       (query.data ?? []).flatMap((group) => group.items.map((i) => i.id)),
     ),
   );
-  const autoExpanded = useRef<Set<string>>(new Set(initialAutoExpanded));
   const revealLabel = useRevealLabel();
 
   const revealLocation = (path: string) => {
@@ -987,25 +974,7 @@ export default function RuntimesPanel() {
         next.size === current.size && [...next].every((id) => current.has(id));
       return unchanged ? current : next;
     });
-    const toOpen: string[] = [];
-    for (const group of groups) {
-      const key = groupKey(group);
-      if (
-        !autoExpanded.current.has(key) &&
-        group.items.some((item) => item.default_selected)
-      ) {
-        autoExpanded.current.add(key);
-        toOpen.push(key);
-      }
-    }
-    if (toOpen.length > 0) {
-      setExpanded((current) => {
-        const next = new Set(current);
-        for (const key of toOpen) next.add(key);
-        return next;
-      });
-    }
-  }, [groups, items]);
+  }, [items]);
 
   const toggle = (id: string) =>
     setSelected((current) => {

@@ -222,6 +222,8 @@ describe("RuntimesPanel", () => {
     renderPanel();
     const ollama = await screen.findByRole("button", { name: /Ollama/ });
     expect(ollama.getAttribute("aria-expanded")).toBe("false");
+    const docker = screen.getByRole("button", { name: /Docker/ });
+    expect(docker.getAttribute("aria-expanded")).toBe("false");
     await expandGroup(user, /Ollama/);
     await expandGroup(user, /Hugging Face/);
     const section = screen.getByRole("region", { name: "Local AI models" });

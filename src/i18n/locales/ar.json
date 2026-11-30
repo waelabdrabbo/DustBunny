@@ -858,6 +858,7 @@
     "domainScanning": "جارٍ فحص ملفات المتصفحات وذاكرات المحادثات والنسخ الاحتياطية…",
     "domainEmptyTitle": "لا توجد مخلفات تطبيقات أو نظام",
     "domainEmptyBody": "لم يُعثر على ذاكرات متصفح أو مرفقات محادثات أو نسخ احتياطية يمكن تحرير مساحتها.",
+    "domainGroupSafe": "{{size}} آمن",
     "reviewLabel": "للمراجعة",
     "adminRequired": "المسؤول",
     "browserRunning": "قيد التشغيل",

@@ -528,6 +528,65 @@ describe("CleanupPage", () => {
     );
   });
 
+  it("renders domain cleaner groups collapsed by default and expands items on click", async () => {
+    const user = userEvent.setup();
+    feed.domainCleanersScan.mockResolvedValue({
+      items: [
+        {
+          id: "safari:cache",
+          domain: "browser",
+          group: "Safari",
+          label: "Web Cache",
+          detail: "Cached web assets.",
+          path: "/Users/me/Library/Caches/com.apple.Safari",
+          path_b64: "c2FmYXJpLWNhY2hl",
+          bytes: 320_000_000,
+          safety: "safe",
+          action: "delete",
+          requires_elevation: false,
+          blocked_by_running_app: false,
+          metadata: { browser_name: "Safari" },
+        },
+        {
+          id: "safari:cookies",
+          domain: "browser",
+          group: "Safari",
+          label: "Cookies",
+          detail: "Site cookies; clearing signs you out.",
+          path: "/Users/me/Library/Cookies/Cookies.binarycookies",
+          path_b64: "c2FmYXJpLWNvb2tpZXM=",
+          bytes: 2_000_000,
+          safety: "risky",
+          action: "delete",
+          requires_elevation: false,
+          blocked_by_running_app: false,
+          metadata: { browser_name: "Safari" },
+        },
+      ],
+      total_bytes: 322_000_000,
+      scanned_domains: ["browser"],
+    });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("button", { name: "App & System Junk" }),
+    );
+
+    const groupToggle = await screen.findByRole("button", { name: /Safari/ });
+    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Web Cache")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Safari" }));
+    expect(
+      screen.getByRole("button", { name: "Review cleanup" }),
+    ).toBeEnabled();
+
+    await user.click(groupToggle);
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("checkbox", { name: "Web Cache" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Cookies" })).not.toBeChecked();
+  });
+
   it("renders App & System Junk as a skeleton band and list inside a fixed frame", async () => {
     feed.domainCleanersScan.mockImplementation(() => new Promise(() => {}));
     renderPage();
