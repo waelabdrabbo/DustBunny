@@ -12,12 +12,12 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
-import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import { cn, compactPath, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type {
+  DeleteMode,
   InstalledAppRecord,
   StartupChangeRequest,
   StartupItem,
@@ -28,6 +28,10 @@ import type {
 } from "@/lib/types";
 import AppIcon from "@/features/apps/AppIcon";
 import Button from "@/components/Button";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
+import DeleteReviewDialog from "@/components/DeleteReviewDialog";
 import DialogActions from "@/components/DialogActions";
 import DialogShell from "@/components/DialogShell";
 import EmptyState from "@/components/EmptyState";
@@ -167,7 +171,6 @@ export default function StartupItemsView({
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const platform = useAppStore((state) => state.platform);
-  const deleteMode = useAppStore((state) => state.deleteMode);
   const revealLabel = useRevealLabel();
 
   const [search, setSearch] = useState("");
@@ -180,6 +183,11 @@ export default function StartupItemsView({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashBusy, setTrashBusy] = useState(false);
+  const [removeExtTarget, setRemoveExtTarget] =
+    useState<SystemExtensionItem | null>(null);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const startupQuery = useQuery({
     queryKey: ["startupItems"],
@@ -218,10 +226,22 @@ export default function StartupItemsView({
   });
 
   const removeExtensionMutation = useMutation({
-    mutationFn: (path: string) =>
-      api.appsExtensionRemove(path, deleteMode, true),
-    onSuccess: () => {
+    mutationFn: ({ path, mode }: { path: string; mode: DeleteMode }) =>
+      api.appsExtensionRemove(path, mode, true),
+    onSuccess: (result, { mode }) => {
+      setRemoveExtTarget(null);
+      setResultSummary({
+        removed: result.removed,
+        failed: result.failed,
+        bytes: result.bytes,
+        mode,
+        errors: result.errors,
+        hideZeroBytes: true,
+      });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) =>
       toast({
@@ -335,16 +355,9 @@ export default function StartupItemsView({
     });
   };
 
-  const requestRemoveExtension = async (item: SystemExtensionItem) => {
+  const requestRemoveExtension = (item: SystemExtensionItem) => {
     if (!item.path) return;
-    const ok = await confirmDestructive({
-      title: t("apps.extensionRemove", { name: item.name }),
-      message: item.path,
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-      tone: "danger",
-    });
-    if (ok) removeExtensionMutation.mutate(item.path);
+    setRemoveExtTarget(item);
   };
 
   const openReview = async () => {
@@ -413,14 +426,18 @@ export default function StartupItemsView({
       );
       setTrashOpen(false);
       await queryClient.invalidateQueries({ queryKey: ["startupItems"] });
-      toast({
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      setResultSummary({
         title: t("debloat.startup.orphansCleanedTitle"),
-        message: t("debloat.startup.orphansCleanedBody", {
-          count: result.removed,
-          formatted: formatCount(result.removed, locale),
-        }),
-        tone: result.failed > 0 ? "neutral" : "success",
+        removed: result.removed,
+        failed: result.failed,
+        bytes: result.bytes,
+        mode: "trash",
+        errors: result.errors,
+        hideZeroBytes: true,
       });
+      setResultOpen(true);
     } catch (error) {
       toast({
         title: t("debloat.startup.orphansError"),
@@ -844,6 +861,50 @@ export default function StartupItemsView({
           </DialogActions>
         </DialogShell>
       </Dialog.Root>
+      <DeleteReviewDialog
+        open={Boolean(removeExtTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRemoveExtTarget(null);
+        }}
+        title={
+          removeExtTarget
+            ? t("apps.extensionRemove", { name: removeExtTarget.name })
+            : undefined
+        }
+        items={
+          removeExtTarget?.path
+            ? [
+                {
+                  key: removeExtTarget.id,
+                  path: removeExtTarget.path,
+                  display: removeExtTarget.name,
+                  safety: "review",
+                  size: "",
+                },
+              ]
+            : []
+        }
+        totalBytes={0}
+        executing={removeExtensionMutation.isPending}
+        onExecute={(mode) => {
+          if (removeExtTarget?.path) {
+            removeExtensionMutation.mutate({
+              path: removeExtTarget.path,
+              mode,
+            });
+          }
+        }}
+        executeLabel={(mode) =>
+          mode === "permanent"
+            ? t("cleanup.deletePermanently")
+            : t("cleanup.moveToTrash")
+        }
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </section>
   );
 }

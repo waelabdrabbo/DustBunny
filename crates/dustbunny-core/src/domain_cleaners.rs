@@ -5,7 +5,10 @@
 //! - iOS / iPadOS Device Backups (`MobileSync/Backup`)
 //! - Opt-in Scoped System-Wide Cleanup with strict allowlist validation
 
-use crate::cleanup::{CleanupFailure, SafetyLevel, validate_path_for_cleanup_with_protected};
+use crate::cleanup::{
+    CleanupCategory, CleanupFailure, CleanupPlan, CleanupPlanItem, SafetyLevel,
+    delete_paths_permanently, trash_paths, validate_path_for_cleanup_with_protected,
+};
 use crate::error::{Error, Result};
 use crate::store::{decode_path, encode_path};
 use serde::{Deserialize, Serialize};
@@ -1130,6 +1133,7 @@ pub fn execute_domain_clean_in(
     let mut failed = 0usize;
     let mut bytes_reclaimed = 0u64;
     let mut errors = Vec::new();
+    let mut delete_items: Vec<CleanupPlanItem> = Vec::new();
     let mut elevated_paths: Vec<PathBuf> = Vec::new();
     let mut run_journal_vacuum = false;
     let scope_roots = vec![env.home_dir.clone()];
@@ -1175,29 +1179,18 @@ pub fn execute_domain_clean_in(
                     continue;
                 }
                 let size_before = dir_or_file_size(&path);
-                let remove_res = if permanent {
-                    if path.is_dir() {
-                        std::fs::remove_dir_all(&path)
-                    } else {
-                        std::fs::remove_file(&path)
-                    }
-                    .map_err(|e| e.to_string())
-                } else {
-                    trash::delete(&path).map_err(|e| e.to_string())
-                };
-                match remove_res {
-                    Ok(()) => {
-                        cleaned += 1;
-                        bytes_reclaimed = bytes_reclaimed.saturating_add(size_before);
-                    }
-                    Err(msg) => {
-                        failed += 1;
-                        errors.push(CleanupFailure {
-                            path: path.display().to_string(),
-                            message: msg,
-                        });
-                    }
-                }
+                let is_dir = std::fs::symlink_metadata(&path)
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
+                delete_items.push(CleanupPlanItem {
+                    node_id: 0,
+                    path: path.display().to_string(),
+                    path_b64: sel.path_b64.clone(),
+                    category: CleanupCategory::Caches,
+                    safety: SafetyLevel::Review,
+                    allocated: size_before,
+                    is_dir,
+                });
             }
             DomainActionKind::SqliteVacuum => {
                 if let Err(err) = validate_path_for_cleanup_with_protected(
@@ -1250,6 +1243,28 @@ pub fn execute_domain_clean_in(
                 run_journal_vacuum = true;
             }
         }
+    }
+
+    if !delete_items.is_empty() {
+        let total_allocated = delete_items
+            .iter()
+            .fold(0u64, |sum, item| sum.saturating_add(item.allocated));
+        let plan = CleanupPlan {
+            token: uuid::Uuid::now_v7().to_string(),
+            scan_id: String::new(),
+            items: delete_items,
+            total_allocated,
+            warnings: Vec::new(),
+        };
+        let batch_res = if permanent {
+            delete_paths_permanently(&plan)
+        } else {
+            trash_paths(&plan)
+        };
+        cleaned += batch_res.removed;
+        failed += batch_res.failed;
+        bytes_reclaimed = bytes_reclaimed.saturating_add(batch_res.bytes);
+        errors.extend(batch_res.errors);
     }
 
     if !elevated_paths.is_empty() || run_journal_vacuum {
@@ -1558,5 +1573,54 @@ mod tests {
                 "/private/var/folders/ab/cd1234/C"
             )));
         }
+    }
+
+    #[test]
+    fn permanent_domain_clean_batches_paths_and_never_follows_symlinks() {
+        let home = temp_dir("domain-batch");
+        let data_dir = temp_dir("domain-batch-data");
+        let cache_a = home.join("Library/Caches/TestA");
+        let target_dir = home.join("Documents/KeepMe");
+        let link_b = home.join("Library/Caches/TestLink");
+        fs::create_dir_all(&cache_a).unwrap();
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::write(cache_a.join("blob"), vec![1u8; 2048]).unwrap();
+        fs::write(target_dir.join("precious.txt"), b"keep").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_dir, &link_b).unwrap();
+
+        let env = DomainEnvironment {
+            home_dir: home.clone(),
+            system_library_caches: None,
+            private_var_folders: None,
+            windows_root: None,
+            linux_apt_archives: None,
+            linux_journal_dir: None,
+            running_processes: HashSet::new(),
+        };
+        let mut selections = vec![DomainCleanSelection {
+            path_b64: encode_path(&cache_a),
+            action: DomainActionKind::DeletePath,
+            domain: DomainKind::Browser,
+            browser_name: None,
+        }];
+        #[cfg(unix)]
+        selections.push(DomainCleanSelection {
+            path_b64: encode_path(&link_b),
+            action: DomainActionKind::DeletePath,
+            domain: DomainKind::Browser,
+            browser_name: None,
+        });
+
+        let res = execute_domain_clean_in(&env, &selections, true, &data_dir, &[]).unwrap();
+        assert_eq!(res.failed, 0);
+        assert_eq!(res.cleaned, selections.len());
+        assert!(!cache_a.exists());
+        assert!(target_dir.join("precious.txt").exists());
+        #[cfg(unix)]
+        assert!(fs::symlink_metadata(&link_b).is_err());
+
+        let _ = fs::remove_dir_all(home);
+        let _ = fs::remove_dir_all(data_dir);
     }
 }

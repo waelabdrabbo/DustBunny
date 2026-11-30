@@ -227,6 +227,7 @@ fn main() {
             commands::apps_icon,
             commands::apps_plan,
             commands::apps_execute,
+            commands::apps_execute_batch,
             commands::apps_quit,
             commands::apps_uninstall_cask,
             commands::apps_orphaned_leftovers,

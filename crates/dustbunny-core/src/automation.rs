@@ -3,8 +3,12 @@
 //! Hygiene rules are strictly Trash-first (never silent permanent deletion) and
 //! validate every matched path through `cleanup::validate_path_for_cleanup_with_protected`.
 
-use crate::cleanup::{CleanupFailure, validate_path_for_cleanup_with_protected};
+use crate::cleanup::{
+    CleanupCategory, CleanupFailure, CleanupPlan, CleanupPlanItem, SafetyLevel, trash_paths,
+    validate_path_for_cleanup_with_protected,
+};
 use crate::error::{Error, Result};
+use crate::store::encode_path;
 use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -336,6 +340,7 @@ pub fn execute_hygiene_rule(
         });
     }
 
+    let mut plan_items = Vec::new();
     for item in &preview.matched_items {
         let path = PathBuf::from(&item.path);
         if let Err(err) =
@@ -348,19 +353,36 @@ pub fn execute_hygiene_rule(
             });
             continue;
         }
-        match trash::delete(&path) {
-            Ok(()) => {
-                trashed += 1;
-                bytes = bytes.saturating_add(item.bytes);
-            }
-            Err(err) => {
-                failed += 1;
-                errors.push(CleanupFailure {
-                    path: item.path.clone(),
-                    message: err.to_string(),
-                });
-            }
-        }
+        let is_dir = std::fs::symlink_metadata(&path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        plan_items.push(CleanupPlanItem {
+            node_id: 0,
+            path: item.path.clone(),
+            path_b64: encode_path(&path),
+            category: CleanupCategory::OldDownloads,
+            safety: SafetyLevel::Review,
+            allocated: item.bytes,
+            is_dir,
+        });
+    }
+
+    if !plan_items.is_empty() {
+        let total_allocated = plan_items
+            .iter()
+            .fold(0u64, |sum, item| sum.saturating_add(item.allocated));
+        let plan = CleanupPlan {
+            token: uuid::Uuid::now_v7().to_string(),
+            scan_id: String::new(),
+            items: plan_items,
+            total_allocated,
+            warnings: Vec::new(),
+        };
+        let batch_res = trash_paths(&plan);
+        trashed += batch_res.removed;
+        failed += batch_res.failed;
+        bytes = bytes.saturating_add(batch_res.bytes);
+        errors.extend(batch_res.errors);
     }
 
     Ok(HygieneRuleRunResult {

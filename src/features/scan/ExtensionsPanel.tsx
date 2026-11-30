@@ -29,7 +29,6 @@ import { api } from "@/lib/api";
 import { FILTER_SETTLE_MS } from "@/lib/chartFilter";
 import { copyPaths } from "@/lib/clipboard";
 import { registerCommand } from "@/lib/commands";
-import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -58,9 +57,21 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import type { ChartCarryDrop } from "@/charts/SunburstCanvas";
-import type { ChartMetric, ExtensionFileRow, ExtensionStat } from "@/lib/types";
+import type {
+  ChartMetric,
+  CleanupPlan,
+  DeleteMode,
+  ExtensionFileRow,
+  ExtensionStat,
+} from "@/lib/types";
 import Button from "@/components/Button";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import DeleteReviewDialog, {
+  type DeleteReviewItem,
+} from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
 import LoadingState from "@/components/LoadingState";
 import SearchField from "@/components/SearchField";
@@ -346,9 +357,17 @@ export default function ExtensionsPanel({
   }, [releaseLandsOnTray, stageItems]);
 
   const deleteMode = useAppStore((state) => state.deleteMode);
-  const permanentDelete = deleteMode === "permanent";
+  const [deleteReview, setDeleteReview] = useState<{
+    open: boolean;
+    items: StagedItem[];
+    plan: CleanupPlan | null;
+    error: string | null;
+  }>({ open: false, items: [], plan: null, error: null });
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
-  const trash = useMutation({
+  const previewDelete = useMutation({
     mutationFn: async (items: StagedItem[]) => {
       const plan = await api.cleanupPreview(
         scanId,
@@ -359,31 +378,37 @@ export default function ExtensionsPanel({
         })),
       );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, deleteMode, true);
+      return plan;
     },
-    onSuccess: (result, items) => {
-      const first = items[0];
-      if (result.failed > 0) {
-        toast({
-          title: t("errors.generic"),
-          message: result.errors[0]?.message ?? first?.path ?? "",
-          tone: "danger",
-        });
-      } else {
-        toast({
-          title: t(permanentDelete ? "inspector.deleted" : "inspector.trashed"),
-          message:
-            items.length === 1
-              ? (first?.name ?? "")
-              : t(
-                  permanentDelete
-                    ? "inspector.deletedMany"
-                    : "inspector.trashedMany",
-                  { count: items.length },
-                ),
-          tone: "success",
-        });
-      }
+    onSuccess: (plan) => {
+      setDeleteReview((prev) => ({ ...prev, plan, error: null }));
+    },
+    onError: (err) => {
+      setDeleteReview((prev) => ({ ...prev, error: errorMessage(err) }));
+    },
+  });
+
+  const trash = useMutation({
+    mutationFn: async ({
+      token,
+      mode,
+    }: {
+      token: string;
+      items: StagedItem[];
+      mode: DeleteMode;
+      beforeBytes: number;
+    }) => api.cleanupExecute(token, mode, true),
+    onSuccess: (result, { items, mode, beforeBytes }) => {
+      setDeleteReview((prev) => ({ ...prev, open: false, plan: null }));
+      setResultSummary({
+        removed: result.removed,
+        failed: result.failed,
+        bytes: result.bytes,
+        beforeBytes,
+        mode,
+        errors: result.errors,
+      });
+      setResultOpen(true);
       setQueue((current) => ({
         scope: scanId,
         rows: current.rows.filter(
@@ -412,55 +437,17 @@ export default function ExtensionsPanel({
       }),
   });
 
-  const trashMutate = trash.mutate;
+  const previewMutate = previewDelete.mutate;
   const trashPending = trash.isPending;
 
   const requestTrash = useCallback(
     async (items: StagedItem[]) => {
       if (trashPending || items.length === 0) return;
-      const returnFocus =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      const only = items.length === 1 ? items[0] : null;
-      const confirmed = await confirmDestructive({
-        title: t(
-          permanentDelete ? "inspector.deleteTitle" : "inspector.trashTitle",
-        ),
-        message: only
-          ? t(
-              permanentDelete
-                ? only.is_dir
-                  ? "inspector.deleteFolderBody"
-                  : "inspector.deleteBody"
-                : only.is_dir
-                  ? "inspector.trashFolderBody"
-                  : "inspector.trashBody",
-              {
-                name: only.name,
-                size: formatBytes(only.bytes, locale),
-              },
-            )
-          : t(
-              permanentDelete
-                ? "inspector.deleteManyBody"
-                : "inspector.trashManyBody",
-              {
-                count: items.length,
-                size: formatBytes(
-                  items.reduce((sum, item) => sum + item.bytes, 0),
-                  locale,
-                ),
-              },
-            ),
-        okLabel: t(permanentDelete ? "inspector.delete" : "inspector.trash"),
-        cancelLabel: t("common.cancel"),
-        tone: "danger",
-        returnFocus,
-      });
-      if (confirmed) trashMutate(items);
+      const list = [...items];
+      setDeleteReview({ open: true, items: list, plan: null, error: null });
+      previewMutate(list);
     },
-    [locale, permanentDelete, t, trashMutate, trashPending],
+    [previewMutate, trashPending],
   );
 
   const trayElement = readOnly
@@ -544,6 +531,59 @@ export default function ExtensionsPanel({
     </div>
   ) : null;
 
+  const deleteReviewItems = useMemo<DeleteReviewItem[]>(() => {
+    if (deleteReview.plan) {
+      return deleteReview.plan.items.map((item) => ({
+        key: `${item.node_id}-${item.path_b64}`,
+        path: item.path,
+        safety: item.safety,
+        size: formatBytes(item.allocated, locale),
+      }));
+    }
+    return deleteReview.items.map((item) => ({
+      key: String(item.id),
+      path: item.path || item.name,
+      display: item.path ? undefined : item.name,
+      safety: "review",
+      size: formatBytes(item.bytes, locale),
+    }));
+  }, [deleteReview.items, deleteReview.plan, locale]);
+
+  const deleteReviewTotalBytes =
+    deleteReview.plan?.total_allocated ??
+    deleteReview.items.reduce((sum, item) => sum + item.bytes, 0);
+
+  const dialogsElement = (
+    <>
+      <DeleteReviewDialog
+        open={deleteReview.open}
+        onOpenChange={(open) => setDeleteReview((prev) => ({ ...prev, open }))}
+        items={deleteReviewItems}
+        totalBytes={deleteReviewTotalBytes}
+        warnings={deleteReview.plan?.warnings ?? []}
+        loading={previewDelete.isPending}
+        error={deleteReview.error}
+        onRetry={() => previewMutate(deleteReview.items)}
+        executing={trash.isPending}
+        initialMode={deleteMode}
+        onExecute={(mode) => {
+          if (!deleteReview.plan) return;
+          trash.mutate({
+            token: deleteReview.plan.token,
+            items: deleteReview.items,
+            mode,
+            beforeBytes: deleteReviewTotalBytes,
+          });
+        }}
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
+    </>
+  );
+
   useEffect(() => {
     if (activeExt === null) onSelectionIdsChange?.([]);
   }, [activeExt, onSelectionIdsChange]);
@@ -576,6 +616,7 @@ export default function ExtensionsPanel({
         />
         {trayContainer ? trayElement : null}
         {ghostElement}
+        {dialogsElement}
       </>
     );
   }
@@ -601,6 +642,7 @@ export default function ExtensionsPanel({
       />
       {trayContainer ? trayElement : null}
       {ghostElement}
+      {dialogsElement}
     </>
   );
 }

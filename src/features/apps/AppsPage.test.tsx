@@ -26,6 +26,7 @@ const apiMock = vi.hoisted(() => ({
   appsIcon: vi.fn(),
   appsPlan: vi.fn(),
   appsExecute: vi.fn(),
+  appsExecuteBatch: vi.fn(),
   revealPath: vi.fn(),
   quickLook: vi.fn(),
 }));
@@ -41,6 +42,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       appsIcon: apiMock.appsIcon,
       appsPlan: apiMock.appsPlan,
       appsExecute: apiMock.appsExecute,
+      appsExecuteBatch: apiMock.appsExecuteBatch,
       revealPath: apiMock.revealPath,
       quickLook: apiMock.quickLook,
     },
@@ -332,6 +334,7 @@ describe("AppsPage", () => {
     apiMock.appsIcon.mockReset();
     apiMock.appsPlan.mockReset();
     apiMock.appsExecute.mockReset();
+    apiMock.appsExecuteBatch.mockReset();
     apiMock.revealPath.mockReset();
     apiMock.quickLook.mockReset();
     apiMock.appsList.mockResolvedValue(installedApps());
@@ -343,6 +346,7 @@ describe("AppsPage", () => {
         planFor(appId, mode, paths),
     );
     apiMock.appsExecute.mockResolvedValue(executeResult());
+    apiMock.appsExecuteBatch.mockResolvedValue(executeResult());
     apiMock.revealPath.mockResolvedValue(undefined);
     apiMock.quickLook.mockResolvedValue(undefined);
   });
@@ -761,20 +765,23 @@ describe("AppsPage", () => {
       ),
     );
     expect(apiMock.appsPlan).toHaveBeenCalledTimes(1);
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Photo Pro uninstalled",
+    });
+    expect(
+      within(resultDialog)
+        .getByText(/items moved to Trash/)
+        .textContent?.replace(/[\u2066\u2069]/g, ""),
+    ).toBe("3 items moved to Trash");
+    expect(
+      within(resultDialog).getByRole("button", { name: "Show Trash" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(resultDialog).getByRole("button", { name: "Done" }),
+    );
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-    const toasts = useAppStore.getState().toasts;
-    expect(
-      toasts.some((toast) => toast.title === "Photo Pro uninstalled"),
-    ).toBe(true);
-    expect(
-      toasts.some(
-        (toast) =>
-          toast.message?.includes("2.4 GB") &&
-          toast.message?.includes("moved to Trash"),
-      ),
-    ).toBe(true);
     await waitFor(() => expect(apiMock.appsList).toHaveBeenCalledTimes(2));
   });
 
@@ -805,10 +812,64 @@ describe("AppsPage", () => {
         true,
       ),
     );
-    const toasts = useAppStore.getState().toasts;
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Photo Pro uninstalled",
+    });
     expect(
-      toasts.some((toast) => toast.message?.includes("deleted permanently")),
-    ).toBe(true);
+      within(resultDialog)
+        .getByText(/items deleted permanently/)
+        .textContent?.replace(/[\u2066\u2069]/g, ""),
+    ).toBe("3 items deleted permanently");
+    expect(
+      within(resultDialog).queryByRole("button", { name: "Show Trash" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reviews bulk uninstall with delete mode choice and shows the finish dialog", async () => {
+    const user = userEvent.setup();
+    renderApps();
+    await screen.findByText("Photo Pro");
+
+    await user.click(
+      within(row(PHOTO_ID)).getByRole("checkbox", {
+        name: /Select Photo Pro/,
+      }),
+    );
+    await user.click(
+      within(row(MAILMATE_ID)).getByRole("checkbox", {
+        name: /Select MailMate/,
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Uninstall selected" }),
+    );
+
+    const reviewDialog = await screen.findByRole("dialog");
+    expect(within(reviewDialog).getByText("Photo Pro")).toBeInTheDocument();
+    expect(within(reviewDialog).getByText("MailMate")).toBeInTheDocument();
+    expect(
+      within(reviewDialog).getByRole("button", { name: "Delete permanently" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(reviewDialog).getByRole("button", { name: /Uninstall .*GB/ }),
+    );
+
+    await waitFor(() =>
+      expect(apiMock.appsExecuteBatch).toHaveBeenCalledWith(
+        ["token-uninstall", "token-uninstall"],
+        "trash",
+        true,
+      ),
+    );
+    const resultDialog = await screen.findByRole("dialog");
+    expect(
+      within(resultDialog).getByRole("button", { name: "Show Trash" }),
+    ).toBeInTheDocument();
+    expect(
+      within(resultDialog).getByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
   });
 
   it("returns focus to the row action that opened the review", async () => {

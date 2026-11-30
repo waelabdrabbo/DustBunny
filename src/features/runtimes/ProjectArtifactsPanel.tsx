@@ -9,7 +9,6 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -23,6 +22,12 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
+import DeleteReviewDialog, {
+  type DeleteReviewItem,
+} from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
@@ -49,6 +54,10 @@ export default function ProjectArtifactsPanel() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("stale");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const sweep = useQuery({
     queryKey: ["projectArtifacts", customRoots],
@@ -121,6 +130,24 @@ export default function ProjectArtifactsPanel() {
     }
   };
 
+  const totalArtifactBytes = useMemo(
+    () => allArtifacts.reduce((sum, item) => sum + item.bytes, 0),
+    [allArtifacts],
+  );
+
+  const reviewItems = useMemo<DeleteReviewItem[]>(
+    () =>
+      selectedItems.map((item) => ({
+        key: item.id,
+        path: item.artifact_path,
+        display: `${item.project_name} / ${item.artifact_name}`,
+        safety: "safe",
+        tag: <Tag tone="quiet">{item.artifact_name}</Tag>,
+        size: formatBytes(item.bytes, locale),
+      })),
+    [locale, selectedItems],
+  );
+
   const clean = useMutation({
     mutationFn: ({ mode }: { mode: DeleteMode }) =>
       api.runtimesCleanProjectArtifacts(
@@ -128,17 +155,21 @@ export default function ProjectArtifactsPanel() {
         mode,
         true,
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, { mode }) => {
+      setReviewOpen(false);
       setSelected(new Set());
-      toast({
+      setResultSummary({
         title: t("runtimes.projectsCleanedTitle"),
-        message: t("runtimes.projectsCleanedBody", {
-          count: formatCount(res.removed, locale),
-          size: formatBytes(res.bytes, locale),
-        }),
-        tone: res.failed > 0 ? "neutral" : "success",
+        removed: res.removed,
+        failed: res.failed,
+        bytes: res.bytes,
+        beforeBytes: totalArtifactBytes,
+        mode,
+        errors: res.errors,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["projectArtifacts"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) => {
@@ -150,25 +181,9 @@ export default function ProjectArtifactsPanel() {
     },
   });
 
-  const runClean = async (mode: DeleteMode) => {
+  const openReview = () => {
     if (selectedItems.length === 0 || clean.isPending) return;
-    const confirmed = await confirmDestructive({
-      title:
-        mode === "permanent"
-          ? t("runtimes.projectsConfirmPermanentTitle")
-          : t("runtimes.projectsConfirmTrashTitle"),
-      message: t("runtimes.projectsConfirmBody", {
-        count: formatCount(selectedItems.length, locale),
-        size: formatBytes(selectedBytes, locale),
-      }),
-      okLabel:
-        mode === "permanent"
-          ? t("cleanup.deletePermanently")
-          : t("cleanup.moveToTrash"),
-      cancelLabel: t("common.cancel"),
-      tone: mode === "permanent" ? "danger" : "primary",
-    });
-    if (confirmed) clean.mutate({ mode });
+    setReviewOpen(true);
   };
 
   const filtered = Boolean(search.trim()) || kindFilter !== "all";
@@ -383,25 +398,40 @@ export default function ProjectArtifactsPanel() {
           })}
           value={formatBytes(selectedBytes, locale)}
         >
-          <Button
-            type="button"
-            variant="danger-ghost"
-            disabled={selectedItems.length === 0 || clean.isPending}
-            onClick={() => void runClean("permanent")}
-          >
-            {t("cleanup.deletePermanently")}
-          </Button>
+          {selectedItems.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={clean.isPending}
+              onClick={() => setSelected(new Set())}
+            >
+              {t("cleanup.clearSelection")}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="primary"
             disabled={selectedItems.length === 0 || clean.isPending}
             loading={clean.isPending}
-            onClick={() => void runClean("trash")}
+            onClick={openReview}
           >
-            {t("cleanup.moveToTrash")}
+            {t("cleanup.review")}
           </Button>
         </SelectionBar>
       </section>
+      <DeleteReviewDialog
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        items={reviewItems}
+        totalBytes={selectedBytes}
+        executing={clean.isPending}
+        onExecute={(mode) => clean.mutate({ mode })}
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }

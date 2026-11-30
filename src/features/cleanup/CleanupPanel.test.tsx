@@ -1368,7 +1368,19 @@ describe("CleanupPanel result", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/reclaimed/i)).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Show Trash" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveClass(
+      "dialog-close-corner",
+    );
+    const showTrashButton = within(dialog).getByRole("button", {
+      name: "Show Trash",
+    });
+    const doneButton = within(dialog).getByRole("button", { name: "Done" });
+    expect(showTrashButton.closest(".dialog-actions")).toBe(
+      doneButton.closest(".dialog-actions"),
+    );
+
+    await userEvent.click(showTrashButton);
     expect(apiMock.openTrash).toHaveBeenCalled();
   });
 

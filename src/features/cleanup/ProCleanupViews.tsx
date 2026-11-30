@@ -33,6 +33,7 @@ import {
 } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import type {
+  DeleteMode,
   DomainCleanerItem,
   DomainKind,
   HygieneRule,
@@ -44,6 +45,12 @@ import type {
 } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
+import DeleteReviewDialog, {
+  type DeleteReviewItem,
+} from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
@@ -111,6 +118,10 @@ export function DomainCleanersView() {
   const [filter, setFilter] = useState<DomainFilter>("all");
   const [includeSystemWide, setIncludeSystemWide] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const scan = useQuery({
     queryKey: ["domainCleaners", includeSystemWide],
@@ -178,8 +189,44 @@ export function DomainCleanersView() {
 
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
+  const totalDomainBytes = useMemo(
+    () => (scan.data?.items ?? []).reduce((sum, item) => sum + item.bytes, 0),
+    [scan.data?.items],
+  );
+
+  const reviewItems = useMemo<DeleteReviewItem[]>(
+    () =>
+      selectedItems.map((item) => ({
+        key: item.id,
+        path: item.path,
+        display: `${item.group} — ${item.label}`,
+        safety: item.safety,
+        tag:
+          item.action === "sqlite_vacuum" ? (
+            <Tag tone="quiet">SQLite VACUUM</Tag>
+          ) : item.requires_elevation ? (
+            <Tag tone="warning">{t("cleanup.adminRequired")}</Tag>
+          ) : undefined,
+        size: formatBytes(item.bytes, locale),
+      })),
+    [locale, selectedItems, t],
+  );
+
+  const reviewWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    if (selectedItems.some((item) => item.requires_elevation)) {
+      warnings.push(
+        t("cleanup.domainConfirmElevatedBody", {
+          count: formatCount(selectedItems.length, locale),
+          size: formatBytes(selectedBytes, locale),
+        }),
+      );
+    }
+    return warnings;
+  }, [locale, selectedBytes, selectedItems, t]);
+
   const execute = useMutation({
-    mutationFn: ({ permanent }: { permanent: boolean }) =>
+    mutationFn: ({ mode }: { mode: DeleteMode }) =>
       api.domainCleanersExecute(
         selectedItems.map((item) => ({
           path_b64: item.path_b64,
@@ -187,19 +234,22 @@ export function DomainCleanersView() {
           domain: item.domain,
           browser_name: item.metadata?.browser_name ?? null,
         })),
-        permanent,
+        mode === "permanent",
         true,
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, { mode }) => {
+      setReviewOpen(false);
       setSelected(new Set());
-      toast({
+      setResultSummary({
         title: t("cleanup.domainCleanDoneTitle"),
-        message: t("cleanup.domainCleanDoneBody", {
-          count: formatCount(res.cleaned, locale),
-          size: formatBytes(res.bytes_reclaimed, locale),
-        }),
-        tone: res.failed > 0 ? "neutral" : "success",
+        removed: res.cleaned,
+        failed: res.failed,
+        bytes: res.bytes_reclaimed,
+        beforeBytes: totalDomainBytes,
+        mode,
+        errors: res.errors,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["domainCleaners"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
@@ -242,31 +292,9 @@ export function DomainCleanersView() {
     },
   });
 
-  const runClean = async (permanent: boolean) => {
+  const openReview = () => {
     if (selectedItems.length === 0 || execute.isPending) return;
-    const hasElevated = selectedItems.some((i) => i.requires_elevation);
-    const confirmed = await confirmDestructive({
-      title: permanent
-        ? t("cleanup.domainConfirmPermanentTitle")
-        : t("cleanup.domainConfirmTrashTitle"),
-      message: hasElevated
-        ? t("cleanup.domainConfirmElevatedBody", {
-            count: formatCount(selectedItems.length, locale),
-            size: formatBytes(selectedBytes, locale),
-          })
-        : t("cleanup.domainConfirmBody", {
-            count: formatCount(selectedItems.length, locale),
-            size: formatBytes(selectedBytes, locale),
-          }),
-      okLabel: permanent
-        ? t("cleanup.deletePermanently")
-        : t("cleanup.moveToTrash"),
-      cancelLabel: t("common.cancel"),
-      tone: permanent ? "danger" : "primary",
-    });
-    if (confirmed) {
-      execute.mutate({ permanent });
-    }
+    setReviewOpen(true);
   };
 
   return (
@@ -525,23 +553,29 @@ export function DomainCleanersView() {
           ) : null}
           <Button
             type="button"
-            variant="danger-ghost"
-            disabled={selectedItems.length === 0 || execute.isPending}
-            onClick={() => void runClean(true)}
-          >
-            {t("cleanup.deletePermanently")}
-          </Button>
-          <Button
-            type="button"
             variant="primary"
             disabled={selectedItems.length === 0 || execute.isPending}
             loading={execute.isPending}
-            onClick={() => void runClean(false)}
+            onClick={openReview}
           >
-            {t("cleanup.cleanSelected")}
+            {t("cleanup.review")}
           </Button>
         </SelectionBar>
       </section>
+      <DeleteReviewDialog
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        items={reviewItems}
+        totalBytes={selectedBytes}
+        warnings={reviewWarnings}
+        executing={execute.isPending}
+        onExecute={(mode) => execute.mutate({ mode })}
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }
@@ -553,6 +587,9 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
   const queryClient = useQueryClient();
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [emptyingMount, setEmptyingMount] = useState<string | null>(null);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const overview = useQuery({
     queryKey: ["trashOverview"],
@@ -588,19 +625,24 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
   });
 
   const emptyVolume = useMutation({
-    mutationFn: (mount: string) => api.trashEmptyVolume(mount, true),
-    onSuccess: (res) => {
+    mutationFn: ({ mount }: { mount: string; beforeBytes: number }) =>
+      api.trashEmptyVolume(mount, true),
+    onSuccess: (res, { beforeBytes }) => {
       setEmptyingMount(null);
-      toast({
+      setResultSummary({
         title: t("cleanup.trashEmptiedTitle"),
-        message: t("cleanup.trashEmptiedBody", {
-          count: formatCount(res.removed, locale),
-          size: formatBytes(res.bytes, locale),
-        }),
-        tone: "success",
+        removed: res.removed,
+        failed: 0,
+        bytes: res.bytes,
+        beforeBytes: Math.max(beforeBytes, res.bytes),
+        mode: "permanent",
+        showTrash: false,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
       onChanged();
     },
     onError: (err) => {
@@ -665,7 +707,10 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
                     });
                     if (ok) {
                       setEmptyingMount(vol.mount);
-                      emptyVolume.mutate(vol.mount);
+                      emptyVolume.mutate({
+                        mount: vol.mount,
+                        beforeBytes: vol.bytes,
+                      });
                     }
                   }}
                 >
@@ -738,6 +783,11 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
           body={t("cleanup.trashEmptyBody")}
         />
       )}
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }
@@ -761,6 +811,9 @@ export function AutomationView() {
   const [newAction, setNewAction] = useState<RuleAction>("trash");
   const [newRecursive, setNewRecursive] = useState(false);
   const [preview, setPreview] = useState<HygieneRulePreview | null>(null);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const settings = settingsQuery.data;
   const schedule = settings?.scheduled_scan ?? DEFAULT_SCHEDULE;
@@ -815,16 +868,29 @@ export function AutomationView() {
   const runRule = useMutation({
     mutationFn: (rule: HygieneRule) => api.hygieneRuleRun(rule, false),
     onSuccess: (res) => {
-      toast({
-        title: t("cleanup.hygieneRuleRanTitle"),
-        message: t("cleanup.hygieneRuleRanBody", {
-          count: formatCount(res.trashed, locale),
-          size: formatBytes(res.bytes, locale),
-        }),
-        tone: res.failed > 0 ? "neutral" : "success",
-      });
+      if (res.trashed > 0 || res.failed > 0) {
+        setResultSummary({
+          title: t("cleanup.hygieneRuleRanTitle"),
+          removed: res.trashed,
+          failed: res.failed,
+          bytes: res.bytes,
+          mode: "trash",
+          errors: res.errors,
+        });
+        setResultOpen(true);
+      } else {
+        toast({
+          title: t("cleanup.hygieneRuleRanTitle"),
+          message: t("cleanup.hygieneRuleRanBody", {
+            count: formatCount(res.trashed, locale),
+            size: formatBytes(res.bytes, locale),
+          }),
+          tone: "neutral",
+        });
+      }
       setPreview(null);
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) => {
@@ -1139,6 +1205,11 @@ export function AutomationView() {
           </div>
         ) : null}
       </section>
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }

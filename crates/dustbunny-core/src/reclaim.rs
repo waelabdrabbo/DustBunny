@@ -2,11 +2,13 @@
 //! `.tar.zst` archive creation, and OS-native local cloud-copy eviction.
 
 use crate::cleanup::{
-    CleanupCategory, CleanupItem, SafetyLevel, validate_path_for_cleanup_with_protected,
+    CleanupCategory, CleanupItem, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
+    trash_paths, validate_path_for_cleanup_with_protected,
 };
 use crate::cleanup_env::KnownDirs;
 use crate::filetypes::classify as classify_file_type;
 use crate::platform::{EntryKind, FLAG_PLACEHOLDER};
+use crate::store::encode_path;
 use crate::tree::Tree;
 use crate::volumes::{containing_volume, list_volumes};
 use crate::{Error, Result};
@@ -336,11 +338,16 @@ pub fn offload_paths(
 
     let mut trashed_originals = false;
     if trash_source {
-        match trash::delete_all(sources) {
-            Ok(()) => trashed_originals = true,
-            Err(err) => warnings.push(format!(
-                "Copy succeeded, but moving originals to Trash failed: {err}"
-            )),
+        let res = trash_reclaim_sources(sources);
+        if res.failed == 0 && res.removed > 0 {
+            trashed_originals = true;
+        } else {
+            for err in res.errors {
+                warnings.push(format!(
+                    "Copy succeeded, but moving {} to Trash failed: {}",
+                    err.path, err.message
+                ));
+            }
         }
     }
 
@@ -373,6 +380,34 @@ pub fn offload_paths(
         trashed_originals,
         warnings,
     })
+}
+
+fn trash_reclaim_sources(sources: &[PathBuf]) -> CleanupResult {
+    let items: Vec<CleanupPlanItem> = sources
+        .iter()
+        .map(|src| {
+            let is_dir = fs::symlink_metadata(src)
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            CleanupPlanItem {
+                node_id: 0,
+                path: src.display().to_string(),
+                path_b64: encode_path(src),
+                category: CleanupCategory::Manual,
+                safety: SafetyLevel::Review,
+                allocated: 0,
+                is_dir,
+            }
+        })
+        .collect();
+    let plan = CleanupPlan {
+        token: uuid::Uuid::now_v7().to_string(),
+        scan_id: String::new(),
+        items,
+        total_allocated: 0,
+        warnings: Vec::new(),
+    };
+    trash_paths(&plan)
 }
 
 fn remove_any(path: &Path) -> io::Result<()> {
@@ -577,11 +612,16 @@ pub fn archive_paths(
     let mut warnings = Vec::new();
     let mut trashed_originals = false;
     if trash_source {
-        match trash::delete_all(sources) {
-            Ok(()) => trashed_originals = true,
-            Err(err) => warnings.push(format!(
-                "Archive verified, but moving originals to Trash failed: {err}"
-            )),
+        let res = trash_reclaim_sources(sources);
+        if res.failed == 0 && res.removed > 0 {
+            trashed_originals = true;
+        } else {
+            for err in res.errors {
+                warnings.push(format!(
+                    "Archive verified, but moving {} to Trash failed: {}",
+                    err.path, err.message
+                ));
+            }
         }
     }
 

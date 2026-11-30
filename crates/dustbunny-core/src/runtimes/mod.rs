@@ -1058,7 +1058,30 @@ pub fn execute_with_mode(
     }
     let total = plan.steps.len();
     let mut results = Vec::with_capacity(total);
-    for (index, (step, op)) in plan.steps.iter().zip(&plan.ops).enumerate() {
+    let mut index = 0;
+    while index < total {
+        if matches!(plan.ops[index], RuntimeOp::TrashPaths { .. }) {
+            let mut end = index + 1;
+            while end < total && matches!(plan.ops[end], RuntimeOp::TrashPaths { .. }) {
+                end += 1;
+            }
+            if end - index > 1 {
+                let batch_results = run_trash_paths_batch(
+                    environment,
+                    plan,
+                    index..end,
+                    mode,
+                    confirmed,
+                    data_dir,
+                    on_progress,
+                );
+                results.extend(batch_results);
+                index = end;
+                continue;
+            }
+        }
+        let step = &plan.steps[index];
+        let op = &plan.ops[index];
         on_progress(RuntimeProgress {
             token: plan.token.clone(),
             index,
@@ -1096,6 +1119,7 @@ pub fn execute_with_mode(
             ok: Some(result.ok),
         });
         results.push(result);
+        index += 1;
     }
     let result = RuntimeExecuteResult {
         token: plan.token.clone(),
@@ -1115,6 +1139,144 @@ pub fn execute_with_mode(
         tracing::warn!(?err, "cannot write runtime cleanup journal entry");
     }
     Ok(result)
+}
+
+fn run_trash_paths_batch(
+    environment: &RuntimeEnvironment,
+    plan: &RuntimePlan,
+    range: std::ops::Range<usize>,
+    mode: DeleteMode,
+    confirmed: bool,
+    data_dir: &Path,
+    on_progress: &mut dyn FnMut(RuntimeProgress),
+) -> Vec<RuntimeStepResult> {
+    let total = plan.steps.len();
+    let mut combined_items: Vec<CleanupPlanItem> = Vec::new();
+    let mut step_slices: Vec<(usize, std::result::Result<std::ops::Range<usize>, String>)> =
+        Vec::with_capacity(range.len());
+
+    for index in range {
+        let step = &plan.steps[index];
+        on_progress(RuntimeProgress {
+            token: plan.token.clone(),
+            index,
+            total,
+            id: step.id.clone(),
+            phase: RuntimeStepPhase::Started,
+            ok: None,
+        });
+        let RuntimeOp::TrashPaths { root, paths } = &plan.ops[index] else {
+            continue;
+        };
+        if mode == DeleteMode::Permanent && !confirmed {
+            step_slices.push((
+                index,
+                Err("permanent deletion was not confirmed".to_owned()),
+            ));
+            continue;
+        }
+        let start = combined_items.len();
+        let validated = (|| -> Result<()> {
+            let root = std::fs::canonicalize(root)?;
+            let roots = [root];
+            for path in paths {
+                validate_path_for_cleanup(path, &roots, data_dir)?;
+                let metadata = std::fs::symlink_metadata(path)?;
+                combined_items.push(CleanupPlanItem {
+                    node_id: 0,
+                    path: display(path),
+                    path_b64: encode_path(path),
+                    category: step.runtime.category(),
+                    safety: SafetyLevel::Review,
+                    allocated: tree_allocated(path),
+                    is_dir: metadata.is_dir(),
+                });
+            }
+            Ok(())
+        })();
+        match validated {
+            Ok(()) => step_slices.push((index, Ok(start..combined_items.len()))),
+            Err(err) => {
+                combined_items.truncate(start);
+                step_slices.push((index, Err(err.to_string())));
+            }
+        }
+    }
+
+    let failure_by_path: std::collections::HashMap<String, String> = if combined_items.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let total_allocated = combined_items
+            .iter()
+            .fold(0u64, |sum, item| sum.saturating_add(item.allocated));
+        let cleanup_plan = CleanupPlan {
+            token: plan.token.clone(),
+            scan_id: String::new(),
+            items: combined_items.clone(),
+            total_allocated,
+            warnings: Vec::new(),
+        };
+        let batch_result = match mode {
+            DeleteMode::Trash => (environment.trasher)(&cleanup_plan),
+            DeleteMode::Permanent => crate::cleanup::delete_paths_permanently(&cleanup_plan),
+        };
+        batch_result
+            .errors
+            .into_iter()
+            .map(|failure| (failure.path, failure.message))
+            .collect()
+    };
+
+    let trashed = mode == DeleteMode::Trash;
+    let mut results = Vec::with_capacity(step_slices.len());
+    for (index, outcome) in step_slices {
+        let step = &plan.steps[index];
+        let result = match outcome {
+            Err(message) => RuntimeStepResult {
+                id: step.id.clone(),
+                ok: false,
+                bytes: 0,
+                trashed: false,
+                message: Some(message),
+                output: None,
+            },
+            Ok(slice) => {
+                let mut removed = 0usize;
+                let mut failed = 0usize;
+                let mut bytes = 0u64;
+                let mut first_error: Option<String> = None;
+                for item in &combined_items[slice] {
+                    if let Some(msg) = failure_by_path.get(&item.path) {
+                        failed += 1;
+                        if first_error.is_none() {
+                            first_error = Some(format!("{}: {msg}", item.path));
+                        }
+                    } else {
+                        removed += 1;
+                        bytes = bytes.saturating_add(item.allocated);
+                    }
+                }
+                RuntimeStepResult {
+                    id: step.id.clone(),
+                    ok: failed == 0 && removed > 0,
+                    bytes,
+                    trashed,
+                    message: first_error,
+                    output: None,
+                }
+            }
+        };
+        on_progress(RuntimeProgress {
+            token: plan.token.clone(),
+            index,
+            total,
+            id: step.id.clone(),
+            phase: RuntimeStepPhase::Finished,
+            ok: Some(result.ok),
+        });
+        results.push(result);
+    }
+    results
 }
 
 fn run_op(
@@ -1612,6 +1774,40 @@ mod tests {
             CommandOp::SimctlDeleteUnavailable.preview(),
             ["xcrun", "simctl", "delete", "unavailable"]
         );
+    }
+
+    #[test]
+    fn consecutive_file_steps_execute_in_one_trash_batch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counting_trasher(plan: &CleanupPlan) -> CleanupResult {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            crate::cleanup::delete_paths_permanently(plan)
+        }
+
+        CALLS.store(0, Ordering::SeqCst);
+        let dir = TempDir::new("batch-trash");
+        write_file(&dir.path().join(".npm/_cacache/content/a"), 4096);
+        write_file(&dir.path().join(".cargo/registry/cache/b"), 2048);
+        let mut env = environment(dir.path());
+        env.trasher = counting_trasher;
+        let probed = probe(&env);
+        let prepared = plan(
+            &env,
+            &probed,
+            &["pkg:npm".to_owned(), "pkg:cargo".to_owned()],
+        )
+        .expect("plan");
+        assert_eq!(prepared.steps.len(), 2);
+        let mut events = Vec::new();
+        let outcome = execute(&env, &prepared, &dir.path().join("data"), &mut |event| {
+            events.push((event.id, event.phase))
+        })
+        .expect("execute");
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(outcome.removed, 2);
+        assert_eq!(outcome.failed, 0);
+        assert_eq!(events.len(), 4);
     }
 }
 

@@ -106,5 +106,37 @@ describe("ProjectArtifactsPanel", () => {
         }) as HTMLInputElement
       ).checked,
     ).toBe(true);
+
+    apiMock.runtimesCleanProjectArtifacts.mockResolvedValue({
+      token: "proj-done",
+      removed: 1,
+      failed: 0,
+      bytes: 512_000_000,
+      errors: [],
+      finished_at: "2026-11-30T00:00:00Z",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    expect(
+      within(review).getByText("demo-app / node_modules"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(review).getByRole("button", { name: /Move .* to Trash/ }),
+    );
+    expect(apiMock.runtimesCleanProjectArtifacts).toHaveBeenCalledWith(
+      ["/Users/me/work/demo-app/node_modules"],
+      "trash",
+      true,
+    );
+    const result = await screen.findByRole("dialog", {
+      name: "Project artifacts cleaned",
+    });
+    expect(
+      within(result).getByRole("button", { name: "Show Trash" }),
+    ).toBeInTheDocument();
+    await user.click(within(result).getByRole("button", { name: "Done" }));
   });
 });

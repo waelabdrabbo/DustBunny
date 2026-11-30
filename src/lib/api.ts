@@ -410,6 +410,16 @@ export const api = {
       mode,
       confirmed,
     }),
+  appsExecuteBatch: (
+    planTokens: string[],
+    mode: import("./types").DeleteMode,
+    confirmed: boolean,
+  ) =>
+    invoke<import("./types").CleanupResult>("apps_execute_batch", {
+      planTokens,
+      mode,
+      confirmed,
+    }),
   appsQuit: (appId: string) =>
     invoke<import("./types").InstalledAppRecord>("apps_quit", { appId }),
   appsUninstallCask: (appId: string) =>

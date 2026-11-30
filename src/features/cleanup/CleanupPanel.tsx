@@ -13,7 +13,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowClockwiseIcon,
   ArrowSquareOutIcon,
-  CheckIcon,
   ClockCounterClockwiseIcon,
   DownloadSimpleIcon,
   FolderOpenIcon,
@@ -48,8 +47,10 @@ import Tag from "@/components/Tag";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
-import { useReducedMotion } from "@/lib/useReducedMotion";
 import BrandIllustration from "@/components/BrandIllustration";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
 import DuplicateGroupList, {
@@ -65,7 +66,6 @@ import type {
   CleanupCategory,
   CleanupItem,
   CleanupPlan,
-  CleanupResult,
   DuplicateGroupDetail,
   DuplicateKeepRule,
   DuplicateMember,
@@ -81,7 +81,6 @@ import Switch from "@/components/Switch";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Spinner from "@/components/Spinner";
-import DialogCloseButton from "@/components/DialogCloseButton";
 import Tooltip from "@/components/Tooltip";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
@@ -153,48 +152,6 @@ function matchesTypeFilter(
 
 function matchesSearch(query: string, values: string[]): boolean {
   return !query || values.some((value) => value.toLowerCase().includes(query));
-}
-
-function useAnimatedNumber(
-  target: number,
-  active: boolean,
-  reducedMotion: boolean,
-): number {
-  const [value, setValue] = useState(target);
-  useEffect(() => {
-    if (!active || reducedMotion || target <= 0) {
-      setValue(target);
-      return;
-    }
-    let frame = 0;
-    const start = performance.now();
-    const duration = 620;
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - start) / duration);
-      const eased = 1 - (1 - progress) ** 3;
-      setValue(Math.round(target * eased));
-      if (progress < 1) frame = requestAnimationFrame(step);
-    };
-    setValue(0);
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [active, reducedMotion, target]);
-  return value;
-}
-
-function AnimatedFreedBytes({
-  bytes,
-  active,
-  reducedMotion,
-  locale,
-}: {
-  bytes: number;
-  active: boolean;
-  reducedMotion: boolean;
-  locale: string;
-}) {
-  const value = useAnimatedNumber(bytes, active, reducedMotion);
-  return <p className="result-figure">{formatBytes(value, locale)}</p>;
 }
 
 const REVIEW_VIRTUALIZE_THRESHOLD = 80;
@@ -309,9 +266,9 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const shownPlan = useHeldValue(reviewOpen, plan);
   const [mode, setMode] = useState<"trash" | "permanent">(defaultDeleteMode);
-  const [result, setResult] = useState<CleanupResult | null>(null);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
-  const [resultBeforeBytes, setResultBeforeBytes] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -344,7 +301,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const seededDuplicates = useRef(false);
   const initialDuplicateScan = useRef<string | null>(null);
   const effectiveDuplicateRef = useRef<DuplicateScanResult | null>(null);
-  const reducedMotion = useReducedMotion();
 
   const cleanup = useQuery({
     queryKey: ["cleanupScan", scanId],
@@ -826,18 +782,6 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     [fail],
   );
 
-  // Trashed bytes are still on disk: the result points at the Trash instead of
-  // claiming the space back.
-  const showTrash = useCallback(() => {
-    void api.openTrash().catch((err: unknown) => {
-      toast({
-        title: t("errors.generic"),
-        message: errorMessage(err),
-        tone: "danger",
-      });
-    });
-  }, [t, toast]);
-
   const ignorePath = useMutation({
     mutationFn: (path: string) => api.cleanupIgnoreAdd(path),
     onMutate: (path) => {
@@ -1318,14 +1262,16 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const emptyTrash = useMutation({
     mutationFn: () => api.trashEmpty(true),
     onSuccess: (res) => {
-      toast({
+      setResultSummary({
         title: t("cleanup.trashEmptiedTitle"),
-        message: t("cleanup.trashEmptiedBody", {
-          count: formatCount(res.removed, locale),
-          size: formatBytes(res.bytes, locale),
-        }),
-        tone: "success",
+        removed: res.removed,
+        failed: 0,
+        bytes: res.bytes,
+        beforeBytes: trashInfo.data?.bytes ?? res.bytes,
+        mode: "permanent",
+        showTrash: false,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
@@ -1438,7 +1384,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setPlan(next);
       setMode(settingsQuery.data?.delete_mode ?? defaultDeleteMode);
       setError(null);
-      setResult(null);
+      setResultSummary(null);
       setReviewOpen(true);
     },
     onError: fail,
@@ -1463,8 +1409,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   const execute = useMutation({
     mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
     onSuccess: (next) => {
-      setResultBeforeBytes(totalBytes);
-      setResult(next);
+      setResultSummary({
+        removed: next.removed,
+        failed: next.failed,
+        bytes: next.bytes,
+        beforeBytes: totalBytes,
+        mode,
+        errors: next.errors,
+      });
       setResultOpen(true);
       setPlan(null);
       setReviewOpen(false);
@@ -2226,124 +2178,12 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
         </DialogShell>
       </Dialog.Root>
 
-      <Dialog.Root open={resultOpen} onOpenChange={setResultOpen}>
-        <DialogShell className="cleanup-result-dialog">
-          <DialogCloseButton />
-          <div className="result-icon">
-            <CheckIcon size={24} />
-          </div>
-          <Dialog.Title className="dialog-title">
-            {t("cleanup.resultTitle")}
-          </Dialog.Title>
-          {result ? (
-            <AnimatedFreedBytes
-              bytes={result.bytes}
-              active={resultOpen}
-              reducedMotion={reducedMotion}
-              locale={locale}
-            />
-          ) : null}
-          {result && result.bytes > 0 ? (
-            <div className="result-meter" aria-hidden="true">
-              <div className="result-meter-track">
-                <span
-                  className="result-meter-remaining"
-                  style={{
-                    inlineSize: `${Math.max(
-                      6,
-                      Math.round(
-                        (Math.max(0, resultBeforeBytes - result.bytes) /
-                          Math.max(resultBeforeBytes, result.bytes, 1)) *
-                          100,
-                      ),
-                    )}%`,
-                  }}
-                />
-                <span className="result-meter-freed" />
-              </div>
-              <div className="result-meter-labels">
-                <span>
-                  {formatBytes(
-                    Math.max(resultBeforeBytes, result.bytes),
-                    locale,
-                  )}
-                </span>
-                <span>
-                  →{" "}
-                  {formatBytes(
-                    Math.max(0, resultBeforeBytes - result.bytes),
-                    locale,
-                  )}
-                </span>
-              </div>
-            </div>
-          ) : null}
-          <Dialog.Description className="dialog-desc">
-            {result
-              ? t(
-                  pluralize(
-                    result.removed,
-                    mode === "permanent"
-                      ? "cleanup.resultDeletedOne"
-                      : "cleanup.resultMovedOne",
-                    mode === "permanent"
-                      ? "cleanup.resultDeletedMany"
-                      : "cleanup.resultMovedMany",
-                  ),
-                  { count: formatCount(result.removed, locale) },
-                )
-              : ""}
-          </Dialog.Description>
-          {result && mode === "trash" && result.removed > 0 ? (
-            <>
-              <p className="result-note">{t("cleanup.resultTrashNote")}</p>
-              <TextButton
-                type="button"
-                className="result-note-action"
-                onClick={showTrash}
-              >
-                {t("cleanup.showTrash")}
-              </TextButton>
-            </>
-          ) : null}
-          {result && result.failed > 0 ? (
-            <div className="cleanup-result-errors">
-              <p className="form-error">
-                {t("cleanup.resultFailed", { count: result.failed })}
-              </p>
-              {result.errors.slice(0, 8).map((failure) => (
-                <div key={failure.path}>
-                  <span dir="ltr">{failure.path}</span>
-                  <small>{failure.message}</small>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {activity.data && activity.data.session_count > 0 ? (
-            <p className="result-total">
-              {activity.data.unknown_bytes > 0
-                ? t("cleanup.activityAllTimeUnknown", {
-                    deleted: formatBytes(activity.data.deleted_bytes, locale),
-                    trashed: formatBytes(activity.data.trashed_bytes, locale),
-                    unknown: formatBytes(activity.data.unknown_bytes, locale),
-                  })
-                : t("cleanup.activityAllTime", {
-                    deleted: formatBytes(activity.data.deleted_bytes, locale),
-                    trashed: formatBytes(activity.data.trashed_bytes, locale),
-                  })}
-            </p>
-          ) : null}
-          <DialogActions>
-            <Button
-              type="button"
-              onClick={() => setResultOpen(false)}
-              variant="primary"
-            >
-              {t("cleanup.done")}
-            </Button>
-          </DialogActions>
-        </DialogShell>
-      </Dialog.Root>
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+        activity={activity.data ?? null}
+      />
 
       <Dialog.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
         <DialogShell

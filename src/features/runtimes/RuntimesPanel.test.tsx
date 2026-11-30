@@ -419,8 +419,16 @@ describe("RuntimesPanel", () => {
     await waitFor(() =>
       expect(apiMock.runtimesExecute).toHaveBeenCalledWith("plan-1"),
     );
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Runtime cleanup finished",
+    });
+    expect(
+      within(resultDialog).getByText("1 item deleted permanently"),
+    ).toBeTruthy();
+    await user.click(
+      within(resultDialog).getByRole("button", { name: "Done" }),
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(review);
   });
 
   it("paints rows before sizes arrive and fills them from the measuring pass", async () => {
@@ -661,7 +669,10 @@ describe("RuntimesPanel", () => {
     await user.click(screen.getByRole("button", { name: "Review cleanup" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /Clean up/ }));
-    expect(await within(dialog).findByText("first failure")).toBeTruthy();
-    expect(within(dialog).getByText("second failure")).toBeTruthy();
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Runtime cleanup finished",
+    });
+    expect(await within(resultDialog).findByText("first failure")).toBeTruthy();
+    expect(within(resultDialog).getByText("second failure")).toBeTruthy();
   });
 });

@@ -714,99 +714,139 @@ pub fn execute_app_action(
     confirmed: bool,
     data_dir: &Path,
 ) -> Result<CleanupResult> {
-    check_app_action(app)?;
+    execute_app_actions_batch(environment, &[(app, plan)], mode, confirmed, data_dir)
+}
+
+/// Validate and execute one or more stored app action plans in a single batched
+/// filesystem and elevation pass so bulk uninstalls share one Finder Trash
+/// operation, one admin prompt, and one journal entry.
+pub fn execute_app_actions_batch(
+    environment: &AppEnvironment,
+    entries: &[(&InstalledAppRecord, &AppActionPlan)],
+    mode: DeleteMode,
+    confirmed: bool,
+    data_dir: &Path,
+) -> Result<CleanupResult> {
     if mode == DeleteMode::Permanent && !confirmed {
         return Err(Error::safety("permanent deletion was not confirmed"));
     }
-    #[cfg(windows)]
-    let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
-        run_windows_native_uninstall(app)
-    } else {
-        false
-    };
-    #[cfg(target_os = "linux")]
-    let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
-        if let Some(cmd) = linux_uninstall_command(app) {
-            run_linux_native_uninstall(&cmd)?;
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let native_uninstalled = false;
-
-    let roots = action_roots(environment, plan);
-    let mut items = Vec::with_capacity(plan.items.len());
-    for item in &plan.items {
-        if !item.members.is_empty() {
-            for encoded in &item.members {
-                let Some(path) = decode_path(encoded) else {
-                    return Err(Error::safety("a grouped selection has an unreadable path"));
-                };
-                if !path.exists() {
-                    continue;
-                }
-                if environment.platform == PlatformKind::Linux
-                    && is_linux_managed_system_path(&path)
-                {
-                    continue;
-                }
-                validate_app_uninstall_path(&path, &roots, data_dir)?;
-                let metadata = std::fs::symlink_metadata(&path).ok();
-                items.push(CleanupPlanItem {
-                    node_id: 0,
-                    path: path.display().to_string(),
-                    path_b64: encoded.clone(),
-                    category: CleanupCategory::AppLeftovers,
-                    safety: item.safety,
-                    allocated: allocated_size(&path),
-                    is_dir: metadata.is_none_or(|metadata| metadata.is_dir()),
-                });
-            }
-            continue;
-        }
-        let path = plan_item_path(item);
-        if environment.platform == PlatformKind::Linux && is_linux_managed_system_path(&path) {
-            continue;
-        }
-        if native_uninstalled && !path.exists() {
-            continue;
-        }
-        validate_app_uninstall_path(&path, &roots, data_dir)?;
-        items.push(CleanupPlanItem {
-            node_id: 0,
-            path: item.path.clone(),
-            path_b64: item.path_b64.clone(),
-            category: CleanupCategory::AppLeftovers,
-            safety: item.safety,
-            allocated: item.allocated,
-            is_dir: std::fs::symlink_metadata(&path)
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(true),
+    if entries.is_empty() {
+        return Ok(CleanupResult {
+            token: uuid::Uuid::now_v7().to_string(),
+            removed: 0,
+            failed: 0,
+            bytes: 0,
+            errors: Vec::new(),
+            finished_at: crate::now_rfc3339(),
         });
     }
-    let cleanup_plan = CleanupPlan {
-        token: plan.token.clone(),
-        scan_id: String::new(),
-        items,
-        total_allocated: plan.total_allocated,
-        warnings: plan.warnings.clone(),
+    for (app, _) in entries {
+        check_app_action(app)?;
+    }
+
+    let token = if entries.len() == 1 {
+        entries[0].1.token.clone()
+    } else {
+        uuid::Uuid::now_v7().to_string()
     };
-    bootout_launch_agents(plan);
-    let pref_domains = preference_domains(&plan.items);
-    let (user_items, elevated_items): (Vec<CleanupPlanItem>, Vec<CleanupPlanItem>) = cleanup_plan
-        .items
+    let mut items = Vec::new();
+    let mut warnings = Vec::new();
+    let mut pref_domains = Vec::new();
+    let mut journal_items = Vec::new();
+    let mut total_allocated = 0u64;
+
+    for (app, plan) in entries {
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = app;
+        #[cfg(windows)]
+        let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
+            run_windows_native_uninstall(app)
+        } else {
+            false
+        };
+        #[cfg(target_os = "linux")]
+        let native_uninstalled = if plan.mode == AppActionMode::Uninstall {
+            if let Some(cmd) = linux_uninstall_command(app) {
+                run_linux_native_uninstall(&cmd)?;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let native_uninstalled = false;
+
+        let roots = action_roots(environment, plan);
+        for item in &plan.items {
+            if !item.members.is_empty() {
+                for encoded in &item.members {
+                    let Some(path) = decode_path(encoded) else {
+                        return Err(Error::safety("a grouped selection has an unreadable path"));
+                    };
+                    if !path.exists() {
+                        continue;
+                    }
+                    if environment.platform == PlatformKind::Linux
+                        && is_linux_managed_system_path(&path)
+                    {
+                        continue;
+                    }
+                    validate_app_uninstall_path(&path, &roots, data_dir)?;
+                    let metadata = std::fs::symlink_metadata(&path).ok();
+                    items.push(CleanupPlanItem {
+                        node_id: 0,
+                        path: path.display().to_string(),
+                        path_b64: encoded.clone(),
+                        category: CleanupCategory::AppLeftovers,
+                        safety: item.safety,
+                        allocated: allocated_size(&path),
+                        is_dir: metadata.is_none_or(|metadata| metadata.is_dir()),
+                    });
+                }
+                continue;
+            }
+            let path = plan_item_path(item);
+            if environment.platform == PlatformKind::Linux && is_linux_managed_system_path(&path) {
+                continue;
+            }
+            if native_uninstalled && !path.exists() {
+                continue;
+            }
+            validate_app_uninstall_path(&path, &roots, data_dir)?;
+            items.push(CleanupPlanItem {
+                node_id: 0,
+                path: item.path.clone(),
+                path_b64: item.path_b64.clone(),
+                category: CleanupCategory::AppLeftovers,
+                safety: item.safety,
+                allocated: item.allocated,
+                is_dir: std::fs::symlink_metadata(&path)
+                    .map(|metadata| metadata.is_dir())
+                    .unwrap_or(true),
+            });
+        }
+        bootout_launch_agents(plan);
+        for domain in preference_domains(&plan.items) {
+            if !pref_domains.contains(&domain) {
+                pref_domains.push(domain);
+            }
+        }
+        total_allocated = total_allocated.saturating_add(plan.total_allocated);
+        warnings.extend(plan.warnings.iter().cloned());
+        journal_items.extend(plan.items.iter().cloned());
+    }
+
+    let (user_items, elevated_items): (Vec<CleanupPlanItem>, Vec<CleanupPlanItem>) = items
         .into_iter()
         .partition(|item| !requires_macos_elevation(Path::new(&item.path)));
     let user_plan = CleanupPlan {
-        token: cleanup_plan.token.clone(),
-        scan_id: cleanup_plan.scan_id,
+        token: token.clone(),
+        scan_id: String::new(),
         items: user_items,
-        total_allocated: cleanup_plan.total_allocated,
-        warnings: cleanup_plan.warnings,
+        total_allocated,
+        warnings: warnings.clone(),
     };
     let mut result = if user_plan.items.is_empty() {
         CleanupResult {
@@ -834,10 +874,24 @@ pub fn execute_app_action(
         flush_cfprefsd(&pref_domains);
     }
     #[cfg(windows)]
-    if plan.mode == AppActionMode::Uninstall {
-        cleanup_windows_registry_remnants(app);
+    for (app, plan) in entries {
+        if plan.mode == AppActionMode::Uninstall {
+            cleanup_windows_registry_remnants(app);
+        }
     }
-    if let Err(err) = append_action_journal(data_dir, plan, mode, &result) {
+    let journal_plan = AppActionPlan {
+        token,
+        app_id: if entries.len() == 1 {
+            entries[0].1.app_id.clone()
+        } else {
+            format!("batch:{}", entries.len())
+        },
+        mode: entries[0].1.mode,
+        items: journal_items,
+        total_allocated,
+        warnings,
+    };
+    if let Err(err) = append_action_journal(data_dir, &journal_plan, mode, &result) {
         tracing::warn!(?err, "cannot write app action journal entry");
     }
     Ok(result)

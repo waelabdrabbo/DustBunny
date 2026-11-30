@@ -9,16 +9,21 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import type { InstalledAppRecord } from "@/lib/types";
+import type { DeleteMode, InstalledAppRecord } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import Collapse from "@/components/Collapse";
+import DeleteReviewDialog, {
+  type DeleteReviewItem,
+} from "@/components/DeleteReviewDialog";
 import DialogActions from "@/components/DialogActions";
 import DialogShell from "@/components/DialogShell";
 import { DisclosureChevron } from "@/components/Disclosure";
@@ -39,12 +44,15 @@ export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const toast = useAppStore((state) => state.toast);
-  const deleteMode = useAppStore((state) => state.deleteMode);
   const queryClient = useQueryClient();
   const revealLabel = useRevealLabel();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ["appsOrphanedLeftovers"],
@@ -52,21 +60,32 @@ export function OrphanedLeftoversView() {
     staleTime: 60_000,
   });
 
+  const groups = useMemo(() => query.data ?? [], [query.data]);
+  const totalLeftoverBytes = useMemo(
+    () => groups.reduce((sum, group) => sum + group.total_bytes, 0),
+    [groups],
+  );
+
   const cleanMutation = useMutation({
-    mutationFn: (paths: string[]) =>
-      api.appsCleanOrphanedLeftovers(paths, deleteMode, true),
-    onSuccess: (result) => {
+    mutationFn: ({ paths, mode }: { paths: string[]; mode: DeleteMode }) =>
+      api.appsCleanOrphanedLeftovers(paths, mode, true),
+    onSuccess: (result, { mode }) => {
+      setReviewOpen(false);
       setSelected(new Set());
-      toast({
-        title: t("apps.leftoversRemoved", {
-          count: formatCount(result.removed, locale),
-          size: formatBytes(result.bytes, locale),
-        }),
-        tone: result.failed > 0 ? "neutral" : "success",
+      setResultSummary({
+        removed: result.removed,
+        failed: result.failed,
+        bytes: result.bytes,
+        beforeBytes: totalLeftoverBytes,
+        mode,
+        errors: result.errors,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({
         queryKey: ["appsOrphanedLeftovers"],
       });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: (err) =>
       toast({
@@ -76,7 +95,6 @@ export function OrphanedLeftoversView() {
       }),
   });
 
-  const groups = useMemo(() => query.data ?? [], [query.data]);
   const q = search.trim().toLowerCase();
   const visible = useMemo(
     () =>
@@ -130,16 +148,21 @@ export function OrphanedLeftoversView() {
     });
   };
 
-  const handleClean = async () => {
-    if (selectedItems.length === 0) return;
-    const ok = await confirmDestructive({
-      title: t("apps.leftoversRemove"),
-      message: `${formatCount(selectedItems.length, locale)} (${formatBytes(selectedBytes, locale)})`,
-      okLabel: t("apps.leftoversRemove"),
-      cancelLabel: t("common.cancel"),
-      tone: deleteMode === "permanent" ? "danger" : undefined,
-    });
-    if (ok) cleanMutation.mutate(selectedItems.map((i) => i.path));
+  const reviewItems = useMemo<DeleteReviewItem[]>(
+    () =>
+      selectedItems.map((item) => ({
+        key: item.path,
+        path: item.path,
+        safety: "review",
+        tag: <Tag tone="quiet">{item.location}</Tag>,
+        size: formatBytes(item.allocated, locale),
+      })),
+    [locale, selectedItems],
+  );
+
+  const openReview = () => {
+    if (selectedItems.length === 0 || cleanMutation.isPending) return;
+    setReviewOpen(true);
   };
 
   return (
@@ -331,18 +354,47 @@ export function OrphanedLeftoversView() {
           hint={selectedItems.length === 0 ? t("apps.footerHint") : undefined}
         >
           {selectedItems.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant={deleteMode === "permanent" ? "danger" : "primary"}
-              loading={cleanMutation.isPending}
-              onClick={() => void handleClean()}
-            >
-              {t("apps.leftoversRemove")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={cleanMutation.isPending}
+                onClick={() => setSelected(new Set())}
+              >
+                {t("common.clear")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                loading={cleanMutation.isPending}
+                onClick={openReview}
+              >
+                {t("cleanup.review")}
+              </Button>
+            </>
           ) : null}
         </SelectionBar>
       </section>
+      <DeleteReviewDialog
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        items={reviewItems}
+        totalBytes={selectedBytes}
+        executing={cleanMutation.isPending}
+        onExecute={(mode) =>
+          cleanMutation.mutate({
+            paths: selectedItems.map((item) => item.path),
+            mode,
+          })
+        }
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }
@@ -361,6 +413,9 @@ export function AppSpaceToolsDialog({
   const queryClient = useQueryClient();
   const shownApp = useHeldValue(Boolean(app), app);
   const [confirmSig, setConfirmSig] = useState(false);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const reportQuery = useQuery({
     queryKey: ["appsSpaceTools", app?.id],
@@ -377,17 +432,22 @@ export function AppSpaceToolsDialog({
       ),
     onSuccess: (res) => {
       setConfirmSig(false);
-      toast({
-        title: t("apps.universalDone", {
-          count: formatCount(res.processed, locale),
-          size: formatBytes(res.bytes_reclaimed, locale),
-        }),
-        tone: res.failed > 0 ? "neutral" : "success",
+      setResultSummary({
+        title: t("apps.universalTitle"),
+        removed: res.processed,
+        failed: res.failed,
+        bytes: res.bytes_reclaimed,
+        beforeBytes: app?.total_bytes,
+        mode: "permanent",
+        errors: res.errors.map((message) => ({ path: "", message })),
+        showTrash: false,
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({
         queryKey: ["appsSpaceTools", app?.id],
       });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
     },
     onError: (err) =>
       toast({
@@ -401,17 +461,21 @@ export function AppSpaceToolsDialog({
     mutationFn: () =>
       api.appsStripLocalizations(app!.id, [locale], deleteMode, true),
     onSuccess: (res) => {
-      toast({
-        title: t("apps.lprojDone", {
-          count: formatCount(res.processed, locale),
-          size: formatBytes(res.bytes_reclaimed, locale),
-        }),
-        tone: res.failed > 0 ? "neutral" : "success",
+      setResultSummary({
+        title: t("apps.lprojTitle"),
+        removed: res.processed,
+        failed: res.failed,
+        bytes: res.bytes_reclaimed,
+        beforeBytes: app?.total_bytes,
+        mode: deleteMode,
+        errors: res.errors.map((message) => ({ path: "", message })),
       });
+      setResultOpen(true);
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({
         queryKey: ["appsSpaceTools", app?.id],
       });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
     },
     onError: (err) =>
       toast({
@@ -429,132 +493,142 @@ export function AppSpaceToolsDialog({
   const busy = thinMutation.isPending || stripMutation.isPending;
 
   return (
-    <Dialog.Root
-      open={Boolean(app)}
-      onOpenChange={(next) => {
-        if (!next && !busy) {
-          setConfirmSig(false);
-          onClose();
-        }
-      }}
-    >
-      {shownApp ? (
-        <DialogShell
-          title={t("apps.spaceToolsTitle", { name: shownApp.name })}
-          description={t("apps.spaceToolsBody")}
-          className="apps-space-tools-dialog"
-        >
-          <div className="dialog-body apps-space-tools-body">
-            {reportQuery.isPending ? (
-              <InlineLoading label={t("apps.measuring")} />
-            ) : reportQuery.isError ? (
-              <Notice variant="inline" tone="warning" icon={WarningIcon}>
-                {errorMessage(reportQuery.error)}
-              </Notice>
-            ) : report ? (
-              <>
-                <section className="apps-space-tools-section">
-                  <h3>{t("apps.universalTitle")}</h3>
-                  {report.universal_binaries > 0 ? (
-                    <>
-                      <p>
-                        {t("apps.universalStats", {
-                          count: formatCount(report.universal_binaries, locale),
-                          size: formatBytes(
-                            report.universal_reclaimable_bytes,
-                            locale,
-                          ),
-                          arch: report.host_arch,
-                        })}
-                      </p>
-                      <Notice
-                        variant="inline"
-                        tone="warning"
-                        icon={WarningIcon}
-                      >
-                        {report.code_signature_warning}
-                      </Notice>
-                      <label className="apps-space-tools-confirm">
-                        <Checkbox
-                          checked={confirmSig}
-                          disabled={busy}
-                          onChange={(event) =>
-                            setConfirmSig(event.target.checked)
-                          }
-                        />
-                        <span>{t("apps.universalConfirm")}</span>
-                      </label>
-                      <div>
-                        <Button
-                          type="button"
-                          variant="danger"
-                          disabled={
-                            !confirmSig ||
-                            busy ||
-                            shownApp.running ||
-                            shownApp.protected
-                          }
-                          loading={thinMutation.isPending}
-                          onClick={() => thinMutation.mutate()}
-                        >
-                          {t("apps.universalAction", {
+    <>
+      <Dialog.Root
+        open={Boolean(app)}
+        onOpenChange={(next) => {
+          if (!next && !busy) {
+            setConfirmSig(false);
+            onClose();
+          }
+        }}
+      >
+        {shownApp ? (
+          <DialogShell
+            title={t("apps.spaceToolsTitle", { name: shownApp.name })}
+            description={t("apps.spaceToolsBody")}
+            className="apps-space-tools-dialog"
+          >
+            <div className="dialog-body apps-space-tools-body">
+              {reportQuery.isPending ? (
+                <InlineLoading label={t("apps.measuring")} />
+              ) : reportQuery.isError ? (
+                <Notice variant="inline" tone="warning" icon={WarningIcon}>
+                  {errorMessage(reportQuery.error)}
+                </Notice>
+              ) : report ? (
+                <>
+                  <section className="apps-space-tools-section">
+                    <h3>{t("apps.universalTitle")}</h3>
+                    {report.universal_binaries > 0 ? (
+                      <>
+                        <p>
+                          {t("apps.universalStats", {
+                            count: formatCount(
+                              report.universal_binaries,
+                              locale,
+                            ),
+                            size: formatBytes(
+                              report.universal_reclaimable_bytes,
+                              locale,
+                            ),
                             arch: report.host_arch,
                           })}
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="apps-space-tools-muted">
-                      {t("apps.universalNone")}
-                    </p>
-                  )}
-                </section>
-
-                <section className="apps-space-tools-section">
-                  <h3>{t("apps.lprojTitle")}</h3>
-                  {removableLocs.length > 0 ? (
-                    <>
-                      <p>
-                        {t("apps.lprojStats", {
-                          count: formatCount(removableLocs.length, locale),
-                          size: formatBytes(
-                            report.localizations_reclaimable_bytes,
-                            locale,
-                          ),
-                        })}
-                      </p>
-                      <div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          disabled={
-                            busy || shownApp.running || shownApp.protected
-                          }
-                          loading={stripMutation.isPending}
-                          onClick={() => stripMutation.mutate()}
+                        </p>
+                        <Notice
+                          variant="inline"
+                          tone="warning"
+                          icon={WarningIcon}
                         >
-                          {t("apps.lprojAction")}
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="apps-space-tools-muted">
-                      {t("apps.lprojNone")}
-                    </p>
-                  )}
-                </section>
-              </>
-            ) : null}
-          </div>
-          <DialogActions>
-            <Dialog.Close asChild>
-              <Button type="button" variant="ghost" disabled={busy}>
-                {t("common.close")}
-              </Button>
-            </Dialog.Close>
-          </DialogActions>
-        </DialogShell>
-      ) : null}
-    </Dialog.Root>
+                          {report.code_signature_warning}
+                        </Notice>
+                        <label className="apps-space-tools-confirm">
+                          <Checkbox
+                            checked={confirmSig}
+                            disabled={busy}
+                            onChange={(event) =>
+                              setConfirmSig(event.target.checked)
+                            }
+                          />
+                          <span>{t("apps.universalConfirm")}</span>
+                        </label>
+                        <div>
+                          <Button
+                            type="button"
+                            variant="danger"
+                            disabled={
+                              !confirmSig ||
+                              busy ||
+                              shownApp.running ||
+                              shownApp.protected
+                            }
+                            loading={thinMutation.isPending}
+                            onClick={() => thinMutation.mutate()}
+                          >
+                            {t("apps.universalAction", {
+                              arch: report.host_arch,
+                            })}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="apps-space-tools-muted">
+                        {t("apps.universalNone")}
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="apps-space-tools-section">
+                    <h3>{t("apps.lprojTitle")}</h3>
+                    {removableLocs.length > 0 ? (
+                      <>
+                        <p>
+                          {t("apps.lprojStats", {
+                            count: formatCount(removableLocs.length, locale),
+                            size: formatBytes(
+                              report.localizations_reclaimable_bytes,
+                              locale,
+                            ),
+                          })}
+                        </p>
+                        <div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            disabled={
+                              busy || shownApp.running || shownApp.protected
+                            }
+                            loading={stripMutation.isPending}
+                            onClick={() => stripMutation.mutate()}
+                          >
+                            {t("apps.lprojAction")}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="apps-space-tools-muted">
+                        {t("apps.lprojNone")}
+                      </p>
+                    )}
+                  </section>
+                </>
+              ) : null}
+            </div>
+            <DialogActions>
+              <Dialog.Close asChild>
+                <Button type="button" variant="ghost" disabled={busy}>
+                  {t("common.close")}
+                </Button>
+              </Dialog.Close>
+            </DialogActions>
+          </DialogShell>
+        ) : null}
+      </Dialog.Root>
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
+    </>
   );
 }

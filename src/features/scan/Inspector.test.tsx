@@ -587,20 +587,20 @@ describe("Inspector", () => {
 
     await user.click(screen.getByRole("button", { name: "Move to Trash" }));
 
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "Move to Trash?",
-    });
-    expect(dialog).toHaveTextContent("Screen_Studio.dmg");
-
-    await user.click(
-      within(dialog).getByRole("button", { name: "Move to Trash" }),
-    );
-
     await waitFor(() =>
       expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
         { node_id: 7, category: "manual", safety: "review" },
       ]),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    expect(dialog).toHaveTextContent("Screen_Studio.dmg");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /Move .* to Trash/ }),
+    );
+
     await waitFor(() =>
       expect(apiMock.cleanupExecute).toHaveBeenCalledWith(
         "plan-1",
@@ -608,8 +608,14 @@ describe("Inspector", () => {
         true,
       ),
     );
-    await waitFor(() =>
-      expect(useAppStore.getState().toasts[0]?.title).toBe("Moved to Trash"),
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Cleanup finished",
+    });
+    expect(
+      within(resultDialog).getByRole("button", { name: "Show Trash" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(resultDialog).getByRole("button", { name: "Done" }),
     );
     await waitFor(() =>
       expect(document.querySelector(".inspector-tray")).toHaveTextContent(
@@ -643,20 +649,24 @@ describe("Inspector", () => {
     expect(tray).toHaveTextContent("2 items");
 
     await user.click(screen.getByRole("button", { name: "Move to Trash" }));
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "Move to Trash?",
-    });
-    expect(dialog).toHaveTextContent("2 items");
-
-    await user.click(
-      within(dialog).getByRole("button", { name: "Move to Trash" }),
-    );
-
     await waitFor(() =>
       expect(apiMock.cleanupPreview).toHaveBeenCalledWith("scan-1", [
         { node_id: 7, category: "manual", safety: "review" },
         { node_id: 8, category: "manual", safety: "review" },
       ]),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: /Move .* to Trash/ }),
+    );
+    await waitFor(() =>
+      expect(apiMock.cleanupExecute).toHaveBeenCalledWith(
+        "plan-1",
+        "trash",
+        true,
+      ),
     );
   });
 

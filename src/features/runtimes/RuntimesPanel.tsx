@@ -31,6 +31,9 @@ import type {
   SafetyLevel,
 } from "@/lib/types";
 import Button from "@/components/Button";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import SelectionBar from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
@@ -492,10 +495,14 @@ function SectionHead({
 
 function RuntimeReviewDialog({
   itemIds,
+  totalInventoryBytes,
   onClose,
+  onResult,
 }: {
   itemIds: string[] | null;
+  totalInventoryBytes: number;
   onClose: () => void;
+  onResult: (summary: CleanupResultSummary) => void;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -571,30 +578,49 @@ function RuntimeReviewDialog({
         if (step.output) outputs[step.id] = step.output;
       }
       setStepOutputs(outputs);
-      const message = t("runtimes.resultMessage", {
-        count: result.removed,
-        size: formatBytes(result.bytes, locale),
-      });
-      toast({
-        title: t("runtimes.resultTitle"),
-        message:
-          result.failed > 0
-            ? `${message} · ${t("cleanup.resultFailed", { count: result.failed })}`
-            : message,
-        tone: result.failed > 0 ? "neutral" : "success",
-      });
       void queryClient.invalidateQueries({ queryKey: runtimesQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      if (result.failed === 0 && Object.keys(outputs).length === 0) {
+      const hasOutputs = Object.keys(outputs).length > 0;
+      if (!hasOutputs) {
+        const errors = result.steps
+          .filter((step) => !step.ok)
+          .map((step) => ({
+            path: step.id,
+            message: step.message ?? t("errors.generic"),
+          }));
         setPlan(null);
         onClose();
-      } else if (result.failed > 0) {
-        const failures = result.steps
-          .filter((step) => !step.ok)
-          .map((step) => step.message)
-          .filter((message): message is string => Boolean(message));
-        setExecuteErrors(failures);
+        onResult({
+          title: t("runtimes.resultTitle"),
+          removed: result.removed,
+          failed: result.failed,
+          bytes: result.bytes,
+          beforeBytes: totalInventoryBytes,
+          mode: result.trashed_bytes > 0 ? "trash" : "permanent",
+          errors,
+          showTrash: result.trashed_bytes > 0,
+        });
+      } else {
+        const message = t("runtimes.resultMessage", {
+          count: result.removed,
+          size: formatBytes(result.bytes, locale),
+        });
+        toast({
+          title: t("runtimes.resultTitle"),
+          message:
+            result.failed > 0
+              ? `${message} · ${t("cleanup.resultFailed", { count: result.failed })}`
+              : message,
+          tone: result.failed > 0 ? "neutral" : "success",
+        });
+        if (result.failed > 0) {
+          const failures = result.steps
+            .filter((step) => !step.ok)
+            .map((step) => step.message)
+            .filter((message): message is string => Boolean(message));
+          setExecuteErrors(failures);
+        }
       }
     },
     onError: (error) => setExecuteErrors([errorMessage(error)]),
@@ -837,6 +863,9 @@ export default function RuntimesPanel() {
     "all" | "ai" | "containers" | "sdks"
   >("all");
   const [review, setReview] = useState<string[] | null>(null);
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
   const seen = useRef<Set<string>>(new Set());
   const autoExpanded = useRef<Set<string>>(new Set());
   const revealLabel = useRevealLabel();
@@ -1320,7 +1349,20 @@ export default function RuntimesPanel() {
         </SelectionBar>
       </section>
 
-      <RuntimeReviewDialog itemIds={review} onClose={() => setReview(null)} />
+      <RuntimeReviewDialog
+        itemIds={review}
+        totalInventoryBytes={items.reduce((sum, item) => sum + item.bytes, 0)}
+        onClose={() => setReview(null)}
+        onResult={(summary) => {
+          setResultSummary(summary);
+          setResultOpen(true);
+        }}
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
     </div>
   );
 }

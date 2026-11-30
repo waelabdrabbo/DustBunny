@@ -11162,6 +11162,164 @@ export async function runtimesSuite(page) {
   return checks;
 }
 
+export async function cleanupResultSuite(page) {
+  const checks = [];
+  const seed = readSeed();
+  const scanId = seed?.scanIds?.[0] ?? null;
+  if (!scanId) {
+    return [
+      skipped("cleanup.result-dialog", {
+        phase: 5,
+        expected: "seeded scan for cleanup result dialog layout check",
+        target: "src/features/cleanup/CleanupPanel.tsx",
+      }),
+    ];
+  }
+  try {
+    await goRoute(page, `#/scan/${scanId}?tab=cleanup`, ".cleanup-cat", 10000);
+    await page.waitForSelector(".cleanup-item", 8000);
+    await page.evaluate(`(function(){
+      var internals = window.__TAURI_INTERNALS__;
+      if (!internals || window.__probeOrigInvoke) return;
+      window.__probeOrigInvoke = internals.invoke.bind(internals);
+      internals.invoke = function(cmd, args, options) {
+        if (cmd === "cleanup_execute") {
+          return Promise.resolve({
+            token: (args && args.token) || "probe-token",
+            removed: 1,
+            failed: 0,
+            bytes: 402000000,
+            errors: [],
+            finished_at: "2026-11-30T00:00:00Z"
+          });
+        }
+        if (cmd === "cleanup_activity") {
+          return Promise.resolve({
+            total_bytes: 27673000000,
+            total_removed: 42,
+            trashed_bytes: 2660000000,
+            trashed_removed: 12,
+            deleted_bytes: 713000000,
+            deleted_removed: 10,
+            unknown_bytes: 24300000000,
+            unknown_removed: 20,
+            session_count: 6,
+            last_at: "2026-11-30T00:00:00Z"
+          });
+        }
+        return window.__probeOrigInvoke(cmd, args, options);
+      };
+    })()`);
+
+    await page.evaluate(`(function(){
+      var box = document.querySelector('.cleanup-item input[type=checkbox]');
+      if (box && !box.checked) box.click();
+    })()`);
+    await sleep(200);
+    await page.evaluate(`(function(){
+      var btn = document.querySelector('.cleanup-ledger .selection-bar-actions button');
+      if (btn) btn.click();
+    })()`);
+    await page.waitForSelector(
+      ".cleanup-dialog .dialog-actions .button.primary",
+      8000,
+    );
+    await sleep(150);
+    await page.click(".cleanup-dialog .dialog-actions .button.primary");
+    await page.waitForSelector(".cleanup-result-dialog", 8000);
+    await sleep(300);
+
+    const metrics = await page.evaluate(`(function(){
+      var dialog = document.querySelector('.cleanup-result-dialog');
+      if (!dialog) return null;
+      var body = dialog.querySelector('.cleanup-result-body');
+      var closeBtn = dialog.querySelector('.dialog-close-corner');
+      var icon = dialog.querySelector('.result-icon');
+      var meter = dialog.querySelector('.result-meter');
+      var freed = dialog.querySelector('.result-meter-freed');
+      var total = dialog.querySelector('.result-total');
+      var actions = dialog.querySelector('.dialog-actions');
+      var actionBtns = actions ? Array.prototype.slice.call(actions.querySelectorAll('button')) : [];
+      var d = dialog.getBoundingClientRect();
+      var b = body ? body.getBoundingClientRect() : null;
+      var c = closeBtn ? closeBtn.getBoundingClientRect() : null;
+      var ic = icon ? icon.getBoundingClientRect() : null;
+      var m = meter ? meter.getBoundingClientRect() : null;
+      var t = total ? total.getBoundingClientRect() : null;
+      var a = actions ? actions.getBoundingClientRect() : null;
+      var dCs = getComputedStyle(dialog);
+      var tCs = total ? getComputedStyle(total) : null;
+      var fCs = freed ? getComputedStyle(freed) : null;
+      var trashBtn = actionBtns.find(function(btn){ return /show trash/i.test(btn.textContent || ''); });
+      var trashCs = trashBtn ? getComputedStyle(trashBtn) : null;
+      var dCx = d.left + d.width / 2;
+      return {
+        closeInCorner: Boolean(c) && c.right >= d.right - 24 && c.top <= d.top + 24 && c.left > dCx,
+        iconCentered: Boolean(ic) && Math.abs((ic.left + ic.width / 2) - dCx) <= 2,
+        meterCentered: Boolean(m && b) && Math.abs((m.left + m.width / 2) - dCx) <= 2 && Math.abs(m.width - b.width) <= 2,
+        freedNoGradient: Boolean(fCs) && fCs.backgroundImage === 'none',
+        totalSurface: Boolean(t && b && tCs) && Math.abs(t.width - b.width) <= 2 && tCs.backgroundColor !== dCs.backgroundColor && tCs.borderTopWidth === '0px',
+        showTrashInActions: Boolean(trashBtn && trashCs) && actionBtns.length === 2 && trashCs.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        actionsInside: Boolean(a) && a.bottom <= d.bottom + 1,
+        overflowX: dialog.scrollWidth - dialog.clientWidth,
+        detail: {
+          dialogWidth: Math.round(d.width),
+          meterWidth: m ? Math.round(m.width) : null,
+          bodyWidth: b ? Math.round(b.width) : null,
+          closeLeft: c ? Math.round(c.left - d.left) : null,
+          closeTop: c ? Math.round(c.top - d.top) : null,
+          actionLabels: actionBtns.map(function(btn){ return btn.textContent.trim(); })
+        }
+      };
+    })()`);
+
+    checks.push(
+      check(
+        "cleanup.result-dialog",
+        Boolean(metrics) &&
+          metrics.closeInCorner &&
+          metrics.iconCentered &&
+          metrics.meterCentered &&
+          metrics.freedNoGradient &&
+          metrics.totalSurface &&
+          metrics.showTrashInActions &&
+          metrics.actionsInside &&
+          metrics.overflowX <= 0,
+        {
+          phase: 5,
+          expected:
+            "close button sits in the top-end corner, icon and full-width meter are centered, all-time summary sits on a borderless sunken surface, and Show Trash sits as a filled secondary button beside Done in DialogActions",
+          actual: metrics,
+          selector: ".cleanup-result-dialog",
+          target: "src/features/cleanup/CleanupPanel.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      check("cleanup.result-dialog.error", false, {
+        phase: 5,
+        expected: "cleanupResult suite completes",
+        actual: String(error && error.message ? error.message : error),
+        target: "scripts/ui/probe/suites.mjs",
+      }),
+    );
+  } finally {
+    await page
+      .evaluate(
+        `(function(){
+        if (window.__probeOrigInvoke && window.__TAURI_INTERNALS__) {
+          window.__TAURI_INTERNALS__.invoke = window.__probeOrigInvoke;
+          delete window.__probeOrigInvoke;
+        }
+      })()`,
+      )
+      .catch(() => {});
+    await closeDialogs(page).catch(() => {});
+  }
+  return checks;
+}
+
 export const SUITES = {
   shell: shellSuite,
   interactions: interactionsSuite,
@@ -11181,4 +11339,5 @@ export const SUITES = {
   domains: domainsSuite,
   tray: traySuite,
   runtimes: runtimesSuite,
+  cleanupResult: cleanupResultSuite,
 };

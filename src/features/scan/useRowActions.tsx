@@ -5,15 +5,26 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { copyPaths } from "@/lib/clipboard";
 import { registerCommand } from "@/lib/commands";
-import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
 import { canQuickLook, previewPaths } from "@/lib/quickLook";
 import { useScanActions } from "@/lib/scan-actions";
 import { useAppStore } from "@/lib/store";
-import type { ChartMetric, DeleteMode, LayoutNode, NodeRow } from "@/lib/types";
+import type {
+  ChartMetric,
+  CleanupPlan,
+  DeleteMode,
+  LayoutNode,
+  NodeRow,
+} from "@/lib/types";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import CleanupResultDialog, {
+  type CleanupResultSummary,
+} from "@/components/CleanupResultDialog";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
+import DeleteReviewDialog, {
+  type DeleteReviewItem,
+} from "@/components/DeleteReviewDialog";
 import ReclaimDialog, { type ReclaimDialogMode } from "./ReclaimDialog";
 import { useTrashQueue } from "./trashQueue";
 import { useStartScan } from "./useStartScan";
@@ -86,6 +97,16 @@ export function useRowActions({
     mode: ReclaimDialogMode;
     rows: NodeRow[];
   }>({ open: false, mode: "offload", rows: [] });
+  const [deleteReview, setDeleteReview] = useState<{
+    open: boolean;
+    rows: NodeRow[];
+    initialMode?: DeleteMode;
+    plan: CleanupPlan | null;
+    error: string | null;
+  }>({ open: false, rows: [], plan: null, error: null });
+  const [resultSummary, setResultSummary] =
+    useState<CleanupResultSummary | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
 
   const withPaths = useCallback(
     <T,>(
@@ -225,14 +246,8 @@ export function useRowActions({
     [fail, locale, queryClient, scanId, t, toast],
   );
 
-  const trash = useMutation({
-    mutationFn: async ({
-      rows,
-      mode,
-    }: {
-      rows: NodeRow[];
-      mode: DeleteMode;
-    }) => {
+  const previewDelete = useMutation({
+    mutationFn: async (rows: NodeRow[]) => {
       const plan = await api.cleanupPreview(
         scanId,
         rows.map((row) => ({
@@ -242,30 +257,37 @@ export function useRowActions({
         })),
       );
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
-      return api.cleanupExecute(plan.token, mode, true);
+      return plan;
     },
-    onSuccess: (result, { rows, mode }) => {
-      const first = rows[0];
-      const permanent = mode === "permanent";
-      if (result.failed > 0) {
-        toast({
-          title: t("errors.generic"),
-          message: result.errors[0]?.message ?? first?.path ?? "",
-          tone: "danger",
-        });
-      } else {
-        toast({
-          title: t(permanent ? "inspector.deleted" : "inspector.trashed"),
-          message:
-            rows.length === 1
-              ? (first?.name ?? "")
-              : t(
-                  permanent ? "inspector.deletedMany" : "inspector.trashedMany",
-                  { count: rows.length },
-                ),
-          tone: "success",
-        });
-      }
+    onSuccess: (plan) => {
+      setDeleteReview((prev) => ({ ...prev, plan, error: null }));
+    },
+    onError: (error) => {
+      setDeleteReview((prev) => ({ ...prev, error: errorMessage(error) }));
+    },
+  });
+
+  const trash = useMutation({
+    mutationFn: async ({
+      token,
+      mode,
+    }: {
+      token: string;
+      rows: NodeRow[];
+      mode: DeleteMode;
+      beforeBytes: number;
+    }) => api.cleanupExecute(token, mode, true),
+    onSuccess: (result, { rows, mode, beforeBytes }) => {
+      setDeleteReview((prev) => ({ ...prev, open: false, plan: null }));
+      setResultSummary({
+        removed: result.removed,
+        failed: result.failed,
+        bytes: result.bytes,
+        beforeBytes,
+        mode,
+        errors: result.errors,
+      });
+      setResultOpen(true);
       removeQueued(
         scanId,
         rows.map((row) => row.id),
@@ -273,61 +295,32 @@ export function useRowActions({
       invalidateTree();
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (error) => fail(error),
   });
 
-  const trashMutate = trash.mutate;
+  const previewMutate = previewDelete.mutate;
   const trashPending = trash.isPending;
 
   const requestTrash = useCallback(
     async (rows: readonly NodeRow[], modeOverride?: DeleteMode) => {
       if (readOnly || trashPending || rows.length === 0) return;
-      const mode = modeOverride ?? deleteMode;
-      const permanent = mode === "permanent";
-      const returnFocus =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      const only = rows.length === 1 ? rows[0] : null;
-      const confirmed = await confirmDestructive({
-        title: t(permanent ? "inspector.deleteTitle" : "inspector.trashTitle"),
-        message: only
-          ? t(
-              permanent
-                ? only.is_dir
-                  ? "inspector.deleteFolderBody"
-                  : "inspector.deleteBody"
-                : only.is_dir
-                  ? "inspector.trashFolderBody"
-                  : "inspector.trashBody",
-              {
-                name: only.name,
-                size: formatBytes(rowBytes(only, metric), locale),
-              },
-            )
-          : t(
-              permanent
-                ? "inspector.deleteManyBody"
-                : "inspector.trashManyBody",
-              {
-                count: rows.length,
-                size: formatBytes(
-                  rows.reduce((sum, row) => sum + rowBytes(row, metric), 0),
-                  locale,
-                ),
-              },
-            ),
-        okLabel: t(permanent ? "inspector.delete" : "inspector.trash"),
-        cancelLabel: t("common.cancel"),
-        tone: permanent ? "danger" : undefined,
-        returnFocus,
+      const list = [...rows];
+      setDeleteReview({
+        open: true,
+        rows: list,
+        initialMode: modeOverride ?? deleteMode,
+        plan: null,
+        error: null,
       });
-      if (confirmed) trashMutate({ rows: [...rows], mode });
+      previewMutate(list);
     },
-    [deleteMode, locale, metric, readOnly, t, trashMutate, trashPending],
+    [deleteMode, previewMutate, readOnly, trashPending],
   );
 
   const menuFor = useCallback(
@@ -418,19 +411,69 @@ export function useRowActions({
     ],
   );
 
+  const deleteReviewItems = useMemo<DeleteReviewItem[]>(() => {
+    if (deleteReview.plan) {
+      return deleteReview.plan.items.map((item) => ({
+        key: `${item.node_id}-${item.path_b64}`,
+        path: item.path,
+        safety: item.safety,
+        size: formatBytes(item.allocated, locale),
+      }));
+    }
+    return deleteReview.rows.map((row) => ({
+      key: String(row.id),
+      path: row.path || row.name,
+      display: row.path ? undefined : row.name,
+      safety: "review",
+      size: formatBytes(rowBytes(row, metric), locale),
+    }));
+  }, [deleteReview.plan, deleteReview.rows, locale, metric]);
+
+  const deleteReviewTotalBytes =
+    deleteReview.plan?.total_allocated ??
+    deleteReview.rows.reduce((sum, row) => sum + rowBytes(row, metric), 0);
+
   const reclaimDialog = (
-    <ReclaimDialog
-      open={reclaim.open}
-      onOpenChange={(open) => setReclaim((prev) => ({ ...prev, open }))}
-      mode={reclaim.mode}
-      scanId={scanId}
-      rows={reclaim.rows}
-      readOnly={readOnly}
-      onCompleted={(result) => {
-        if (result.trashed_originals) clearQueue(scanId);
-        invalidateTree();
-      }}
-    />
+    <>
+      <ReclaimDialog
+        open={reclaim.open}
+        onOpenChange={(open) => setReclaim((prev) => ({ ...prev, open }))}
+        mode={reclaim.mode}
+        scanId={scanId}
+        rows={reclaim.rows}
+        readOnly={readOnly}
+        onCompleted={(result) => {
+          if (result.trashed_originals) clearQueue(scanId);
+          invalidateTree();
+        }}
+      />
+      <DeleteReviewDialog
+        open={deleteReview.open}
+        onOpenChange={(open) => setDeleteReview((prev) => ({ ...prev, open }))}
+        items={deleteReviewItems}
+        totalBytes={deleteReviewTotalBytes}
+        warnings={deleteReview.plan?.warnings ?? []}
+        loading={previewDelete.isPending}
+        error={deleteReview.error}
+        onRetry={() => previewMutate(deleteReview.rows)}
+        executing={trash.isPending}
+        initialMode={deleteReview.initialMode}
+        onExecute={(mode) => {
+          if (!deleteReview.plan) return;
+          trash.mutate({
+            token: deleteReview.plan.token,
+            rows: deleteReview.rows,
+            mode,
+            beforeBytes: deleteReviewTotalBytes,
+          });
+        }}
+      />
+      <CleanupResultDialog
+        open={resultOpen}
+        onOpenChange={setResultOpen}
+        summary={resultSummary}
+      />
+    </>
   );
 
   return {

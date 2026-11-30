@@ -558,14 +558,18 @@ pub async fn startup_trash_orphans(
     ids: Vec<String>,
 ) -> ApiResult<dustbunny_core::cleanup::CleanupResult> {
     let _guard = begin_run(&state)?;
-    let app_state = app.state::<AppState>();
-    let data_root = app_state.store.paths.root.clone();
-    let user_protected: Vec<PathBuf> = app_state
-        .settings()
-        .protect_user_paths
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    let (data_root, user_protected) = {
+        let app_state = app.state::<AppState>();
+        let data_root = app_state.store.paths.root.clone();
+        let user_protected: Vec<PathBuf> = app_state
+            .settings()
+            .protect_user_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        (data_root, user_protected)
+    };
+    let app_handle = app.clone();
     off_thread("startup trash orphans", move || {
         let discovered = dustbunny_core::startup::discover_startup_items();
         let result = dustbunny_core::startup::trash_orphaned_startup_items(
@@ -584,6 +588,7 @@ pub async fn startup_trash_orphans(
                 result.bytes,
                 &dustbunny_core::now_rfc3339(),
             );
+            app_handle.state::<AppState>().invalidate_cleanup_caches();
         }
         Ok(result)
     })

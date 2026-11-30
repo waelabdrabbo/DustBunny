@@ -6231,8 +6231,8 @@ button.chip:hover svg {
 
 .dialog-close-corner {
   position: absolute;
-  inset-block-start: 12px;
-  inset-inline-end: 12px;
+  inset-block-start: var(--space-4);
+  inset-inline-end: var(--space-4);
 }
 
 .review-ledger {
@@ -6333,56 +6333,81 @@ button.chip:hover svg {
 }
 
 .cleanup-result-dialog {
-  display: block;
-  overflow: auto;
   inline-size: var(--dialog-w-sm);
+}
+
+.cleanup-result-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
 }
 
+.cleanup-result-dialog .dialog-title {
+  font-size: var(--fs-section);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+
+.cleanup-result-dialog .dialog-desc {
+  margin-block-start: var(--space-1-5);
+  color: var(--text-soft);
+}
+
+.cleanup-result-dialog .dialog-actions {
+  margin-block-start: var(--space-5);
+}
+
 .result-icon {
-  width: 46px;
-  height: 46px;
+  inline-size: 44px;
+  block-size: 44px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  margin: var(--space-1) auto var(--space-3);
+  margin-block: var(--space-1) var(--space-3);
   color: var(--positive);
-  background: color-mix(in srgb, var(--positive) 10%, transparent);
+  background: color-mix(in srgb, var(--positive) 12%, transparent);
 }
 
 .result-figure {
-  margin: var(--space-0-5) 0 0;
+  margin: var(--space-1-5) 0 0;
   color: var(--text);
   font-family: var(--font-display);
   font-size: var(--fs-figure);
+  line-height: var(--lh-tight);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.03em;
 }
 
 .result-note {
-  margin-block-start: var(--space-1-5);
+  margin-block: var(--space-3-5) 0;
+  max-inline-size: 40ch;
   color: var(--muted);
   font-size: var(--fs-meta);
-}
-
-.result-note-action {
-  margin-block-start: var(--space-1-5);
-  font-size: var(--fs-meta);
+  line-height: var(--lh-body);
+  text-wrap: balance;
 }
 
 .result-total {
+  inline-size: 100%;
   margin-block: var(--space-4) 0;
-  padding-block-start: var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
   color: var(--muted);
   font-size: var(--fs-meta);
+  line-height: var(--lh-body);
+  text-wrap: balance;
 }
 
 .cleanup-result-errors {
+  inline-size: 100%;
   text-align: start;
-  margin-block-start: var(--space-3);
-  padding: var(--space-2-5);
-  border-radius: var(--radius-md);
+  margin-block-start: var(--space-4);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--negative) 6%, transparent);
 }
 
 .cleanup-result-errors > div {
@@ -7617,17 +7642,17 @@ button.chip:hover svg {
 
 .result-meter {
   inline-size: 100%;
-  max-inline-size: 280px;
-  margin-block: var(--space-1) var(--space-2);
+  margin-block: var(--space-5) 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
 }
 
 .result-meter-track {
   display: flex;
+  gap: 2px;
   overflow: hidden;
-  block-size: 7px;
+  block-size: 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-sunken);
 }
@@ -7635,8 +7660,7 @@ button.chip:hover svg {
 .result-meter-remaining {
   display: block;
   block-size: 100%;
-  background: var(--muted);
-  opacity: 0.45;
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
   transition: inline-size 520ms var(--ease-out);
 }
 
@@ -7644,14 +7668,16 @@ button.chip:hover svg {
   display: block;
   flex: 1;
   block-size: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--positive));
+  background: var(--positive);
 }
 
 .result-meter-labels {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
   color: var(--muted);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
 }
 

@@ -10,8 +10,9 @@ use crate::window_chrome;
 use dustbunny_core::Error;
 use dustbunny_core::apps::{
     AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
-    discover_apps_fast, execute_app_action, finish_pending_sizes, list_apps, list_apps_with,
-    measure_single_app, plan_app_action, quit_app, refresh_app_status, uninstall_homebrew_cask,
+    discover_apps_fast, execute_app_action, execute_app_actions_batch, finish_pending_sizes,
+    list_apps, list_apps_with, measure_single_app, plan_app_action, quit_app, refresh_app_status,
+    uninstall_homebrew_cask,
 };
 use dustbunny_core::automation::{
     HygieneRule, HygieneRulePreview, HygieneRuleRunResult, evaluate_hygiene_rule,
@@ -3495,6 +3496,22 @@ pub async fn apps_clean_orphaned_leftovers(
             confirmed,
             &state.store.paths.root,
         )?;
+        if result.removed > 0 {
+            let mode_str = if mode == DeleteMode::Permanent {
+                "permanent"
+            } else {
+                "trash"
+            };
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                mode_str,
+                "apps_leftovers",
+                result.removed,
+                result.failed,
+                result.bytes,
+                &result.finished_at,
+            );
+        }
         state.invalidate_cleanup_caches();
         Ok(result)
     })
@@ -3534,6 +3551,22 @@ pub async fn apps_extension_remove(
             confirmed,
             &state.store.paths.root,
         )?;
+        if result.removed > 0 {
+            let mode_str = if mode == DeleteMode::Permanent {
+                "permanent"
+            } else {
+                "trash"
+            };
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                mode_str,
+                "apps_extensions",
+                result.removed,
+                result.failed,
+                result.bytes,
+                &result.finished_at,
+            );
+        }
         state.invalidate_cleanup_caches();
         Ok(result)
     })
@@ -3577,6 +3610,18 @@ pub async fn apps_thin_binaries(
         };
         refresh_app_status(&mut record);
         let result = dustbunny_core::apps::thin_app_binaries(&record, &keep_arch, confirmed)?;
+        if result.processed > 0 {
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                "permanent",
+                "apps_thin_binaries",
+                result.processed,
+                result.failed,
+                result.bytes_reclaimed,
+                &dustbunny_core::now_rfc3339(),
+            );
+            state.invalidate_cleanup_caches();
+        }
         state.invalidate_apps_cache();
         Ok(result)
     })
@@ -3608,6 +3653,23 @@ pub async fn apps_strip_localizations(
             confirmed,
             &state.store.paths.root,
         )?;
+        if result.processed > 0 {
+            let mode_str = if mode == DeleteMode::Permanent {
+                "permanent"
+            } else {
+                "trash"
+            };
+            let _ = append_pro_cleanup_journal(
+                &state.store.paths.root,
+                mode_str,
+                "apps_localizations",
+                result.processed,
+                result.failed,
+                result.bytes_reclaimed,
+                &dustbunny_core::now_rfc3339(),
+            );
+            state.invalidate_cleanup_caches();
+        }
         state.invalidate_apps_cache();
         Ok(result)
     })
@@ -3642,6 +3704,90 @@ pub async fn apps_execute(
         }
     })
     .await
+}
+
+#[tauri::command]
+pub async fn apps_execute_batch(
+    app: AppHandle,
+    plan_tokens: Vec<String>,
+    mode: DeleteMode,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("apps execute batch", move || {
+        let state = app.state::<AppState>();
+        let mut plans = Vec::with_capacity(plan_tokens.len());
+        {
+            let mut slot = state
+                .app_plans
+                .lock()
+                .map_err(|_| ApiError::from("app plan store lock poisoned".to_owned()))?;
+            for token in &plan_tokens {
+                match slot.remove(token) {
+                    Some(plan) => plans.push(plan),
+                    None => {
+                        for taken in plans {
+                            slot.insert(taken.token.clone(), taken);
+                        }
+                        return Err(ApiError::from(
+                            "app action plan expired; review again".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        match execute_app_plans_batch(&state, &plans, mode, confirmed) {
+            Ok(result) => {
+                state.invalidate_cleanup_caches();
+                state.invalidate_apps_cache();
+                Ok(result)
+            }
+            Err(err) => {
+                for plan in &plans {
+                    restore_app_plan(&state, plan);
+                }
+                Err(ApiError::from(err))
+            }
+        }
+    })
+    .await
+}
+
+fn execute_app_plans_batch(
+    state: &AppState,
+    plans: &[Arc<AppActionPlan>],
+    mode: DeleteMode,
+    confirmed: bool,
+) -> dustbunny_core::Result<CleanupResult> {
+    let environment = AppEnvironment::discover();
+    let mut fallback_inventory: Option<Vec<dustbunny_core::apps::InstalledAppRecord>> = None;
+    let mut records = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let mut record = match state.find_cached_app(&plan.app_id) {
+            Some(cached) => cached,
+            None => {
+                let inventory =
+                    fallback_inventory.get_or_insert_with(|| list_apps_with(&environment));
+                inventory
+                    .iter()
+                    .find(|record| record.id == plan.app_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        dustbunny_core::Error::NotFound(format!("application {}", plan.app_id))
+                    })?
+            }
+        };
+        refresh_app_status(&mut record);
+        records.push(record);
+    }
+    let pairs: Vec<(&dustbunny_core::apps::InstalledAppRecord, &AppActionPlan)> =
+        records.iter().zip(plans.iter().map(Arc::as_ref)).collect();
+    execute_app_actions_batch(
+        &environment,
+        &pairs,
+        mode,
+        confirmed,
+        &state.store.paths.root,
+    )
 }
 
 fn execute_app_plan(
