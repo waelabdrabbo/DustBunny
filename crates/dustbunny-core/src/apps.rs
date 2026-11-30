@@ -3904,10 +3904,24 @@ fn walk_app_bundles(
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
+        let path = entry.path();
+        // macOS exposes some bundles (Safari) as links into a system cryptex:
+        // the link is the app the user sees, so inventory its resolved target.
+        if file_type.is_symlink() {
+            if !is_app_bundle(&path) {
+                continue;
+            }
+            let Ok(target) = std::fs::canonicalize(&path) else {
+                continue;
+            };
+            if target.is_dir() && seen.insert(crate::paths::path_key(&target)) {
+                bundles.push(target);
+            }
+            continue;
+        }
         if !file_type.is_dir() {
             continue;
         }
-        let path = entry.path();
         if path_is_under(&path, Path::new("/System")) {
             continue;
         }
@@ -5248,6 +5262,33 @@ mod tests {
         );
         assert!(!support.join("Browser").exists());
         assert!(support.join("Browser Canary").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_follows_symlinked_app_bundles() {
+        let dir = TempDir::new("mac-symlinked-bundle");
+        let applications = dir.join(&["Applications"]);
+        write_app(&applications, "Alpha", "com.acme.alpha");
+        let cryptex = dir.join(&["System", "Applications"]);
+        write_app(&cryptex, "Safari", "com.apple.Safari");
+        std::os::unix::fs::symlink(cryptex.join("Safari.app"), applications.join("Safari.app"))
+            .expect("link bundle");
+
+        let environment = mac_environment(dir.path());
+        let records = list_apps_with(&environment);
+        let safari = find(&records, "com.apple.Safari");
+        assert_eq!(safari.name, "Safari");
+        assert!(safari.protected);
+        assert!(
+            safari
+                .install_path
+                .ends_with("System/Applications/Safari.app"),
+            "{}",
+            safari.install_path
+        );
+        assert!(safari.bundle_bytes > 0);
+        assert_eq!(find(&records, "com.acme.alpha").name, "Alpha");
     }
 
     #[cfg(unix)]
