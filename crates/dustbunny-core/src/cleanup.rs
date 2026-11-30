@@ -1542,73 +1542,130 @@ fn validate_path_for_cleanup_inner(
     user_protected: &[PathBuf],
     allow_windows_app_subpath: bool,
 ) -> Result<()> {
-    let resolved = resolve_cleanup_target(path)?;
-    let data_norm = canonicalize_best_effort(data_dir);
-    if path_is_under(&resolved, &data_norm) || path_is_under(&data_norm, &resolved) {
-        return Err(Error::safety("DustBunny's data directory is protected"));
+    CleanupValidator::build(
+        scan_roots,
+        data_dir,
+        user_protected,
+        allow_windows_app_subpath,
+    )
+    .validate(path)
+}
+
+/// The cleanup safety rules for one plan, with the roots, data directory and
+/// protected paths resolved and the ignore-list globs compiled once, so a plan
+/// of thousands of items pays for that once rather than per item.
+pub struct CleanupValidator {
+    data_norm: PathBuf,
+    roots: Vec<(PathBuf, Vec<u8>)>,
+    protected_globs: Vec<globset::GlobMatcher>,
+    protected_norm: Vec<PathBuf>,
+    allow_windows_app_subpath: bool,
+}
+
+impl CleanupValidator {
+    /// The rules [`validate_path_for_cleanup_with_protected`] applies.
+    pub fn new(scan_roots: &[PathBuf], data_dir: &Path, user_protected: &[PathBuf]) -> Self {
+        Self::build(scan_roots, data_dir, user_protected, false)
     }
-    let resolved_key = path_key(&resolved);
-    let inside_scope = scan_roots.iter().any(|root| {
-        let root_norm = canonicalize_best_effort(root);
-        let root_key = path_key(&root_norm);
-        path_is_under(&resolved, &root_norm) && resolved_key != root_key
-    });
-    if !inside_scope {
-        return Err(Error::safety(format!(
-            "{} is outside the scan scope",
-            path.display()
-        )));
-    }
-    for protected in user_protected {
-        let text = protected.to_string_lossy();
-        let trimmed = text.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with("category:")
-            || trimmed.starts_with("CATEGORY:")
-        {
-            continue;
-        }
-        if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
-            if let Ok(glob) = globset::Glob::new(trimmed) {
-                let matcher = glob.compile_matcher();
-                let matches_name = resolved
-                    .file_name()
-                    .is_some_and(|name| matcher.is_match(Path::new(name)));
-                if matcher.is_match(&resolved) || matches_name {
-                    return Err(Error::safety(format!(
-                        "{} is protected by your ignore list",
-                        path.display()
-                    )));
-                }
-            }
-            continue;
-        }
-        let protected_norm = canonicalize_best_effort(protected);
-        if path_is_under(&resolved, &protected_norm) || path_is_under(&protected_norm, &resolved) {
-            return Err(Error::safety(format!(
-                "{} is protected by your ignore list",
-                path.display()
-            )));
-        }
-    }
-    for protected in protected_paths() {
-        let is_root = protected == Path::new("/");
-        if (is_root && resolved == Path::new("/"))
-            || (!is_root && path_is_under(&resolved, protected))
-        {
-            if allow_windows_app_subpath
-                && (is_allowed_windows_app_subpath(&resolved)
-                    || is_allowed_macos_system_library_subpath(&resolved))
+
+    fn build(
+        scan_roots: &[PathBuf],
+        data_dir: &Path,
+        user_protected: &[PathBuf],
+        allow_windows_app_subpath: bool,
+    ) -> Self {
+        let roots = scan_roots
+            .iter()
+            .map(|root| {
+                let norm = canonicalize_best_effort(root);
+                let key = path_key(&norm);
+                (norm, key)
+            })
+            .collect();
+        let mut protected_globs = Vec::new();
+        let mut protected_norm = Vec::new();
+        for protected in user_protected {
+            let text = protected.to_string_lossy();
+            let trimmed = text.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with("category:")
+                || trimmed.starts_with("CATEGORY:")
             {
                 continue;
             }
+            if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
+                if let Ok(glob) = globset::Glob::new(trimmed) {
+                    protected_globs.push(glob.compile_matcher());
+                }
+                continue;
+            }
+            protected_norm.push(canonicalize_best_effort(protected));
+        }
+        Self {
+            data_norm: canonicalize_best_effort(data_dir),
+            roots,
+            protected_globs,
+            protected_norm,
+            allow_windows_app_subpath,
+        }
+    }
+
+    /// Reject a path outside every scan root, equal to one, in the data
+    /// directory, on the ignore list, or in a protected system location.
+    pub fn validate(&self, path: &Path) -> Result<()> {
+        let resolved = resolve_cleanup_target(path)?;
+        if path_is_under(&resolved, &self.data_norm) || path_is_under(&self.data_norm, &resolved) {
+            return Err(Error::safety("DustBunny's data directory is protected"));
+        }
+        let resolved_key = path_key(&resolved);
+        let inside_scope = self
+            .roots
+            .iter()
+            .any(|(root, key)| path_is_under(&resolved, root) && resolved_key != *key);
+        if !inside_scope {
             return Err(Error::safety(format!(
-                "{} is a protected system location",
+                "{} is outside the scan scope",
                 path.display()
             )));
         }
+        let ignored = || {
+            Error::safety(format!(
+                "{} is protected by your ignore list",
+                path.display()
+            ))
+        };
+        for matcher in &self.protected_globs {
+            let matches_name = resolved
+                .file_name()
+                .is_some_and(|name| matcher.is_match(Path::new(name)));
+            if matcher.is_match(&resolved) || matches_name {
+                return Err(ignored());
+            }
+        }
+        for protected in &self.protected_norm {
+            if path_is_under(&resolved, protected) || path_is_under(protected, &resolved) {
+                return Err(ignored());
+            }
+        }
+        for protected in protected_paths() {
+            let is_root = protected == Path::new("/");
+            if (is_root && resolved == Path::new("/"))
+                || (!is_root && path_is_under(&resolved, protected))
+            {
+                if self.allow_windows_app_subpath
+                    && (is_allowed_windows_app_subpath(&resolved)
+                        || is_allowed_macos_system_library_subpath(&resolved))
+                {
+                    continue;
+                }
+                return Err(Error::safety(format!(
+                    "{} is a protected system location",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn protected_paths() -> &'static [PathBuf] {
@@ -1674,10 +1731,28 @@ pub fn plan_from_nodes_with_protected(
     data_dir: &Path,
     user_protected: &[PathBuf],
 ) -> Result<CleanupPlan> {
+    let selection = select_plan_nodes(tree, nodes)?;
+    let validator = CleanupValidator::new(scan_roots, data_dir, user_protected);
+    plan_from_selection(scan_id, selection, &validator)
+}
+
+/// What a cleanup plan needs from the scan tree, read under its lock so the
+/// filesystem checks can run after the lock is released.
+pub struct PlanSelection {
+    /// Every live node the request named, each of which must pass validation.
+    checked: Vec<PathBuf>,
+    /// The nodes the plan removes: no item sits inside another.
+    selected: Vec<(NodeId, PathBuf, u64, bool)>,
+}
+
+/// Read the requested nodes out of the tree, dropping dead ones and any node
+/// inside another selected node. Touches no file.
+pub fn select_plan_nodes(tree: &Tree, nodes: Vec<NodeId>) -> Result<PlanSelection> {
     let mut seen = std::collections::HashSet::with_capacity(nodes.len());
     let mut selected_set = std::collections::HashSet::with_capacity(nodes.len());
     let mut selected_ancestors = std::collections::HashSet::new();
-    let mut selected: Vec<(NodeId, PathBuf)> = Vec::new();
+    let mut checked = Vec::new();
+    let mut selected = Vec::new();
     for node in nodes {
         if !seen.insert(node) {
             continue;
@@ -1692,7 +1767,7 @@ pub fn plan_from_nodes_with_protected(
             return Err(Error::safety("the scan root cannot be cleaned"));
         }
         let path = tree.path(node);
-        validate_path_for_cleanup_with_protected(&path, scan_roots, data_dir, user_protected)?;
+        checked.push(path.clone());
         if selected_ancestors.contains(&node) {
             continue;
         }
@@ -1716,22 +1791,38 @@ pub fn plan_from_nodes_with_protected(
             }
             ancestor = tree.nodes[ancestor as usize].parent;
         }
-        selected.push((node, path));
+        selected.push((
+            node,
+            path,
+            entry.allocated,
+            entry.kind == EntryKind::Directory,
+        ));
     }
-    let mut items = Vec::with_capacity(selected.len());
+    Ok(PlanSelection { checked, selected })
+}
+
+/// Validate a selection and turn it into a plan.
+pub fn plan_from_selection(
+    scan_id: &str,
+    selection: PlanSelection,
+    validator: &CleanupValidator,
+) -> Result<CleanupPlan> {
+    for path in &selection.checked {
+        validator.validate(path)?;
+    }
+    let mut items = Vec::with_capacity(selection.selected.len());
     let mut warnings = Vec::new();
     let mut total = 0u64;
-    for (node, path) in selected {
-        let entry = &tree.nodes[node as usize];
-        total = total.saturating_add(entry.allocated);
+    for (node, path, allocated, is_dir) in selection.selected {
+        total = total.saturating_add(allocated);
         items.push(CleanupPlanItem {
             node_id: node,
             path: path.display().to_string(),
             path_b64: crate::store::encode_path(&path),
             category: CleanupCategory::DeveloperArtifacts,
             safety: SafetyLevel::Review,
-            allocated: entry.allocated,
-            is_dir: entry.kind == EntryKind::Directory,
+            allocated,
+            is_dir,
         });
     }
     if items.iter().any(|item| item.is_dir) {
@@ -1755,6 +1846,31 @@ pub fn plan_from_nodes_with_protected(
 /// multi-item cleanup is one Finder operation — one trash sound and one undo
 /// step — rather than one per item.
 pub fn trash_paths(plan: &CleanupPlan) -> CleanupResult {
+    trash_paths_with_progress(plan, |_| {})
+}
+
+/// How far a trash run has got, reported after each command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// [`trash_paths`], reporting progress after every batch.
+pub fn trash_paths_with_progress(
+    plan: &CleanupPlan,
+    on_progress: impl FnMut(TrashProgress),
+) -> CleanupResult {
+    trash_paths_using(plan, on_progress, |paths| {
+        trash::delete_all(paths.iter().copied()).map_err(|err| err.to_string())
+    })
+}
+
+fn trash_paths_using(
+    plan: &CleanupPlan,
+    mut on_progress: impl FnMut(TrashProgress),
+    mut trasher: impl FnMut(&[&str]) -> std::result::Result<(), String>,
+) -> CleanupResult {
     let mut failures: Vec<Option<String>> = vec![None; plan.items.len()];
     let mut pending: Vec<usize> = Vec::new();
     for (index, item) in plan.items.iter().enumerate() {
@@ -1764,8 +1880,13 @@ pub fn trash_paths(plan: &CleanupPlan) -> CleanupResult {
             pending.push(index);
         }
     }
+    let total = plan.items.len();
+    let mut done = total - pending.len();
     for batch in trash_batches(&plan.items, &pending) {
-        trash_batch(&plan.items, &pending[batch], &mut failures);
+        let batch = &pending[batch];
+        trash_batch(&plan.items, batch, &mut failures, &mut trasher);
+        done += batch.len();
+        on_progress(TrashProgress { done, total });
     }
     let mut result = CleanupResult {
         token: plan.token.clone(),
@@ -1798,6 +1919,9 @@ pub fn trash_paths(plan: &CleanupPlan) -> CleanupResult {
 /// batch as a single AppleScript argument, so this stays well below the
 /// argument limit while keeping realistic plans in one command.
 const TRASH_BATCH_BYTES: usize = 256 * 1024;
+/// Items one trash command may carry, so a large plan reports progress and a
+/// slow Finder operation is not one unbroken wait.
+const TRASH_BATCH_ITEMS: usize = 500;
 
 fn trash_batches(items: &[CleanupPlanItem], pending: &[usize]) -> Vec<std::ops::Range<usize>> {
     let mut batches = Vec::new();
@@ -1805,7 +1929,9 @@ fn trash_batches(items: &[CleanupPlanItem], pending: &[usize]) -> Vec<std::ops::
     let mut budget = 0;
     for (position, index) in pending.iter().enumerate() {
         let cost = items[*index].path.len() + 16;
-        if position > start && budget + cost > TRASH_BATCH_BYTES {
+        if position > start
+            && (budget + cost > TRASH_BATCH_BYTES || position - start >= TRASH_BATCH_ITEMS)
+        {
             batches.push(start..position);
             start = position;
             budget = 0;
@@ -1818,23 +1944,42 @@ fn trash_batches(items: &[CleanupPlanItem], pending: &[usize]) -> Vec<std::ops::
     batches
 }
 
-fn trash_batch(items: &[CleanupPlanItem], batch: &[usize], failures: &mut [Option<String>]) {
-    let outcome = trash::delete_all(batch.iter().map(|index| items[*index].path.as_str()));
-    let Err(err) = outcome else {
+/// Trash one batch. When the command fails, the items still in place are split
+/// in half and each half is sent again, so one bad item costs a few commands
+/// instead of one command per item, and the rest still go as one undo step
+/// each.
+fn trash_batch(
+    items: &[CleanupPlanItem],
+    batch: &[usize],
+    failures: &mut [Option<String>],
+    trasher: &mut impl FnMut(&[&str]) -> std::result::Result<(), String>,
+) {
+    let present: Vec<usize> = batch
+        .iter()
+        .copied()
+        .filter(|index| std::fs::symlink_metadata(&items[*index].path).is_ok())
+        .collect();
+    if present.is_empty() {
+        return;
+    }
+    let paths: Vec<&str> = present
+        .iter()
+        .map(|index| items[*index].path.as_str())
+        .collect();
+    let Err(message) = trasher(&paths) else {
         return;
     };
-    let message = err.to_string();
-    for index in batch {
-        let item = &items[*index];
-        if std::fs::symlink_metadata(&item.path).is_err() {
-            continue;
-        }
-        let failure = match trash::delete(item.path.as_str()) {
-            Err(retry) => retry.to_string(),
-            Ok(()) => message.clone(),
-        };
-        if std::fs::symlink_metadata(&item.path).is_ok() {
-            failures[*index] = Some(failure);
+    let remaining: Vec<usize> = present
+        .into_iter()
+        .filter(|index| std::fs::symlink_metadata(&items[*index].path).is_ok())
+        .collect();
+    match remaining.len() {
+        0 => {}
+        1 if batch.len() == 1 => failures[remaining[0]] = Some(message),
+        _ => {
+            let (left, right) = remaining.split_at(remaining.len().div_ceil(2));
+            trash_batch(items, left, failures, trasher);
+            trash_batch(items, right, failures, trasher);
         }
     }
 }
@@ -3223,6 +3368,69 @@ mod tests {
         let batches = trash_batches(&plan.items, &pending);
 
         assert_eq!(batches, vec![0..60]);
+    }
+
+    #[test]
+    fn trash_caps_a_command_at_its_item_limit() {
+        let paths: Vec<String> = (0..1200).map(|index| format!("/tmp/f{index}")).collect();
+        let plan = trash_plan(&paths);
+        let pending: Vec<usize> = (0..plan.items.len()).collect();
+
+        let batches = trash_batches(&plan.items, &pending);
+
+        assert_eq!(batches, vec![0..500, 500..1000, 1000..1200]);
+    }
+
+    #[test]
+    fn a_failed_trash_command_is_bisected_around_the_bad_item() {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-trash-bisect-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<String> = (0..64)
+            .map(|index| {
+                let path = dir.join(format!("item-{index:02}"));
+                fs::write(&path, b"x").unwrap();
+                path.display().to_string()
+            })
+            .collect();
+        let bad = paths[37].clone();
+        let plan = trash_plan(&paths);
+        let mut calls = 0;
+        let mut reports = Vec::new();
+
+        let result = trash_paths_using(
+            &plan,
+            |progress| reports.push(progress),
+            |batch| {
+                calls += 1;
+                if batch.contains(&bad.as_str()) {
+                    return Err("Finder refused an item".to_owned());
+                }
+                for path in batch {
+                    fs::remove_file(path).unwrap();
+                }
+                Ok(())
+            },
+        );
+
+        assert_eq!(result.removed, 63);
+        assert_eq!(result.failed, 1);
+        assert_eq!(result.errors[0].path, bad);
+        assert!(calls <= 1 + 2 * 6, "bisection took {calls} commands");
+        assert_eq!(
+            reports.last(),
+            Some(&TrashProgress {
+                done: 64,
+                total: 64
+            })
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

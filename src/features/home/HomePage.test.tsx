@@ -15,6 +15,7 @@ import type {
   CleanupSummaryRecord,
   DiskHealth,
   HistoryEntry,
+  ScanSummary,
   VolumeInfo,
 } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
@@ -26,6 +27,7 @@ const feed = vi.hoisted(() => ({
   volumes: [] as VolumeInfo[],
   disksHealth: [] as DiskHealth[],
   cleanup: null as CleanupSummaryRecord | null,
+  running: [] as ScanSummary[],
   startScan: vi.fn(),
   pickFolder: vi.fn(),
   accessStatus: vi.fn(),
@@ -62,6 +64,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       disksHealth: async () => feed.disksHealth,
       historyList: async () => feed.history,
       cleanupLastSummary: async () => feed.cleanup,
+      scansRunning: async () => feed.running,
       startScan: feed.startScan,
       pickFolder: feed.pickFolder,
       accessStatus: feed.accessStatus,
@@ -213,6 +216,43 @@ describe("HomePage scan actions", () => {
         expect.objectContaining({ roots: ["/"], save: true }),
       ),
     );
+  });
+
+  it("shows a volume that is being scanned and opens that run", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 460 * GB, 380 * GB),
+        is_home: true,
+      },
+    ];
+    feed.running = [
+      {
+        id: "running-scan",
+        status: "scanning",
+        roots: [{ display_path: "/" }],
+        progress: { allocated: 12 * GB },
+        totals: { logical: 0, allocated: 0, files: 0, dirs: 0 },
+      } as unknown as ScanSummary,
+    ];
+    feed.startScan.mockReset();
+    try {
+      renderHome();
+      const text = await screen.findByText(/^Scanning ·/);
+      expect(text.closest("[role='status']")).not.toBeNull();
+      expect(plain(text)).toContain("12 GB so far");
+
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Open the scan of Macintosh HD in progress",
+        }),
+      );
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/scan/running-scan",
+      );
+      expect(feed.startScan).not.toHaveBeenCalled();
+    } finally {
+      feed.running = [];
+    }
   });
 });
 

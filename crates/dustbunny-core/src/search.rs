@@ -257,6 +257,23 @@ pub fn search_tree_with(
     limit: usize,
     posix_paths: bool,
 ) -> SearchResponse {
+    search_tree_until(tree, query, limit, posix_paths, &|| false)
+        .expect("a search that is never superseded finishes")
+}
+
+/// How many nodes a search visits between checks for a newer search.
+const SUPERSEDE_CHECK_INTERVAL: usize = 1 << 16;
+
+/// Like `search_tree_with`, but gives up and returns `None` once `superseded`
+/// answers true, so a search the user has already typed past stops reading
+/// the tree (and releases its lock) early.
+pub fn search_tree_until(
+    tree: &Tree,
+    query: &str,
+    limit: usize,
+    posix_paths: bool,
+    superseded: &dyn Fn() -> bool,
+) -> Option<SearchResponse> {
     let started = std::time::Instant::now();
     let filters = Filters::parse(query);
     if filters.terms.is_empty()
@@ -270,13 +287,13 @@ pub fn search_tree_with(
         && filters.in_path.is_none()
         && filters.negative_terms.is_empty()
     {
-        return SearchResponse {
+        return Some(SearchResponse {
             query: query.to_owned(),
             hits: Vec::new(),
             total_matched: 0,
             took_ms: started.elapsed().as_millis() as u64,
             truncated: false,
-        };
+        });
     }
 
     let mask = filters
@@ -440,9 +457,14 @@ pub fn search_tree_with(
         }
     };
 
+    let mut visited = 0usize;
     if let Some(root) = scoped_root {
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
+            visited += 1;
+            if visited.is_multiple_of(SUPERSEDE_CHECK_INTERVAL) && superseded() {
+                return None;
+            }
             let node = &tree.nodes[id as usize];
             if node.dead {
                 continue;
@@ -454,6 +476,9 @@ pub fn search_tree_with(
         }
     } else {
         for index in 0..tree.nodes.len() {
+            if (index + 1).is_multiple_of(SUPERSEDE_CHECK_INTERVAL) && superseded() {
+                return None;
+            }
             visit(index as NodeId);
         }
     }
@@ -483,13 +508,13 @@ pub fn search_tree_with(
             .then_with(|| a.name.cmp(&b.name))
     });
     let truncated = total_matched > limit;
-    SearchResponse {
+    Some(SearchResponse {
         query: query.to_owned(),
         hits,
         total_matched,
         took_ms: started.elapsed().as_millis() as u64,
         truncated,
-    }
+    })
 }
 
 /// A candidate held in the bounded top-K heap. Greater is better, so a

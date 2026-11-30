@@ -95,7 +95,8 @@ fn main() {
             })?;
             app.manage(state);
             app.manage(debloat::DebloatState::default());
-            tray::sync(app.handle());
+            let tray_handle = app.handle().clone();
+            std::thread::spawn(move || tray::sync(&tray_handle));
             if let Err(err) = commands::apply_autostart(
                 app.handle(),
                 app.state::<AppState>().settings().launch_at_login,
@@ -187,6 +188,7 @@ fn main() {
             commands::scan_release,
             commands::scan_set_live,
             commands::scan_get,
+            commands::scans_running,
             commands::scan_get_layout,
             commands::scan_get_extensions,
             commands::scan_get_extension_files,

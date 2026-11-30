@@ -2,8 +2,8 @@
 //! `.tar.zst` archive creation, and OS-native local cloud-copy eviction.
 
 use crate::cleanup::{
-    CleanupCategory, CleanupItem, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
-    trash_paths, validate_path_for_cleanup_with_protected,
+    CleanupCategory, CleanupItem, CleanupPlan, CleanupPlanItem, CleanupResult, CleanupValidator,
+    SafetyLevel, trash_paths,
 };
 use crate::cleanup_env::KnownDirs;
 use crate::filetypes::classify as classify_file_type;
@@ -131,11 +131,58 @@ fn copy_file_with_crc(
         copied = copied.saturating_add(n as u64);
         on_chunk(n as u64);
     }
-    writer.sync_all()?;
+    flush_to_device(&writer)?;
     if let Ok(meta) = fs::metadata(src) {
         let _ = fs::set_permissions(dst, meta.permissions());
     }
     Ok((copied, hasher.finalize()))
+}
+
+/// Hand a copied file to the device. On macOS this is plain `fsync`, which does
+/// not wait for the drive's cache; [`durable_barrier`] once per source then
+/// makes the whole copy durable before anything renames it into place or
+/// trashes the original.
+fn flush_to_device(file: &File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor belongs to `file`, which outlives the call.
+        if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        file.sync_all()
+    }
+}
+
+/// Flush the drive cache behind `path` (`F_FULLFSYNC` on macOS), covering every
+/// file written to that device before it. A filesystem that cannot do this has
+/// already been given each file through [`flush_to_device`].
+fn durable_barrier(path: &Path) {
+    if let Ok(file) = File::open(path) {
+        let _ = file.sync_all();
+    }
+}
+
+/// Progress events at most this often while bytes stream; the first, the last
+/// of each file set, and every finished or canceled report always go out.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn throttled(mut inner: impl FnMut(ReclaimProgress)) -> impl FnMut(ReclaimProgress) {
+    let mut last: Option<std::time::Instant> = None;
+    move |progress: ReclaimProgress| {
+        let due = progress.finished
+            || progress.canceled
+            || progress.files_done == progress.files_total
+            || last.is_none_or(|at| at.elapsed() >= PROGRESS_INTERVAL);
+        if due {
+            last = Some(std::time::Instant::now());
+            inner(progress);
+        }
+    }
 }
 
 fn hash_file_crc(path: &Path, cancel: &AtomicBool) -> Result<(u64, u32)> {
@@ -240,8 +287,9 @@ pub fn offload_paths(
     user_protected: &[PathBuf],
     trash_source: bool,
     cancel: &AtomicBool,
-    mut on_progress: impl FnMut(ReclaimProgress),
+    on_progress: impl FnMut(ReclaimProgress),
 ) -> Result<ReclaimResult> {
+    let mut on_progress = throttled(on_progress);
     if sources.is_empty() {
         return Err(Error::internal("No source paths provided for offload."));
     }
@@ -252,8 +300,9 @@ pub fn offload_paths(
         )));
     }
 
+    let validator = CleanupValidator::new(scan_roots, data_dir, user_protected);
     for src in sources {
-        validate_path_for_cleanup_with_protected(src, scan_roots, data_dir, user_protected)?;
+        validator.validate(src)?;
         if is_same_or_descendant(dest_dir, src) {
             return Err(Error::safety(format!(
                 "Cannot move {} into itself or one of its subfolders.",
@@ -331,6 +380,7 @@ pub fn offload_paths(
             return Err(err);
         }
 
+        durable_barrier(&stage_path);
         let final_path = unique_dest_path(dest_dir, name);
         fs::rename(&stage_path, &final_path)?;
         final_destinations.push(final_path);
@@ -456,13 +506,15 @@ pub fn archive_paths(
     user_protected: &[PathBuf],
     trash_source: bool,
     cancel: &AtomicBool,
-    mut on_progress: impl FnMut(ReclaimProgress),
+    on_progress: impl FnMut(ReclaimProgress),
 ) -> Result<ReclaimResult> {
+    let mut on_progress = throttled(on_progress);
     if sources.is_empty() {
         return Err(Error::internal("No source paths provided for archive."));
     }
+    let validator = CleanupValidator::new(scan_roots, data_dir, user_protected);
     for src in sources {
-        validate_path_for_cleanup_with_protected(src, scan_roots, data_dir, user_protected)?;
+        validator.validate(src)?;
         if let Some(parent) = dest_archive.parent()
             && is_same_or_descendant(parent, src)
         {
@@ -890,8 +942,9 @@ pub fn evict_cloud_paths(
     data_dir: &Path,
     user_protected: &[PathBuf],
 ) -> Result<ReclaimResult> {
+    let validator = CleanupValidator::new(scan_roots, data_dir, user_protected);
     for path in paths {
-        validate_path_for_cleanup_with_protected(path, scan_roots, data_dir, user_protected)?;
+        validator.validate(path)?;
     }
     evict_cloud_paths_with(
         op_id,

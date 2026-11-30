@@ -5,7 +5,7 @@
 //! enumeration compile on Windows only.
 
 use crate::platform::{
-    EntryKind, FLAG_HARDLINK_DUP, FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SYMLINK,
+    EntryKind, FLAG_EXCLUDED, FLAG_HARDLINK_DUP, FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SYMLINK,
     is_windows_cloud_placeholder,
 };
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -349,6 +349,7 @@ pub fn populate_tree_from_mft(
             let hidden = record.is_hidden || name.starts_with('.');
             if !include_hidden && hidden {
                 stats.excluded_entries += 1;
+                tree.mark_flag(parent_node, FLAG_EXCLUDED);
                 continue;
             }
             let mut flags = if hidden { FLAG_HIDDEN } else { 0 };
@@ -509,6 +510,7 @@ pub(crate) fn read_dir_win_fast(
                 placeholder,
                 mtime: filetime_to_unix_secs(mtime_raw),
                 may_share_blocks: None,
+                clone_id: None,
             };
             if !on_entry(raw_name, meta) {
                 break;

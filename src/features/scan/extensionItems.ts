@@ -73,9 +73,11 @@ async function listExtensionFiles(
   ext: string,
   sortKey: "size" | "name" | "mtime",
   metric: ChartMetric,
+  signal?: AbortSignal,
 ) {
   const rows: ExtensionFileRow[] = [];
   for (;;) {
+    signal?.throwIfAborted();
     const page = await api.scanExtensionFiles(
       scanId,
       focusId,
@@ -144,7 +146,8 @@ export function useExtensionFileRows(
         metric,
         "all",
       ],
-      queryFn: () => listExtensionFiles(scanId, focusId, ext, sortKey, metric),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        listExtensionFiles(scanId, focusId, ext, sortKey, metric, signal),
       staleTime: 3_000,
       placeholderData: keepPreviousData,
     })),

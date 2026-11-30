@@ -51,6 +51,7 @@ import {
 import { api, isTauri } from "@/lib/api";
 import { scanShare, useSteadyShare } from "@/lib/progress";
 import { filterLayoutTree } from "@/lib/chartFilter";
+import { layoutQueryKey, type LayoutGroupBy } from "@/lib/layoutQuery";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -350,14 +351,13 @@ export default function ScanPage() {
   }, [coverageReport.data, chartMetric, t]);
 
   const listView = viewMode === "table" || viewMode === "columns";
-  const layoutGroupBy =
+  const layoutGroupBy: LayoutGroupBy =
     rightPane === "types" && activeExt === null && !listView
       ? "extension"
       : null;
 
   const layout = useQuery({
-    queryKey: [
-      "layout",
+    queryKey: layoutQueryKey(
       scanId,
       focusId,
       chartDepth,
@@ -365,7 +365,7 @@ export default function ScanPage() {
       chartMetric,
       activeExt,
       layoutGroupBy,
-    ],
+    ),
     queryFn: () =>
       api.scanLayout(
         scanId!,

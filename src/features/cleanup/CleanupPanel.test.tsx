@@ -1387,6 +1387,16 @@ describe("CleanupPanel result", () => {
     expect(apiMock.openTrash).toHaveBeenCalled();
   });
 
+  it("takes the pruned duplicate search after a cleanup instead of searching again", async () => {
+    apiMock.duplicatesCached.mockClear();
+    await execute("trash");
+
+    await waitFor(() =>
+      expect(apiMock.duplicatesCached.mock.calls.length).toBeGreaterThan(1),
+    );
+    expect(apiMock.duplicatesScan).not.toHaveBeenCalled();
+  });
+
   it("splits permanently deleted bytes from bytes waiting in the Trash", async () => {
     await execute("trash");
 

@@ -4,11 +4,13 @@ import {
   discardInvalidations,
   flushInvalidations,
   invalidateSoon,
+  invalidateSoonMany,
 } from "./queryInvalidation";
 
 function fakeClient() {
-  const invalidateQueries = vi.fn((_filters: { queryKey: unknown }) =>
-    Promise.resolve(),
+  const invalidateQueries = vi.fn(
+    (_filters: { queryKey: unknown }, _options?: { cancelRefetch: boolean }) =>
+      Promise.resolve(),
   );
   return {
     client: { invalidateQueries } as unknown as QueryClient,
@@ -94,5 +96,31 @@ describe("invalidateSoon", () => {
     discardInvalidations(client);
     vi.advanceTimersByTime(400);
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("invalidateSoonMany", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lets a running fetch finish for progress ticks only", () => {
+    const { client, invalidateQueries } = fakeClient();
+    invalidateSoonMany(client, [["layout", "tick"]], { keepRunning: true });
+    expect(invalidateQueries).toHaveBeenLastCalledWith(
+      { queryKey: ["layout", "tick"] },
+      { cancelRefetch: false },
+    );
+
+    invalidateSoonMany(client, [["layout", "mixed"]], { keepRunning: true });
+    invalidateSoonMany(client, [["layout", "mixed"]]);
+    vi.advanceTimersByTime(400);
+    expect(invalidateQueries).toHaveBeenLastCalledWith({
+      queryKey: ["layout", "mixed"],
+    });
   });
 });

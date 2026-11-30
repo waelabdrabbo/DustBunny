@@ -26,7 +26,12 @@ import { useAppStore } from "@/lib/store";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { runsByLocation, runsForPath, volumeLocationKeys } from "@/lib/history";
+import {
+  pathKey,
+  runsByLocation,
+  runsForPath,
+  volumeLocationKeys,
+} from "@/lib/history";
 import {
   groupVolumes,
   usageLevel,
@@ -60,6 +65,7 @@ import type {
   CleanupScan,
   DiskHealth,
   HistoryEntry,
+  ScanSummary,
   VolumeInfo,
 } from "@/lib/types";
 
@@ -70,6 +76,7 @@ import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import RetryAction from "@/components/RetryAction";
 import Tag from "@/components/Tag";
+import Spinner from "@/components/Spinner";
 import PageHeader from "@/components/PageHeader";
 import SectionHeading from "@/components/SectionHeading";
 import SizeFigure from "@/components/SizeFigure";
@@ -115,6 +122,11 @@ export default function HomePage() {
     queryFn: api.historyList,
     enabled: isTauri(),
     staleTime: 5 * 60_000,
+  });
+  const runningScans = useQuery({
+    queryKey: ["runningScans"],
+    queryFn: api.scansRunning,
+    enabled: isTauri(),
   });
   const summary = useQuery({
     queryKey: ["cleanupSummary"],
@@ -295,7 +307,9 @@ export default function HomePage() {
               theme={theme}
               onScan={scanVolume}
               onOpen={openScan}
+              onOpenRunning={(id) => navigate(`/scan/${id}`)}
               runs={runsByPath}
+              running={runningScans.data ?? []}
             />
           );
         })}
@@ -513,6 +527,18 @@ function DiskHealthBadge({
   );
 }
 
+/** The running scan that measures `mount` on its own, if there is one. */
+function runningAt(
+  running: readonly ScanSummary[],
+  mount: string,
+): ScanSummary | undefined {
+  const key = pathKey(mount);
+  return running.find(
+    (scan) =>
+      scan.roots.length === 1 && pathKey(scan.roots[0]!.display_path) === key,
+  );
+}
+
 function DiskCard({
   group,
   health,
@@ -520,7 +546,9 @@ function DiskCard({
   theme,
   onScan,
   onOpen,
+  onOpenRunning,
   runs,
+  running,
 }: {
   group: VolumeGroup;
   health?: DiskHealth;
@@ -528,7 +556,9 @@ function DiskCard({
   theme: string;
   onScan: (volume: VolumeInfo) => void;
   onOpen: (scan: HistoryEntry) => void;
+  onOpenRunning: (scanId: string) => void;
   runs: Map<string, HistoryEntry[]>;
+  running: readonly ScanSummary[];
 }) {
   const { t } = useTranslation();
   const grouped = group.volumes.length > 1;
@@ -568,8 +598,10 @@ function DiskCard({
               locale={locale}
               theme={theme}
               run={recorded?.[0]}
+              scanning={runningAt(running, volume.mount)}
               onScan={() => onScan(volume)}
               onOpen={onOpen}
+              onOpenRunning={onOpenRunning}
             />
           );
         })}
@@ -584,16 +616,21 @@ function VolumeRow({
   locale,
   theme,
   run,
+  scanning,
   onScan,
   onOpen,
+  onOpenRunning,
 }: {
   volume: VolumeInfo;
   health?: DiskHealth;
   locale: string;
   theme: string;
   run?: HistoryEntry;
+  /** A scan of this volume that is still running. */
+  scanning?: ScanSummary;
   onScan: () => void;
   onOpen: (scan: HistoryEntry) => void;
+  onOpenRunning: (scanId: string) => void;
 }) {
   const { t } = useTranslation();
   const usage = volumeUsage(volume);
@@ -651,7 +688,13 @@ function VolumeRow({
   const live = run ? liveState(run.live, run.available) : null;
   const liveShown =
     live === "watching" || live === "paused" || live === "out_of_sync";
-  const action = run?.available ? "open" : run ? "rescan" : "scan";
+  const action = scanning
+    ? "running"
+    : run?.available
+      ? "open"
+      : run
+        ? "rescan"
+        : "scan";
   const purgeable = volume.purgeable_bytes ?? 0;
   const freeClass =
     level === "ok" ? "disk-usage-free" : "disk-usage-free is-tight";
@@ -662,13 +705,16 @@ function VolumeRow({
           free: formatBytes(usage.freeBytes, locale),
         });
   const actionName =
-    action === "open"
-      ? t("home.openVolumeName", { name })
-      : action === "rescan"
-        ? t("home.rescanVolumeName", { name })
-        : t("home.scanVolumeName", { name });
+    action === "running"
+      ? t("home.openScanningName", { name })
+      : action === "open"
+        ? t("home.openVolumeName", { name })
+        : action === "rescan"
+          ? t("home.rescanVolumeName", { name })
+          : t("home.scanVolumeName", { name });
   const runPrimary = () => {
-    if (action === "open" && run) onOpen(run);
+    if (scanning) onOpenRunning(scanning.id);
+    else if (action === "open" && run) onOpen(run);
     else onScan();
   };
 
@@ -687,7 +733,19 @@ function VolumeRow({
         <div className="disk-volume-head">
           <div className="disk-volume-title">
             <span className="disk-volume-name">{name}</span>
-            {run ? (
+            {scanning ? (
+              <span className="disk-volume-run" role="status">
+                <Spinner size={12} />
+                <span className="disk-volume-run-text">
+                  {t("home.scanningNow", {
+                    size: formatBytes(
+                      scanning.progress?.allocated ?? scanning.totals.allocated,
+                      locale,
+                    ),
+                  })}
+                </span>
+              </span>
+            ) : run ? (
               <span className="disk-volume-run">
                 <span className="disk-volume-run-text">
                   {t("home.scannedWhen", {
@@ -787,7 +845,7 @@ function VolumeRow({
         size="sm"
         className="disk-scan"
       >
-        {action === "open" ? (
+        {action === "open" || action === "running" ? (
           <ArrowUpRightIcon className="rtl-flip" aria-hidden="true" />
         ) : action === "rescan" ? (
           <ArrowsClockwiseIcon className="rtl-flip" aria-hidden="true" />

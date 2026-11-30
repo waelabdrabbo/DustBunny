@@ -1055,13 +1055,23 @@ function ExtensionFilesInspector({
   const revealLabel = useRevealLabel();
   const [sort, setSort] = useState<FileSort>("size");
   const [filter, setFilter] = useState("");
+  const [settledFilter, setSettledFilter] = useState("");
   const [limit, setLimit] = useState(100);
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const externalSelectionToken = useRef(0);
 
   useEffect(() => {
+    const timer = window.setTimeout(
+      () => setSettledFilter(filter),
+      FILTER_SETTLE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [filter]);
+
+  useEffect(() => {
     setLimit(100);
     setFilter("");
+    setSettledFilter("");
     setSelection(EMPTY_SELECTION);
   }, [ext, focusId]);
 
@@ -1074,7 +1084,7 @@ function ExtensionFilesInspector({
       sort,
       metric,
       limit,
-      filter,
+      settledFilter,
       revision,
     ],
     queryFn: () =>
@@ -1086,7 +1096,7 @@ function ExtensionFilesInspector({
         metric,
         0,
         limit,
-        filter,
+        settledFilter,
       ),
     enabled: Boolean(scanId),
   });

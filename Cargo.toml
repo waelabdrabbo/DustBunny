@@ -17,7 +17,7 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing", "serde", "macros"] }
 postcard = { version = "1", features = ["use-std"] }
-zstd = "0.14"
+zstd = { version = "0.14", features = ["zstdmt"] }
 globset = "0.4"
 os_str_bytes = "7"
 sysinfo = "0.39"

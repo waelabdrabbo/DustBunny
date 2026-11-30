@@ -1,14 +1,19 @@
 //! Mount and unmount detection for the volume list.
 //!
-//! The platforms do not agree on a mount notification, so the service polls the
-//! mount table and emits only when its set changes. Disk identity stays out of
-//! the poll: the frontend reads it through `volumes_list` when it refreshes.
+//! The platforms do not agree on a mount notification, so the service polls a
+//! fingerprint of the mount table and lists volumes only when it moved, or when
+//! the tray readout or the low-disk pass needs fresh capacity. Disk identity
+//! stays out of the poll: the frontend reads it through `volumes_list` when it
+//! refreshes.
 
 use crate::alerts;
+use crate::commands::InFlight;
 use crate::state::AppState;
 use crate::tray;
+use dustbunny_core::mount_table::mount_fingerprint;
 use dustbunny_core::scan::ScanStatus;
-use dustbunny_core::volumes::{VolumeInfo, list_volumes, volume_changes};
+use dustbunny_core::volumes::{VolumeInfo, list_volume_capacity, volume_changes};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -25,12 +30,34 @@ const SETTLE_INTERVAL: Duration = Duration::from_millis(400);
 /// enough to notice a volume crossing the threshold.
 const ALERT_INTERVAL: Duration = Duration::from_secs(60);
 
+/// How stale the tray's free-space readout may get while nothing mounts.
+const TRAY_INTERVAL: Duration = Duration::from_secs(30);
+
 pub fn start(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("dustbunny-volumes".to_owned())
         .spawn(move || watch(app));
     if let Err(error) = spawned {
         tracing::warn!(?error, "volume watcher unavailable");
+    }
+}
+
+/// When the poller last refreshed each consumer of volume capacity.
+#[derive(Default)]
+struct Cadence {
+    tray: Option<Instant>,
+    alerts: Option<Instant>,
+}
+
+impl Cadence {
+    fn due(last: Option<Instant>, interval: Duration) -> bool {
+        last.is_none_or(|at| at.elapsed() >= interval)
+    }
+
+    /// Whether a tick that saw no mount change still has to list volumes.
+    fn wants_capacity(&self, tray_enabled: bool) -> bool {
+        (tray_enabled && Self::due(self.tray, TRAY_INTERVAL))
+            || Self::due(self.alerts, ALERT_INTERVAL)
     }
 }
 
@@ -41,22 +68,34 @@ fn watch(app: AppHandle) {
     if app.state::<AppState>().settings().disk_health_enabled {
         let _ = dustbunny_core::disk_health::probe_disks_health_for(&known);
     }
-    let mut last_alert_check: Option<Instant> = None;
+    let mut known_mounts = mount_fingerprint();
+    let mut cadence = Cadence::default();
     loop {
         std::thread::sleep(if scan_running(&app) {
             ACTIVE_POLL_INTERVAL
         } else {
             POLL_INTERVAL
         });
-        let current = list_volumes();
-        refresh_companion(&app, &current, &mut last_alert_check);
+        let mounts = mount_fingerprint();
+        let current = if mounts.is_some() && mounts == known_mounts {
+            let tray_enabled = app.state::<AppState>().settings().tray_enabled;
+            if !cadence.wants_capacity(tray_enabled) {
+                continue;
+            }
+            list_volume_capacity()
+        } else {
+            known_mounts = mounts;
+            list_volume_capacity()
+        };
+        refresh_companion(&app, &current, &mut cadence);
         if volume_changes(&known, &current).is_empty() {
             known = current;
             continue;
         }
         std::thread::sleep(SETTLE_INTERVAL);
-        let settled = list_volumes();
-        refresh_companion(&app, &settled, &mut last_alert_check);
+        known_mounts = mount_fingerprint();
+        let settled = list_volume_capacity();
+        refresh_companion(&app, &settled, &mut cadence);
         let changes = volume_changes(&known, &settled);
         known = settled;
         if changes.is_empty() {
@@ -69,23 +108,19 @@ fn watch(app: AppHandle) {
         );
         dustbunny_core::volumes::invalidate_disk_identity_cache();
         dustbunny_core::disk_health::invalidate_disk_health_cache();
-        app.state::<AppState>().invalidate_cleanup_caches();
+        app.state::<AppState>().invalidate_cleanup_scan();
         let _ = app.emit("volumes-changed", changes);
     }
 }
 
 /// Keep the tray menu's free-space readout current and run the low-disk pass on
 /// its own, slower cadence.
-fn refresh_companion(
-    app: &AppHandle,
-    volumes: &[VolumeInfo],
-    last_alert_check: &mut Option<Instant>,
-) {
+fn refresh_companion(app: &AppHandle, volumes: &[VolumeInfo], cadence: &mut Cadence) {
     let settings = app.state::<AppState>().settings();
     tray::sync_with(app, &settings, volumes);
-    let due = last_alert_check.is_none_or(|checked| checked.elapsed() >= ALERT_INTERVAL);
-    if due {
-        *last_alert_check = Some(Instant::now());
+    cadence.tray = Some(Instant::now());
+    if Cadence::due(cadence.alerts, ALERT_INTERVAL) {
+        cadence.alerts = Some(Instant::now());
         alerts::check_and_notify(app, volumes);
         run_due_automation(app);
     }
@@ -99,11 +134,14 @@ fn run_due_automation(app: &AppHandle) {
     let settings = state.settings();
     let now = dustbunny_core::automation::now_unix();
 
-    if dustbunny_core::automation::is_scheduled_scan_due(&settings.scheduled_scan, now) {
+    if !state.scheduled_scan_running.load(Ordering::Acquire)
+        && dustbunny_core::automation::is_scheduled_scan_due(&settings.scheduled_scan, now)
+    {
         let app_clone = app.clone();
         let _ = std::thread::Builder::new()
             .name("dustbunny-scheduled-scan".to_owned())
             .spawn(move || {
+                dustbunny_core::platform::lower_thread_priority();
                 if let Err(err) = crate::commands::run_scheduled_scan_sync(&app_clone) {
                     tracing::warn!(?err, "scheduled background scan failed");
                 }
@@ -116,7 +154,7 @@ fn run_due_automation(app: &AppHandle) {
         .filter(|rule| dustbunny_core::automation::is_rule_due(rule, now))
         .cloned()
         .collect();
-    if due_rules.is_empty() {
+    if due_rules.is_empty() || state.hygiene_running.load(Ordering::Acquire) {
         return;
     }
 
@@ -130,7 +168,23 @@ fn run_due_automation(app: &AppHandle) {
     let _ = std::thread::Builder::new()
         .name("dustbunny-hygiene-rules".to_owned())
         .spawn(move || {
-            let mut updated_ids = Vec::new();
+            let st = app_clone.state::<AppState>();
+            let Some(_running) = InFlight::claim(&st.hygiene_running) else {
+                return;
+            };
+            let due_ids: Vec<String> = due_rules.iter().map(|rule| rule.id.clone()).collect();
+            let stamped = st.update_settings(|current| {
+                for rule in &mut current.hygiene_rules {
+                    if due_ids.contains(&rule.id) {
+                        rule.last_run_at = Some(now);
+                    }
+                }
+            });
+            if let Err(err) = stamped {
+                tracing::warn!(?err, "cannot record the hygiene rules' run");
+                return;
+            }
+            let mut ran = false;
             for rule in due_rules {
                 match dustbunny_core::automation::execute_hygiene_rule(
                     &rule,
@@ -140,8 +194,8 @@ fn run_due_automation(app: &AppHandle) {
                     now,
                 ) {
                     Ok(res) => {
-                        updated_ids.push(rule.id.clone());
                         if res.trashed > 0 {
+                            ran = true;
                             let _ = crate::commands::append_pro_cleanup_journal(
                                 &data_root,
                                 "trash",
@@ -159,15 +213,7 @@ fn run_due_automation(app: &AppHandle) {
                     }
                 }
             }
-            if !updated_ids.is_empty() {
-                let st = app_clone.state::<AppState>();
-                let mut current = st.settings();
-                for rule in &mut current.hygiene_rules {
-                    if updated_ids.contains(&rule.id) {
-                        rule.last_run_at = Some(now);
-                    }
-                }
-                let _ = st.save_settings(current);
+            if ran {
                 st.invalidate_cleanup_caches();
             }
         });
@@ -184,4 +230,28 @@ fn scan_running(app: &AppHandle) -> bool {
                 .any(|view| view.status() == ScanStatus::Scanning)
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_tick_lists_volumes_only_for_a_due_consumer() {
+        let fresh = Cadence {
+            tray: Some(Instant::now()),
+            alerts: Some(Instant::now()),
+        };
+        assert!(!fresh.wants_capacity(true));
+        assert!(!fresh.wants_capacity(false));
+
+        let stale_tray = Cadence {
+            tray: Instant::now().checked_sub(TRAY_INTERVAL),
+            alerts: Some(Instant::now()),
+        };
+        assert!(stale_tray.wants_capacity(true));
+        assert!(!stale_tray.wants_capacity(false));
+
+        assert!(Cadence::default().wants_capacity(false));
+    }
 }

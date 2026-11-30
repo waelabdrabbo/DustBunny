@@ -17,6 +17,8 @@ pub const FLAG_PLACEHOLDER: u16 = 1 << 6;
 pub const FLAG_MOUNT_SKIPPED: u16 = 1 << 7;
 pub const FLAG_SPECIAL: u16 = 1 << 8;
 pub const FLAG_SCAN_ROOT: u16 = 1 << 9;
+/// A folder whose listing withheld entries from the tree (hidden, excluded,
+/// mount-skipped, or unreadable), so a childless node is not proof it is empty.
 pub const FLAG_EXCLUDED: u16 = 1 << 10;
 pub const FLAG_COW_CLONE: u16 = 1 << 11;
 
@@ -231,6 +233,9 @@ pub struct EntryMeta {
     /// Whether the file may share blocks with another (an APFS clone), when
     /// the listing reports it; `None` means unknown.
     pub may_share_blocks: Option<bool>,
+    /// The APFS clone ID: clones that still share every block report the same
+    /// ID. Only listings that report `may_share_blocks` fill it.
+    pub clone_id: Option<u64>,
 }
 
 impl EntryMeta {
@@ -258,6 +263,7 @@ impl EntryMeta {
                 .map(|duration| duration.as_secs() as i64)
                 .unwrap_or(0),
             may_share_blocks: None,
+            clone_id: None,
         }
     }
 }
@@ -504,7 +510,6 @@ pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalEx
     }
 
     const FS_IOC_FIEMAP: libc::c_ulong = 0xC020_660B;
-    const FIEMAP_FLAG_SYNC: u32 = 0x0000_0001;
     const FIEMAP_EXTENT_SHARED: u32 = 0x0000_2000;
 
     let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -520,7 +525,7 @@ pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalEx
     let mut query = FiemapSingle {
         fm_start: 0,
         fm_length: logical_size.max(1),
-        fm_flags: FIEMAP_FLAG_SYNC,
+        fm_flags: 0,
         fm_mapped_extents: 0,
         fm_extent_count: 1,
         fm_reserved: 0,
@@ -543,6 +548,21 @@ pub fn file_physical_extent(path: &Path, logical_size: u64) -> Option<PhysicalEx
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn file_physical_extent(_path: &Path, _logical_size: u64) -> Option<PhysicalExtent> {
     None
+}
+
+/// Run the calling thread, and the threads it starts, at background-utility
+/// priority, so unattended work yields to whatever the user is doing.
+pub fn lower_thread_priority() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: only changes the calling thread's own scheduling class.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: only raises the calling thread's own nice value.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
 }
 
 #[cfg(test)]

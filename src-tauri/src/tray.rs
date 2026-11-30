@@ -45,7 +45,11 @@ static RENDERED_MENU: Mutex<Option<String>> = Mutex::new(None);
 /// mounted volumes.
 pub fn sync(app: &AppHandle) {
     let settings = app.state::<AppState>().settings();
-    let volumes = dustbunny_core::volumes::list_volumes();
+    let volumes = if settings.tray_enabled {
+        dustbunny_core::volumes::list_volumes()
+    } else {
+        Vec::new()
+    };
     sync_with(app, &settings, &volumes);
 }
 

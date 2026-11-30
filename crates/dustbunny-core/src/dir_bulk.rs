@@ -28,7 +28,7 @@ const COMMON: libc::attrgroup_t = libc::ATTR_CMN_RETURNED_ATTRS
 const DIR: libc::attrgroup_t = libc::ATTR_DIR_MOUNTSTATUS;
 const FILE: libc::attrgroup_t =
     libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE | libc::ATTR_FILE_DATALENGTH;
-const COMMON_EXTENDED: libc::attrgroup_t = libc::ATTR_CMNEXT_EXT_FLAGS;
+const COMMON_EXTENDED: libc::attrgroup_t = libc::ATTR_CMNEXT_CLONEID | libc::ATTR_CMNEXT_EXT_FLAGS;
 const EF_MAY_SHARE_BLOCKS: u64 = 0x1;
 
 pub enum BulkItem {
@@ -248,8 +248,13 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
         size = read_u64(record, at);
         at += 8;
     }
+    let mut clone_id = None;
+    if returned_extended & libc::ATTR_CMNEXT_CLONEID != 0 {
+        clone_id = Some(read_u64(record, at));
+        at += 8;
+    }
     let mut may_share_blocks = None;
-    if returned_extended & COMMON_EXTENDED != 0 {
+    if returned_extended & libc::ATTR_CMNEXT_EXT_FLAGS != 0 {
         may_share_blocks = Some(read_u64(record, at) & EF_MAY_SHARE_BLOCKS != 0);
     }
 
@@ -273,6 +278,7 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
         placeholder: kind == EntryKind::File && st_flags & SF_DATALESS != 0,
         mtime: mtime.max(0),
         may_share_blocks,
+        clone_id,
     };
     Some(BulkItem::Entry {
         name,
@@ -343,6 +349,7 @@ mod tests {
             .map(|(name, meta)| {
                 let mut meta = *meta;
                 meta.may_share_blocks = None;
+                meta.clone_id = None;
                 (name.clone(), meta)
             })
             .collect();
@@ -366,6 +373,10 @@ mod tests {
             assert_eq!(bulk[b"clone.bin".as_slice()].may_share_blocks, Some(true));
             assert_eq!(bulk[b"orig.bin".as_slice()].may_share_blocks, Some(true));
             assert_eq!(bulk[b"plain.bin".as_slice()].may_share_blocks, Some(false));
+            let clone_id = bulk[b"clone.bin".as_slice()].clone_id;
+            assert!(clone_id.is_some());
+            assert_eq!(bulk[b"orig.bin".as_slice()].clone_id, clone_id);
+            assert_ne!(bulk[b"plain.bin".as_slice()].clone_id, clone_id);
         }
         fs::remove_dir_all(dir).unwrap();
     }

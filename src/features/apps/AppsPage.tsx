@@ -967,17 +967,12 @@ function AppsContent() {
   );
   const platform = useAppStore((state) => state.platform);
   const listRef = useRef<HTMLDivElement>(null);
-  const forceNextFetch = useRef(false);
   const revealLabel = useRevealLabel();
   const quickLookVisible = canQuickLook();
 
   const appsQuery = useQuery({
     queryKey: ["apps"],
-    queryFn: () => {
-      const force = forceNextFetch.current;
-      forceNextFetch.current = false;
-      return api.appsList(force);
-    },
+    queryFn: () => api.appsList(false),
     staleTime: 60_000,
   });
 
@@ -1083,7 +1078,6 @@ function AppsContent() {
       void api.setBusy?.(false)?.catch(() => {});
     },
     onSuccess: (summary) => {
-      forceNextFetch.current = true;
       setBatchReviewOpen(false);
       setBatchIds(new Set());
       setResultSummary({
@@ -1271,7 +1265,6 @@ function AppsContent() {
   };
 
   const handleCompleted = useCallback((appId: string) => {
-    forceNextFetch.current = true;
     setSelectedByApp((current) => {
       if (!(appId in current)) return current;
       const next = { ...current };

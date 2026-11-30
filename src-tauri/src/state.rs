@@ -4,7 +4,9 @@ use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
 use dustbunny_core::duplicates::DuplicateScanResult;
-use dustbunny_core::filetypes::{ExtSubtreeTotals, ExtensionBreakdown};
+use dustbunny_core::filetypes::{
+    ExtSubtreeTotals, ExtensionBreakdown, ExtensionFileIds, ExtensionGroupFiles,
+};
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::runtimes::{RuntimePlan, RuntimeProbe, SharedSizeCache, SizeCache};
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
@@ -13,13 +15,28 @@ use dustbunny_core::source::ScanOrigin;
 use dustbunny_core::store::{
     LiveStateMeta, LoadedSnapshot, SnapshotMeta, SnapshotStore, SnapshotTotals,
 };
-use dustbunny_core::tree::Tree;
+use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub type ExtSummaryCache = (u64, HashMap<(u32, bool, usize), ExtensionBreakdown>);
+pub type ExtGroupsCache = (
+    u64,
+    HashMap<(u32, bool, usize), Arc<Vec<ExtensionGroupFiles>>>,
+);
+/// A folder's children in one order (and name filter), so a list that pages
+/// through them slices instead of re-sorting the folder for every page.
+pub type ChildrenCache = (
+    u64,
+    HashMap<(NodeId, ChildSort, Option<String>), Arc<Vec<NodeId>>>,
+);
+/// Key: focus, extension, sort, logical metric, path filter.
+pub type ExtFilesCache = (
+    u64,
+    HashMap<(NodeId, String, String, bool, Option<String>), Arc<ExtensionFileIds>>,
+);
 pub type ExtTotalsCache = (
     u64,
     HashMap<(u32, String), Arc<HashMap<u32, ExtSubtreeTotals>>>,
@@ -39,6 +56,13 @@ pub struct ScanView {
     pub revision: AtomicU64,
     pub ext_summary_cache: Mutex<ExtSummaryCache>,
     pub ext_totals_cache: Mutex<ExtTotalsCache>,
+    pub ext_groups_cache: Mutex<ExtGroupsCache>,
+    pub children_cache: Mutex<ChildrenCache>,
+    pub ext_files_cache: Mutex<ExtFilesCache>,
+    /// Bumped by every search of this scan; a walk that sees it move stops.
+    pub search_generation: AtomicU64,
+    /// Logical, allocated, files, dirs as last read from the tree.
+    pub known_totals: Mutex<Option<(u64, u64, u32, u32)>>,
     last_used: AtomicU64,
 }
 
@@ -68,6 +92,11 @@ impl ScanView {
             revision: AtomicU64::new(0),
             ext_summary_cache: Mutex::new((0, HashMap::new())),
             ext_totals_cache: Mutex::new((0, HashMap::new())),
+            ext_groups_cache: Mutex::new((0, HashMap::new())),
+            children_cache: Mutex::new((0, HashMap::new())),
+            ext_files_cache: Mutex::new((0, HashMap::new())),
+            search_generation: AtomicU64::new(0),
+            known_totals: Mutex::new(None),
             last_used: AtomicU64::new(0),
         }
     }
@@ -91,6 +120,11 @@ impl ScanView {
             revision: AtomicU64::new(0),
             ext_summary_cache: Mutex::new((0, HashMap::new())),
             ext_totals_cache: Mutex::new((0, HashMap::new())),
+            ext_groups_cache: Mutex::new((0, HashMap::new())),
+            children_cache: Mutex::new((0, HashMap::new())),
+            ext_files_cache: Mutex::new((0, HashMap::new())),
+            search_generation: AtomicU64::new(0),
+            known_totals: Mutex::new(None),
             last_used: AtomicU64::new(0),
         }
     }
@@ -143,6 +177,12 @@ impl ScanView {
 
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Relaxed)
+    }
+
+    /// The revision a derived result may be cached under. A running scan grows
+    /// the tree without bumping the revision, so nothing is cached until it ends.
+    pub fn cache_revision(&self) -> Option<u64> {
+        (self.status() != ScanStatus::Scanning).then(|| self.revision())
     }
 
     pub fn set_error(&self, error: String) {
@@ -262,6 +302,36 @@ impl IndexStatus {
 
 pub struct IndexData {
     pub tree: Arc<RwLock<Tree>>,
+}
+
+/// Drop saved trees and apply retention off the launch path; both read every
+/// record, which a long history makes slow.
+fn spawn_housekeeping(store: SnapshotStore, max_scans: usize, max_age_days: u64) {
+    // The UI audit seeds full CLI snapshots for its scenarios; it sets this
+    // so those trees survive the app's history-only migration.
+    let drop_trees = std::env::var_os("DUSTBUNNY_KEEP_TREES").is_none();
+    let spawned = std::thread::Builder::new()
+        .name("dustbunny-housekeeping".to_owned())
+        .spawn(
+            move || match store.startup_housekeeping(drop_trees, max_scans, max_age_days) {
+                Ok(report) => {
+                    if report.trees_dropped > 0 {
+                        tracing::info!(
+                            count = report.trees_dropped,
+                            bytes = report.bytes_freed,
+                            "migrated scan snapshots to history records"
+                        );
+                    }
+                    if report.expired > 0 {
+                        tracing::info!(count = report.expired, "applied snapshot retention");
+                    }
+                }
+                Err(err) => tracing::warn!(?err, "could not tidy saved scans"),
+            },
+        );
+    if let Err(err) = spawned {
+        tracing::warn!(?err, "cannot start snapshot housekeeping");
+    }
 }
 
 /// At most this many views keep a tree in memory; older saved ones reload
@@ -399,6 +469,12 @@ pub struct AppState {
     pub app_icons: Mutex<HashMap<String, Option<String>>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
     pub cloud_connect: Mutex<Option<Arc<CloudConnectJob>>>,
+    /// Set while a scheduled scan runs, which registers no view.
+    pub scheduled_scan_running: AtomicBool,
+    /// Set while the hygiene rules run.
+    pub hygiene_running: AtomicBool,
+    /// Bumped by every Dust Index search; a walk that sees it move stops.
+    pub index_search_generation: AtomicU64,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
     usage_clock: AtomicU64,
     pub startup_scan: Option<String>,
@@ -412,29 +488,17 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Result<Self, Error> {
         let store = SnapshotStore::open(None)?;
-        // The UI audit seeds full CLI snapshots for its scenarios; it sets this
-        // so those trees survive the app's history-only migration.
-        if std::env::var_os("DUSTBUNNY_KEEP_TREES").is_none() {
-            match store.drop_saved_trees() {
-                Ok((count, bytes)) if count > 0 => {
-                    tracing::info!(count, bytes, "migrated scan snapshots to history records");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::warn!(?err, "could not drop persisted scan trees"),
-            }
-        }
         let settings_existed = store.paths.settings_file.exists();
         let settings = Settings::load_or_default(&store.paths.settings_file);
         let runtime_sizes = Arc::new(Mutex::new(SizeCache::load(&store.paths.root)));
         if !settings_existed && let Err(err) = settings.save(&store.paths.settings_file) {
             tracing::warn!(?err, "cannot persist settings on startup");
         }
-        if let Err(err) = store.apply_retention(
+        spawn_housekeeping(
+            store.clone(),
             settings.max_snapshots as usize,
             settings.max_snapshot_age_days as u64,
-        ) {
-            tracing::warn!(?err, "could not apply snapshot retention");
-        }
+        );
         let args = std::env::args_os().collect::<Vec<_>>();
         let startup_scan = args
             .windows(2)
@@ -512,6 +576,9 @@ impl AppState {
             app_icons: Mutex::new(HashMap::new()),
             ssh_challenges: Mutex::new(HashMap::new()),
             cloud_connect: Mutex::new(None),
+            scheduled_scan_running: AtomicBool::new(false),
+            hygiene_running: AtomicBool::new(false),
+            index_search_generation: AtomicU64::new(0),
             cleanup_environment: Mutex::new(None),
             usage_clock: AtomicU64::new(0),
             startup_scan,
@@ -536,6 +603,25 @@ impl AppState {
         if let Ok(mut slot) = self.settings.write() {
             *slot = next.clone();
         }
+        Ok(next)
+    }
+
+    /// Change the current settings in place and save them, so a background
+    /// job that stamps one field never writes back a copy taken before the user
+    /// changed another.
+    pub fn update_settings(
+        &self,
+        change: impl FnOnce(&mut Settings),
+    ) -> dustbunny_core::Result<Settings> {
+        let mut slot = self
+            .settings
+            .write()
+            .map_err(|_| Error::internal("settings lock poisoned"))?;
+        let mut next = slot.clone();
+        change(&mut next);
+        next.sanitize();
+        next.save(&self.store.paths.settings_file)?;
+        *slot = next.clone();
         Ok(next)
     }
 
@@ -592,6 +678,31 @@ impl AppState {
         }
     }
 
+    /// Drop one app from the inventory, with its icons, after it was removed.
+    pub fn remove_cached_app(&self, app_id: &str) {
+        if let Ok(mut slot) = self.apps_cache.lock()
+            && let Some(cache) = slot.as_mut()
+        {
+            cache.apps.retain(|record| record.id != app_id);
+        }
+        if let Ok(mut icons) = self.app_icons.lock() {
+            let prefix = format!("{app_id}:");
+            icons.retain(|key, _| !key.starts_with(&prefix));
+        }
+    }
+
+    /// Apply sizes a background pass measured to the inventory as it is now,
+    /// returning the updated list, or `None` when there is no inventory.
+    pub fn merge_app_sizes(
+        &self,
+        measured: &[InstalledAppRecord],
+    ) -> Option<Vec<InstalledAppRecord>> {
+        let mut slot = self.apps_cache.lock().ok()?;
+        let cache = slot.as_mut()?;
+        dustbunny_core::apps::merge_measured_sizes(&mut cache.apps, measured);
+        Some(cache.apps.clone())
+    }
+
     pub fn store_apps(&self, apps: Vec<InstalledAppRecord>) {
         if let Ok(mut slot) = self.apps_cache.lock() {
             *slot = Some(AppsCache {
@@ -628,28 +739,28 @@ impl AppState {
         }
     }
 
-    pub fn invalidate_apps_cache(&self) {
-        self.apps_generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut slot) = self.apps_cache.lock() {
-            *slot = None;
-        }
-        if let Ok(mut slot) = self.app_icons.lock() {
-            slot.clear();
-        }
-    }
-
+    /// Drop everything derived from files on disk: the cleanup profile, the
+    /// cleanup scan and every duplicate search. For changes that may have
+    /// removed or protected files a duplicate search still lists.
     pub fn invalidate_cleanup_caches(&self) {
-        if let Ok(mut slot) = self.cleanup_environment.lock() {
-            *slot = None;
-        }
-        if let Ok(mut slot) = self.cleanup_cache.lock() {
-            *slot = None;
-        }
+        self.invalidate_cleanup_scan();
         if let Ok(mut slot) = self.duplicates_scans.lock() {
             slot.clear();
         }
         if let Ok(mut slot) = self.duplicates_revisions.lock() {
             slot.clear();
+        }
+    }
+
+    /// Drop the cleanup profile and the cleanup scan built from it, keeping the
+    /// duplicate searches: for changes that alter how items are classified,
+    /// such as a mount or a threshold, but not which files exist.
+    pub fn invalidate_cleanup_scan(&self) {
+        if let Ok(mut slot) = self.cleanup_environment.lock() {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.cleanup_cache.lock() {
+            *slot = None;
         }
     }
 
@@ -727,8 +838,12 @@ impl AppState {
         Ok(view)
     }
 
+    /// Forget a loaded view and stop its watcher, which would otherwise keep
+    /// the tree alive for the rest of the session.
     pub fn remove(&self, id: &str) -> Option<Arc<ScanView>> {
-        self.scans.lock().ok()?.remove(id)
+        let view = self.scans.lock().ok()?.remove(id)?;
+        view.stop_live();
+        Some(view)
     }
 
     pub fn index_status(&self) -> IndexStatus {

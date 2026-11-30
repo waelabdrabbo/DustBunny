@@ -22,7 +22,12 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { api, onDuplicatesProgress } from "@/lib/api";
+import {
+  api,
+  onCleanupProgress,
+  onDuplicatesProgress,
+  type CleanupProgressEvent,
+} from "@/lib/api";
 import { isInBackground, signalBackgroundCompletion } from "@/lib/window";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -1420,6 +1425,18 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
     return () => window.removeEventListener("keydown", handler);
   }, [platform, previewMutate, previewPending, selectedItems.length]);
 
+  // A cleanup prunes what it removed from the last duplicate search, so the
+  // panel adopts that result and searches again only when none survived.
+  const reuseDuplicatesAfterCleanup = useCallback(async () => {
+    const pruned = await api.duplicatesCached(scanId).catch(() => null);
+    if (pruned) {
+      adoptDuplicateResult(pruned);
+      return;
+    }
+    setDuplicateData(null);
+    setDuplicateEpoch((value) => value + 1);
+  }, [adoptDuplicateResult, scanId]);
+
   const execute = useMutation({
     mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
     onSuccess: (next) => {
@@ -1435,8 +1452,7 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
       setPlan(null);
       setReviewOpen(false);
       setSelected(new Set());
-      setDuplicateData(null);
-      setDuplicateEpoch((value) => value + 1);
+      void reuseDuplicatesAfterCleanup();
       if (isInBackground()) {
         void signalBackgroundCompletion(t("cleanup.resultTitle"));
       }
@@ -1457,6 +1473,28 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
   useEffect(() => {
     void api.setBusy(execute.isPending).catch(() => {});
   }, [execute.isPending]);
+
+  const [trashProgress, setTrashProgress] =
+    useState<CleanupProgressEvent | null>(null);
+  const executingToken = execute.isPending ? plan?.token : undefined;
+  useEffect(() => {
+    setTrashProgress(null);
+    if (!executingToken) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void onCleanupProgress((event) => {
+      if (event.token === executingToken) setTrashProgress(event);
+    })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [executingToken]);
 
   useEffect(
     () => () => {
@@ -2196,6 +2234,14 @@ export default function CleanupPanel({ scanId, embedded = false }: Props) {
                   <ReviewWarning>{t("cleanup.leftoverWarning")}</ReviewWarning>
                 ) : null}
                 <DeleteModeField value={mode} onChange={setMode} />
+                {trashProgress && trashProgress.done < trashProgress.total ? (
+                  <InlineLoading
+                    label={t("cleanup.trashProgress", {
+                      done: formatCount(trashProgress.done, locale),
+                      total: formatCount(trashProgress.total, locale),
+                    })}
+                  />
+                ) : null}
               </>
             ) : (
               <InlineLoading label={t("cleanup.preflight")} />

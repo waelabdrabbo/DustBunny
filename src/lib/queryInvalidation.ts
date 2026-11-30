@@ -3,8 +3,23 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 /** Leading-plus-trailing window for coalesced invalidations. */
 const WINDOW_MS = 400;
 
+interface Queued {
+  queryKey: QueryKey;
+  /** Every caller was a progress tick: let a fetch already running finish. */
+  keepRunning: boolean;
+}
+
+export interface InvalidateOptions {
+  /**
+   * Leave a fetch already in flight alone instead of cancelling it and
+   * starting over. A stream of ticks would otherwise abandon every walk the
+   * backend started and never let one land.
+   */
+  keepRunning?: boolean;
+}
+
 interface Pending {
-  keys: Map<string, QueryKey>;
+  keys: Map<string, Queued>;
   timer: ReturnType<typeof setTimeout> | null;
   lastRun: number;
 }
@@ -24,13 +39,22 @@ function run(client: QueryClient, state: Pending) {
   state.lastRun = Date.now();
   const keys = [...state.keys.values()];
   state.keys.clear();
-  for (const queryKey of keys) {
-    void client.invalidateQueries({ queryKey });
+  for (const { queryKey, keepRunning } of keys) {
+    if (keepRunning) {
+      void client.invalidateQueries({ queryKey }, { cancelRefetch: false });
+    } else {
+      void client.invalidateQueries({ queryKey });
+    }
   }
 }
 
-function queue(state: Pending, queryKey: QueryKey) {
-  state.keys.set(JSON.stringify(queryKey), queryKey);
+function queue(state: Pending, queryKey: QueryKey, keepRunning = false) {
+  const id = JSON.stringify(queryKey);
+  const existing = state.keys.get(id);
+  state.keys.set(id, {
+    queryKey,
+    keepRunning: keepRunning && (existing?.keepRunning ?? true),
+  });
 }
 
 /**
@@ -55,11 +79,12 @@ export function invalidateSoon(client: QueryClient, queryKey: QueryKey) {
 export function invalidateSoonMany(
   client: QueryClient,
   queryKeys: readonly QueryKey[],
+  options: InvalidateOptions = {},
 ) {
   if (queryKeys.length === 0) return;
   const state = stateFor(client);
   for (const queryKey of queryKeys) {
-    queue(state, queryKey);
+    queue(state, queryKey, options.keepRunning);
   }
   const now = Date.now();
   if (now - state.lastRun >= WINDOW_MS) {

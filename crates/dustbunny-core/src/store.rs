@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -377,14 +377,21 @@ impl SnapshotStore {
         Ok(meta)
     }
 
-    pub fn set_keep_tree(&self, id: &str, keep: bool, tree: Option<&Tree>) -> Result<SnapshotMeta> {
+    /// Keep or drop a record's tree. The tree comes serialized by
+    /// [`encode_tree`], so the caller can release its lock before the write.
+    pub fn set_keep_tree(
+        &self,
+        id: &str,
+        keep: bool,
+        tree: Option<&EncodedTree>,
+    ) -> Result<SnapshotMeta> {
         let dir = self.snapshot_dir(id);
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         let tree_path = dir.join(TREE_FILE);
         if keep {
             if let Some(tree) = tree {
-                write_tree_atomic(&tree_path, tree)?;
+                write_encoded_tree_file(&tree_path, tree)?;
             } else if !tree_path.is_file() {
                 return Err(Error::NotFound(
                     "the scan tree is no longer in memory; rescan to retain its tree".to_owned(),
@@ -409,13 +416,14 @@ impl SnapshotStore {
     /// Persist what a watcher observed since the scan finished. The measurement
     /// the scan recorded — totals and catalog — stays as written, so comparing
     /// two runs compares what each of them measured; only the live block and
-    /// its timestamp move. A caller that already holds the tree passes it, so
-    /// a snapshot that keeps one stays current.
+    /// its timestamp move. A caller that already holds the tree passes it,
+    /// serialized by [`encode_tree`], so a snapshot that keeps one stays
+    /// current.
     pub fn persist_live_state(
         &self,
         id: &str,
         live: &LiveStateMeta,
-        tree: Option<&Tree>,
+        tree: Option<&EncodedTree>,
     ) -> Result<()> {
         let dir = self.snapshot_dir(id);
         let meta_path = dir.join(META_FILE);
@@ -425,7 +433,7 @@ impl SnapshotStore {
         if let Some(tree) = tree {
             let tree_path = dir.join(TREE_FILE);
             if tree_path.is_file() {
-                write_tree_atomic(&tree_path, tree)?;
+                write_encoded_tree_file(&tree_path, tree)?;
             }
         }
         let mut meta: SnapshotMeta = read_json(&meta_path)?;
@@ -495,27 +503,70 @@ impl SnapshotStore {
             {
                 continue;
             }
-            let mut removed = false;
-            for name in [TREE_FILE, LIVE_FILE] {
-                let path = dir.join(name);
-                let Ok(metadata) = fs::metadata(&path) else {
-                    continue;
-                };
-                if fs::remove_file(&path).is_ok() {
-                    freed = freed.saturating_add(metadata.len());
-                    removed = true;
-                }
-            }
-            if removed {
+            if let Some(bytes) = drop_tree_files(&dir) {
+                freed = freed.saturating_add(bytes);
                 changed += 1;
             }
         }
         Ok((changed, freed))
     }
 
+    /// Launch housekeeping in one pass over the records, reading each meta
+    /// once: with `drop_trees`, the history-only migration of
+    /// [`Self::drop_saved_trees`]; then the retention of
+    /// [`Self::apply_retention`].
+    pub fn startup_housekeeping(
+        &self,
+        drop_trees: bool,
+        max_scans: usize,
+        max_age_days: u64,
+    ) -> Result<Housekeeping> {
+        let mut report = Housekeeping::default();
+        let mut metas = Vec::new();
+        if !self.paths.scans.is_dir() {
+            return Ok(report);
+        }
+        for entry in fs::read_dir(&self.paths.scans)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() || entry.file_name().to_string_lossy().starts_with('.')
+            {
+                continue;
+            }
+            let dir = entry.path();
+            let meta_path = dir.join(META_FILE);
+            if !meta_path.is_file() {
+                continue;
+            }
+            let meta = read_json::<SnapshotMeta>(&meta_path);
+            let keeps_tree = meta
+                .as_ref()
+                .is_ok_and(|meta| meta.pinned && meta.keep_tree);
+            if drop_trees && !keeps_tree {
+                let freed = drop_tree_files(&dir);
+                if freed.is_some() {
+                    report.trees_dropped += 1;
+                }
+                report.bytes_freed = report.bytes_freed.saturating_add(freed.unwrap_or(0));
+            }
+            match meta {
+                Ok(meta) => metas.push(meta),
+                Err(err) => {
+                    tracing::warn!(?err, path = %meta_path.display(), "skipping unreadable snapshot")
+                }
+            }
+        }
+        metas.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        report.expired = self.retain(&metas, max_scans, max_age_days)?;
+        Ok(report)
+    }
+
     /// Remove snapshots beyond the retention limits. Pinned snapshots are kept.
     pub fn apply_retention(&self, max_scans: usize, max_age_days: u64) -> Result<usize> {
-        let metas = self.list()?;
+        self.retain(&self.list()?, max_scans, max_age_days)
+    }
+
+    /// Retention over `metas`, newest first.
+    fn retain(&self, metas: &[SnapshotMeta], max_scans: usize, max_age_days: u64) -> Result<usize> {
         let mut removable: Vec<&SnapshotMeta> = metas.iter().filter(|m| !m.pinned).collect();
         let now = OffsetDateTime::now_utc();
         let mut removed = 0usize;
@@ -582,8 +633,64 @@ impl SnapshotStore {
     }
 }
 
+/// What [`SnapshotStore::startup_housekeeping`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Housekeeping {
+    pub trees_dropped: usize,
+    pub bytes_freed: u64,
+    pub expired: usize,
+}
+
+/// Remove a record's tree and live journal. Returns the bytes freed, or `None`
+/// when there was nothing to remove.
+fn drop_tree_files(dir: &Path) -> Option<u64> {
+    let mut freed = None;
+    for name in [TREE_FILE, LIVE_FILE] {
+        let path = dir.join(name);
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if fs::remove_file(&path).is_ok() {
+            freed = Some(freed.unwrap_or(0u64).saturating_add(metadata.len()));
+        }
+    }
+    freed
+}
+
 pub fn write_tree_file(path: &Path, tree: &Tree) -> Result<()> {
     write_tree_atomic(path, tree)
+}
+
+/// A tree's uncompressed payload, taken while its lock is held so the
+/// compression and sync that follow run without it.
+#[derive(Clone, Debug)]
+pub struct EncodedTree(Vec<u8>);
+
+impl EncodedTree {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Serialize a tree for [`write_encoded_tree_file`] and the store calls that
+/// take an [`EncodedTree`]. This is the only part of a save that needs the
+/// tree; it costs a fraction of the compression and sync.
+pub fn encode_tree(tree: &Tree) -> Result<EncodedTree> {
+    postcard::to_allocvec(tree)
+        .map(EncodedTree)
+        .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))
+}
+
+/// Write an [`EncodedTree`] in the same format as [`write_tree_file`].
+pub fn write_encoded_tree_file(path: &Path, encoded: &EncodedTree) -> Result<()> {
+    write_compressed_tree(path, |out| {
+        out.write_all(&encoded.0)?;
+        Ok(())
+    })
 }
 
 pub fn read_tree_file(path: &Path) -> Result<Tree> {
@@ -627,6 +734,27 @@ impl<W: Write> Write for CountingWriter<W> {
 }
 
 fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
+    write_compressed_tree(path, |out| {
+        postcard::to_io(tree, out)
+            .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))?;
+        Ok(())
+    })
+}
+
+/// Compression workers for a tree file. zstd's multithreaded mode writes the
+/// same frame format, so readers do not change.
+fn compression_workers() -> u32 {
+    std::thread::available_parallelism()
+        .map(|count| count.get().min(4) as u32)
+        .unwrap_or(1)
+}
+
+/// Write a tree file whose uncompressed payload `encode` produces: header,
+/// zstd stream, checksum, then `sync_all` before the rename.
+fn write_compressed_tree(
+    path: &Path,
+    encode: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
     let tmp = path.with_extension("tmp");
     {
         let mut file = fs::File::create(&tmp)?;
@@ -635,14 +763,17 @@ fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
             inner: file,
             hasher: crc32fast::Hasher::new(),
         };
-        let encoder = zstd::stream::write::Encoder::new(writer, 3)?;
+        let mut encoder = zstd::stream::write::Encoder::new(writer, 3)?;
+        let workers = compression_workers();
+        if workers > 1 {
+            encoder.multithread(workers)?;
+        }
         let buffered = std::io::BufWriter::with_capacity(256 * 1024, encoder);
         let mut counting = CountingWriter {
             inner: buffered,
             bytes: 0,
         };
-        postcard::to_io(tree, &mut counting)
-            .map_err(|err| Error::Internal(format!("cannot encode scan tree: {err}")))?;
+        encode(&mut counting)?;
         let uncompressed_len = counting.bytes;
         let encoder = counting
             .inner
@@ -664,36 +795,64 @@ fn write_tree_atomic(path: &Path, tree: &Tree) -> Result<()> {
     Ok(())
 }
 
-fn read_tree(path: &Path) -> Result<Tree> {
-    let bytes = fs::read(path)?;
-    if bytes.len() < TREE_HEADER_LEN as usize {
-        return Err(Error::DataCorrupt("scan tree is truncated".into()));
+struct CrcReader<R: Read> {
+    inner: R,
+    hasher: crc32fast::Hasher,
+}
+
+impl<R: Read> Read for CrcReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.hasher.update(&buf[..read]);
+        Ok(read)
     }
-    if &bytes[..8] != TREE_MAGIC {
+}
+
+/// Read a tree file, decompressing the stream as it is read so the compressed
+/// bytes are never held in memory beside the payload.
+fn read_tree(path: &Path) -> Result<Tree> {
+    let mut file = fs::File::open(path)?;
+    let mut header = [0u8; TREE_HEADER_LEN as usize];
+    file.read_exact(&mut header)
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::UnexpectedEof => {
+                Error::DataCorrupt("scan tree is truncated".into())
+            }
+            _ => Error::Io(err),
+        })?;
+    if &header[..8] != TREE_MAGIC {
         return Err(Error::DataCorrupt(
             "scan tree has a bad magic header".into(),
         ));
     }
-    let version = u32::from_le_bytes(bytes[8..12].try_into().expect("slice length"));
+    let version = u32::from_le_bytes(header[8..12].try_into().expect("slice length"));
     if version > TREE_FORMAT_VERSION {
         return Err(Error::UnsupportedFormat(format!(
             "scan tree format {version} is newer than supported ({TREE_FORMAT_VERSION})"
         )));
     }
-    let crc = u32::from_le_bytes(bytes[12..16].try_into().expect("slice length"));
-    let uncompressed_len = u64::from_le_bytes(bytes[16..24].try_into().expect("slice length"));
+    let crc = u32::from_le_bytes(header[12..16].try_into().expect("slice length"));
+    let uncompressed_len = u64::from_le_bytes(header[16..24].try_into().expect("slice length"));
     if uncompressed_len > 8 * 1024 * 1024 * 1024 {
         return Err(Error::DataCorrupt("scan tree is unreasonably large".into()));
     }
-    let compressed = &bytes[24..];
-    if crc32fast::hash(compressed) != crc {
+    let checked = CrcReader {
+        inner: file,
+        hasher: crc32fast::Hasher::new(),
+    };
+    let corrupt =
+        |err: std::io::Error| Error::DataCorrupt(format!("cannot decompress scan tree: {err}"));
+    let mut decoder = zstd::stream::read::Decoder::new(checked).map_err(corrupt)?;
+    let mut decoded = Vec::with_capacity(uncompressed_len as usize);
+    (&mut decoder)
+        .take(uncompressed_len.saturating_add(1))
+        .read_to_end(&mut decoded)
+        .map_err(corrupt)?;
+    let mut checked = decoder.finish().into_inner();
+    std::io::copy(&mut checked, &mut std::io::sink())?;
+    if checked.hasher.finalize() != crc {
         return Err(Error::DataCorrupt("scan tree checksum mismatch".into()));
     }
-    let mut decompressor = zstd::bulk::Decompressor::new()?;
-    let decoded = decompressor
-        .decompress(compressed, uncompressed_len as usize)
-        .map_err(|err| Error::DataCorrupt(format!("cannot decompress scan tree: {err}")))?;
-    drop(bytes);
     if decoded.len() as u64 != uncompressed_len {
         return Err(Error::DataCorrupt("scan tree length mismatch".into()));
     }
@@ -787,6 +946,95 @@ mod tests {
         assert!(store.list().unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
+    }
+
+    fn sample_tree(files: usize) -> Tree {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/data"), 0, 0, 0);
+        for index in 0..files {
+            tree.insert_entry(
+                root,
+                NewEntry {
+                    name: format!("file-{index}.bin").into_bytes(),
+                    kind: EntryKind::File,
+                    flags: 0,
+                    size: index as u64,
+                    allocated: 4096,
+                    mtime: 1,
+                },
+            )
+            .unwrap();
+        }
+        tree
+    }
+
+    #[test]
+    fn encoded_and_streamed_tree_files_round_trip() {
+        let data = temp_root("tree-io");
+        let tree = sample_tree(20_000);
+        let streamed = data.join("streamed.bin");
+        let encoded = data.join("encoded.bin");
+        write_tree_file(&streamed, &tree).unwrap();
+        write_encoded_tree_file(&encoded, &encode_tree(&tree).unwrap()).unwrap();
+        for path in [&streamed, &encoded] {
+            let loaded = read_tree_file(path).unwrap();
+            assert_eq!(loaded.nodes.len(), tree.nodes.len());
+            assert_eq!(loaded.names, tree.names);
+            assert_eq!(loaded.total_allocated, tree.total_allocated);
+        }
+
+        let mut bytes = fs::read(&encoded).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xFF;
+        fs::write(&encoded, &bytes).unwrap();
+        assert!(matches!(
+            read_tree_file(&encoded),
+            Err(Error::DataCorrupt(_))
+        ));
+        fs::write(&encoded, &bytes[..10]).unwrap();
+        assert!(matches!(
+            read_tree_file(&encoded),
+            Err(Error::DataCorrupt(_))
+        ));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn startup_housekeeping_drops_trees_and_applies_retention_in_one_pass() {
+        let data = temp_root("housekeeping-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let mut ids = Vec::new();
+        let mut roots = Vec::new();
+        for name in ["hk-a", "hk-b", "hk-c"] {
+            let (prepared, outcome, root) = prepared_fixture(name);
+            let meta = store
+                .save_scan(&prepared, &outcome, &crate::now_rfc3339())
+                .unwrap();
+            ids.push(meta.id);
+            roots.push(root);
+        }
+        let kept = store
+            .set_keep_tree(&ids[0], true, Some(&encode_tree(&sample_tree(3)).unwrap()))
+            .unwrap();
+        assert!(kept.pinned && kept.keep_tree);
+
+        let report = store.startup_housekeeping(true, 2, 365).unwrap();
+        assert_eq!(report.trees_dropped, 2);
+        assert!(report.bytes_freed > 0);
+        assert_eq!(report.expired, 1);
+        assert!(store.has_tree(&ids[0]));
+        let left = store.list().unwrap();
+        assert_eq!(left.len(), 2);
+        assert!(left.iter().any(|meta| meta.id == ids[0]));
+        assert!(
+            left.iter()
+                .all(|meta| meta.id == ids[0] || !store.has_tree(&meta.id))
+        );
+
+        let _ = fs::remove_dir_all(data);
+        for root in roots {
+            let _ = fs::remove_dir_all(root);
+        }
     }
 
     fn prepared_fixture(name: &str) -> (PreparedScan, ScanOutcome, PathBuf) {
@@ -982,7 +1230,7 @@ mod tests {
             tree.remove_subtree(id);
             assert!(tree.ensure_consistent());
             store
-                .persist_live_state(&base.id, &live, Some(&tree))
+                .persist_live_state(&base.id, &live, Some(&encode_tree(&tree).unwrap()))
                 .unwrap();
         }
 
@@ -1051,7 +1299,9 @@ mod tests {
         assert!(!store.has_tree(&meta.id));
 
         let tree = prepared.tree.read().unwrap();
-        let kept = store.set_keep_tree(&meta.id, true, Some(&tree)).unwrap();
+        let kept = store
+            .set_keep_tree(&meta.id, true, Some(&encode_tree(&tree).unwrap()))
+            .unwrap();
         drop(tree);
         assert!(kept.pinned);
         assert!(kept.keep_tree);

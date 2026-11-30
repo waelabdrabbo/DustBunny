@@ -9,15 +9,15 @@ use crossbeam_channel::{RecvTimeoutError, bounded};
 use dustbunny_core::coverage::RootCoverage;
 use dustbunny_core::paths::{OsBytes, path_key};
 use dustbunny_core::platform::{
-    EntryKind, FLAG_HARDLINK_DUP, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_filesystem,
-    device_id, entry_kind_from_metadata, hidden_flag, is_cloud_placeholder, sized_meta,
+    EntryKind, EntryMeta, FLAG_COW_CLONE, FLAG_EXCLUDED, FLAG_HARDLINK_DUP, FLAG_HIDDEN,
+    FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id,
 };
-use dustbunny_core::scan::{PreparedScan, ScanOptions, default_excludes_for_paths};
+use dustbunny_core::scan::{PreparedScan, ScanOptions, exclude_globset};
 use dustbunny_core::store::{LiveStateMeta, SnapshotMeta, SnapshotStore, SnapshotTotals};
 use dustbunny_core::tree::{NewEntry, NodeId, Tree};
 use dustbunny_core::volumes::{mount_points, skips_mount};
 use dustbunny_core::{Error, now_rfc3339};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::GlobSet;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -31,6 +31,32 @@ use tauri::{AppHandle, Emitter};
 /// measurement the scan took is never rewritten, and pausing flushes the rest.
 const PERSIST_INTERVAL: Duration = Duration::from_secs(20);
 const DEGRADED_POLL_INTERVAL: Duration = Duration::from_secs(15);
+/// A batch runs once events have been quiet this long, or after
+/// `MAX_BATCH_DELAY` under a steady stream.
+const SETTLE_AFTER_EVENT: Duration = Duration::from_millis(350);
+const MAX_BATCH_DELAY: Duration = Duration::from_secs(2);
+/// How long an idle watcher sleeps before it looks at its stop flag again.
+pub(crate) const IDLE_WAKE: Duration = Duration::from_secs(1);
+
+/// How long the watcher loop may block before it has work to do: until the
+/// pending batch is due, the next degraded poll, or the idle wake.
+pub(crate) fn next_wake(
+    pending: bool,
+    since_event: Duration,
+    since_process: Duration,
+    since_degraded_poll: Option<Duration>,
+) -> Duration {
+    let mut wait = IDLE_WAKE;
+    if pending {
+        let settle = SETTLE_AFTER_EVENT.saturating_sub(since_event);
+        let cap = MAX_BATCH_DELAY.saturating_sub(since_process);
+        wait = wait.min(settle.min(cap));
+    }
+    if let Some(since) = since_degraded_poll {
+        wait = wait.min(DEGRADED_POLL_INTERVAL.saturating_sub(since));
+    }
+    wait.max(Duration::from_millis(10))
+}
 
 pub(crate) const WATCH_LIMIT_HINT: &str = "Filesystem watch limit reached (fs.inotify.max_user_watches). Falling back to periodic top-level updates.";
 
@@ -100,6 +126,8 @@ pub(crate) struct ChangeStats {
     pub(crate) removed: u64,
     pub(crate) modified: u64,
     pub(crate) errors: bool,
+    /// Folders this pass inserted whole, already listed to the bottom.
+    pub(crate) inserted_dirs: Vec<PathBuf>,
 }
 
 impl ChangeStats {
@@ -109,19 +137,11 @@ impl ChangeStats {
 }
 
 pub(crate) fn build_excludes_for_roots(patterns: &[String], roots: &[(PathBuf, u64)]) -> GlobSet {
-    let mut glob_builder = GlobSetBuilder::new();
     let root_paths: Vec<PathBuf> = roots.iter().map(|(path, _)| path.clone()).collect();
-    for pattern in default_excludes_for_paths(&root_paths) {
-        if let Ok(glob) = Glob::new(&pattern) {
-            glob_builder.add(glob);
-        }
-    }
-    for pattern in patterns {
-        if let Ok(glob) = Glob::new(pattern) {
-            glob_builder.add(glob);
-        }
-    }
-    glob_builder.build().unwrap_or_else(|_| GlobSet::empty())
+    exclude_globset(&root_paths, patterns).unwrap_or_else(|err| {
+        tracing::warn!(?err, "live updates ignore the scan's exclusions");
+        GlobSet::empty()
+    })
 }
 
 pub(crate) fn target_dir_for_event(path: &Path, roots: &[(PathBuf, u64)]) -> Option<PathBuf> {
@@ -144,21 +164,85 @@ pub(crate) fn reconcile_dirs(
     app_data: Option<&Path>,
     stop: &AtomicBool,
 ) -> Result<ChangeStats, Error> {
+    let changes = dirs.into_iter().map(|dir| (dir, None)).collect();
+    reconcile_changes(tree, changes, config, excludes, app_data, stop)
+}
+
+/// Events named at most this many entries of one folder for it to be
+/// reconciled entry by entry instead of listed again.
+pub(crate) const TARGETED_NAME_LIMIT: usize = 64;
+/// A folder must hold at least this many children before naming its changed
+/// entries is cheaper than listing it.
+const TARGETED_MIN_CHILDREN: usize = 256;
+
+/// The folders a batch touched, each with the entry names its events named,
+/// or `None` when it has to be listed again in full.
+pub(crate) type PendingChanges = HashMap<PathBuf, Option<HashSet<Vec<u8>>>>;
+
+/// Record that `path` changed, against the folder that holds it.
+pub(crate) fn note_change(pending: &mut PendingChanges, path: &Path, roots: &[(PathBuf, u64)]) {
+    let Some(dir) = target_dir_for_event(path, roots) else {
+        return;
+    };
+    let name = (dir.as_path() != path)
+        .then(|| path.file_name())
+        .flatten()
+        .map(|name| OsBytes::from_os(name).0);
+    let slot = pending.entry(dir).or_insert_with(|| Some(HashSet::new()));
+    match (slot.as_mut(), name) {
+        (Some(names), Some(name)) if names.len() < TARGETED_NAME_LIMIT => {
+            names.insert(name);
+        }
+        (Some(_), _) => *slot = None,
+        (None, _) => {}
+    }
+}
+
+pub(crate) fn reconcile_changes(
+    tree: &std::sync::RwLock<Tree>,
+    changes: Vec<(PathBuf, Option<HashSet<Vec<u8>>>)>,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    stop: &AtomicBool,
+) -> Result<ChangeStats, Error> {
     let mut stats = ChangeStats::default();
-    for dir in collapse_dirs(dirs) {
+    let mut changes = changes;
+    changes.sort_by(|left, right| left.0.cmp(&right.0));
+    changes.dedup_by(|later, earlier| later.0 == earlier.0);
+    for (dir, names) in changes {
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        if stats
+            .inserted_dirs
+            .iter()
+            .any(|inserted| dir.starts_with(inserted))
+        {
+            continue;
+        }
         // Snapshot existing directory child names under a brief read lock,
         // drop the lock, and walk any new subtrees with no lock held.
-        let existing_dirs = tree
-            .read()
-            .ok()
-            .and_then(|tree| existing_dir_names(&tree, &dir));
-        let Some(existing_dirs) = existing_dirs else {
+        let known = tree.read().ok().and_then(|tree| {
+            let names = existing_dir_names(&tree, &dir)?;
+            let children = tree.find_by_path(&dir).map(|id| tree.child_count(id))?;
+            Some((names, children))
+        });
+        let Some((existing_dirs, children)) = known else {
             continue;
         };
-        let listing = list_dir(&dir, config, excludes, app_data, &config.roots);
+        let targeted = names.filter(|_| children >= TARGETED_MIN_CHILDREN);
+        let (listing, missing) = match &targeted {
+            Some(names) => {
+                let (listing, missing) =
+                    list_names(&dir, names, config, excludes, app_data, &config.roots);
+                (Ok(listing), Some(missing))
+            }
+            None => (
+                list_dir(&dir, config, excludes, app_data, &config.roots),
+                None,
+            ),
+        };
         let prepared = match &listing {
             Ok(listing) => prepare_listing_unlocked(
                 &existing_dirs,
@@ -170,8 +254,19 @@ pub(crate) fn reconcile_dirs(
             ),
             Err(_) => PreparedListing::default(),
         };
-        let result = tree.write().map(|mut tree| {
-            refresh_dir(
+        let result = tree.write().map(|mut tree| match missing {
+            Some(missing) => refresh_names(
+                &mut tree,
+                &dir,
+                listing,
+                missing,
+                prepared,
+                config,
+                excludes,
+                app_data,
+                &config.roots,
+            ),
+            None => refresh_dir(
                 &mut tree,
                 &dir,
                 listing,
@@ -180,7 +275,7 @@ pub(crate) fn reconcile_dirs(
                 excludes,
                 app_data,
                 &config.roots,
-            )
+            ),
         });
         match result {
             Ok(Ok(change)) => {
@@ -188,6 +283,7 @@ pub(crate) fn reconcile_dirs(
                 stats.removed += change.removed;
                 stats.modified += change.modified;
                 stats.errors |= change.errors;
+                stats.inserted_dirs.extend(change.inserted_dirs);
             }
             Ok(Err(err)) => {
                 stats.errors = true;
@@ -360,7 +456,7 @@ fn run(
     };
     let roots = config.roots.clone();
 
-    let mut pending: HashSet<PathBuf> = HashSet::new();
+    let mut pending: PendingChanges = HashMap::new();
     let mut last_event = Instant::now();
     let mut last_process = Instant::now();
     let mut last_persist = Instant::now() - Duration::from_secs(30);
@@ -370,7 +466,13 @@ fn run(
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        match rx.recv_timeout(Duration::from_millis(200)) {
+        let wait = next_wake(
+            !pending.is_empty(),
+            last_event.elapsed(),
+            last_process.elapsed(),
+            degraded_polling.then(|| last_degraded_poll.elapsed()),
+        );
+        match rx.recv_timeout(wait) {
             Ok(()) => {
                 let paths: Vec<PathBuf> = events
                     .lock()
@@ -383,9 +485,7 @@ fn run(
                     if is_ignored(path.as_path(), &roots, &excludes, app_data.as_deref()) {
                         continue;
                     }
-                    if let Some(dir) = target_dir_for_event(path.as_path(), &roots) {
-                        pending.insert(dir);
-                    }
+                    note_change(&mut pending, &path, &roots);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -424,25 +524,25 @@ fn run(
         }
         if degraded_polling && last_degraded_poll.elapsed() >= DEGRADED_POLL_INTERVAL {
             for (root, _) in &roots {
-                pending.insert(root.clone());
+                pending.insert(root.clone(), None);
             }
             last_degraded_poll = Instant::now();
             last_event = Instant::now() - Duration::from_secs(1);
         }
 
         let due = !pending.is_empty()
-            && (last_event.elapsed() >= Duration::from_millis(350)
-                || last_process.elapsed() >= Duration::from_secs(2));
+            && (last_event.elapsed() >= SETTLE_AFTER_EVENT
+                || last_process.elapsed() >= MAX_BATCH_DELAY);
         if due {
-            let dirs: Vec<PathBuf> = pending.drain().collect();
+            let changes: Vec<_> = pending.drain().collect();
             let before_alloc = view
                 .tree
                 .read()
                 .map(|tree| tree.total_allocated)
                 .unwrap_or(0);
-            let stats = reconcile_dirs(
+            let stats = reconcile_changes(
                 &view.tree,
-                dirs,
+                changes,
                 &config,
                 &excludes,
                 app_data.as_deref(),
@@ -489,7 +589,9 @@ fn run(
                     .saturating_add(after_alloc as i64 - before_alloc as i64);
                 live.updated_at = Some(now_rfc3339());
                 view.set_live(live.clone());
-                view.bump_revision();
+                if stats.has_changes() {
+                    view.bump_revision();
+                }
                 let _ = app.emit(
                     "scan-live-changed",
                     json!({
@@ -523,17 +625,24 @@ fn run(
 }
 
 /// Write what the watcher has seen back to the record. A record without a tree
-/// needs no tree lock, so the periodic write never parks a reader behind it.
+/// needs no tree lock; one that keeps a tree holds the lock only to serialize
+/// it, never across the compression and sync.
 fn persist_live(store: &SnapshotStore, view: &ScanView, live: &LiveStateMeta) {
-    let tree = if store.keeps_tree(&view.id) {
+    let encoded = if store.keeps_tree(&view.id) {
         let Ok(tree) = view.tree.read() else {
             return;
         };
-        Some(tree)
+        match dustbunny_core::store::encode_tree(&tree) {
+            Ok(encoded) => Some(encoded),
+            Err(err) => {
+                tracing::debug!(?err, "cannot encode live scan tree");
+                return;
+            }
+        }
     } else {
         None
     };
-    if let Err(err) = store.persist_live_state(&view.id, live, tree.as_deref()) {
+    if let Err(err) = store.persist_live_state(&view.id, live, encoded.as_ref()) {
         tracing::debug!(?err, "cannot persist live scan state");
     }
 }
@@ -568,17 +677,11 @@ pub(crate) fn is_ignored(
     false
 }
 
-fn collapse_dirs(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
-    dirs.sort();
-    dirs.dedup();
-    dirs
-}
-
 /// One entry read from a directory, before it is reconciled with the tree.
 struct ListedEntry {
     name: Vec<u8>,
     path: PathBuf,
-    metadata: std::fs::Metadata,
+    meta: EntryMeta,
     kind: EntryKind,
 }
 
@@ -586,6 +689,8 @@ struct ListedEntry {
 struct DirListing {
     entries: Vec<ListedEntry>,
     errors: bool,
+    /// Some entry was left out (hidden, excluded, a mount, or unreadable).
+    withheld: bool,
 }
 
 fn list_dir(
@@ -596,54 +701,102 @@ fn list_dir(
     roots: &[(PathBuf, u64)],
 ) -> std::io::Result<DirListing> {
     let root_device = root_device_for(dir, roots);
-    let reader = std::fs::read_dir(dir)?;
-    let mut entries = Vec::new();
-    let mut errors = false;
-    for entry in reader {
-        let Ok(entry) = entry else {
-            errors = true;
-            continue;
-        };
-        let path = entry.path();
-        if is_ignored(&path, roots, excludes, app_data) {
-            continue;
-        }
-        let name = entry.file_name();
-        let name_bytes = OsBytes::from_os(&name).0;
-        if !config.options.include_hidden
-            && let Some(first) = name_bytes.first()
-            && *first == b'.'
-        {
-            continue;
-        }
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
+    let mut listing = DirListing {
+        entries: Vec::new(),
+        errors: false,
+        withheld: false,
+    };
+    let mut admit = |name: Vec<u8>, meta: std::io::Result<EntryMeta>| {
+        let path = dir.join(OsBytes(name.clone()).into_os_string());
+        let meta = match meta {
+            Ok(meta) => meta,
             Err(_) => {
-                errors = true;
-                continue;
+                listing.errors = true;
+                listing.withheld = true;
+                return;
             }
         };
-        if !config.options.include_hidden && hidden_flag(&name_bytes, &metadata) != 0 {
-            continue;
+        if withholds(
+            &path,
+            &name,
+            &meta,
+            meta.kind,
+            root_device,
+            config,
+            excludes,
+            app_data,
+            roots,
+        ) {
+            listing.withheld = true;
+            return;
         }
-        let kind = entry_kind_from_metadata(&metadata);
-        if kind == EntryKind::Directory
-            && skips_mount(
-                config.mounts.contains(&path_key(&path)),
-                crosses_filesystem(root_device, &metadata),
-                config.options.cross_filesystems,
-            )
-        {
-            continue;
-        }
-        entries.push(ListedEntry {
-            name: name_bytes,
+        listing.entries.push(ListedEntry {
+            name,
             path,
-            metadata,
-            kind,
+            kind: meta.kind,
+            meta,
         });
+    };
+    #[cfg(target_os = "macos")]
+    {
+        use dustbunny_core::dir_bulk::{BulkError, BulkItem, read_dir_bulk};
+        let mut buffer = Vec::new();
+        let bulk = read_dir_bulk(dir, &mut buffer, |item| {
+            match item {
+                BulkItem::Entry {
+                    name,
+                    meta,
+                    mount_point,
+                } => {
+                    let meta = if mount_point {
+                        lstat_meta(&name, &dir.join(OsBytes(name.clone()).into_os_string()))
+                    } else {
+                        Ok(meta)
+                    };
+                    admit(name, meta);
+                }
+                BulkItem::Failed { name, error } => admit(name, Err(error)),
+            }
+            true
+        });
+        match bulk {
+            Ok(()) => {}
+            Err(BulkError::Open(error)) => return Err(error),
+            Err(BulkError::Read(_)) => {
+                listing.errors = true;
+                listing.withheld = true;
+            }
+            Err(BulkError::Unsupported) => list_portable(dir, &mut admit)?,
+        }
     }
-    Ok(DirListing { entries, errors })
+    #[cfg(not(target_os = "macos"))]
+    list_portable(dir, &mut admit)?;
+    Ok(listing)
+}
+
+/// List `dir` with `readdir` and one `lstat` per entry.
+fn list_portable(
+    dir: &Path,
+    admit: &mut impl FnMut(Vec<u8>, std::io::Result<EntryMeta>),
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        match entry {
+            Ok(entry) => {
+                let name = OsBytes::from_os(&entry.file_name()).0;
+                let meta = entry
+                    .metadata()
+                    .map(|metadata| EntryMeta::from_metadata_at(&name, &entry.path(), &metadata));
+                admit(name, meta);
+            }
+            Err(error) => admit(Vec::new(), Err(error)),
+        }
+    }
+    Ok(())
+}
+
+fn lstat_meta(name: &[u8], path: &Path) -> std::io::Result<EntryMeta> {
+    std::fs::symlink_metadata(path)
+        .map(|metadata| EntryMeta::from_metadata_at(name, path, &metadata))
 }
 
 fn root_device_for(dir: &Path, roots: &[(PathBuf, u64)]) -> u64 {
@@ -673,6 +826,7 @@ struct PreparedEntry {
     identity: Option<(u64, u64)>,
     real_allocated: u64,
     denied: bool,
+    withheld: bool,
     children: Vec<PreparedEntry>,
 }
 
@@ -718,7 +872,7 @@ fn prepare_listing_unlocked(
         let subtree = prepare_entry(
             &entry.path,
             &entry.name,
-            &entry.metadata,
+            &entry.meta,
             entry.kind,
             config,
             excludes,
@@ -735,7 +889,7 @@ fn prepare_listing_unlocked(
 fn prepare_entry(
     path: &Path,
     name: &[u8],
-    metadata: &std::fs::Metadata,
+    meta: &EntryMeta,
     kind: EntryKind,
     config: &LiveConfig,
     excludes: &GlobSet,
@@ -743,56 +897,33 @@ fn prepare_entry(
     roots: &[(PathBuf, u64)],
     listing: &mut PreparedListing,
 ) -> PreparedEntry {
-    let (entry, identity, real_allocated) = entry_from_metadata(name, path, metadata, kind);
+    let (entry, identity, real_allocated) = entry_from_meta(name, meta, kind);
     let mut prepared = PreparedEntry {
         entry,
         identity,
         real_allocated,
         denied: false,
+        withheld: false,
         children: Vec::new(),
     };
     if kind != EntryKind::Directory {
         return prepared;
     }
-    let root_device = root_device_for(path, roots);
-    let reader = match std::fs::read_dir(path) {
-        Ok(reader) => reader,
+    let children = match list_dir(path, config, excludes, app_data, roots) {
+        Ok(children) => children,
         Err(_) => {
             prepared.denied = true;
             return prepared;
         }
     };
-    for child in reader.flatten() {
-        let child_path = child.path();
-        if is_ignored(&child_path, roots, excludes, app_data) {
-            continue;
-        }
-        let child_name = OsBytes::from_os(&child.file_name()).0;
-        if !config.options.include_hidden && child_name.starts_with(b".") {
-            continue;
-        }
-        let Ok(child_meta) = child.metadata() else {
-            listing.errors = true;
-            continue;
-        };
-        if !config.options.include_hidden && hidden_flag(&child_name, &child_meta) != 0 {
-            continue;
-        }
-        let child_kind = entry_kind_from_metadata(&child_meta);
-        if child_kind == EntryKind::Directory
-            && skips_mount(
-                config.mounts.contains(&path_key(&child_path)),
-                crosses_filesystem(root_device, &child_meta),
-                config.options.cross_filesystems,
-            )
-        {
-            continue;
-        }
+    listing.errors |= children.errors;
+    prepared.withheld = children.withheld;
+    for child in children.entries {
         let child_entry = prepare_entry(
-            &child_path,
-            &child_name,
-            &child_meta,
-            child_kind,
+            &child.path,
+            &child.name,
+            &child.meta,
+            child.kind,
             config,
             excludes,
             app_data,
@@ -802,6 +933,34 @@ fn prepare_entry(
         prepared.children.push(child_entry);
     }
     prepared
+}
+
+/// Whether a new subtree's walk leaves this entry out of the tree, as the scan
+/// would have.
+#[allow(clippy::too_many_arguments)]
+fn withholds(
+    path: &Path,
+    name: &[u8],
+    meta: &EntryMeta,
+    kind: EntryKind,
+    root_device: u64,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+) -> bool {
+    if is_ignored(path, roots, excludes, app_data) {
+        return true;
+    }
+    if !config.options.include_hidden && (meta.flags & FLAG_HIDDEN != 0 || name.starts_with(b".")) {
+        return true;
+    }
+    kind == EntryKind::Directory
+        && skips_mount(
+            config.mounts.contains(&path_key(path)),
+            crosses_device(root_device, meta.device),
+            config.options.cross_filesystems,
+        )
 }
 
 /// Insert a subtree read earlier. No filesystem call happens under the lock.
@@ -827,27 +986,24 @@ fn insert_prepared(
     if prepared.denied {
         tree.set_denied(node_id);
     }
+    if prepared.withheld {
+        tree.mark_flag(node_id, FLAG_EXCLUDED);
+    }
     for child in prepared.children {
         insert_prepared(tree, node_id, child, stats);
     }
 }
 
-fn entry_from_metadata(
+fn entry_from_meta(
     name: &[u8],
-    path: &Path,
-    metadata: &std::fs::Metadata,
+    meta: &EntryMeta,
     kind: EntryKind,
 ) -> (NewEntry, Option<(u64, u64)>, u64) {
-    let mut flags = hidden_flag(name, metadata);
-    let sized = sized_meta(metadata, path);
-    let mut size = sized.size;
-    let mut allocated = sized.allocated;
+    let mut flags = meta.flags;
+    let mut allocated = meta.allocated;
     let mut identity = None;
     match kind {
-        EntryKind::Directory => {
-            size = 0;
-            allocated = 0;
-        }
+        EntryKind::Directory => allocated = 0,
         EntryKind::Symlink => {
             flags |= FLAG_SYMLINK;
             allocated = 0;
@@ -857,28 +1013,31 @@ fn entry_from_metadata(
             allocated = 0;
         }
         EntryKind::File => {
-            if is_cloud_placeholder(metadata) {
+            if meta.placeholder {
                 flags |= FLAG_PLACEHOLDER;
                 allocated = 0;
-            } else if sized.nlink > 1
-                && let Some(id) = sized.identity
+            } else if meta.nlink > 1
+                && let Some(id) = meta.identity
             {
                 identity = Some((id.device, id.inode));
             }
         }
     }
-    let real_allocated = allocated;
     (
         NewEntry {
             name: name.to_vec(),
             kind,
             flags,
-            size,
+            size: if kind == EntryKind::Directory {
+                0
+            } else {
+                meta.size
+            },
             allocated,
-            mtime: mtime_seconds(metadata),
+            mtime: meta.mtime,
         },
         identity,
-        real_allocated,
+        allocated,
     )
 }
 
@@ -919,83 +1078,252 @@ fn refresh_dir(
         .collect();
 
     for entry in listing.entries {
-        if let Some(existing_id) = existing.remove(entry.name.as_slice()) {
-            let existing_node = tree.nodes[existing_id as usize].clone();
-            if existing_node.kind == entry.kind {
-                if entry.kind != EntryKind::Directory {
-                    let sized = sized_meta(&entry.metadata, &entry.path);
-                    let mtime = mtime_seconds(&entry.metadata);
-                    let placeholder =
-                        entry.kind == EntryKind::File && is_cloud_placeholder(&entry.metadata);
-                    let hardlink_dup = entry.kind == EntryKind::File
-                        && !placeholder
-                        && sized.nlink > 1
-                        && (existing_node.flags & FLAG_HARDLINK_DUP != 0);
-                    let allocated = if entry.kind != EntryKind::File || placeholder || hardlink_dup
-                    {
-                        0
-                    } else {
-                        sized.allocated
-                    };
-                    if entry.kind == EntryKind::File
-                        && !placeholder
-                        && sized.nlink > 1
-                        && let Some(id) = sized.identity
-                    {
-                        let identity = (id.device, id.inode);
-                        tree.register_hardlink(identity, existing_id, sized.allocated);
-                        if !hardlink_dup {
-                            tree.update_hardlink_allocated(identity, sized.allocated);
-                        }
-                    }
-                    let was_placeholder = existing_node.flags & FLAG_PLACEHOLDER != 0;
-                    let was_hardlink_dup = existing_node.flags & FLAG_HARDLINK_DUP != 0;
-                    if existing_node.size != sized.size
-                        || existing_node.allocated != allocated
-                        || existing_node.mtime != mtime
-                        || was_placeholder != placeholder
-                        || was_hardlink_dup != hardlink_dup
-                    {
-                        tree.set_flag(existing_id, FLAG_PLACEHOLDER, placeholder);
-                        tree.set_flag(existing_id, FLAG_HARDLINK_DUP, hardlink_dup);
-                        tree.update_file_metadata(existing_id, sized.size, allocated, mtime);
-                        stats.modified += 1;
-                    }
-                }
-                continue;
-            }
-            tree.remove_subtree(existing_id);
-            stats.removed += removed_entries(&existing_node);
-        }
-        match prepared.entries.remove(&entry.name) {
-            Some(subtree) => insert_prepared(tree, dir_id, subtree, &mut stats),
-            None => add_entry(
-                tree,
-                dir_id,
-                &entry.path,
-                &entry.name,
-                &entry.metadata,
-                entry.kind,
-                config,
-                excludes,
-                app_data,
-                roots,
-                &mut stats,
-                true,
-            )?,
-        }
+        let existing_id = existing.remove(entry.name.as_slice());
+        apply_entry(
+            tree,
+            dir_id,
+            entry,
+            existing_id,
+            &mut prepared,
+            config,
+            excludes,
+            app_data,
+            roots,
+            &mut stats,
+        )?;
     }
 
     // Whatever the listing no longer names is gone from the directory.
-    for (_, id) in existing {
-        let node = tree.nodes[id as usize].clone();
-        if node.dead {
-            continue;
-        }
-        stats.removed += removed_entries(&node);
-        tree.remove_subtree(id);
+    let vanished: Vec<NodeId> = existing.into_values().collect();
+    for &id in &vanished {
+        stats.removed += removed_entries(&tree.nodes[id as usize]);
+    }
+    tree.remove_children(dir_id, &vanished);
+    if listing.withheld {
+        tree.mark_flag(dir_id, FLAG_EXCLUDED);
     }
     Ok(stats)
+}
+
+/// Read only the named entries of `dir`: those still there, filtered the way
+/// a listing is, and the names that are gone.
+fn list_names(
+    dir: &Path,
+    names: &HashSet<Vec<u8>>,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+) -> (DirListing, Vec<Vec<u8>>) {
+    let root_device = root_device_for(dir, roots);
+    let mut listing = DirListing {
+        entries: Vec::new(),
+        errors: false,
+        withheld: false,
+    };
+    let mut missing = Vec::new();
+    for name in names {
+        let path = dir.join(OsBytes(name.clone()).into_os_string());
+        let meta = match lstat_meta(name, &path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(name.clone());
+                continue;
+            }
+            Err(_) => {
+                listing.errors = true;
+                listing.withheld = true;
+                continue;
+            }
+        };
+        if withholds(
+            &path,
+            name,
+            &meta,
+            meta.kind,
+            root_device,
+            config,
+            excludes,
+            app_data,
+            roots,
+        ) {
+            listing.withheld = true;
+            continue;
+        }
+        listing.entries.push(ListedEntry {
+            name: name.clone(),
+            path,
+            kind: meta.kind,
+            meta,
+        });
+    }
+    (listing, missing)
+}
+
+/// Reconcile the named entries of one directory under the write lock, leaving
+/// its other children as they are.
+#[allow(clippy::too_many_arguments)]
+fn refresh_names(
+    tree: &mut Tree,
+    dir: &Path,
+    listing: std::io::Result<DirListing>,
+    missing: Vec<Vec<u8>>,
+    mut prepared: PreparedListing,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+) -> Result<ChangeStats, Error> {
+    let Some(dir_id) = tree.find_by_path(dir) else {
+        return Ok(ChangeStats::default());
+    };
+    if !tree.is_dir(dir_id) {
+        return Ok(ChangeStats::default());
+    }
+    let listing = listing.map_err(|err| Error::Io(err).with_path(dir))?;
+    let mut stats = ChangeStats {
+        errors: listing.errors || prepared.errors,
+        ..ChangeStats::default()
+    };
+    let child_named = |tree: &Tree, path: &Path| {
+        tree.find_by_path(path).filter(|&id| {
+            let node = &tree.nodes[id as usize];
+            !node.dead && node.parent == dir_id
+        })
+    };
+    for entry in listing.entries {
+        let existing_id = child_named(tree, &entry.path);
+        apply_entry(
+            tree,
+            dir_id,
+            entry,
+            existing_id,
+            &mut prepared,
+            config,
+            excludes,
+            app_data,
+            roots,
+            &mut stats,
+        )?;
+    }
+    let vanished: Vec<NodeId> = missing
+        .into_iter()
+        .filter_map(|name| child_named(tree, &dir.join(OsBytes(name).into_os_string())))
+        .collect();
+    for &id in &vanished {
+        stats.removed += removed_entries(&tree.nodes[id as usize]);
+    }
+    tree.remove_children(dir_id, &vanished);
+    if listing.withheld {
+        tree.mark_flag(dir_id, FLAG_EXCLUDED);
+    }
+    Ok(stats)
+}
+
+/// Bring one listed entry into the tree beside what the tree held under its
+/// name: update a file in place, insert what is new, replace a kind change.
+#[allow(clippy::too_many_arguments)]
+fn apply_entry(
+    tree: &mut Tree,
+    dir_id: NodeId,
+    entry: ListedEntry,
+    existing_id: Option<NodeId>,
+    prepared: &mut PreparedListing,
+    config: &LiveConfig,
+    excludes: &GlobSet,
+    app_data: Option<&Path>,
+    roots: &[(PathBuf, u64)],
+    stats: &mut ChangeStats,
+) -> Result<(), Error> {
+    if entry.kind == EntryKind::Directory
+        && existing_id.is_none_or(|id| tree.kind(id) != EntryKind::Directory)
+    {
+        stats.inserted_dirs.push(entry.path.clone());
+    }
+    if let Some(existing_id) = existing_id {
+        let existing_node = tree.nodes[existing_id as usize].clone();
+        if existing_node.kind == entry.kind {
+            if entry.kind != EntryKind::Directory {
+                update_existing(tree, existing_id, &existing_node, &entry, stats);
+            }
+            return Ok(());
+        }
+        tree.remove_subtree(existing_id);
+        stats.removed += removed_entries(&existing_node);
+    }
+    match prepared.entries.remove(&entry.name) {
+        Some(subtree) => insert_prepared(tree, dir_id, subtree, stats),
+        None => add_entry(
+            tree,
+            dir_id,
+            &entry.path,
+            &entry.name,
+            &entry.meta,
+            entry.kind,
+            config,
+            excludes,
+            app_data,
+            roots,
+            stats,
+            true,
+        )?,
+    }
+    Ok(())
+}
+
+/// Refresh a file or other non-directory entry the tree already holds.
+fn update_existing(
+    tree: &mut Tree,
+    existing_id: NodeId,
+    existing_node: &dustbunny_core::tree::Node,
+    entry: &ListedEntry,
+    stats: &mut ChangeStats,
+) {
+    let sized = &entry.meta;
+    let mtime = sized.mtime;
+    let placeholder = entry.kind == EntryKind::File && sized.placeholder;
+    let hardlink_dup = entry.kind == EntryKind::File
+        && !placeholder
+        && sized.nlink > 1
+        && (existing_node.flags & FLAG_HARDLINK_DUP != 0);
+    // A clone the scan counted once elsewhere keeps contributing nothing until
+    // it is written to, when it stops sharing its blocks.
+    let clone = entry.kind == EntryKind::File
+        && existing_node.flags & FLAG_COW_CLONE != 0
+        && existing_node.size == sized.size
+        && existing_node.mtime == mtime;
+    let allocated = if entry.kind != EntryKind::File || placeholder || hardlink_dup || clone {
+        0
+    } else {
+        sized.allocated
+    };
+    if entry.kind == EntryKind::File
+        && !placeholder
+        && sized.nlink > 1
+        && let Some(id) = sized.identity
+    {
+        let identity = (id.device, id.inode);
+        tree.register_hardlink(identity, existing_id, sized.allocated);
+        if !hardlink_dup {
+            tree.update_hardlink_allocated(identity, sized.allocated);
+        }
+    }
+    let was_placeholder = existing_node.flags & FLAG_PLACEHOLDER != 0;
+    let was_hardlink_dup = existing_node.flags & FLAG_HARDLINK_DUP != 0;
+    let was_clone = existing_node.flags & FLAG_COW_CLONE != 0;
+    if existing_node.size != sized.size
+        || existing_node.allocated != allocated
+        || existing_node.mtime != mtime
+        || was_placeholder != placeholder
+        || was_hardlink_dup != hardlink_dup
+        || was_clone != clone
+    {
+        tree.set_flag(existing_id, FLAG_PLACEHOLDER, placeholder);
+        tree.set_flag(existing_id, FLAG_HARDLINK_DUP, hardlink_dup);
+        tree.set_flag(existing_id, FLAG_COW_CLONE, clone);
+        tree.update_file_metadata(existing_id, sized.size, allocated, mtime);
+        stats.modified += 1;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1004,7 +1332,7 @@ fn add_entry(
     parent: NodeId,
     path: &Path,
     name: &[u8],
-    metadata: &std::fs::Metadata,
+    meta: &EntryMeta,
     kind: EntryKind,
     config: &LiveConfig,
     excludes: &GlobSet,
@@ -1013,7 +1341,7 @@ fn add_entry(
     stats: &mut ChangeStats,
     recurse: bool,
 ) -> Result<(), Error> {
-    let (mut new_entry, identity, real_allocated) = entry_from_metadata(name, path, metadata, kind);
+    let (mut new_entry, identity, real_allocated) = entry_from_meta(name, meta, kind);
     if let Some(identity) = identity
         && tree.has_live_hardlink(identity)
     {
@@ -1028,47 +1356,22 @@ fn add_entry(
     }
     stats.added += 1;
     if kind == EntryKind::Directory && recurse {
-        let root_device = root_device_for(path, roots);
-        let reader = match std::fs::read_dir(path) {
-            Ok(reader) => reader,
-            Err(_) => {
-                tree.set_denied(node_id);
-                return Ok(());
-            }
+        let Ok(children) = list_dir(path, config, excludes, app_data, roots) else {
+            tree.set_denied(node_id);
+            return Ok(());
         };
-        for entry in reader.flatten() {
-            let child_path = entry.path();
-            if is_ignored(&child_path, roots, excludes, app_data) {
-                continue;
-            }
-            let child_name = OsBytes::from_os(&entry.file_name()).0;
-            if !config.options.include_hidden && child_name.starts_with(b".") {
-                continue;
-            }
-            let Ok(child_meta) = entry.metadata() else {
-                stats.errors = true;
-                continue;
-            };
-            if !config.options.include_hidden && hidden_flag(&child_name, &child_meta) != 0 {
-                continue;
-            }
-            let child_kind = entry_kind_from_metadata(&child_meta);
-            if child_kind == EntryKind::Directory
-                && skips_mount(
-                    config.mounts.contains(&path_key(&child_path)),
-                    crosses_filesystem(root_device, &child_meta),
-                    config.options.cross_filesystems,
-                )
-            {
-                continue;
-            }
+        stats.errors |= children.errors;
+        if children.withheld {
+            tree.mark_flag(node_id, FLAG_EXCLUDED);
+        }
+        for child in children.entries {
             add_entry(
                 tree,
                 node_id,
-                &child_path,
-                &child_name,
-                &child_meta,
-                child_kind,
+                &child.path,
+                &child.name,
+                &child.meta,
+                child.kind,
                 config,
                 excludes,
                 app_data,
@@ -1079,15 +1382,6 @@ fn add_entry(
         }
     }
     Ok(())
-}
-
-fn mtime_seconds(metadata: &std::fs::Metadata) -> i64 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|value| value.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1312,6 +1606,90 @@ mod tests {
             "removing the primary hardlink must promote the surviving sibling"
         );
         assert!(fixture.tree.read().unwrap().ensure_consistent());
+    }
+
+    #[test]
+    fn reconciles_only_the_named_entries_of_a_large_folder() {
+        let fixture = Fixture::new("targeted");
+        let bulk = fixture.root.join("bulk");
+        fs::create_dir(&bulk).unwrap();
+        for index in 0..300 {
+            fs::write(bulk.join(format!("file-{index}.txt")), b"row").unwrap();
+        }
+        fixture.refresh();
+
+        fs::write(bulk.join("file-1.txt"), b"a much longer row").unwrap();
+        fs::remove_file(bulk.join("file-2.txt")).unwrap();
+        fs::write(bulk.join("fresh.txt"), b"new").unwrap();
+        fs::remove_file(bulk.join("file-3.txt")).unwrap();
+
+        let mut pending = PendingChanges::new();
+        for name in ["file-1.txt", "file-2.txt", "fresh.txt"] {
+            note_change(&mut pending, &bulk.join(name), &fixture.roots);
+        }
+        let stats = reconcile_changes(
+            &fixture.tree,
+            pending.into_iter().collect(),
+            &fixture.config,
+            &fixture.excludes,
+            None,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!((stats.added, stats.removed, stats.modified), (1, 1, 1));
+        let tree = fixture.tree.read().unwrap();
+        let bulk_id = tree.find_by_path(&bulk).unwrap();
+        assert_eq!(
+            tree.children(bulk_id).len(),
+            300,
+            "file-3.txt was not named, so it stays until its own event"
+        );
+        assert!(tree.find_by_path(&bulk.join("fresh.txt")).is_some());
+        assert!(tree.find_by_path(&bulk.join("file-2.txt")).is_none());
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn too_many_names_fall_back_to_a_full_listing() {
+        let roots = vec![(PathBuf::from("/data"), 0)];
+        let mut pending = PendingChanges::new();
+        for index in 0..=TARGETED_NAME_LIMIT {
+            note_change(
+                &mut pending,
+                Path::new(&format!("/data/dir/file-{index}")),
+                &roots,
+            );
+        }
+        assert_eq!(pending.get(Path::new("/data/dir")), Some(&None));
+    }
+
+    #[test]
+    fn bare_exclude_names_match_at_any_depth() {
+        let mut fixture = Fixture::new("excludes");
+        fixture.excludes = build_excludes_for_roots(&["node_modules".to_owned()], &fixture.roots);
+        fs::create_dir_all(fixture.root.join("app/node_modules/pkg")).unwrap();
+        fs::write(fixture.root.join("app/node_modules/pkg/index.js"), b"x").unwrap();
+        fs::write(fixture.root.join("app/main.js"), b"x").unwrap();
+
+        let stats = fixture.refresh();
+        assert_eq!(stats.added, 2, "app/ and app/main.js");
+        let tree = fixture.tree.read().unwrap();
+        assert!(
+            tree.find_by_path(&fixture.root.join("app/node_modules"))
+                .is_none()
+        );
+        let app = tree.find_by_path(&fixture.root.join("app")).unwrap();
+        assert!(tree.nodes[app as usize].flags & FLAG_EXCLUDED != 0);
+    }
+
+    #[test]
+    fn next_wake_waits_for_the_batch_or_the_idle_tick() {
+        let idle = next_wake(false, Duration::ZERO, Duration::ZERO, None);
+        assert_eq!(idle, IDLE_WAKE);
+        let settling = next_wake(true, Duration::from_millis(100), Duration::ZERO, None);
+        assert_eq!(settling, Duration::from_millis(250));
+        let overdue = next_wake(true, Duration::ZERO, Duration::from_secs(5), None);
+        assert_eq!(overdue, Duration::from_millis(10));
     }
 
     #[test]

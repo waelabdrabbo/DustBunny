@@ -177,6 +177,26 @@ fn collect_export_rows(tree: &Tree, posix: bool, options: &ExportOptions) -> Vec
     rows
 }
 
+/// What a tree export writes, read out of the tree so the file can be written
+/// after its lock is released.
+pub struct ScanExport {
+    rows: Vec<ExportTreeRow>,
+    allocated: u64,
+    logical: u64,
+    files: u32,
+    dirs: u32,
+}
+
+pub fn collect_scan_export(tree: &Tree, posix: bool, options: &ExportOptions) -> ScanExport {
+    ScanExport {
+        rows: collect_export_rows(tree, posix, options),
+        allocated: tree.total_allocated,
+        logical: tree.total_logical,
+        files: tree.total_files,
+        dirs: tree.total_dirs,
+    }
+}
+
 pub fn export_scan_tree<W: Write>(
     tree: &Tree,
     meta: Option<&SnapshotMeta>,
@@ -185,7 +205,18 @@ pub fn export_scan_tree<W: Write>(
     writer: W,
     dest_path: &str,
 ) -> Result<ExportStats> {
-    let rows = collect_export_rows(tree, posix, options);
+    let export = collect_scan_export(tree, posix, options);
+    write_scan_export(&export, meta, options, writer, dest_path)
+}
+
+pub fn write_scan_export<W: Write>(
+    export: &ScanExport,
+    meta: Option<&SnapshotMeta>,
+    options: &ExportOptions,
+    writer: W,
+    dest_path: &str,
+) -> Result<ExportStats> {
+    let rows = &export.rows;
     let mut out = CountingWriter::new(writer);
 
     match options.format {
@@ -194,7 +225,7 @@ pub fn export_scan_tree<W: Write>(
                 out,
                 "path,name,kind,depth,allocated_bytes,logical_bytes,files,dirs,mtime,file_type"
             )?;
-            for row in &rows {
+            for row in rows {
                 writeln!(
                     out,
                     "{},{},{},{},{},{},{},{},{},{}",
@@ -217,10 +248,10 @@ pub fn export_scan_tree<W: Write>(
                 "created_at": meta.map(|m| m.created_at.as_str()).unwrap_or(""),
                 "roots": meta.map(|m| m.roots.iter().map(|r| r.display_path.as_str()).collect::<Vec<_>>()).unwrap_or_default(),
                 "totals": {
-                    "allocated": tree.total_allocated,
-                    "logical": tree.total_logical,
-                    "files": tree.total_files,
-                    "dirs": tree.total_dirs,
+                    "allocated": export.allocated,
+                    "logical": export.logical,
+                    "files": export.files,
+                    "dirs": export.dirs,
                 },
                 "entries": rows,
             });
@@ -237,14 +268,14 @@ pub fn export_scan_tree<W: Write>(
             writeln!(
                 out,
                 "- **Total allocated**: {} ({} files, {} folders)",
-                format_bytes(tree.total_allocated),
-                tree.total_files,
-                tree.total_dirs
+                format_bytes(export.allocated),
+                export.files,
+                export.dirs
             )?;
             writeln!(out)?;
             writeln!(out, "| Path | Kind | Allocated | Logical | Files |")?;
             writeln!(out, "| --- | --- | ---: | ---: | ---: |")?;
-            for row in &rows {
+            for row in rows {
                 let escaped = row.path.replace('|', "\\|");
                 writeln!(
                     out,

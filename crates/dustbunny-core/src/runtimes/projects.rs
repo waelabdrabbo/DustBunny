@@ -7,6 +7,7 @@ use crate::cleanup::{
     delete_paths_permanently, trash_paths, validate_path_for_cleanup_with_protected,
 };
 use crate::error::{Error, Result};
+use crate::runtimes::SharedSizeCache;
 use crate::settings::DeleteMode;
 use crate::store::encode_path;
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,12 @@ pub fn default_project_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
-pub fn sweep_project_artifacts(roots: &[PathBuf]) -> ProjectSweepResult {
+/// Find build artifacts under `roots` and size them. A size recorded in
+/// `sizes` for an unchanged artifact folder is reused instead of walked.
+pub fn sweep_project_artifacts(
+    roots: &[PathBuf],
+    sizes: Option<&SharedSizeCache>,
+) -> ProjectSweepResult {
     let mut found: Vec<(ProjectArtifactKind, PathBuf, PathBuf)> = Vec::new();
     let mut seen_artifacts: HashSet<PathBuf> = HashSet::new();
     let mut truncated = false;
@@ -101,12 +107,17 @@ pub fn sweep_project_artifacts(roots: &[PathBuf]) -> ProjectSweepResult {
         }
     }
 
-    let sizes: Vec<u64> = std::thread::scope(|scope| {
-        let handles: Vec<_> = found
-            .iter()
-            .map(|(_, _, artifact)| scope.spawn(move || super::tree_allocated(artifact)))
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap_or(0)).collect()
+    let sizes: Vec<u64> = super::map_bounded(&found, |(_, _, artifact)| {
+        if let Some(size) = sizes.and_then(|sizes| sizes.lock().ok()?.get(artifact)) {
+            return size;
+        }
+        let size = super::tree_allocated(artifact);
+        if let Some(sizes) = sizes
+            && let Ok(mut sizes) = sizes.lock()
+        {
+            sizes.insert(artifact, size);
+        }
+        size
     });
 
     let mut artifacts = Vec::new();
@@ -379,8 +390,24 @@ mod tests {
         fs::create_dir_all(&non_rust).unwrap();
         fs::write(non_rust.join("doc.txt"), vec![6u8; 4096]).unwrap();
 
-        let sweep = sweep_project_artifacts(std::slice::from_ref(&root));
+        let cache = crate::runtimes::shared_size_cache();
+        let sweep = sweep_project_artifacts(std::slice::from_ref(&root), Some(&cache));
         assert_eq!(sweep.artifacts.len(), 5);
+        let target = rust_proj.join("target");
+        let measured = cache.lock().unwrap().get(&target);
+        assert!(measured.is_some_and(|bytes| bytes >= 16_384));
+        cache.lock().unwrap().insert(&target, 1);
+        let again = sweep_project_artifacts(std::slice::from_ref(&root), Some(&cache));
+        let cached = again
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.artifact_path == target.display().to_string())
+            .map(|artifact| artifact.bytes);
+        assert_eq!(
+            cached,
+            Some(1),
+            "an unchanged folder answers from the cache"
+        );
         assert!(
             sweep
                 .artifacts

@@ -15,7 +15,7 @@ use crate::cleanup::{
 use crate::cleanup_env::CleanupEnvironment;
 use crate::error::{Error, Result};
 use crate::filetypes::{FileType, classify as classify_file_type};
-use crate::platform::{EntryKind, FileIdentity};
+use crate::platform::{EntryKind, FLAG_DENIED, FLAG_EXCLUDED, FLAG_PARTIAL, FileIdentity};
 use crate::store::encode_path;
 use crate::tree::{NodeId, Tree};
 use image::GenericImageView as _;
@@ -512,8 +512,9 @@ pub fn collect_candidates_for_env(
 }
 
 /// Compare file contents and report every copy except the oldest one in each
-/// group. Sizes are only the first filter: a CRC pass narrows the candidates,
-/// and a byte-for-byte check confirms each reported pair.
+/// group. Sizes are only the first filter: a BLAKE3 hash of each file's head
+/// and tail narrows the candidates, and a BLAKE3 hash of the whole content
+/// confirms every reported group.
 pub fn find_duplicates(
     candidates: Vec<DuplicateCandidate>,
     scan_id: &str,
@@ -712,6 +713,52 @@ pub fn apply_keep_rule(
     }
 }
 
+/// Drop the members a cleanup removed from a finished search instead of
+/// searching again. A group left with one member is no longer a duplicate; a
+/// group that lost its kept copy elects a new one by `rule`. Returns whether
+/// anything changed.
+pub fn prune_removed_members(
+    result: &mut DuplicateScanResult,
+    is_gone: impl Fn(NodeId) -> bool,
+    rule: DuplicateKeepRule,
+) -> bool {
+    let mut changed = false;
+    result.groups.retain_mut(|group| {
+        let before = group.members.len();
+        let lost_kept = group
+            .members
+            .iter()
+            .any(|member| member.kept && is_gone(member.node_id));
+        group.members.retain(|member| !is_gone(member.node_id));
+        if group.members.len() == before {
+            return true;
+        }
+        changed = true;
+        if group.members.len() < 2 {
+            return false;
+        }
+        if lost_kept {
+            apply_keep_rule(std::slice::from_mut(group), rule, None);
+        } else {
+            group.reclaimable_bytes = group
+                .members
+                .iter()
+                .filter(|member| !member.kept)
+                .map(|member| member.allocated)
+                .sum();
+        }
+        true
+    });
+    if changed {
+        result.reclaimed_bytes = result
+            .groups
+            .iter()
+            .map(|group| group.reclaimable_bytes)
+            .sum();
+    }
+    changed
+}
+
 fn elect_member(
     members: &[DuplicateMember],
     rule: DuplicateKeepRule,
@@ -824,111 +871,167 @@ fn exact_groups(
         })
     };
 
-    'groups: for (_, files) in size_groups {
-        report(done);
-        done += files.len() as u64;
-        if matched.len() >= max_groups || canceled(cancel) {
-            truncated = true;
-            break;
+    // Size groups are hashed a window at a time, so the many small groups a
+    // real tree holds (mostly pairs) share one worker pool instead of being
+    // read one group after another.
+    let mut size_groups = size_groups.into_iter();
+    let mut exhausted = false;
+    while !exhausted {
+        let mut window: Vec<(u64, bool, Vec<DuplicateCandidate>)> = Vec::new();
+        let mut window_files = 0usize;
+        let mut reserved_bytes = 0u64;
+        while window_files < HASH_WINDOW_FILES {
+            let Some((_, files)) = size_groups.next() else {
+                exhausted = true;
+                break;
+            };
+            report(done);
+            done += files.len() as u64;
+            if matched.len() >= max_groups || canceled(cancel) {
+                truncated = true;
+                exhausted = true;
+                break;
+            }
+            if options.max_files.saturating_sub(hashed_files) < 2 {
+                truncated = true;
+                exhausted = true;
+                break;
+            }
+            let file_size = files[0].size.max(1);
+            let sampled = file_size > HEAD_SAMPLE_BYTES as u64;
+            let read_cost = if sampled {
+                2 * HEAD_SAMPLE_BYTES as u64
+            } else {
+                file_size
+            };
+            let affordable = usize::try_from(
+                options
+                    .max_bytes
+                    .saturating_sub(hashed_bytes.saturating_add(reserved_bytes))
+                    / read_cost,
+            )
+            .unwrap_or(usize::MAX);
+            if affordable < 2 {
+                truncated = true;
+                continue;
+            }
+            let mut candidates = without_hardlink_siblings(files);
+            if candidates.len() < 2 {
+                continue;
+            }
+            if candidates.len() > affordable {
+                candidates.truncate(affordable);
+                truncated = true;
+            }
+            if sampled {
+                reserved_bytes = reserved_bytes
+                    .saturating_add(read_cost.saturating_mul(candidates.len() as u64));
+            }
+            window_files += candidates.len();
+            window.push((file_size, sampled, candidates));
         }
-        let remaining_files = options.max_files.saturating_sub(hashed_files);
-        if remaining_files < 2 {
-            truncated = true;
-            break;
-        }
-        let file_size = files[0].size.max(1);
-        let sampled = file_size > HEAD_SAMPLE_BYTES as u64;
-        let read_cost = if sampled {
-            2 * HEAD_SAMPLE_BYTES as u64
-        } else {
-            file_size
-        };
-        let affordable =
-            usize::try_from(options.max_bytes.saturating_sub(hashed_bytes) / read_cost)
-                .unwrap_or(usize::MAX);
-        if affordable < 2 {
-            truncated = true;
+        if window.is_empty() {
             continue;
-        }
-        let mut candidates = without_hardlink_siblings(files);
-        if candidates.len() < 2 {
-            continue;
-        }
-        if candidates.len() > affordable {
-            candidates.truncate(affordable);
-            truncated = true;
         }
 
-        let to_hash: Vec<DuplicateCandidate> = if sampled {
-            let (sample_hashes, sample_bytes, sample_canceled) =
-                parallel_head_tail_blake3(&candidates, file_size, cancel);
-            hashed_bytes = hashed_bytes.saturating_add(sample_bytes);
-            if sample_canceled {
-                truncated = true;
-                break 'groups;
+        let sampled_files: Vec<&DuplicateCandidate> = window
+            .iter()
+            .filter(|(_, sampled, _)| *sampled)
+            .flat_map(|(_, _, files)| files.iter())
+            .collect();
+        let (sample_hashes, sample_bytes, sample_canceled) =
+            parallel_hash(&sampled_files, cancel, |file, buffer| {
+                hash_file_head_tail_blake3(
+                    &file.path,
+                    file.size.max(1),
+                    &mut buffer[..HEAD_SAMPLE_BYTES],
+                )
+                .map(|(digest, read)| (digest, read as u64))
+            });
+        hashed_bytes = hashed_bytes.saturating_add(sample_bytes);
+        if sample_canceled {
+            truncated = true;
+            break;
+        }
+        let mut sample_hashes = sample_hashes.into_iter();
+        let mut to_hash_groups: Vec<(u64, Vec<DuplicateCandidate>)> = Vec::new();
+        for (file_size, sampled, candidates) in window {
+            let to_hash = if sampled {
+                let mut sample_buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
+                for file in candidates {
+                    if let Some(Some(digest)) = sample_hashes.next() {
+                        sample_buckets.entry(digest).or_default().push(file);
+                    }
+                }
+                let mut surviving: Vec<DuplicateCandidate> = sample_buckets
+                    .into_values()
+                    .filter(|bucket| bucket.len() > 1)
+                    .flatten()
+                    .collect();
+                surviving.sort_by(|left, right| left.path.cmp(&right.path));
+                surviving
+            } else {
+                candidates
+            };
+            if to_hash.len() < 2 {
+                continue;
             }
-            let mut sample_buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
-            for (file, digest) in candidates.into_iter().zip(sample_hashes) {
-                if let Some(digest) = digest {
-                    sample_buckets.entry(digest).or_default().push(file);
+            let remaining_bytes = options.max_bytes.saturating_sub(hashed_bytes);
+            let remaining_files = options.max_files.saturating_sub(hashed_files);
+            let budget_files = usize::try_from(remaining_bytes / file_size).unwrap_or(usize::MAX);
+            let available = to_hash.len().min(remaining_files).min(budget_files);
+            if available < 2 {
+                truncated = true;
+                continue;
+            }
+            if available < to_hash.len() {
+                truncated = true;
+            }
+            hashed_files += available;
+            hashed_bytes =
+                hashed_bytes.saturating_add((available as u64).saturating_mul(file_size));
+            to_hash_groups.push((file_size, to_hash.into_iter().take(available).collect()));
+        }
+
+        let full_files: Vec<&DuplicateCandidate> = to_hash_groups
+            .iter()
+            .flat_map(|(_, files)| files.iter())
+            .collect();
+        let (full_hashes, _, full_canceled) = parallel_hash(&full_files, cancel, |file, buffer| {
+            hash_file_blake3(&file.path, buffer, cancel).map(|digest| (digest, 0))
+        });
+        if full_canceled {
+            truncated = true;
+            break;
+        }
+        let mut full_hashes = full_hashes.into_iter();
+        for (_, batch) in to_hash_groups {
+            let mut buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
+            for file in batch {
+                if let Some(Some(digest)) = full_hashes.next() {
+                    buckets.entry(digest).or_default().push(file);
                 }
             }
-            let mut surviving: Vec<DuplicateCandidate> = sample_buckets
+            let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets
                 .into_values()
                 .filter(|bucket| bucket.len() > 1)
-                .flatten()
                 .collect();
-            surviving.sort_by(|left, right| left.path.cmp(&right.path));
-            surviving
-        } else {
-            candidates
-        };
-        if to_hash.len() < 2 {
-            continue;
-        }
-
-        let remaining_bytes = options.max_bytes.saturating_sub(hashed_bytes);
-        let remaining_files = options.max_files.saturating_sub(hashed_files);
-        let budget_files = usize::try_from(remaining_bytes / file_size).unwrap_or(usize::MAX);
-        let available = to_hash.len().min(remaining_files).min(budget_files);
-        if available < 2 {
-            truncated = true;
-            continue;
-        }
-        if available < to_hash.len() {
-            truncated = true;
-        }
-
-        let batch: Vec<DuplicateCandidate> = to_hash.into_iter().take(available).collect();
-        let (full_hashes, batch_hashed, batch_canceled) = parallel_full_blake3(&batch, cancel);
-        hashed_files += batch_hashed;
-        hashed_bytes = hashed_bytes.saturating_add((batch_hashed as u64).saturating_mul(file_size));
-        if batch_canceled {
-            truncated = true;
-            break 'groups;
-        }
-
-        let mut buckets: HashMap<[u8; 32], Vec<DuplicateCandidate>> = HashMap::new();
-        for (file, digest) in batch.into_iter().zip(full_hashes) {
-            if let Some(digest) = digest {
-                buckets.entry(digest).or_default().push(file);
+            buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
+            for mut group in buckets {
+                group.sort_by(|left, right| {
+                    left.mtime
+                        .cmp(&right.mtime)
+                        .then_with(|| left.path.cmp(&right.path))
+                });
+                matched.push(group);
+                if matched.len() >= max_groups {
+                    truncated = true;
+                    exhausted = true;
+                    break;
+                }
             }
-        }
-        let mut buckets: Vec<Vec<DuplicateCandidate>> = buckets
-            .into_values()
-            .filter(|bucket| bucket.len() > 1)
-            .collect();
-        buckets.sort_by(|left, right| left[0].path.cmp(&right[0].path));
-        for mut group in buckets {
-            group.sort_by(|left, right| {
-                left.mtime
-                    .cmp(&right.mtime)
-                    .then_with(|| left.path.cmp(&right.path))
-            });
-            matched.push(group);
-            if matched.len() >= max_groups {
-                truncated = true;
-                break 'groups;
+            if exhausted && matched.len() >= max_groups {
+                break;
             }
         }
     }
@@ -943,130 +1046,58 @@ fn exact_groups(
     }
 }
 
-fn parallel_head_tail_blake3(
-    candidates: &[DuplicateCandidate],
-    file_size: u64,
-    cancel: Option<&AtomicBool>,
-) -> (Vec<Option<[u8; 32]>>, u64, bool) {
-    let count = candidates.len();
-    if count <= 2 {
-        let mut buf = vec![0u8; HEAD_SAMPLE_BYTES];
-        let mut out = Vec::with_capacity(count);
-        let mut total = 0u64;
-        for candidate in candidates {
-            if canceled(cancel) {
-                return (out, total, true);
-            }
-            match hash_file_head_tail_blake3(&candidate.path, file_size, &mut buf) {
-                Ok((digest, read_bytes)) => {
-                    total = total.saturating_add(read_bytes as u64);
-                    out.push(Some(digest));
-                }
-                Err(_) => out.push(None),
-            }
-        }
-        return (out, total, false);
-    }
+/// Files hashed per pass of the exact search. Large enough to keep every
+/// worker busy across many small size groups.
+const HASH_WINDOW_FILES: usize = 256;
 
+/// Hash `files` on a bounded pool, one buffer per worker. Returns each file's
+/// digest in order (`None` when it could not be read), the bytes the hasher
+/// reported reading, and whether the pass was canceled.
+fn parallel_hash(
+    files: &[&DuplicateCandidate],
+    cancel: Option<&AtomicBool>,
+    hash: impl Fn(&DuplicateCandidate, &mut [u8]) -> std::io::Result<([u8; 32], u64)> + Sync,
+) -> (Vec<Option<[u8; 32]>>, u64, bool) {
+    let count = files.len();
     let next = AtomicUsize::new(0);
     let total_bytes = AtomicU64::new(0);
     let was_canceled = AtomicBool::new(false);
     let results: Mutex<Vec<Option<[u8; 32]>>> = Mutex::new(vec![None; count]);
     let workers = similar_workers().min(count);
-
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                let mut buf = vec![0u8; HEAD_SAMPLE_BYTES];
-                loop {
-                    if canceled(cancel) {
-                        was_canceled.store(true, AtomicOrdering::Relaxed);
-                        break;
-                    }
-                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
-                    let Some(candidate) = candidates.get(index) else {
-                        break;
-                    };
-                    if let Ok((digest, read_bytes)) =
-                        hash_file_head_tail_blake3(&candidate.path, file_size, &mut buf)
-                    {
-                        total_bytes.fetch_add(read_bytes as u64, AtomicOrdering::Relaxed);
-                        if let Ok(mut guard) = results.lock() {
-                            guard[index] = Some(digest);
-                        }
-                    }
-                }
-            });
+    let work = || {
+        let mut buffer = vec![0u8; FULL_HASH_BUF_BYTES.max(HEAD_SAMPLE_BYTES)];
+        loop {
+            if canceled(cancel) {
+                was_canceled.store(true, AtomicOrdering::Relaxed);
+                break;
+            }
+            let index = next.fetch_add(1, AtomicOrdering::Relaxed);
+            let Some(file) = files.get(index) else {
+                break;
+            };
+            if let Ok((digest, read)) = hash(file, &mut buffer)
+                && let Ok(mut guard) = results.lock()
+            {
+                total_bytes.fetch_add(read, AtomicOrdering::Relaxed);
+                guard[index] = Some(digest);
+            }
         }
-    });
-
+    };
+    if workers <= 1 {
+        work();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(work);
+            }
+        });
+    }
     (
         results
             .into_inner()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
         total_bytes.load(AtomicOrdering::Relaxed),
-        was_canceled.load(AtomicOrdering::Relaxed),
-    )
-}
-
-fn parallel_full_blake3(
-    candidates: &[DuplicateCandidate],
-    cancel: Option<&AtomicBool>,
-) -> (Vec<Option<[u8; 32]>>, usize, bool) {
-    let count = candidates.len();
-    if count <= 2 {
-        let mut buf = vec![0u8; FULL_HASH_BUF_BYTES];
-        let mut out = Vec::with_capacity(count);
-        let mut hashed = 0usize;
-        for candidate in candidates {
-            if canceled(cancel) {
-                return (out, hashed, true);
-            }
-            hashed += 1;
-            match hash_file_blake3(&candidate.path, &mut buf, cancel) {
-                Ok(digest) => out.push(Some(digest)),
-                Err(_) => out.push(None),
-            }
-        }
-        return (out, hashed, canceled(cancel));
-    }
-
-    let next = AtomicUsize::new(0);
-    let hashed = AtomicUsize::new(0);
-    let was_canceled = AtomicBool::new(false);
-    let results: Mutex<Vec<Option<[u8; 32]>>> = Mutex::new(vec![None; count]);
-    let workers = similar_workers().min(count);
-
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                let mut buf = vec![0u8; FULL_HASH_BUF_BYTES];
-                loop {
-                    if canceled(cancel) {
-                        was_canceled.store(true, AtomicOrdering::Relaxed);
-                        break;
-                    }
-                    let index = next.fetch_add(1, AtomicOrdering::Relaxed);
-                    let Some(candidate) = candidates.get(index) else {
-                        break;
-                    };
-                    hashed.fetch_add(1, AtomicOrdering::Relaxed);
-                    if let Ok(digest) = hash_file_blake3(&candidate.path, &mut buf, cancel)
-                        && let Ok(mut guard) = results.lock()
-                    {
-                        guard[index] = Some(digest);
-                    }
-                }
-            });
-        }
-    });
-
-    (
-        results
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        hashed.load(AtomicOrdering::Relaxed),
-        was_canceled.load(AtomicOrdering::Relaxed),
+        was_canceled.load(AtomicOrdering::Relaxed) || canceled(cancel),
     )
 }
 
@@ -2530,7 +2561,8 @@ fn broken_symlink_ids(tree: &Tree) -> HashSet<NodeId> {
 }
 
 /// Empty directories and dangling symlinks that are safe to surface. Package
-/// and repository internals are never candidates.
+/// and repository internals are never candidates, and neither is a folder the
+/// scan could not list in full.
 pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
     let mut empty_dirs = Vec::new();
     let mut broken_symlinks = Vec::new();
@@ -2544,7 +2576,10 @@ pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
         }
         match node.kind {
             EntryKind::Directory => {
-                if tree.child_count(id) != 0 || node_path_is_protected(tree, id) {
+                if tree.child_count(id) != 0
+                    || node.flags & (FLAG_DENIED | FLAG_PARTIAL | FLAG_EXCLUDED) != 0
+                    || node_path_is_protected(tree, id)
+                {
                     continue;
                 }
             }
@@ -2722,6 +2757,63 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn exact_search_finds_every_pair_across_hash_windows() {
+        let root = temp_root("dup-windows");
+        fs::create_dir_all(&root).unwrap();
+        let mut candidates = Vec::new();
+        let mut node = 0u32;
+        let mut add = |name: String, bytes: Vec<u8>| {
+            let path = root.join(&name);
+            fs::write(&path, &bytes).unwrap();
+            candidates.push(DuplicateCandidate {
+                node_id: node,
+                name,
+                path,
+                size: bytes.len() as u64,
+                allocated: bytes.len() as u64,
+                mtime: 0,
+            });
+            node += 1;
+        };
+        let pairs = HASH_WINDOW_FILES;
+        for index in 0..pairs {
+            let size = if index % 2 == 0 {
+                100 + index
+            } else {
+                HEAD_SAMPLE_BYTES * 3 + index
+            };
+            let bytes = vec![(index % 251) as u8; size];
+            add(format!("pair-{index}-a"), bytes.clone());
+            add(format!("pair-{index}-b"), bytes);
+        }
+        let decoy = HEAD_SAMPLE_BYTES * 5;
+        let mut left = vec![1u8; decoy];
+        let mut right = left.clone();
+        left[decoy / 2] = 7;
+        right[decoy / 2] = 8;
+        add("decoy-a".to_owned(), left);
+        add("decoy-b".to_owned(), right);
+
+        let options = DuplicateOptions {
+            min_bytes: 1,
+            max_files: 10_000,
+            max_items: 10_000,
+            ..DuplicateOptions::default()
+        };
+        let pass = exact_groups(candidates, &options, None, options.max_items, &|_| {});
+
+        assert_eq!(pass.groups.len(), pairs);
+        assert!(!pass.truncated);
+        assert!(pass.groups.iter().all(|group| group.len() == 2));
+        assert!(
+            pass.groups
+                .iter()
+                .all(|group| !group[0].name.starts_with("decoy"))
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
     fn temp_root(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "dustbunny-{label}-{}-{}",
@@ -2803,6 +2895,61 @@ mod tests {
             .find(|member| member.kept)
             .map(|member| member.path.as_str())
             .expect("exactly one kept member")
+    }
+
+    #[test]
+    fn pruning_drops_removed_members_and_reelects_a_lost_keeper() {
+        let with_id = |id: NodeId, path: &str, mtime: i64| DuplicateMember {
+            node_id: id,
+            ..member(path, mtime, 100, None)
+        };
+        let mut groups = vec![
+            group(vec![with_id(1, "/a/old", 1), with_id(2, "/a/new", 2)]),
+            group(vec![
+                with_id(3, "/b/old", 1),
+                with_id(4, "/b/mid", 2),
+                with_id(5, "/b/new", 3),
+            ]),
+            group(vec![with_id(6, "/c/old", 1), with_id(7, "/c/new", 2)]),
+        ];
+        apply_keep_rule(&mut groups, DuplicateKeepRule::Oldest, None);
+        let mut result = DuplicateScanResult {
+            scan_id: "scan".to_owned(),
+            reclaimed_bytes: groups.iter().map(|group| group.reclaimable_bytes).sum(),
+            groups,
+            hashed_files: 7,
+            truncated: false,
+            similar: SimilarScanSummary {
+                enabled: false,
+                truncated: false,
+                canceled: false,
+                scanned_images: 0,
+                scanned_videos: 0,
+                scanned_audios: 0,
+                duration_ms: 0,
+            },
+            duration_ms: 0,
+        };
+        assert_eq!(result.reclaimed_bytes, 400);
+
+        let gone = [2, 3];
+        let changed = prune_removed_members(
+            &mut result,
+            |id| gone.contains(&id),
+            DuplicateKeepRule::Oldest,
+        );
+
+        assert!(changed);
+        assert_eq!(result.groups.len(), 2, "group a has one copy left");
+        assert_eq!(kept_path(&result.groups[0]), "/b/mid");
+        assert_eq!(result.groups[0].reclaimable_bytes, 100);
+        assert_eq!(result.groups[1].reclaimable_bytes, 100);
+        assert_eq!(result.reclaimed_bytes, 200);
+        assert!(!prune_removed_members(
+            &mut result,
+            |_| false,
+            DuplicateKeepRule::Oldest
+        ));
     }
 
     #[test]
@@ -3188,6 +3335,38 @@ mod tests {
         assert_eq!(clutter.empty_dirs, vec![empty]);
         assert!(clutter.broken_symlinks.is_empty());
         assert!(!clutter.truncated);
+    }
+
+    #[test]
+    fn structural_clutter_skips_folders_the_scan_could_not_list() {
+        let root = temp_root("clutter-unlisted");
+        let mut tree = Tree::new();
+        let scan_root = tree.add_scan_root(&root, 0, 0, 0);
+        let pictures = insert(&mut tree, scan_root, "Pictures", EntryKind::Directory, 0, 0);
+        let denied = insert(
+            &mut tree,
+            pictures,
+            "Photos Library.photoslibrary",
+            EntryKind::Directory,
+            0,
+            0,
+        );
+        tree.set_denied(denied);
+        let partial = insert(&mut tree, pictures, "Partial", EntryKind::Directory, 0, 0);
+        tree.mark_flag(partial, FLAG_PARTIAL);
+        let withheld = insert(
+            &mut tree,
+            pictures,
+            "Only hidden",
+            EntryKind::Directory,
+            0,
+            0,
+        );
+        tree.mark_flag(withheld, FLAG_EXCLUDED);
+        let empty = insert(&mut tree, pictures, "Empty", EntryKind::Directory, 0, 0);
+
+        let clutter = structural_clutter(&tree);
+        assert_eq!(clutter.empty_dirs, vec![empty]);
     }
 
     #[cfg(unix)]

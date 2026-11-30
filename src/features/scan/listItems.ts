@@ -179,9 +179,11 @@ async function listAll(
   scanId: string,
   id: number,
   sortKey: "size" | "allocated",
+  signal?: AbortSignal,
 ) {
   const rows: NodeRow[] = [];
   for (;;) {
+    signal?.throwIfAborted();
     const page = await api.scanChildren(
       scanId,
       id,
@@ -220,7 +222,8 @@ export function useFolderPages(
   const results = useQueries({
     queries: loaded.map((id) => ({
       queryKey: ["children", scanId, id, sortKey, "all"],
-      queryFn: () => listAll(scanId, id, sortKey),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        listAll(scanId, id, sortKey, signal),
       staleTime: 3_000,
     })),
   });

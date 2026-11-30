@@ -1,5 +1,9 @@
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { useTranslation } from "react-i18next";
 import {
@@ -36,6 +40,7 @@ import {
   flushInvalidations,
   invalidateSoonMany,
 } from "@/lib/queryInvalidation";
+import { FULL_REFRESH_MS, scanProgressKeys } from "@/lib/layoutQuery";
 import { installCommands, resolveShortcut, runCommand } from "@/lib/commands";
 import { debloatOverviewQuery } from "@/lib/debloat";
 import { isModalOpen, normalizeOs } from "@/lib/platform";
@@ -69,6 +74,12 @@ const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
 import type { IndexStatus, ScanSummary } from "@/lib/types";
 
 const ICON_DEFAULTS: IconProps = { size: 24, weight: "bold" };
+
+function dropRunningScan(queryClient: QueryClient, scanId: string) {
+  queryClient.setQueryData<ScanSummary[]>(["runningScans"], (list) =>
+    list?.filter((scan) => scan.id !== scanId),
+  );
+}
 
 const LAST_ROUTE_KEY = "dustbunny.lastRoute";
 const STATIC_ROUTES = new Set([
@@ -365,6 +376,7 @@ export default function App() {
     if (!isTauri()) return;
     let disposed = false;
     const unlisten: Array<() => void> = [];
+    const fullRefreshedAt = new Map<string, number>();
     const registrations = [
       onScanProgress(({ scan_id, progress }) => {
         if (disposed) return;
@@ -384,13 +396,31 @@ export default function App() {
               }
             : previous,
         );
-        invalidateSoonMany(queryClient, [
-          ["layout", scan_id],
-          ["children", scan_id],
+        const now = Date.now();
+        const refreshFull =
+          now - (fullRefreshedAt.get(scan_id) ?? 0) >= FULL_REFRESH_MS;
+        if (refreshFull) fullRefreshedAt.set(scan_id, now);
+        const running = queryClient.getQueryData<ScanSummary[]>([
+          "runningScans",
         ]);
+        if (running?.some((scan) => scan.id === scan_id)) {
+          queryClient.setQueryData<ScanSummary[]>(["runningScans"], (list) =>
+            list?.map((scan) =>
+              scan.id === scan_id ? { ...scan, progress } : scan,
+            ),
+          );
+        } else {
+          void queryClient.invalidateQueries({ queryKey: ["runningScans"] });
+        }
+        invalidateSoonMany(
+          queryClient,
+          scanProgressKeys(queryClient, scan_id, refreshFull),
+          { keepRunning: true },
+        );
       }),
       onScanSaving(({ scan_id }) => {
         if (disposed) return;
+        dropRunningScan(queryClient, scan_id);
         void queryClient.invalidateQueries({ queryKey: ["scan", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
       }),
@@ -434,18 +464,26 @@ export default function App() {
           });
         }
       }),
-      onScanLiveChanged(({ scan_id, live, totals }) => {
+      onScanLiveChanged(({ scan_id, live, totals, changes }) => {
         if (disposed) return;
         queryClient.setQueryData<ScanSummary>(["scan", scan_id], (previous) =>
           previous
             ? { ...previous, live, totals: totals ?? previous.totals }
             : previous,
         );
-        invalidateSoonMany(queryClient, [
-          ["layout", scan_id],
-          ["children", scan_id],
-          ["coverage", scan_id],
-        ]);
+        const changed =
+          changes !== undefined &&
+          changes.added + changes.removed + changes.modified > 0;
+        invalidateSoonMany(
+          queryClient,
+          changed
+            ? [
+                ["layout", scan_id],
+                ["children", scan_id],
+                ["coverage", scan_id],
+              ]
+            : [["coverage", scan_id]],
+        );
       }),
       onQuitBlocked(() => {
         if (disposed) return;
@@ -545,6 +583,7 @@ export default function App() {
       onScanFinished(({ scan_id, summary, saved }) => {
         if (disposed) return;
         queryClient.setQueryData(["scan", scan_id], summary);
+        dropRunningScan(queryClient, scan_id);
         flushInvalidations(queryClient);
         void queryClient.invalidateQueries({ queryKey: ["layout", scan_id] });
         void queryClient.invalidateQueries({ queryKey: ["children", scan_id] });

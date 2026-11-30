@@ -5,10 +5,12 @@ use crate::live::{
 };
 use crate::state::{AppState, IndexData, IndexStatus};
 use crossbeam_channel::{RecvTimeoutError, bounded};
-use dustbunny_core::index::{IndexMeta, IndexStore, meta_from_outcome};
+use dustbunny_core::index::{
+    IndexMeta, IndexStore, compacted, meta_from_outcome, needs_compaction,
+};
 use dustbunny_core::scan::{ScanRequest, ScanStatus, prepare_scan, run_scan};
-use dustbunny_core::store::SnapshotTotals;
-use dustbunny_core::tree::Tree;
+use dustbunny_core::store::{SnapshotTotals, encode_tree};
+use dustbunny_core::tree::{NodeId, Tree};
 use dustbunny_core::{Error, now_rfc3339};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
@@ -64,7 +66,20 @@ pub fn ensure_loaded(state: &AppState) -> Result<Arc<IndexData>, Error> {
     Ok(data)
 }
 
+/// Serializes saves of the live index: the watcher, a scheduled flush and the
+/// exit flush all write the same files.
+static PERSIST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Set while a background flush is waiting to run.
+static FLUSH_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+/// Write the live index to disk. The tree is serialized under its read lock,
+/// dropping dead nodes when there are many, and compressed and synced after
+/// the lock is released. A change made meanwhile marks the index dirty again.
 fn persist_index(state: &AppState) -> Result<(), Error> {
+    let _persisting = PERSIST_LOCK
+        .lock()
+        .map_err(|_| Error::internal("index persist lock poisoned"))?;
     let Some(data) = state.index.lock().ok().and_then(|slot| slot.clone()) else {
         state.index_dirty.store(false, Ordering::Release);
         return Ok(());
@@ -74,18 +89,56 @@ fn persist_index(state: &AppState) -> Result<(), Error> {
         state.index_dirty.store(false, Ordering::Release);
         return Ok(());
     };
-    let tree = data
-        .tree
-        .read()
-        .map_err(|_| Error::internal("index tree lock poisoned"))?;
-    meta.totals = totals_from_tree(&tree);
+    let encoded = {
+        let tree = data
+            .tree
+            .read()
+            .map_err(|_| Error::internal("index tree lock poisoned"))?;
+        state.index_dirty.store(false, Ordering::Release);
+        meta.totals = totals_from_tree(&tree);
+        if needs_compaction(&tree) {
+            encode_tree(&compacted(&tree))
+        } else {
+            encode_tree(&tree)
+        }
+    };
     meta.updated_at = state
         .index_status()
         .updated_at
         .or_else(|| Some(now_rfc3339()));
-    index_store.save(&meta, &tree)?;
-    state.index_dirty.store(false, Ordering::Release);
-    Ok(())
+    let saved = encoded.and_then(|encoded| index_store.save_encoded(&meta, &encoded));
+    if saved.is_err() {
+        state.index_dirty.store(true, Ordering::Release);
+    }
+    saved
+}
+
+/// Flush the index from a background thread once changes have been quiet for
+/// a moment, for a change made while no watcher runs to flush it.
+fn schedule_flush(app: &AppHandle) {
+    if FLUSH_SCHEDULED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("dustbunny-index-flush".to_owned())
+        .spawn(move || {
+            std::thread::sleep(PERSIST_QUIET);
+            let state = app.state::<AppState>();
+            while state.index_busy.load(Ordering::Acquire) {
+                std::thread::sleep(PERSIST_QUIET);
+            }
+            FLUSH_SCHEDULED.store(false, Ordering::Release);
+            if state.index_dirty.load(Ordering::Acquire)
+                && state.index_status().state == "ready"
+                && let Err(err) = persist_index(&state)
+            {
+                tracing::debug!(?err, "cannot persist Dust Index changes");
+            }
+        });
+    if spawned.is_err() {
+        FLUSH_SCHEDULED.store(false, Ordering::Release);
+    }
 }
 
 fn set_live_state(app: &AppHandle, state: &AppState, live_state: &str) {
@@ -291,7 +344,15 @@ fn run(app: AppHandle, config: LiveConfig, stop: Arc<AtomicBool>) -> Result<(), 
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        match rx.recv_timeout(Duration::from_millis(250)) {
+        let wait = if pending.is_empty() {
+            live::IDLE_WAKE
+        } else {
+            EVENT_DEBOUNCE
+                .saturating_sub(last_event.elapsed())
+                .min(EVENT_MAX_WAIT.saturating_sub(last_process.elapsed()))
+                .clamp(Duration::from_millis(10), live::IDLE_WAKE)
+        };
+        match rx.recv_timeout(wait) {
             Ok(()) => {
                 let paths: Vec<PathBuf> = events
                     .lock()
@@ -532,21 +593,11 @@ fn sync_in_background(app: AppHandle) {
 }
 
 pub fn remove_paths_from_tree(tree: &mut Tree, paths: &[PathBuf]) -> bool {
-    let mut removed_any = false;
-    for path in paths {
-        let Some(node_id) = tree.find_by_path(path) else {
-            continue;
-        };
-        if tree
-            .nodes
-            .get(node_id as usize)
-            .is_some_and(|node| !node.dead)
-        {
-            tree.remove_subtree(node_id);
-            removed_any = true;
-        }
-    }
-    removed_any
+    let ids: Vec<NodeId> = paths
+        .iter()
+        .filter_map(|path| tree.find_by_path(path))
+        .collect();
+    tree.remove_nodes(&ids) > 0
 }
 
 pub fn apply_cleanup_removals(app: &AppHandle, removed_paths: &[PathBuf]) {
@@ -573,11 +624,8 @@ pub fn apply_cleanup_removals(app: &AppHandle, removed_paths: &[PathBuf]) {
         status.updated_at = Some(now_rfc3339());
         state.set_index_status(status.clone());
         let _ = app.emit("index-status", status.clone());
-        if status.live_state == "off"
-            && !state.index_busy.load(Ordering::Acquire)
-            && let Err(err) = persist_index(&state)
-        {
-            tracing::debug!(?err, "cannot persist Dust Index after cleanup");
+        if status.live_state == "off" {
+            schedule_flush(app);
         }
     }
 }

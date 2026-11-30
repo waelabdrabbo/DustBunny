@@ -726,23 +726,61 @@ impl RuntimeEnvironment {
         Some(size)
     }
 
-    /// Measure independent paths on their own threads.
+    /// Measure independent paths on a bounded set of threads.
     pub(crate) fn measure_many(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
         if self.size_mode == SizeMode::Cached {
             let sizes = self.sizes.as_ref();
             return paths.iter().map(|path| cached_size(sizes, path)).collect();
         }
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = paths
-                .iter()
-                .map(|path| scope.spawn(move || self.measure(path)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().ok().flatten())
-                .collect()
-        })
+        map_bounded(paths, |path| self.measure(path))
     }
+}
+
+/// At most this many threads walk directories at once: each walk is bound by
+/// the kernel, so more threads only contend for the same directory locks.
+const SIZER_WORKERS: usize = 8;
+
+/// Apply `work` to every item on a fixed pool of threads, keeping the order of
+/// `items` in the result. Items a panicking worker held are `R::default()`.
+pub(crate) fn map_bounded<T: Sync, R: Send + Default>(
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .min(SIZER_WORKERS)
+        .min(items.len());
+    if workers <= 1 {
+        return items.iter().map(&work).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<R> = Vec::with_capacity(items.len());
+    results.resize_with(items.len(), R::default);
+    let finished: Vec<Vec<(usize, R)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break;
+                        };
+                        done.push((index, work(item)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+    for (index, value) in finished.into_iter().flatten() {
+        results[index] = value;
+    }
+    results
 }
 
 fn cached_size(sizes: Option<&SharedSizeCache>, path: &Path) -> Option<u64> {
@@ -1774,6 +1812,27 @@ mod tests {
             CommandOp::SimctlDeleteUnavailable.preview(),
             ["xcrun", "simctl", "delete", "unavailable"]
         );
+    }
+
+    #[test]
+    fn bounded_map_keeps_order_and_caps_its_threads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<u64> = (0..200).collect();
+        let doubled = map_bounded(&items, |item| {
+            let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_micros(200));
+            active.fetch_sub(1, Ordering::SeqCst);
+            item * 2
+        });
+        assert_eq!(
+            doubled,
+            items.iter().map(|item| item * 2).collect::<Vec<_>>()
+        );
+        assert!(peak.load(Ordering::SeqCst) <= SIZER_WORKERS);
+        assert!(map_bounded(&[] as &[u64], |item| *item).is_empty());
     }
 
     #[test]

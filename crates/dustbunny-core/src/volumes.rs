@@ -126,6 +126,16 @@ fn keep_existing(candidates: [(&str, Option<PathBuf>); 3]) -> Vec<CommonDir> {
 }
 
 pub fn list_volumes() -> Vec<VolumeInfo> {
+    list_volumes_measuring(true)
+}
+
+/// The volume list with capacity only: no purgeable-space query, for callers
+/// that read free space on a timer.
+pub fn list_volume_capacity() -> Vec<VolumeInfo> {
+    list_volumes_measuring(false)
+}
+
+fn list_volumes_measuring(purgeable: bool) -> Vec<VolumeInfo> {
     let home = home_dir();
     let home_key = home.as_deref().map(path_key);
     let disks = Disks::new_with_refreshed_list();
@@ -160,7 +170,11 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
             let mount_key = path_key(disk.mount_point());
             let file_system = disk.file_system().to_string_lossy().into_owned();
             let network = is_network_filesystem(&file_system);
-            let purgeable_bytes = volume_purgeable_bytes(disk.mount_point(), network);
+            let purgeable_bytes = if purgeable {
+                volume_purgeable_bytes(disk.mount_point(), network)
+            } else {
+                None
+            };
             VolumeInfo {
                 id: volume_id(&mount_key),
                 name: {
@@ -478,7 +492,10 @@ mod disk_identity {
     use super::{DiskIdentity, VolumeInfo};
     use plist::Value;
     use std::collections::HashMap;
+    use std::path::Path;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
 
     /// `diskutil list` costs about 30 ms and `diskutil info` about 100 ms per
     /// physical disk; both answers only change on a mount event.
@@ -490,21 +507,40 @@ mod disk_identity {
     }
 
     static DISKS: Mutex<Option<Disks>> = Mutex::new(None);
+    /// Bumped by every invalidation, so an answer computed across a mount
+    /// change is not stored over the newer state.
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+    /// How long one `diskutil` call may take; a stuck disk gives up its
+    /// identity instead of stalling every volume listing.
+    const DISKUTIL_TIMEOUT: Duration = Duration::from_secs(10);
 
     pub(super) fn invalidate() {
-        if let Ok(mut disks) = DISKS.lock() {
-            *disks = None;
-        }
-    }
-
-    pub(super) fn assign(volumes: &mut [VolumeInfo]) {
-        let mut guard = DISKS
+        let mut disks = DISKS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let disks = guard.get_or_insert_with(|| Disks {
-            whole: list_whole_disks(),
-            identities: HashMap::new(),
-        });
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+        *disks = None;
+    }
+
+    /// Fill each local volume's physical disk. `diskutil` runs with no lock
+    /// held; the cache is read before and updated after.
+    pub(super) fn assign(volumes: &mut [VolumeInfo]) {
+        let (generation, cached_whole, mut identities) = {
+            let disks = DISKS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                GENERATION.load(Ordering::Acquire),
+                disks.as_ref().map(|disks| disks.whole.clone()),
+                disks
+                    .as_ref()
+                    .map(|disks| disks.identities.clone())
+                    .unwrap_or_default(),
+            )
+        };
+        let listed = cached_whole.is_none();
+        let whole = cached_whole.unwrap_or_else(list_whole_disks);
 
         let mut targets: Vec<(usize, String)> = Vec::new();
         for (index, volume) in volumes.iter().enumerate() {
@@ -517,41 +553,51 @@ mod disk_identity {
             let Some(name) = device.strip_prefix("/dev/") else {
                 continue;
             };
-            let Some(whole) = disks
-                .whole
+            let Some(disk) = whole
                 .get(name)
                 .cloned()
                 .or_else(|| whole_disk_identifier(name))
             else {
                 continue;
             };
-            targets.push((index, whole));
+            targets.push((index, disk));
         }
 
         let mut missing: Vec<String> = Vec::new();
-        for (_, whole) in &targets {
-            if !disks.identities.contains_key(whole) && !missing.contains(whole) {
-                missing.push(whole.clone());
+        for (_, disk) in &targets {
+            if !identities.contains_key(disk) && !missing.contains(disk) {
+                missing.push(disk.clone());
             }
         }
-        if !missing.is_empty() {
-            let identified: Vec<(String, Option<DiskIdentity>)> = std::thread::scope(|scope| {
-                let handles: Vec<_> = missing
-                    .iter()
-                    .map(|disk| (disk.clone(), scope.spawn(move || identify(disk))))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|(disk, handle)| (disk, handle.join().unwrap_or(None)))
-                    .collect()
-            });
-            for (disk, identity) in identified {
-                disks.identities.insert(disk, identity);
-            }
-        }
+        let identified: Vec<(String, Option<DiskIdentity>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = missing
+                .iter()
+                .map(|disk| (disk.clone(), scope.spawn(move || identify(disk))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|(disk, handle)| (disk, handle.join().unwrap_or(None)))
+                .collect()
+        });
 
-        for (index, whole) in targets {
-            let Some(Some(identity)) = disks.identities.get(&whole) else {
+        if listed || !identified.is_empty() {
+            let mut disks = DISKS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if GENERATION.load(Ordering::Acquire) == generation {
+                let slot = disks.get_or_insert_with(|| Disks {
+                    whole: whole.clone(),
+                    identities: HashMap::new(),
+                });
+                for (disk, identity) in &identified {
+                    slot.identities.insert(disk.clone(), identity.clone());
+                }
+            }
+        }
+        identities.extend(identified);
+
+        for (index, disk) in targets {
+            let Some(Some(identity)) = identities.get(&disk) else {
                 continue;
             };
             volumes[index].disk_id.clone_from(&identity.id);
@@ -560,20 +606,23 @@ mod disk_identity {
         }
     }
 
+    /// Run `diskutil` with `args`, giving up after [`DISKUTIL_TIMEOUT`].
+    fn diskutil(args: &[&str]) -> Option<Value> {
+        use crate::runtimes::runner::{SystemTimedRunner, TimedRunner};
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let output = SystemTimedRunner
+            .run(Path::new("/usr/sbin/diskutil"), &args, DISKUTIL_TIMEOUT)
+            .ok()
+            .filter(|output| output.success)?;
+        plist::from_bytes::<Value>(output.stdout.as_bytes()).ok()
+    }
+
     /// The platform's device tree: every volume, snapshot, and partition with
     /// the physical disk it lives on.
     fn list_whole_disks() -> HashMap<String, String> {
-        let output = match std::process::Command::new("/usr/sbin/diskutil")
-            .args(["list", "-plist"])
-            .output()
-        {
-            Ok(output) if output.status.success() => output,
-            _ => return HashMap::new(),
-        };
-        let Ok(root) = plist::from_bytes::<Value>(&output.stdout) else {
-            return HashMap::new();
-        };
-        parse_whole_disks(&root)
+        diskutil(&["list", "-plist"])
+            .map(|root| parse_whole_disks(&root))
+            .unwrap_or_default()
     }
 
     fn parse_whole_disks(root: &Value) -> HashMap<String, String> {
@@ -682,16 +731,7 @@ mod disk_identity {
     }
 
     fn disk_info(identifier: &str) -> Option<plist::Dictionary> {
-        let output = std::process::Command::new("/usr/sbin/diskutil")
-            .args(["info", "-plist", identifier])
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        plist::from_bytes::<Value>(&output.stdout)
-            .ok()?
-            .into_dictionary()
+        diskutil(&["info", "-plist", identifier])?.into_dictionary()
     }
 
     /// The whole disk a device identifier belongs to: `disk3s1s1` → `disk3`.

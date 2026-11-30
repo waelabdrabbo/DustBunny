@@ -14,7 +14,7 @@ pub mod coverage;
 pub mod debloat;
 pub mod diff;
 #[cfg(target_os = "macos")]
-mod dir_bulk;
+pub mod dir_bulk;
 pub mod dir_win;
 pub mod disk_health;
 pub mod domain_cleaners;
@@ -25,6 +25,7 @@ pub mod filetypes;
 pub mod filter;
 pub mod index;
 pub mod macos_extensions;
+pub mod mount_table;
 pub mod paths;
 pub mod platform;
 pub mod reclaim;

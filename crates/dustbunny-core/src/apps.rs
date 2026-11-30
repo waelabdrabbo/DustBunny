@@ -566,9 +566,18 @@ pub fn finish_pending_sizes(
         }
         return;
     }
-    let measured = measure_paths(pending_paths);
     let mut by_path: HashMap<String, Option<u64>> = HashMap::with_capacity(pending_paths.len());
-    for (path, allocated) in pending_paths.iter().zip(measured) {
+    let mut uncached: Vec<PathBuf> = Vec::new();
+    for path in pending_paths {
+        match cache.get(path) {
+            Some(allocated) => {
+                by_path.insert(path.display().to_string(), Some(allocated));
+            }
+            None => uncached.push(path.clone()),
+        }
+    }
+    let measured = measure_paths(&uncached);
+    for (path, allocated) in uncached.iter().zip(measured) {
         if let Some(allocated) = allocated {
             cache.insert(path, allocated);
         }
@@ -631,6 +640,97 @@ pub fn measure_single_app(record: &mut InstalledAppRecord, cache: &mut AppSizeCa
     }
     recompute_totals(record);
     record.sizes_pending = false;
+}
+
+/// Bring one app's record up to date after an action changed it on disk:
+/// artifacts that are gone are dropped and the rest measured again. `None`
+/// when `uninstalled` and the app's bundle is gone, so the app leaves the
+/// list without the whole inventory being rebuilt.
+pub fn refresh_app_record(
+    mut record: InstalledAppRecord,
+    cache: &mut AppSizeCache,
+    uninstalled: bool,
+) -> Option<InstalledAppRecord> {
+    let install = record.install_path.trim();
+    if uninstalled && (install.is_empty() || std::fs::symlink_metadata(install).is_err()) {
+        return None;
+    }
+    let exists = |path: &str| std::fs::symlink_metadata(path).is_ok();
+    record.artifacts.retain_mut(|artifact| {
+        if artifact.members.is_empty() {
+            return exists(&artifact.path);
+        }
+        artifact.members.retain(|member| {
+            decode_path(member).is_some_and(|path| std::fs::symlink_metadata(path).is_ok())
+        });
+        !artifact.members.is_empty()
+    });
+    let singles: Vec<PathBuf> = record
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.members.is_empty())
+        .map(|artifact| PathBuf::from(&artifact.path))
+        .collect();
+    let mut sizes = measure_paths(&singles).into_iter();
+    for artifact in &mut record.artifacts {
+        if artifact.members.is_empty() {
+            let size = sizes.next().flatten();
+            if let Some(size) = size {
+                cache.insert(Path::new(&artifact.path), size);
+            }
+            artifact.allocated = size.unwrap_or(0);
+            artifact.unmeasured = size.is_none();
+        } else {
+            let members: Vec<PathBuf> = artifact
+                .members
+                .iter()
+                .filter_map(|m| decode_path(m))
+                .collect();
+            let sizes = measure_paths(&members);
+            artifact.unmeasured = sizes.iter().any(Option::is_none);
+            artifact.allocated = sizes
+                .iter()
+                .fold(0u64, |total, size| total.saturating_add(size.unwrap_or(0)));
+        }
+    }
+    recompute_totals(&mut record);
+    record.sizes_pending = false;
+    Some(record)
+}
+
+/// Copy the sizes a background pass measured into the current records,
+/// leaving any record the pass did not see, or that changed since, as it is.
+pub fn merge_measured_sizes(current: &mut [InstalledAppRecord], measured: &[InstalledAppRecord]) {
+    let by_id: HashMap<&str, &InstalledAppRecord> = measured
+        .iter()
+        .map(|record| (record.id.as_str(), record))
+        .collect();
+    for record in current.iter_mut() {
+        if !record.sizes_pending {
+            continue;
+        }
+        let Some(source) = by_id.get(record.id.as_str()) else {
+            continue;
+        };
+        let sizes: HashMap<&str, (u64, bool)> = source
+            .artifacts
+            .iter()
+            .map(|artifact| {
+                (
+                    artifact.path.as_str(),
+                    (artifact.allocated, artifact.unmeasured),
+                )
+            })
+            .collect();
+        for artifact in &mut record.artifacts {
+            if let Some(&(allocated, unmeasured)) = sizes.get(artifact.path.as_str()) {
+                artifact.allocated = allocated;
+                artifact.unmeasured = unmeasured;
+            }
+        }
+        recompute_totals(record);
+        record.sizes_pending = source.sizes_pending;
+    }
 }
 
 /// Re-check the live running and protected flags for one app without scanning
@@ -1760,7 +1860,7 @@ fn collect_macos_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
         .iter()
         .map(|bundle| (bundle.id.clone(), bundle.name.clone()))
         .collect();
-    let owners: Vec<MacOwner> = bundles.iter().map(MacOwner::new).collect();
+    let owners = MacOwners::new(bundles.iter().map(MacOwner::new).collect());
     let mut companions: Vec<Vec<AppArtifact>> = vec![Vec::new(); bundles.len()];
     let library = environment.library.as_deref();
     if let Some(library) = library {
@@ -2252,8 +2352,11 @@ fn collect_receipt_bom_artifacts(
             if path.extension().and_then(OsStr::to_str) != Some("bom") {
                 return None;
             }
-            let stem = path.file_stem().and_then(OsStr::to_str)?.to_owned();
-            if stem.to_ascii_lowercase().starts_with("com.apple.") {
+            let stem = path
+                .file_stem()
+                .and_then(OsStr::to_str)?
+                .to_ascii_lowercase();
+            if stem.starts_with("com.apple.") {
                 return None;
             }
             Some((stem, path))
@@ -2262,58 +2365,75 @@ fn collect_receipt_bom_artifacts(
     if bom_files.is_empty() {
         return;
     }
+    let mut receipts: Vec<(usize, &Path)> = Vec::new();
     for (index, bundle) in bundles.iter().enumerate() {
         let id_lower = bundle.id.to_ascii_lowercase();
         if id_lower.is_empty() || id_lower.starts_with("com.apple.") {
             continue;
         }
         for (stem, bom_path) in &bom_files {
-            let stem_lower = stem.to_ascii_lowercase();
-            let matches = stem_lower == id_lower
-                || stem_lower
+            let matches = *stem == id_lower
+                || stem
                     .strip_prefix(&id_lower)
                     .is_some_and(|rest| rest.starts_with('.'));
-            if !matches {
-                continue;
+            if matches {
+                receipts.push((index, bom_path.as_path()));
             }
-            let prefix = receipt_install_prefix(&bom_path.with_extension("plist"))
-                .unwrap_or_else(|| PathBuf::from("/"));
-            #[cfg(target_os = "macos")]
-            let Ok(output) = std::process::Command::new("/usr/bin/lsbom")
-                .args(["-f", "-l", "-s"])
-                .arg(bom_path)
-                .output()
-            else {
-                continue;
+        }
+    }
+    let runner = crate::runtimes::runner::system_timed_runner();
+    let listed = crate::runtimes::map_bounded(&receipts, |(_, bom_path)| {
+        receipt_paths(runner.as_ref(), bom_path)
+    });
+    for ((index, _), paths) in receipts.iter().zip(listed) {
+        for path in paths {
+            let kind = if path.starts_with("/Library/LaunchDaemons")
+                || path.starts_with("/Library/LaunchAgents")
+            {
+                AppArtifactKind::LaunchAgent
+            } else if path.starts_with("/Library/Caches") {
+                AppArtifactKind::Cache
+            } else if path.starts_with("/Library/Preferences") {
+                AppArtifactKind::Preferences
+            } else if path.starts_with("/Library/Application Support") {
+                AppArtifactKind::Support
+            } else {
+                AppArtifactKind::Other
             };
-            #[cfg(not(target_os = "macos"))]
-            let output: std::process::Output = continue;
-            if !output.status.success() {
-                continue;
+            push_artifact(&mut companions[*index], path, kind, Vec::new());
+            if let Some(last) = companions[*index].last_mut() {
+                last.default_selected = false;
             }
-            let paths = parse_lsbom_paths(&String::from_utf8_lossy(&output.stdout), &prefix);
-            for path in paths {
-                if !path.exists() {
-                    continue;
-                }
-                let kind = if path.starts_with("/Library/LaunchDaemons")
-                    || path.starts_with("/Library/LaunchAgents")
-                {
-                    AppArtifactKind::LaunchAgent
-                } else if path.starts_with("/Library/Caches") {
-                    AppArtifactKind::Cache
-                } else if path.starts_with("/Library/Preferences") {
-                    AppArtifactKind::Preferences
-                } else if path.starts_with("/Library/Application Support") {
-                    AppArtifactKind::Support
-                } else {
-                    AppArtifactKind::Other
-                };
-                push_artifact(&mut companions[index], path, kind, Vec::new());
-                if let Some(last) = companions[index].last_mut() {
-                    last.default_selected = false;
-                }
-            }
+        }
+    }
+}
+
+/// How long `lsbom` may read one receipt.
+const LSBOM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The installed top-level paths one receipt's bill of materials names that
+/// still exist.
+fn receipt_paths(
+    runner: &dyn crate::runtimes::runner::TimedRunner,
+    bom_path: &Path,
+) -> Vec<PathBuf> {
+    let prefix = receipt_install_prefix(&bom_path.with_extension("plist"))
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let args = [
+        "-f".to_owned(),
+        "-l".to_owned(),
+        "-s".to_owned(),
+        bom_path.display().to_string(),
+    ];
+    match runner.run(Path::new("/usr/bin/lsbom"), &args, LSBOM_TIMEOUT) {
+        Ok(output) if output.success => parse_lsbom_paths(&output.stdout, &prefix)
+            .into_iter()
+            .filter(|path| path.exists())
+            .collect(),
+        Ok(_) => Vec::new(),
+        Err(err) => {
+            tracing::debug!(?err, receipt = %bom_path.display(), "lsbom did not answer");
+            Vec::new()
         }
     }
 }
@@ -2345,7 +2465,7 @@ pub fn find_companions_for_trashed_app(
         version: None,
         path: trashed_path.to_path_buf(),
     };
-    let owners = vec![MacOwner::new(&bundle)];
+    let owners = MacOwners::new(vec![MacOwner::new(&bundle)]);
     let mut companions = vec![Vec::new()];
     if let Some(library) = environment.library.as_deref() {
         for directory in MAC_COMPANION_DIRS {
@@ -2832,22 +2952,15 @@ impl MacOwner {
     /// identity so a more specific owner wins.
     fn matches(
         &self,
-        entry: &str,
+        entry: &EntryKey,
         names: bool,
         vendor_folder: Option<&str>,
     ) -> Option<(CompanionMatch, usize)> {
-        let lower = entry.to_lowercase();
-        let stem = COMPANION_SUFFIXES
-            .iter()
-            .find_map(|suffix| lower.strip_suffix(suffix))
-            .unwrap_or(&lower);
-        let keys = [Some(stem), stem.rsplit_once('+').map(|(_, id)| id)];
-        let keys = keys.iter().flatten();
-        if keys.clone().any(|key| bundle_id_in_name(key, &self.id)) {
+        if entry.keys().any(|key| bundle_id_in_name(key, &self.id)) {
             return Some((CompanionMatch::Id, self.id.len()));
         }
         if self.id.matches('.').count() >= 2
-            && keys.clone().any(|key| {
+            && entry.keys().any(|key| {
                 key.strip_prefix(self.id.as_str())
                     .and_then(|rest| rest.chars().next())
                     .is_some_and(char::is_alphanumeric)
@@ -2855,25 +2968,25 @@ impl MacOwner {
         {
             return Some((CompanionMatch::IdPrefix, self.id.len()));
         }
-        if names && self.name.chars().count() >= 3 && self.names(stem) {
-            return Some((self.name_class(stem, &self.compact), self.name.len()));
+        if names && self.name.chars().count() >= 3 && self.names(&entry.stem, &entry.compact) {
+            return Some((self.name_class(entry, &self.compact), self.name.len()));
         }
         if names
             && vendor_folder.is_some()
             && vendor_folder == self.vendor.as_deref()
             && let Some(short) = &self.short
-            && compact_label(stem)
+            && entry
+                .compact
                 .strip_prefix(short.as_str())
                 .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphabetic()))
         {
-            return Some((self.name_class(stem, short), self.name.len()));
+            return Some((self.name_class(entry, short), self.name.len()));
         }
-        let components: Vec<&str> = stem.split('.').collect();
-        if components.len() >= 3
+        if let Some(component) = entry.second_component.as_deref()
             && let Some(keyword) = self
                 .keywords
                 .iter()
-                .find(|keyword| keyword.as_str() == components[1])
+                .find(|keyword| keyword.as_str() == component)
         {
             return Some((CompanionMatch::Name, keyword.len()));
         }
@@ -2884,9 +2997,9 @@ impl MacOwner {
     /// its name followed by the installed major version, as `App 30 Settings`
     /// for App 30.6 or `App2025.2.1` for App 2025.2. Another version, or a
     /// name followed by other words, stays a possible match.
-    fn name_class(&self, label: &str, base: &str) -> CompanionMatch {
-        let compact = compact_label(label);
-        let Some(rest) = compact.strip_prefix(base) else {
+    fn name_class(&self, entry: &EntryKey, base: &str) -> CompanionMatch {
+        let label = entry.stem.as_str();
+        let Some(rest) = entry.compact.strip_prefix(base) else {
             return CompanionMatch::Name;
         };
         if base.len() < 4 {
@@ -2911,7 +3024,8 @@ impl MacOwner {
 
     /// An entry named after the app, as `Vendor App 30 Settings` or with
     /// the spaces dropped, as `VendorApp2025.2`, but never `VendorAppKit`.
-    fn names(&self, label: &str) -> bool {
+    /// `compact` is `compact_label(label)`.
+    fn names(&self, label: &str, compact: &str) -> bool {
         if label == self.name
             || label
                 .strip_prefix(self.name.as_str())
@@ -2920,9 +3034,192 @@ impl MacOwner {
             return true;
         }
         self.compact.len() >= 4
-            && compact_label(label)
+            && compact
                 .strip_prefix(self.compact.as_str())
                 .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphabetic()))
+    }
+}
+
+/// One Library entry name, normalised once so every owner compares against
+/// the same lowercased stem instead of rebuilding it.
+struct EntryKey {
+    /// Lowercased, without a companion suffix such as `.plist`.
+    stem: String,
+    /// Where the bundle id after a `+` starts in `stem`, as in `TEAM+com.app`.
+    plus: Option<usize>,
+    compact: String,
+    /// The second dot-separated component when there are at least three.
+    second_component: Option<String>,
+}
+
+impl EntryKey {
+    fn new(entry: &str) -> Self {
+        let lower = entry.to_lowercase();
+        let stem = COMPANION_SUFFIXES
+            .iter()
+            .find_map(|suffix| lower.strip_suffix(suffix))
+            .unwrap_or(&lower)
+            .to_owned();
+        let plus = stem.rfind('+').map(|at| at + 1);
+        let compact = compact_label(&stem);
+        let mut components = stem.split('.');
+        let second_component = (stem.split('.').count() >= 3)
+            .then(|| components.nth(1).map(str::to_owned))
+            .flatten();
+        Self {
+            stem,
+            plus,
+            compact,
+            second_component,
+        }
+    }
+
+    /// The names an id can appear in: the whole stem and, after a `+`, the
+    /// part that follows it.
+    fn keys(&self) -> impl Iterator<Item = &str> + Clone {
+        std::iter::once(self.stem.as_str()).chain(self.plus.map(|at| &self.stem[at..]))
+    }
+}
+
+/// The installed bundles with lookups that narrow an entry to the owners that
+/// could match it, so a Library folder is not compared with every app.
+struct MacOwners {
+    owners: Vec<MacOwner>,
+    /// By the first two components of the id (`com.vendor`), or the whole id
+    /// when it has fewer.
+    by_id_prefix: HashMap<String, Vec<usize>>,
+    /// By the first three characters of the compact name.
+    by_name_prefix: HashMap<String, Vec<usize>>,
+    /// Owners whose name is long enough to match but whose compact name is
+    /// too short to index.
+    short_names: Vec<usize>,
+    by_vendor: HashMap<String, Vec<usize>>,
+    by_keyword: HashMap<String, Vec<usize>>,
+}
+
+fn char_prefix(text: &str, chars: usize) -> Option<&str> {
+    let end = text
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at);
+    (text[..end].chars().count() == chars).then(|| &text[..end])
+}
+
+fn id_prefix(id: &str) -> &str {
+    match id.match_indices('.').nth(1) {
+        Some((at, _)) => &id[..at],
+        None => id,
+    }
+}
+
+impl MacOwners {
+    fn new(owners: Vec<MacOwner>) -> Self {
+        let mut index = Self {
+            owners: Vec::new(),
+            by_id_prefix: HashMap::new(),
+            by_name_prefix: HashMap::new(),
+            short_names: Vec::new(),
+            by_vendor: HashMap::new(),
+            by_keyword: HashMap::new(),
+        };
+        for (at, owner) in owners.iter().enumerate() {
+            if !owner.id.is_empty() {
+                index
+                    .by_id_prefix
+                    .entry(id_prefix(&owner.id).to_owned())
+                    .or_default()
+                    .push(at);
+            }
+            if owner.name.chars().count() >= 3 {
+                match char_prefix(&owner.compact, 3) {
+                    Some(prefix) => index
+                        .by_name_prefix
+                        .entry(prefix.to_owned())
+                        .or_default()
+                        .push(at),
+                    None => index.short_names.push(at),
+                }
+            }
+            if let (Some(vendor), Some(_)) = (&owner.vendor, &owner.short) {
+                index.by_vendor.entry(vendor.clone()).or_default().push(at);
+            }
+            for keyword in &owner.keywords {
+                index
+                    .by_keyword
+                    .entry(keyword.clone())
+                    .or_default()
+                    .push(at);
+            }
+        }
+        index.owners = owners;
+        index
+    }
+
+    fn is_vendor(&self, folder: &str) -> bool {
+        self.owners
+            .iter()
+            .any(|owner| owner.vendor.as_deref() == Some(folder))
+    }
+
+    /// Every owner `MacOwner::matches` could accept for `entry`, in order.
+    fn candidates(&self, entry: &EntryKey, names: bool, vendor_folder: Option<&str>) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        for key in entry.keys() {
+            let starts = std::iter::once(0).chain(key.match_indices('.').map(|(at, _)| at + 1));
+            for start in starts {
+                let rest = &key[start..];
+                let one = rest.split('.').next().unwrap_or(rest);
+                for prefix in [one, id_prefix(rest)] {
+                    if let Some(owners) = self.by_id_prefix.get(prefix) {
+                        found.extend(owners);
+                    }
+                }
+            }
+        }
+        if names {
+            if let Some(prefix) = char_prefix(&entry.compact, 3)
+                && let Some(owners) = self.by_name_prefix.get(prefix)
+            {
+                found.extend(owners);
+            }
+            found.extend(&self.short_names);
+            if let Some(vendor) = vendor_folder
+                && let Some(owners) = self.by_vendor.get(vendor)
+            {
+                found.extend(owners);
+            }
+        }
+        if let Some(component) = entry.second_component.as_deref()
+            && let Some(owners) = self.by_keyword.get(component)
+        {
+            found.extend(owners);
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// Every owner tied for the strongest match of `entry`.
+    fn best(
+        &self,
+        entry: &EntryKey,
+        names: bool,
+        vendor_folder: Option<&str>,
+    ) -> Vec<(usize, (CompanionMatch, usize))> {
+        best_owners(
+            self.candidates(entry, names, vendor_folder)
+                .into_iter()
+                .map(|at| (at, &self.owners[at])),
+            |owner| owner.matches(entry, names, vendor_folder),
+        )
+    }
+}
+
+impl std::ops::Deref for MacOwners {
+    type Target = [MacOwner];
+
+    fn deref(&self) -> &[MacOwner] {
+        &self.owners
     }
 }
 
@@ -2992,7 +3289,7 @@ const MAC_SYSTEM_LIBRARY: &[&str] = &[
 fn collect_user_data(
     directory: &Path,
     dotted: bool,
-    owners: &[MacOwner],
+    owners: &MacOwners,
     companions: &mut [Vec<AppArtifact>],
 ) {
     let mut entries = directory_names(directory);
@@ -3014,15 +3311,13 @@ fn collect_user_data(
         if !dotted && !path.is_dir() {
             continue;
         }
-        for (index, owner) in owners.iter().enumerate() {
-            if owner.keywords.iter().any(|keyword| keyword == key) {
-                push_artifact(
-                    &mut companions[index],
-                    path.clone(),
-                    AppArtifactKind::UserData,
-                    Vec::new(),
-                );
-            }
+        for &index in owners.by_keyword.get(key).into_iter().flatten() {
+            push_artifact(
+                &mut companions[index],
+                path.clone(),
+                AppArtifactKind::UserData,
+                Vec::new(),
+            );
         }
     }
 }
@@ -3030,7 +3325,7 @@ fn collect_user_data(
 fn collect_companions(
     directory: &Path,
     profile: &MacCompanionDir,
-    owners: &[MacOwner],
+    owners: &MacOwners,
     companions: &mut [Vec<AppArtifact>],
 ) {
     let mut entries = directory_names(directory);
@@ -3039,9 +3334,7 @@ fn collect_companions(
         let path = directory.join(&entry);
         if profile.names && path.is_dir() {
             let lower = entry.to_lowercase();
-            let is_vendor = owners
-                .iter()
-                .any(|owner| owner.vendor.as_deref() == Some(lower.as_str()));
+            let is_vendor = owners.is_vendor(&lower);
             let is_own_folder = owners.iter().any(|owner| {
                 owner.vendor.as_deref() == Some(lower.as_str()) && owner.name == lower
             });
@@ -3052,10 +3345,7 @@ fn collect_companions(
                     names: true,
                 };
                 for child in directory_names(&path) {
-                    if owners
-                        .iter()
-                        .any(|owner| owner.vendor.as_deref() == Some(child.to_lowercase().as_str()))
-                    {
+                    if owners.is_vendor(&child.to_lowercase()) {
                         continue;
                     }
                     attach_companion(&path, &child, &nested, Some(&lower), owners, companions);
@@ -3072,12 +3362,10 @@ fn attach_companion(
     entry: &str,
     profile: &MacCompanionDir,
     vendor_folder: Option<&str>,
-    owners: &[MacOwner],
+    owners: &MacOwners,
     companions: &mut [Vec<AppArtifact>],
 ) {
-    let found = best_owners(owners, |owner| {
-        owner.matches(entry, profile.names, vendor_folder)
-    });
+    let found = owners.best(&EntryKey::new(entry), profile.names, vendor_folder);
     let Some(&(_, best)) = found.first() else {
         return;
     };
@@ -3102,13 +3390,11 @@ fn attach_companion(
 }
 
 /// Every owner tied for the strongest match, strongest first.
-fn best_owners(
-    owners: &[MacOwner],
+fn best_owners<'a>(
+    owners: impl Iterator<Item = (usize, &'a MacOwner)>,
     rank: impl Fn(&MacOwner) -> Option<(CompanionMatch, usize)>,
 ) -> Vec<(usize, (CompanionMatch, usize))> {
     let found: Vec<(usize, (CompanionMatch, usize))> = owners
-        .iter()
-        .enumerate()
         .filter_map(|(index, owner)| Some((index, rank(owner)?)))
         .collect();
     let Some(best) = found.iter().map(|(_, rank)| *rank).max() else {
@@ -3180,7 +3466,7 @@ fn crash_process(file: &str) -> Option<&str> {
 /// carries, such as `App Helper (Renderer)` for `App`.
 fn collect_crash_reports(
     directory: &Path,
-    owners: &[MacOwner],
+    owners: &MacOwners,
     companions: &mut [Vec<AppArtifact>],
 ) {
     let mut groups: std::collections::BTreeMap<(usize, String), Vec<PathBuf>> =
@@ -3190,8 +3476,15 @@ fn collect_crash_reports(
             continue;
         };
         let lower = process.to_lowercase();
-        let found = best_owners(owners, |owner| {
-            (owner.name.chars().count() >= 3 && owner.names(&lower))
+        let compact = compact_label(&lower);
+        let candidates = char_prefix(&compact, 3)
+            .and_then(|prefix| owners.by_name_prefix.get(prefix))
+            .into_iter()
+            .flatten()
+            .chain(&owners.short_names)
+            .map(|&at| (at, &owners[at]));
+        let found = best_owners(candidates, |owner| {
+            (owner.name.chars().count() >= 3 && owner.names(&lower, &compact))
                 .then_some((CompanionMatch::Name, owner.name.len()))
         });
         for (index, _) in found {
@@ -3216,13 +3509,13 @@ fn collect_crash_reports(
 /// bundle id, grouped into one row per app.
 fn collect_temp_files(
     directory: &Path,
-    owners: &[MacOwner],
+    owners: &MacOwners,
     bundles: &[MacBundle],
     companions: &mut [Vec<AppArtifact>],
 ) {
     let mut groups: Vec<(Vec<PathBuf>, bool)> = vec![(Vec::new(), true); owners.len()];
     for entry in directory_names(directory) {
-        let found = best_owners(owners, |owner| owner.matches(&entry, false, None));
+        let found = owners.best(&EntryKey::new(&entry), false, None);
         for (index, (rank, _)) in found {
             groups[index].0.push(directory.join(&entry));
             groups[index].1 &= rank == CompanionMatch::Id;
@@ -3858,11 +4151,7 @@ fn decode_path(encoded: &str) -> Option<PathBuf> {
 }
 
 fn measure_paths(paths: &[PathBuf]) -> Vec<Option<u64>> {
-    let workers = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(4)
-        .clamp(1, 8);
-    map_bounded(paths, workers, |path| readable_size(path))
+    crate::runtimes::map_bounded(paths, |path| readable_size(path))
 }
 
 /// The allocated size of a path, or `None` when it is a folder macOS will
@@ -3872,38 +4161,7 @@ fn readable_size(path: &Path) -> Option<u64> {
     if is_dir && std::fs::read_dir(path).is_err() {
         return None;
     }
-    Some(allocated_size(path))
-}
-
-fn map_bounded<T, R>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R>
-where
-    T: Sync,
-    R: Send,
-{
-    if items.is_empty() {
-        return Vec::new();
-    }
-    let workers = workers.clamp(1, items.len());
-    let chunk = items.len().div_ceil(workers);
-    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
-    std::thread::scope(|scope| {
-        let mut slot_chunks = slots.chunks_mut(chunk);
-        for item_chunk in items.chunks(chunk) {
-            let Some(slot_chunk) = slot_chunks.next() else {
-                break;
-            };
-            let work = &work;
-            scope.spawn(move || {
-                for (item, slot) in item_chunk.iter().zip(slot_chunk.iter_mut()) {
-                    *slot = Some(work(item));
-                }
-            });
-        }
-    });
-    slots
-        .into_iter()
-        .map(|slot| slot.expect("every measured slot is filled"))
-        .collect()
+    Some(crate::runtimes::tree_allocated(path))
 }
 
 pub(crate) fn allocated_size(path: &Path) -> u64 {
@@ -4026,14 +4284,22 @@ fn read_bundle(path: &Path) -> Option<MacBundle> {
     })
 }
 
+/// Whether `id` is one or more whole dot-separated components of `name`.
 fn bundle_id_in_name(name: &str, id: &str) -> bool {
     if id.is_empty() || name.is_empty() {
         return false;
     }
-    name == id
-        || name.starts_with(&format!("{id}."))
-        || name.ends_with(&format!(".{id}"))
-        || name.contains(&format!(".{id}."))
+    let bytes = name.as_bytes();
+    let mut from = 0;
+    while let Some(found) = name[from..].find(id) {
+        let at = from + found;
+        let end = at + id.len();
+        if (at == 0 || bytes[at - 1] == b'.') && (end == bytes.len() || bytes[end] == b'.') {
+            return true;
+        }
+        from = at + name[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
 }
 
 fn directory_names(directory: &Path) -> Vec<String> {
@@ -4118,44 +4384,79 @@ fn parse_mdls_plist(bytes: &[u8]) -> Vec<SpotlightBundleMeta> {
 fn spotlight_bundle_metadata(paths: &[PathBuf]) -> HashMap<String, SpotlightBundleMeta> {
     #[cfg(target_os = "macos")]
     {
-        let mut results = HashMap::with_capacity(paths.len());
-        const CHUNK_SIZE: usize = 200;
-        for chunk in paths.chunks(CHUNK_SIZE) {
-            if chunk.is_empty() {
-                continue;
-            }
-            let Ok(output) = std::process::Command::new("mdls")
-                .args([
-                    "-name",
-                    "kMDItemLastUsedDate",
-                    "-name",
-                    "kMDItemPhysicalSize",
-                    "-plist",
-                    "-",
-                ])
-                .args(chunk)
-                .output()
-            else {
-                continue;
-            };
-            if !output.status.success() {
-                continue;
-            }
-            let parsed = parse_mdls_plist(&output.stdout);
-            if parsed.len() != chunk.len() {
-                continue;
-            }
-            for (path, meta) in chunk.iter().zip(parsed) {
-                results.insert(path.display().to_string(), meta);
-            }
-        }
-        results
+        let runner = crate::runtimes::runner::system_timed_runner();
+        spotlight_metadata_with(runner.as_ref(), paths)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = paths;
         HashMap::new()
     }
+}
+
+/// How long one `mdls` call may take before its chunk is given up.
+#[cfg(target_os = "macos")]
+const MDLS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Spotlight metadata for `paths`, asked in chunks that run side by side.
+#[cfg(target_os = "macos")]
+fn spotlight_metadata_with(
+    runner: &dyn crate::runtimes::runner::TimedRunner,
+    paths: &[PathBuf],
+) -> HashMap<String, SpotlightBundleMeta> {
+    const CHUNK_SIZE: usize = 200;
+    let chunks: Vec<&[PathBuf]> = paths.chunks(CHUNK_SIZE).collect();
+    crate::runtimes::map_bounded(&chunks, |chunk| mdls_chunk(runner, chunk))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// One `mdls` call for `chunk`. A reply that does not account for every path
+/// cannot be lined up with them, so the chunk is split and each half asked
+/// again; only a single path that still fails is left without metadata.
+#[cfg(target_os = "macos")]
+fn mdls_chunk(
+    runner: &dyn crate::runtimes::runner::TimedRunner,
+    chunk: &[PathBuf],
+) -> Vec<(String, SpotlightBundleMeta)> {
+    if chunk.is_empty() {
+        return Vec::new();
+    }
+    let mut args: Vec<String> = [
+        "-name",
+        "kMDItemLastUsedDate",
+        "-name",
+        "kMDItemPhysicalSize",
+        "-plist",
+        "-",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    args.extend(chunk.iter().map(|path| path.display().to_string()));
+    let parsed = match runner.run(Path::new("/usr/bin/mdls"), &args, MDLS_TIMEOUT) {
+        Ok(output) if output.success => parse_mdls_plist(output.stdout.as_bytes()),
+        Ok(_) => Vec::new(),
+        Err(err) => {
+            tracing::debug!(?err, paths = chunk.len(), "mdls did not answer");
+            return Vec::new();
+        }
+    };
+    if parsed.len() == chunk.len() {
+        return chunk
+            .iter()
+            .map(|path| path.display().to_string())
+            .zip(parsed)
+            .collect();
+    }
+    if chunk.len() == 1 {
+        return Vec::new();
+    }
+    let (left, right) = chunk.split_at(chunk.len() / 2);
+    let mut found = mdls_chunk(runner, left);
+    found.extend(mdls_chunk(runner, right));
+    found
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4612,6 +4913,50 @@ mod tests {
             .iter()
             .find(|record| record.id == id)
             .unwrap_or_else(|| panic!("missing app {id}"))
+    }
+
+    #[test]
+    fn refreshing_one_app_drops_what_is_gone_and_removes_an_uninstalled_app() {
+        let dir = TempDir::new("mac-refresh");
+        let applications = dir.join(&["Applications"]);
+        write_app(&applications, "MailMate", "com.acme.mailmate");
+        let library = dir.join(&["Library"]);
+        let support = library
+            .join("Application Support")
+            .join("com.acme.mailmate");
+        write_file(&support.join("data.bin"), 8192);
+        let caches = library.join("Caches").join("com.acme.mailmate");
+        write_file(&caches.join("cache.bin"), 8192);
+
+        let records = list_apps_with(&mac_environment(dir.path()));
+        let record = find(&records, "com.acme.mailmate").clone();
+        assert!(
+            record
+                .artifacts
+                .iter()
+                .any(|a| a.path == caches.display().to_string())
+        );
+
+        std::fs::remove_dir_all(&caches).unwrap();
+        let mut cache = AppSizeCache::default();
+        let refreshed =
+            refresh_app_record(record.clone(), &mut cache, false).expect("still installed");
+        assert!(
+            !refreshed
+                .artifacts
+                .iter()
+                .any(|a| a.path == caches.display().to_string())
+        );
+        let support_artifact = refreshed
+            .artifacts
+            .iter()
+            .find(|a| a.path == support.display().to_string())
+            .expect("support folder kept");
+        assert!(support_artifact.allocated >= 8192);
+        assert!(refreshed.total_bytes > 0 || refreshed.review_bytes > 0);
+
+        std::fs::remove_dir_all(&record.install_path).unwrap();
+        assert!(refresh_app_record(record, &mut cache, true).is_none());
     }
 
     #[test]
@@ -5529,6 +5874,124 @@ mod tests {
             "com.acme.app"
         ));
         assert!(!bundle_id_in_name("", "com.acme.app"));
+        assert!(
+            bundle_id_in_name("xa.a.a", "a.a"),
+            "overlapping occurrences"
+        );
+        assert!(bundle_id_in_name("café.com.acme.app", "com.acme.app"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mdls_splits_a_chunk_whose_reply_does_not_line_up() {
+        use crate::debloat::runner::CommandOutput;
+        use crate::runtimes::runner::TimedRunner;
+
+        struct FakeMdls;
+        impl TimedRunner for FakeMdls {
+            fn run(
+                &self,
+                _program: &Path,
+                args: &[String],
+                _timeout: std::time::Duration,
+            ) -> crate::Result<CommandOutput> {
+                let paths = &args[6..];
+                let answered = paths.iter().filter(|path| !path.contains("broken"));
+                let mut body =
+                    String::from("<?xml version=\"1.0\"?><plist version=\"1.0\"><array>");
+                for _ in answered {
+                    body.push_str(
+                        "<dict><key>kMDItemPhysicalSize</key><integer>4096</integer></dict>",
+                    );
+                }
+                body.push_str("</array></plist>");
+                Ok(CommandOutput {
+                    success: true,
+                    code: 0,
+                    stdout: body,
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let mut paths: Vec<PathBuf> = (0..450)
+            .map(|index| PathBuf::from(format!("/Applications/App{index}.app")))
+            .collect();
+        paths[7] = PathBuf::from("/Applications/broken.app");
+        let found = spotlight_metadata_with(&FakeMdls, &paths);
+        assert_eq!(found.len(), 449);
+        assert!(!found.contains_key("/Applications/broken.app"));
+        assert_eq!(
+            found
+                .get("/Applications/App300.app")
+                .and_then(|meta| meta.physical_size),
+            Some(4096)
+        );
+    }
+
+    #[test]
+    fn indexed_owner_lookup_matches_comparing_every_owner() {
+        let bundle = |id: &str, name: &str, version: Option<&str>| MacBundle {
+            path: PathBuf::from(format!("/Applications/{name}.app")),
+            id: id.to_owned(),
+            name: name.to_owned(),
+            version: version.map(str::to_owned),
+        };
+        let bundles = [
+            bundle("com.acme.app", "Acme App", Some("30.6")),
+            bundle("com.acme.app.helper", "Acme Helper", None),
+            bundle("com.acme.studio", "Acme Studio", Some("2025.2")),
+            bundle("com.jetbrains.intellij", "IntelliJ IDEA", Some("2025.2.1")),
+            bundle("org.videolan.vlc", "VLC", Some("3.0")),
+            bundle("io.ab", "Ab", None),
+            bundle("solo", "X-Y", None),
+            bundle("com.vendor.writer", "Vendor Writer", Some("4")),
+            bundle("net.tool.zipper", "Zipper Pro", None),
+        ];
+        let owners = MacOwners::new(bundles.iter().map(MacOwner::new).collect());
+        let entries = [
+            "com.acme.app",
+            "com.acme.app.plist",
+            "com.acme.appx",
+            "group.com.acme.app",
+            "TEAM+com.acme.app.helper",
+            "ABCDE.com.acme.studio.savedState",
+            "Acme App",
+            "Acme App 30 Settings",
+            "AcmeApp2025.2",
+            "Acme Studio",
+            "IntelliJIdea2025.2",
+            "IntelliJ IDEA",
+            "VLC",
+            "org.videolan.vlc.plist",
+            "x.vlc.y",
+            "solo",
+            "solo.cache",
+            "X-Y",
+            "Writer 4",
+            "Writer",
+            "com.zipper.thing",
+            "x.intellij.y",
+            "Ab",
+            "io.ab",
+            "unrelated",
+            "Zipper Pro.binarycookies",
+        ];
+        for entry in entries {
+            let key = EntryKey::new(entry);
+            for names in [true, false] {
+                for vendor in [None, Some("vendor"), Some("acme")] {
+                    let every = best_owners(owners.iter().enumerate(), |owner| {
+                        owner.matches(&key, names, vendor)
+                    });
+                    assert_eq!(
+                        owners.best(&key, names, vendor),
+                        every,
+                        "{entry} names={names} vendor={vendor:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

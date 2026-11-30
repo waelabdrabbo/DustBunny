@@ -11,8 +11,8 @@ use dustbunny_core::Error;
 use dustbunny_core::apps::{
     AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
     discover_apps_fast, execute_app_action, execute_app_actions_batch, finish_pending_sizes,
-    list_apps, list_apps_with, measure_single_app, plan_app_action, quit_app, refresh_app_status,
-    uninstall_homebrew_cask,
+    list_apps, list_apps_with, measure_single_app, plan_app_action, quit_app, refresh_app_record,
+    refresh_app_status, uninstall_homebrew_cask,
 };
 use dustbunny_core::automation::{
     HygieneRule, HygieneRulePreview, HygieneRuleRunResult, evaluate_hygiene_rule,
@@ -20,11 +20,10 @@ use dustbunny_core::automation::{
 };
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
-    CleanupSummaryRecord, CleanupThresholds, DuplicateOptions, SafetyLevel,
-    apply_structural_clutter, clear_summary, delete_paths_permanently,
-    plan_from_nodes_with_protected, read_journal_page, read_summary,
-    scan_tree_for_cleanup_with_thresholds, summarize_journal, trash_paths,
-    validate_path_for_cleanup_with_protected, write_summary,
+    CleanupSummaryRecord, CleanupThresholds, CleanupValidator, DuplicateOptions, SafetyLevel,
+    TrashProgress, apply_structural_clutter, clear_summary, delete_paths_permanently,
+    plan_from_selection, read_journal_page, read_summary, scan_tree_for_cleanup_with_thresholds,
+    select_plan_nodes, summarize_journal, trash_paths_with_progress, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
@@ -36,15 +35,16 @@ use dustbunny_core::duplicates::{
     DeduplicateMode, DuplicateCandidates, DuplicateKeepRule, DuplicatePhase, DuplicateProgress,
     DuplicateScanResult, SimilarMediaOptions, ZeroLossDeduplicateResult, apply_keep_rule,
     collect_candidates_for_env, deduplicate_group_zero_loss, is_similar_extension,
-    scan_groups_with_options, structural_clutter, thumbnail_data_url,
+    prune_removed_members, scan_groups_with_options, structural_clutter, thumbnail_data_url,
 };
 use dustbunny_core::export::{
-    ExportFormat, ExportOptions, ExportStats, export_cleanup_report, export_comparison,
-    export_scan_tree,
+    ExportFormat, ExportOptions, ExportStats, collect_scan_export, export_cleanup_report,
+    export_comparison, write_scan_export,
 };
 use dustbunny_core::filetypes::{
-    ExtSubtreeTotals, ExtensionBreakdown, ExtensionFilesPage, compute_ext_subtree_totals,
-    group_files_by_extension, list_extension_files, summarize_extensions,
+    ExtSubtreeTotals, ExtensionBreakdown, ExtensionFilesPage, ExtensionGroupFiles,
+    compute_ext_subtree_totals, extension_file_ids, extension_files_page, group_files_by_extension,
+    summarize_extensions,
 };
 use dustbunny_core::index::{IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
@@ -166,7 +166,7 @@ pub struct AppInfo {
     pub window_material: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Totals {
     pub logical: u64,
     pub allocated: u64,
@@ -892,12 +892,16 @@ pub async fn index_search(
     off_thread("index search", move || {
         let state = app.state::<AppState>();
         let limit = limit.unwrap_or(100).clamp(1, 500);
+        let generation = state.index_search_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let data = crate::index_live::ensure_loaded(&state)?;
         let tree = data
             .tree
             .read()
             .map_err(|_| ApiError::from("index tree lock poisoned".to_owned()))?;
-        Ok(dustbunny_core::search::search_tree(&tree, &query, limit))
+        dustbunny_core::search::search_tree_until(&tree, &query, limit, false, &|| {
+            state.index_search_generation.load(Ordering::Acquire) != generation
+        })
+        .ok_or_else(superseded)
     })
     .await
 }
@@ -1608,6 +1612,9 @@ fn start_scan(
             Arc::new(prepare_scan(ScanRequest::new(roots).with_options(options))?)
         }
     };
+    if let Some(running) = running_scan_like(state, &prepared) {
+        return Ok(summary_from_view(&running, false));
+    }
     state.stop_all_live();
     let view = Arc::new(ScanView::active(Arc::clone(&prepared)));
     state.remember(Arc::clone(&view));
@@ -1710,6 +1717,41 @@ fn start_scan(
         return Err(ApiError::from(message));
     }
     Ok(summary_from_view(&view, false))
+}
+
+/// A scan still running over the same source, roots and listing options, so a
+/// second request for it joins that run instead of walking the disk again.
+fn running_scan_like(
+    state: &AppState,
+    prepared: &dustbunny_core::scan::PreparedScan,
+) -> Option<Arc<ScanView>> {
+    let roots: Vec<&Path> = prepared
+        .roots
+        .iter()
+        .map(|root| root.path.as_path())
+        .collect();
+    let scans = state.scans.lock().ok()?;
+    scans
+        .values()
+        .find(|view| {
+            if view.status() != ScanStatus::Scanning {
+                return false;
+            }
+            let Some(running) = view.prepared.lock().ok().and_then(|slot| slot.clone()) else {
+                return false;
+            };
+            running.origin == prepared.origin
+                && running.options.include_hidden == prepared.options.include_hidden
+                && running.options.cross_filesystems == prepared.options.cross_filesystems
+                && running.options.privileged == prepared.options.privileged
+                && running.options.exclude_patterns == prepared.options.exclude_patterns
+                && running
+                    .roots
+                    .iter()
+                    .map(|root| root.path.as_path())
+                    .eq(roots.iter().copied())
+        })
+        .cloned()
 }
 
 fn ssh_probe_error(probe: SshProbe) -> ApiError {
@@ -1833,6 +1875,30 @@ pub async fn scan_get(app: AppHandle, scan_id: String) -> ApiResult<ScanSummary>
     .await
 }
 
+/// The scans still walking their roots, so other pages can show them.
+#[tauri::command]
+pub async fn scans_running(app: AppHandle) -> ApiResult<Vec<ScanSummary>> {
+    off_thread("running scans", move || {
+        let state = app.state::<AppState>();
+        let views: Vec<Arc<ScanView>> = state
+            .scans
+            .lock()
+            .map(|scans| {
+                scans
+                    .values()
+                    .filter(|view| view.status() == ScanStatus::Scanning)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(views
+            .iter()
+            .map(|view| summary_from_view(view, false))
+            .collect())
+    })
+    .await
+}
+
 #[cfg(feature = "e2e-testing")]
 static LAYOUT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1879,40 +1945,19 @@ pub async fn scan_get_extensions(
         let view = state.get_or_load(&scan_id)?;
         let by_logical = metric.as_deref() == Some("logical");
         let limit = limit.unwrap_or(200);
-        let rev = view.revision();
-        let focus = {
-            let tree = view
-                .tree
-                .read()
-                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-            tree.fit_to_root(focus)
-        };
-        if let Ok(cache) = view.ext_summary_cache.lock()
-            && cache.0 == rev
-            && let Some(hit) = cache.1.get(&(focus, by_logical, limit))
-        {
-            return Ok(hit.clone());
-        }
-        let breakdown = {
-            let tree = view
-                .tree
-                .read()
-                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-            summarize_extensions(&tree, focus, by_logical, limit)
-        };
-        if let Ok(mut cache) = view.ext_summary_cache.lock() {
-            if cache.0 != rev {
-                cache.0 = rev;
-                cache.1.clear();
-            }
-            if cache.1.len() >= 16 {
-                cache.1.clear();
-            }
-            cache
-                .1
-                .insert((focus, by_logical, limit), breakdown.clone());
-        }
-        Ok(breakdown)
+        let rev = view.cache_revision();
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        let focus = tree.fit_to_root(focus);
+        Ok(cached(
+            &view.ext_summary_cache,
+            rev,
+            (focus, by_logical, limit),
+            16,
+            || summarize_extensions(&tree, focus, by_logical, limit),
+        ))
     })
     .await
 }
@@ -1940,15 +1985,34 @@ pub async fn scan_get_extension_files(
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
         let focus = tree.fit_to_root(focus);
         let by_logical = metric.as_deref() == Some("logical");
-        Ok(list_extension_files(
+        let sort = sort.unwrap_or_else(|| "size".to_owned());
+        let filter = filter
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let ext_key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        let matched = cached(
+            &view.ext_files_cache,
+            view.cache_revision(),
+            (focus, ext_key, sort.clone(), by_logical, filter.clone()),
+            16,
+            || {
+                Arc::new(extension_file_ids(
+                    &tree,
+                    focus,
+                    &ext,
+                    &sort,
+                    by_logical,
+                    filter.as_deref(),
+                    posix,
+                ))
+            },
+        );
+        Ok(extension_files_page(
             &tree,
             focus,
-            &ext,
-            sort.as_deref().unwrap_or("size"),
-            by_logical,
+            &matched,
             offset.unwrap_or(0),
             limit.unwrap_or(100),
-            filter.as_deref(),
             posix,
         ))
     })
@@ -1968,6 +2032,43 @@ pub fn dev_layout_calls() -> ApiResult<u64> {
     {
         Ok(0)
     }
+}
+
+/// A long read gave up because a newer request of the same kind replaced it.
+fn superseded() -> ApiError {
+    ApiError {
+        code: "superseded".to_owned(),
+        message: "a newer request replaced this one".to_owned(),
+    }
+}
+
+/// Look `key` up in a revision-keyed cache, computing and keeping it on a miss.
+/// Without a revision the result is computed and not kept.
+fn cached<K: Eq + std::hash::Hash, V: Clone>(
+    slot: &Mutex<(u64, std::collections::HashMap<K, V>)>,
+    revision: Option<u64>,
+    key: K,
+    capacity: usize,
+    compute: impl FnOnce() -> V,
+) -> V {
+    let Some(revision) = revision else {
+        return compute();
+    };
+    if let Ok(cache) = slot.lock()
+        && cache.0 == revision
+        && let Some(hit) = cache.1.get(&key)
+    {
+        return hit.clone();
+    }
+    let value = compute();
+    if let Ok(mut cache) = slot.lock() {
+        if cache.0 != revision || cache.1.len() >= capacity {
+            cache.0 = revision;
+            cache.1.clear();
+        }
+        cache.1.insert(key, value.clone());
+    }
+    value
 }
 
 /// A running scan rebuilds the chart every few hundred milliseconds. A few
@@ -2010,32 +2111,14 @@ fn scan_layout(
     };
     let mut truncated = false;
     let focus_node = if let Some(ext) = ext_filter.as_deref() {
-        let rev = view.revision();
         let ext_key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
-        let cached_totals = view.ext_totals_cache.lock().ok().and_then(|cache| {
-            if cache.0 == rev {
-                cache.1.get(&(focus, ext_key.clone())).cloned()
-            } else {
-                None
-            }
-        });
-        let ext_totals = match cached_totals {
-            Some(hit) => hit,
-            None => {
-                let computed = Arc::new(compute_ext_subtree_totals(&tree, focus, ext));
-                if let Ok(mut cache) = view.ext_totals_cache.lock() {
-                    if cache.0 != rev {
-                        cache.0 = rev;
-                        cache.1.clear();
-                    }
-                    if cache.1.len() >= 8 {
-                        cache.1.clear();
-                    }
-                    cache.1.insert((focus, ext_key), Arc::clone(&computed));
-                }
-                computed
-            }
-        };
+        let ext_totals = cached(
+            &view.ext_totals_cache,
+            view.cache_revision(),
+            (focus, ext_key),
+            8,
+            || Arc::new(compute_ext_subtree_totals(&tree, focus, ext)),
+        );
         build_ext_layout_node(
             &tree,
             focus,
@@ -2047,12 +2130,20 @@ fn scan_layout(
             &ext_totals,
         )
     } else if group_by.as_deref() == Some("extension") {
+        let top = if depth >= 2 { max_children } else { 0 };
+        let groups = cached(
+            &view.ext_groups_cache,
+            view.cache_revision(),
+            (focus, by_logical, top),
+            8,
+            || Arc::new(group_files_by_extension(&tree, focus, by_logical, top)),
+        );
         build_extensions_overview_layout_node(
             &tree,
             focus,
+            &groups,
             depth,
             max_children,
-            by_logical,
             &mut budget,
             &mut truncated,
         )
@@ -2176,6 +2267,21 @@ fn scan_children(
         Some("mtime") => ChildSort::MtimeDesc,
         _ => ChildSort::AllocatedDesc,
     };
+    let filter = filter
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let first_page =
+        offset.unwrap_or(0) == 0 && tree.child_count(node) <= limit.unwrap_or(200).clamp(1, 500);
+    let ordered = match view.cache_revision() {
+        Some(revision) if !first_page && tree.is_dir(node) => Some(cached(
+            &view.children_cache,
+            Some(revision),
+            (node, sort, filter.clone()),
+            32,
+            || Arc::new(ordered_children(&tree, node, sort, filter.as_deref())),
+        )),
+        _ => None,
+    };
     children_page(
         &tree,
         &view.id,
@@ -2184,8 +2290,26 @@ fn scan_children(
         offset,
         limit,
         filter.as_deref(),
+        ordered.as_deref().map(Vec::as_slice),
         view.is_remote(),
     )
+}
+
+/// Every live child of `node` in `sort` order, narrowed to names containing
+/// `filter` when one is given.
+fn ordered_children(
+    tree: &Tree,
+    node: NodeId,
+    sort: ChildSort,
+    filter: Option<&str>,
+) -> Vec<NodeId> {
+    match filter {
+        Some(filter) => {
+            tree.filtered_children_page(node, sort, filter, usize::MAX)
+                .0
+        }
+        None => tree.children_sorted(node, sort),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2197,6 +2321,7 @@ fn children_page(
     offset: Option<usize>,
     limit: Option<usize>,
     filter: Option<&str>,
+    ordered: Option<&[NodeId]>,
     posix: bool,
 ) -> ApiResult<ChildrenPage> {
     if node as usize >= tree.nodes.len() || tree.nodes[node as usize].dead {
@@ -2206,13 +2331,18 @@ fn children_page(
     let offset = offset.unwrap_or(0);
     let limit = limit.unwrap_or(200).clamp(1, 500);
     // An unfiltered page needs the best `offset + limit` rows, not every row of
-    // the folder ordered; a filter still has to look at all of them.
-    let (ids, total) = match filter {
-        Some(filter) => {
+    // the folder ordered; a filter still has to look at all of them. A cached
+    // ordering serves any page by slicing.
+    let (ids, total) = match (ordered, filter) {
+        (Some(ordered), _) => {
+            let end = offset.saturating_add(limit).min(ordered.len());
+            (ordered[..end].to_vec(), ordered.len())
+        }
+        (None, Some(filter)) => {
             let end = offset.saturating_add(limit);
             tree.filtered_children_page(node, sort, filter, end)
         }
-        None => {
+        (None, None) => {
             let total = tree.child_count(node);
             let end = offset.saturating_add(limit).min(total);
             (tree.top_children(node, sort, end), total)
@@ -2441,13 +2571,16 @@ pub async fn scan_export(
         let view = state.get_or_load(&scan_id)?;
         let meta = view.meta.lock().ok().and_then(|slot| slot.clone());
         let posix = view.is_remote();
+        let export = {
+            let tree = view
+                .tree
+                .read()
+                .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+            collect_scan_export(&tree, posix, &options)
+        };
         let file =
             std::fs::File::create(&dest_path).map_err(|err| ApiError::from(Error::Io(err)))?;
-        let tree = view
-            .tree
-            .read()
-            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-        export_scan_tree(&tree, meta.as_ref(), posix, &options, file, &dest_path)
+        write_scan_export(&export, meta.as_ref(), &options, file, &dest_path)
             .map_err(ApiError::from)
     })
     .await
@@ -3099,18 +3232,18 @@ fn cleanup_plan(state: &AppState, request: CleanupPreviewRequest) -> ApiResult<C
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let tree = view
-        .tree
-        .read()
-        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-    let mut plan = plan_from_nodes_with_protected(
-        &tree,
-        &view.id,
-        request.items.iter().map(|item| item.node_id).collect(),
-        &scope_roots,
-        &state.store.paths.root,
-        &user_protected,
-    )?;
+    let selection = {
+        let tree = view
+            .tree
+            .read()
+            .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+        select_plan_nodes(
+            &tree,
+            request.items.iter().map(|item| item.node_id).collect(),
+        )?
+    };
+    let validator = CleanupValidator::new(&scope_roots, &state.store.paths.root, &user_protected);
+    let mut plan = plan_from_selection(&view.id, selection, &validator)?;
     let selection: std::collections::HashMap<u32, (CleanupCategory, SafetyLevel)> = request
         .items
         .iter()
@@ -3166,7 +3299,13 @@ pub async fn cleanup_execute(
 ) -> ApiResult<CleanupResult> {
     off_thread("cleanup execute", move || {
         let state = app.state::<AppState>();
-        let (result, removed_paths) = execute_cleanup(&state, request)?;
+        let token = request.token.clone();
+        let (result, removed_paths) = execute_cleanup(&state, request, |progress| {
+            let _ = app.emit(
+                "cleanup-progress",
+                json!({ "token": token, "done": progress.done, "total": progress.total }),
+            );
+        })?;
         crate::index_live::apply_cleanup_removals(&app, &removed_paths);
         Ok(result)
     })
@@ -3182,6 +3321,7 @@ fn restore_cleanup_plan(state: &AppState, plan: &Arc<CleanupPlan>) {
 fn execute_cleanup(
     state: &AppState,
     request: CleanupExecuteRequest,
+    on_progress: impl FnMut(TrashProgress),
 ) -> ApiResult<(CleanupResult, Vec<PathBuf>)> {
     let plan = state
         .cleanup_plans
@@ -3210,21 +3350,18 @@ fn execute_cleanup(
         .into_iter()
         .map(PathBuf::from)
         .collect();
+    let validator = CleanupValidator::new(&scan_roots, &state.store.paths.root, &user_protected);
     for item in &plan.items {
-        if let Err(err) = validate_path_for_cleanup_with_protected(
-            &PathBuf::from(&item.path),
-            &scan_roots,
-            &state.store.paths.root,
-            &user_protected,
-        ) {
+        if let Err(err) = validator.validate(Path::new(&item.path)) {
             restore_cleanup_plan(state, &plan);
             return Err(ApiError::from(err));
         }
     }
+    let revision_before = view.revision();
     let result = if permanent {
         delete_paths_permanently(&plan)
     } else {
-        trash_paths(&plan)
+        trash_paths_with_progress(&plan, on_progress)
     };
     let gone_items: Vec<(NodeId, PathBuf)> = plan
         .items
@@ -3239,15 +3376,8 @@ fn execute_cleanup(
             .write()
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
         let before = (tree.total_allocated, tree.total_files, tree.total_dirs);
-        for (node_id, _) in gone_items {
-            if tree
-                .nodes
-                .get(node_id as usize)
-                .is_some_and(|node| !node.dead)
-            {
-                tree.remove_subtree(node_id);
-            }
-        }
+        let gone_ids: Vec<NodeId> = gone_items.iter().map(|(id, _)| *id).collect();
+        tree.remove_nodes(&gone_ids);
         let removed = (before.1.saturating_sub(tree.total_files)
             + before.2.saturating_sub(tree.total_dirs)) as u64;
         if removed > 0 || tree.total_allocated != before.0 {
@@ -3267,10 +3397,15 @@ fn execute_cleanup(
         let saved = view.meta.lock().map(|slot| slot.is_some()).unwrap_or(true);
         if saved {
             let persist_result = if state.store.keeps_tree(&view.id) {
-                match view.tree.read() {
-                    Ok(tree) => state.store.persist_live_state(&view.id, &live, Some(&tree)),
+                let encoded = match view.tree.read() {
+                    Ok(tree) => dustbunny_core::store::encode_tree(&tree),
                     Err(_) => Err(dustbunny_core::Error::internal("scan tree lock poisoned")),
-                }
+                };
+                encoded.and_then(|encoded| {
+                    state
+                        .store
+                        .persist_live_state(&view.id, &live, Some(&encoded))
+                })
             } else {
                 state.store.persist_live_state(&view.id, &live, None)
             };
@@ -3279,13 +3414,53 @@ fn execute_cleanup(
             }
         }
     }
-    view.bump_revision();
+    let revision = view.bump_revision();
+    prune_cached_duplicates(state, &view, revision_before, revision);
     let mode = if permanent { "permanent" } else { "trash" };
     if let Err(err) = append_cleanup_journal(&state.store.paths.root, mode, &plan, &result) {
         tracing::warn!(?err, "cannot write cleanup journal");
     }
     clear_summary(&cleanup_summary_path(state));
     Ok((result, removed_paths))
+}
+
+/// Carry the scan's last duplicate search across a cleanup by dropping the
+/// members it removed, so the panel does not hash every candidate again. Only
+/// a search taken at `from` is carried to `to`.
+fn prune_cached_duplicates(state: &AppState, view: &ScanView, from: u64, to: u64) {
+    let stamped = state
+        .duplicates_revisions
+        .lock()
+        .ok()
+        .and_then(|slot| slot.get(&view.id).copied());
+    if stamped != Some(from) {
+        return;
+    }
+    let Some(cached) = state
+        .duplicates_scans
+        .lock()
+        .ok()
+        .and_then(|slot| slot.get(&view.id).cloned())
+    else {
+        return;
+    };
+    let mut result = (*cached).clone();
+    {
+        let Ok(tree) = view.tree.read() else {
+            return;
+        };
+        prune_removed_members(
+            &mut result,
+            |id| tree.nodes.get(id as usize).is_none_or(|node| node.dead),
+            state.settings().duplicate_keep_rule,
+        );
+    }
+    if let Ok(mut slot) = state.duplicates_scans.lock() {
+        slot.insert(view.id.clone(), Arc::new(result));
+    }
+    if let Ok(mut slot) = state.duplicates_revisions.lock() {
+        slot.insert(view.id.clone(), to);
+    }
 }
 
 fn load_apps(state: &AppState) -> Vec<InstalledAppRecord> {
@@ -3297,12 +3472,30 @@ fn load_apps(state: &AppState) -> Vec<InstalledAppRecord> {
     apps
 }
 
+/// Serializes inventory builds: a caller that arrives while one is being built
+/// waits for it and reads the result instead of building another.
+static APPS_LIST_GATE: Mutex<()> = Mutex::new(());
+/// Set while the background size pass runs.
+static APPS_SIZING: AtomicBool = AtomicBool::new(false);
+/// The newest inventory still waiting for its sizes; a pass picks it up.
+static APPS_SIZE_JOB: Mutex<Option<AppsSizeJob>> = Mutex::new(None);
+
+struct AppsSizeJob {
+    generation: u64,
+    records: Vec<InstalledAppRecord>,
+    pending: Vec<PathBuf>,
+    cache: AppSizeCache,
+}
+
 #[tauri::command]
 pub async fn apps_list(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<InstalledAppRecord>> {
-    let app_for_emit = app.clone();
+    let app_for_sizes = app.clone();
     off_thread("apps list", move || {
         let state = app.state::<AppState>();
         let forced = force.unwrap_or(false);
+        let _building = APPS_LIST_GATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !forced && let Some(apps) = state.cached_apps() {
             return Ok(apps);
         }
@@ -3316,24 +3509,70 @@ pub async fn apps_list(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<Ins
         let records = fast.records;
         state.store_apps(records.clone());
         if !fast.pending_paths.is_empty() {
-            let mut bg_records = records.clone();
-            let pending_paths = fast.pending_paths;
-            let mut bg_cache = size_cache;
-            let _ = std::thread::Builder::new()
-                .name("dustbunny-apps-size".to_owned())
-                .spawn(move || {
-                    finish_pending_sizes(&mut bg_records, &pending_paths, &mut bg_cache);
-                    let state = app_for_emit.state::<AppState>();
-                    state.store_apps_size_cache(bg_cache);
-                    if state.apps_generation() == generation {
-                        state.store_apps(bg_records.clone());
-                        let _ = app_for_emit.emit("apps-updated", &bg_records);
-                    }
+            if let Ok(mut job) = APPS_SIZE_JOB.lock() {
+                *job = Some(AppsSizeJob {
+                    generation,
+                    records: records.clone(),
+                    pending: fast.pending_paths,
+                    cache: size_cache,
                 });
+            }
+            start_apps_sizing(app_for_sizes);
         }
         Ok(records)
     })
     .await
+}
+
+/// Run the queued size pass on one background thread. A list built while a
+/// pass runs replaces the queued job, and the running pass takes it next.
+fn start_apps_sizing(app: AppHandle) {
+    if APPS_SIZING.load(Ordering::Acquire) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("dustbunny-apps-size".to_owned())
+        .spawn(move || {
+            loop {
+                let Some(running) = InFlight::claim(&APPS_SIZING) else {
+                    return;
+                };
+                while let Some(job) = APPS_SIZE_JOB.lock().ok().and_then(|mut slot| slot.take()) {
+                    let AppsSizeJob {
+                        generation,
+                        mut records,
+                        pending,
+                        mut cache,
+                    } = job;
+                    finish_pending_sizes(&mut records, &pending, &mut cache);
+                    let state = app.state::<AppState>();
+                    state.store_apps_size_cache(cache);
+                    if state.apps_generation() == generation
+                        && let Some(apps) = state.merge_app_sizes(&records)
+                    {
+                        let _ = app.emit("apps-updated", &apps);
+                    }
+                }
+                drop(running);
+                if APPS_SIZE_JOB.lock().map_or(true, |slot| slot.is_none()) {
+                    return;
+                }
+            }
+        });
+}
+
+/// Bring the cached inventory in line after an action on one app, keeping
+/// every other app and its icon.
+fn refresh_cached_app(state: &AppState, app_id: &str, uninstalled: bool) {
+    let Some(record) = state.find_cached_app(app_id) else {
+        return;
+    };
+    let mut cache = state.load_apps_size_cache();
+    match refresh_app_record(record, &mut cache, uninstalled) {
+        Some(record) => state.update_cached_app(&record),
+        None => state.remove_cached_app(app_id),
+    }
+    state.store_apps_size_cache(cache);
 }
 
 #[tauri::command]
@@ -3428,7 +3667,7 @@ pub async fn apps_quit(app: AppHandle, app_id: String) -> ApiResult<InstalledApp
             let _ = quit_app(&record)?;
             refresh_app_status(&mut record);
         }
-        state.invalidate_apps_cache();
+        state.update_cached_app(&record);
         Ok(record)
     })
     .await
@@ -3463,7 +3702,7 @@ pub async fn apps_uninstall_cask(app: AppHandle, app_id: String) -> ApiResult<St
         })?;
         let output = uninstall_homebrew_cask(cask)?;
         state.invalidate_cleanup_caches();
-        state.invalidate_apps_cache();
+        refresh_cached_app(&state, &app_id, true);
         Ok(output)
     })
     .await
@@ -3621,8 +3860,8 @@ pub async fn apps_thin_binaries(
                 &dustbunny_core::now_rfc3339(),
             );
             state.invalidate_cleanup_caches();
+            refresh_cached_app(&state, &app_id, false);
         }
-        state.invalidate_apps_cache();
         Ok(result)
     })
     .await
@@ -3669,8 +3908,8 @@ pub async fn apps_strip_localizations(
                 &dustbunny_core::now_rfc3339(),
             );
             state.invalidate_cleanup_caches();
+            refresh_cached_app(&state, &app_id, false);
         }
-        state.invalidate_apps_cache();
         Ok(result)
     })
     .await
@@ -3694,7 +3933,7 @@ pub async fn apps_execute(
         match execute_app_plan(&state, &plan, mode, confirmed) {
             Ok(result) => {
                 state.invalidate_cleanup_caches();
-                state.invalidate_apps_cache();
+                refresh_cached_app(&state, &plan.app_id, plan.mode == AppActionMode::Uninstall);
                 Ok(result)
             }
             Err(err) => {
@@ -3738,7 +3977,9 @@ pub async fn apps_execute_batch(
         match execute_app_plans_batch(&state, &plans, mode, confirmed) {
             Ok(result) => {
                 state.invalidate_cleanup_caches();
-                state.invalidate_apps_cache();
+                for plan in &plans {
+                    refresh_cached_app(&state, &plan.app_id, plan.mode == AppActionMode::Uninstall);
+                }
                 Ok(result)
             }
             Err(err) => {
@@ -3827,16 +4068,19 @@ pub async fn search_scan(
     off_thread("scan search", move || {
         let state = app.state::<AppState>();
         let view = state.get_or_load(&scan_id)?;
+        let generation = view.search_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let tree = view
             .tree
             .read()
             .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-        Ok(dustbunny_core::search::search_tree_with(
+        dustbunny_core::search::search_tree_until(
             &tree,
             &query,
             limit.unwrap_or(100).clamp(1, 500),
             view.is_remote(),
-        ))
+            &|| view.search_generation.load(Ordering::Acquire) != generation,
+        )
+        .ok_or_else(superseded)
     })
     .await
 }
@@ -3987,11 +4231,14 @@ pub async fn history_keep_tree(
         let view = state.get_loaded(&scan_id);
         let meta = if keep {
             if let Some(view) = &view {
-                let tree = view
-                    .tree
-                    .read()
-                    .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-                state.store.set_keep_tree(&scan_id, true, Some(&tree))?
+                let encoded = {
+                    let tree = view
+                        .tree
+                        .read()
+                        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
+                    dustbunny_core::store::encode_tree(&tree)?
+                };
+                state.store.set_keep_tree(&scan_id, true, Some(&encoded))?
             } else {
                 state.store.set_keep_tree(&scan_id, true, None)?
             }
@@ -4022,12 +4269,13 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
         if let Ok(mut slot) = state.settings.write() {
             *slot = settings.clone();
         }
-        if prev.protect_user_paths != settings.protect_user_paths
-            || prev.cleanup_large_file_mb != settings.cleanup_large_file_mb
+        if prev.protect_user_paths != settings.protect_user_paths {
+            state.invalidate_cleanup_caches();
+        } else if prev.cleanup_large_file_mb != settings.cleanup_large_file_mb
             || prev.cleanup_old_file_days != settings.cleanup_old_file_days
             || prev.cleanup_old_download_days != settings.cleanup_old_download_days
         {
-            state.invalidate_cleanup_caches();
+            state.invalidate_cleanup_scan();
         }
         if prev.index_auto_sync != settings.index_auto_sync {
             if settings.index_auto_sync {
@@ -4235,8 +4483,12 @@ pub async fn quick_look(app: AppHandle, paths: Vec<String>, index: usize) -> Api
 }
 
 #[tauri::command]
-pub async fn runtimes_sweep_projects(roots: Option<Vec<String>>) -> ApiResult<ProjectSweepResult> {
+pub async fn runtimes_sweep_projects(
+    app: AppHandle,
+    roots: Option<Vec<String>>,
+) -> ApiResult<ProjectSweepResult> {
     off_thread("sweep project artifacts", move || {
+        let state = app.state::<AppState>();
         let search_roots: Vec<PathBuf> = match roots {
             Some(list) if !list.is_empty() => list
                 .into_iter()
@@ -4249,7 +4501,10 @@ pub async fn runtimes_sweep_projects(roots: Option<Vec<String>>) -> ApiResult<Pr
                 default_project_roots(&home)
             }
         };
-        Ok(sweep_project_artifacts(&search_roots))
+        Ok(sweep_project_artifacts(
+            &search_roots,
+            Some(&state.runtime_sizes),
+        ))
     })
     .await
 }
@@ -4272,6 +4527,9 @@ pub async fn runtimes_clean_project_artifacts(
             .map(PathBuf::from)
             .collect();
         let target_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        if let Ok(mut sizes) = state.runtime_sizes.lock() {
+            sizes.remove_under(&target_paths);
+        }
         let result = clean_project_artifacts(
             &target_paths,
             &[home],
@@ -4496,9 +4754,39 @@ pub async fn scheduled_scan_run_now(app: AppHandle) -> ApiResult<SnapshotMeta> {
     off_thread("scheduled scan", move || run_scheduled_scan_sync(&app)).await
 }
 
+/// Clears an in-flight flag when the job holding it ends, however it ends.
+pub(crate) struct InFlight<'a>(&'a AtomicBool);
+
+impl<'a> InFlight<'a> {
+    pub(crate) fn claim(flag: &'a AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(flag))
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Run the scheduled scan once. The run is stamped when it starts, so a scan
+/// that fails waits for its next slot instead of retrying every minute, and it
+/// uses half the workers so it stays out of the way of whatever the user does.
 pub fn run_scheduled_scan_sync(app: &AppHandle) -> ApiResult<SnapshotMeta> {
     let state = app.state::<AppState>();
-    let mut settings = state.settings();
+    let Some(_running) = InFlight::claim(&state.scheduled_scan_running) else {
+        return Err(ApiError {
+            code: "busy".to_owned(),
+            message: "a scheduled scan is already running".to_owned(),
+        });
+    };
+    let settings = state
+        .update_settings(|settings| {
+            settings.scheduled_scan.last_run_at = Some(dustbunny_core::automation::now_unix());
+        })
+        .map_err(ApiError::from)?;
     let roots: Vec<PathBuf> = if settings.scheduled_scan.roots.is_empty() {
         vec![
             dustbunny_core::volumes::home_dir()
@@ -4520,6 +4808,7 @@ pub fn run_scheduled_scan_sync(app: &AppHandle) -> ApiResult<SnapshotMeta> {
     }
     let mut options = settings.to_scan_options();
     options.live_updates = false;
+    options.workers = (options.workers / 2).max(1);
     let request = ScanRequest { roots, options };
     let prepared = prepare_scan(request).map_err(ApiError::from)?;
     let outcome = run_scan(&prepared, |_| {}).map_err(ApiError::from)?;
@@ -4528,8 +4817,6 @@ pub fn run_scheduled_scan_sync(app: &AppHandle) -> ApiResult<SnapshotMeta> {
         .store
         .save_record(&prepared, &outcome, &finished)
         .map_err(ApiError::from)?;
-    settings.scheduled_scan.last_run_at = Some(dustbunny_core::automation::now_unix());
-    let _ = state.save_settings(settings);
     let _ = app.emit("scheduled-scan-finished", &meta);
     Ok(meta)
 }
@@ -4595,16 +4882,7 @@ fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
     let progress = view.progress.lock().ok().and_then(|slot| slot.clone());
     let meta = view.meta.lock().ok().and_then(|slot| slot.clone());
     let roots = view.scope_roots();
-    let totals = view
-        .tree
-        .read()
-        .map(|tree| Totals::from(&*tree))
-        .unwrap_or(Totals {
-            logical: 0,
-            allocated: 0,
-            files: 0,
-            dirs: 0,
-        });
+    let totals = view_totals(view, progress.as_ref());
     let coverage_summary = meta.as_ref().map(|meta| meta.coverage.clone());
     let live = view.live();
     ScanSummary {
@@ -4634,6 +4912,45 @@ fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
             .map(|meta| meta.origin.clone())
             .or_else(|| prepared.as_ref().map(|prepared| prepared.origin.clone()))
             .unwrap_or_default(),
+    }
+}
+
+/// The tree's totals without waiting on its lock: a summary is polled while a
+/// scan or a live batch writes, and a reader queued behind that writer would
+/// park every other command with it. A busy tree answers with the last totals
+/// read, or the scan's progress.
+fn view_totals(view: &ScanView, progress: Option<&ScanProgress>) -> Totals {
+    if let Ok(tree) = view.tree.try_read() {
+        let totals = Totals::from(&*tree);
+        if let Ok(mut slot) = view.known_totals.lock() {
+            *slot = Some((totals.logical, totals.allocated, totals.files, totals.dirs));
+        }
+        return totals;
+    }
+    let known = view.known_totals.lock().ok().and_then(|slot| *slot);
+    match (progress, known) {
+        (Some(progress), _) if view.status() == ScanStatus::Scanning => Totals {
+            logical: progress.logical,
+            allocated: progress.allocated,
+            files: progress.total_files,
+            dirs: progress.total_dirs,
+        },
+        (_, Some((logical, allocated, files, dirs))) => Totals {
+            logical,
+            allocated,
+            files,
+            dirs,
+        },
+        _ => view
+            .tree
+            .read()
+            .map(|tree| Totals::from(&*tree))
+            .unwrap_or(Totals {
+                logical: 0,
+                allocated: 0,
+                files: 0,
+                dirs: 0,
+            }),
     }
 }
 
@@ -4914,21 +5231,20 @@ const EXT_GROUP_ID_BASE: NodeId = 0x7000_0000;
 fn build_extensions_overview_layout_node(
     tree: &Tree,
     focus_id: NodeId,
+    groups: &[ExtensionGroupFiles],
     depth: u32,
     max_children: usize,
-    by_logical: bool,
     budget: &mut usize,
     truncated: &mut bool,
 ) -> LayoutNode {
     let focus_node = &tree.nodes[focus_id as usize];
-    let groups = group_files_by_extension(tree, focus_id, by_logical);
     let mut total_size = 0u64;
     let mut total_allocated = 0u64;
     let mut total_files = 0u32;
-    for group in &groups {
+    for group in groups {
         total_size = total_size.saturating_add(group.logical);
         total_allocated = total_allocated.saturating_add(group.allocated);
-        total_files = total_files.saturating_add(group.files.len() as u32);
+        total_files = total_files.saturating_add(group.file_count as u32);
     }
 
     let mut children = Vec::new();
@@ -4956,11 +5272,11 @@ fn build_extensions_overview_layout_node(
             shown_groups += 1;
             shown_size = shown_size.saturating_add(group.logical);
             shown_allocated = shown_allocated.saturating_add(group.allocated);
-            shown_files = shown_files.saturating_add(group.files.len() as u32);
+            shown_files = shown_files.saturating_add(group.file_count as u32);
 
             let mut file_children = Vec::new();
             if depth >= 2 && *budget > 0 {
-                let file_total = group.files.len();
+                let file_total = group.file_count as usize;
                 let file_cap = if file_total > max_children {
                     max_children.saturating_sub(1)
                 } else {
@@ -5031,7 +5347,7 @@ fn build_extensions_overview_layout_node(
                 size: group.logical,
                 allocated: group.allocated,
                 mtime: 0,
-                file_count: group.files.len() as u32,
+                file_count: group.file_count as u32,
                 dir_count: 0,
                 flags: 0,
                 is_dir: true,
@@ -5418,6 +5734,7 @@ mod tests {
             Some(0),
             Some(5),
             None,
+            None,
             false,
         )
         .unwrap();
@@ -5435,6 +5752,7 @@ mod tests {
             Some(18),
             Some(5),
             None,
+            None,
             false,
         )
         .unwrap();
@@ -5451,6 +5769,7 @@ mod tests {
             None,
             None,
             Some("entry-1"),
+            None,
             false,
         )
         .unwrap();
@@ -5465,11 +5784,29 @@ mod tests {
             Some(99),
             Some(5),
             None,
+            None,
             false,
         )
         .unwrap();
         assert!(page.rows.is_empty());
         assert!(!page.has_more);
+
+        let ordered = ordered_children(&tree, root, ChildSort::AllocatedDesc, None);
+        let page = children_page(
+            &tree,
+            "scan",
+            root,
+            ChildSort::AllocatedDesc,
+            Some(18),
+            Some(5),
+            None,
+            Some(&ordered),
+            false,
+        )
+        .unwrap();
+        assert_eq!(page.total, 20);
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.rows[0].name, "entry-01");
 
         assert!(
             children_page(
@@ -5477,6 +5814,7 @@ mod tests {
                 "scan",
                 9_999,
                 ChildSort::AllocatedDesc,
+                None,
                 None,
                 None,
                 None,
@@ -5597,12 +5935,13 @@ mod tests {
 
         let mut budget = 500;
         let mut truncated = false;
+        let groups = group_files_by_extension(&tree, root, false, 12);
         let layout = build_extensions_overview_layout_node(
             &tree,
             root,
+            &groups,
             2,
             12,
-            false,
             &mut budget,
             &mut truncated,
         );
@@ -6049,11 +6388,7 @@ fn reconcile_reclaim_removed(
     }
     if let Ok(mut tree) = view.tree.write() {
         let before = (tree.total_allocated, tree.total_files, tree.total_dirs);
-        for id in gone {
-            if tree.nodes.get(id as usize).is_some_and(|node| !node.dead) {
-                tree.remove_subtree(id);
-            }
-        }
+        tree.remove_nodes(&gone);
         let removed = (before.1.saturating_sub(tree.total_files)
             + before.2.saturating_sub(tree.total_dirs)) as u64;
         if removed > 0 || tree.total_allocated != before.0 {

@@ -7,7 +7,7 @@
 use crate::paths::OsBytes;
 use crate::platform::{EntryKind, FLAG_DENIED, FLAG_HARDLINK_DUP, FLAG_PARTIAL, FLAG_SCAN_ROOT};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub type NodeId = u32;
@@ -78,7 +78,7 @@ pub struct NewEntry {
     pub mtime: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ChildSort {
     #[default]
     AllocatedDesc,
@@ -410,6 +410,63 @@ impl Tree {
     /// number of nodes removed. The scan root and virtual root cannot be
     /// removed through this method.
     pub fn remove_subtree(&mut self, id: NodeId) -> Option<u32> {
+        let parent = self.nodes.get(id as usize)?.parent;
+        let dead = self.kill_subtree(id)?;
+        self.detach_children(parent, &HashSet::from([id]));
+        Some(dead)
+    }
+
+    /// Remove several children of `parent` with their subtrees, detaching them
+    /// in one pass over the parent's children. Ids that are not live children
+    /// of `parent` are ignored. Returns the number of nodes removed.
+    pub fn remove_children(&mut self, parent: NodeId, ids: &[NodeId]) -> u32 {
+        let mut removed = HashSet::with_capacity(ids.len());
+        let mut dead = 0u32;
+        for &id in ids {
+            if self.nodes.get(id as usize).map(|node| node.parent) != Some(parent) {
+                continue;
+            }
+            if let Some(count) = self.kill_subtree(id) {
+                removed.insert(id);
+                dead = dead.saturating_add(count);
+            }
+        }
+        if !removed.is_empty() {
+            self.detach_children(parent, &removed);
+        }
+        dead
+    }
+
+    /// Remove any set of nodes with their subtrees, detaching each parent's
+    /// children in one pass. Dead ids and roots are ignored. Returns the number
+    /// of nodes removed.
+    pub fn remove_nodes(&mut self, ids: &[NodeId]) -> u32 {
+        let mut by_parent: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for &id in ids {
+            if let Some(node) = self.nodes.get(id as usize)
+                && !node.dead
+            {
+                by_parent.entry(node.parent).or_default().push(id);
+            }
+        }
+        by_parent
+            .into_iter()
+            .map(|(parent, children)| self.remove_children(parent, &children))
+            .fold(0u32, u32::saturating_add)
+    }
+
+    fn detach_children(&mut self, parent: NodeId, ids: &HashSet<NodeId>) {
+        if let Some(parent_node) = self.nodes.get(parent as usize)
+            && parent_node.kind == EntryKind::Directory
+            && let Some(dir) = self.dirs.get_mut(parent_node.dir_index as usize)
+        {
+            dir.children.retain(|child| !ids.contains(child));
+        }
+    }
+
+    /// Mark a subtree dead and take it out of its ancestors' totals, leaving
+    /// its id in the parent's children for the caller to detach.
+    fn kill_subtree(&mut self, id: NodeId) -> Option<u32> {
         let node = self.nodes.get(id as usize)?.clone();
         if node.dead || id == self.root_id || self.is_root(id) {
             return None;
@@ -439,12 +496,6 @@ impl Tree {
                     dir.children.clear();
                 }
             }
-        }
-        if let Some(parent_node) = self.nodes.get_mut(parent as usize)
-            && parent_node.kind == EntryKind::Directory
-            && let Some(dir) = self.dirs.get_mut(parent_node.dir_index as usize)
-        {
-            dir.children.retain(|child| *child != id);
         }
         self.shrink_ancestors(parent, node.size, node.allocated);
         {
@@ -997,6 +1048,34 @@ mod tests {
         assert_eq!(tree.total_logical, 0);
         assert_eq!(tree.total_files, 0);
         assert_eq!(tree.children(root).len(), 0);
+        assert!(tree.ensure_consistent());
+    }
+
+    #[test]
+    fn removes_many_nodes_in_one_pass_per_parent() {
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(Path::new("/tmp/example"), 0, 0, 1);
+        let docs = tree.insert_entry(root, dir("docs")).unwrap();
+        let nested = tree
+            .insert_entry(docs, file("nested.txt", 10, 4096))
+            .unwrap();
+        let mut files = Vec::new();
+        for index in 0..10 {
+            files.push(
+                tree.insert_entry(root, file(&format!("f{index}"), 10, 4096))
+                    .unwrap(),
+            );
+        }
+        let mut doomed: Vec<NodeId> = files.iter().copied().step_by(2).collect();
+        doomed.extend([nested, docs, nested, root]);
+
+        let removed = tree.remove_nodes(&doomed);
+        assert_eq!(removed, 5 + 2);
+        assert_eq!(tree.total_files, 5);
+        assert_eq!(tree.total_dirs, 1);
+        assert_eq!(tree.total_allocated, 5 * 4096);
+        let left: Vec<NodeId> = files.iter().copied().skip(1).step_by(2).collect();
+        assert_eq!(tree.children(root), left.as_slice());
         assert!(tree.ensure_consistent());
     }
 

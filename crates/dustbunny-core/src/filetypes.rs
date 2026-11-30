@@ -418,20 +418,27 @@ pub struct ExtensionFilesPage {
     pub rows: Vec<ExtensionFileRow>,
 }
 
-/// List matching files for `target_ext` inside `focus_id`'s live subtree,
-/// sorted and paginated for the extension inspector.
-#[allow(clippy::too_many_arguments)]
-pub fn list_extension_files(
+/// Every matching file of one extension in display order, with the totals of
+/// the whole match. Computed once per query so later pages only slice it.
+#[derive(Clone, Debug, Default)]
+pub struct ExtensionFileIds {
+    pub ext: String,
+    pub ids: Vec<NodeId>,
+    pub total_allocated: u64,
+    pub total_logical: u64,
+}
+
+/// Collect and order the files for `target_ext` inside `focus_id`'s live
+/// subtree (`""` matches extensionless files).
+pub fn extension_file_ids(
     tree: &Tree,
     focus_id: NodeId,
     target_ext: &str,
     sort: &str,
     by_logical: bool,
-    offset: usize,
-    limit: usize,
     filter: Option<&str>,
     posix: bool,
-) -> ExtensionFilesPage {
+) -> ExtensionFileIds {
     let target = target_ext
         .trim()
         .trim_start_matches('.')
@@ -460,9 +467,7 @@ pub fn list_extension_files(
             }
             continue;
         }
-        let name_bytes = tree.name_bytes(id);
-        let ext = extract_extension(name_bytes).unwrap_or_default();
-        if ext != target {
+        if ExtKey::from_name(tree.name_bytes(id)).as_str() != target {
             continue;
         }
         if let Some(ref needle) = needle {
@@ -476,36 +481,63 @@ pub fn list_extension_files(
         matched.push(id);
     }
 
-    matched.sort_by(|&left, &right| {
-        let a = &tree.nodes[left as usize];
-        let b = &tree.nodes[right as usize];
-        match sort {
-            "name" => tree
-                .name(left)
-                .to_ascii_lowercase()
-                .cmp(&tree.name(right).to_ascii_lowercase()),
-            "mtime" => b
-                .mtime
-                .cmp(&a.mtime)
-                .then_with(|| b.allocated.cmp(&a.allocated)),
-            _ => {
-                let a_bytes = if by_logical { a.size } else { a.allocated };
-                let b_bytes = if by_logical { b.size } else { b.allocated };
-                b_bytes
-                    .cmp(&a_bytes)
-                    .then_with(|| tree.name(left).cmp(&tree.name(right)))
-            }
+    let bytes = |id: NodeId| {
+        let node = &tree.nodes[id as usize];
+        if by_logical {
+            node.size
+        } else {
+            node.allocated
         }
-    });
+    };
+    match sort {
+        "name" => matched.sort_by_cached_key(|&id| {
+            (
+                tree.name_bytes(id).to_ascii_lowercase(),
+                std::cmp::Reverse(bytes(id)),
+            )
+        }),
+        "mtime" => matched.sort_unstable_by(|&left, &right| {
+            let a = &tree.nodes[left as usize];
+            let b = &tree.nodes[right as usize];
+            b.mtime
+                .cmp(&a.mtime)
+                .then_with(|| b.allocated.cmp(&a.allocated))
+                .then_with(|| left.cmp(&right))
+        }),
+        _ => matched.sort_unstable_by(|&left, &right| {
+            bytes(right)
+                .cmp(&bytes(left))
+                .then_with(|| tree.name_bytes(left).cmp(tree.name_bytes(right)))
+                .then_with(|| left.cmp(&right))
+        }),
+    }
 
-    let total = matched.len();
+    ExtensionFileIds {
+        ext: target,
+        ids: matched,
+        total_allocated,
+        total_logical,
+    }
+}
+
+/// One page of an ordered match, with the rows built for that page only.
+pub fn extension_files_page(
+    tree: &Tree,
+    focus_id: NodeId,
+    matched: &ExtensionFileIds,
+    offset: usize,
+    limit: usize,
+    posix: bool,
+) -> ExtensionFilesPage {
+    let total = matched.ids.len();
     let limit = limit.clamp(1, 500);
     let end = offset.saturating_add(limit).min(total);
     let rows = if offset >= total {
         Vec::new()
     } else {
-        matched[offset..end]
+        matched.ids[offset..end]
             .iter()
+            .filter(|&&id| tree.nodes.get(id as usize).is_some_and(|node| !node.dead))
             .map(|&id| {
                 let node = &tree.nodes[id as usize];
                 ExtensionFileRow {
@@ -524,14 +556,32 @@ pub fn list_extension_files(
 
     ExtensionFilesPage {
         focus_id,
-        ext: target,
+        ext: matched.ext.clone(),
         total,
-        total_allocated,
-        total_logical,
+        total_allocated: matched.total_allocated,
+        total_logical: matched.total_logical,
         offset,
         has_more: end < total,
         rows,
     }
+}
+
+/// List matching files for `target_ext` inside `focus_id`'s live subtree,
+/// sorted and paginated for the extension inspector.
+#[allow(clippy::too_many_arguments)]
+pub fn list_extension_files(
+    tree: &Tree,
+    focus_id: NodeId,
+    target_ext: &str,
+    sort: &str,
+    by_logical: bool,
+    offset: usize,
+    limit: usize,
+    filter: Option<&str>,
+    posix: bool,
+) -> ExtensionFilesPage {
+    let matched = extension_file_ids(tree, focus_id, target_ext, sort, by_logical, filter, posix);
+    extension_files_page(tree, focus_id, &matched, offset, limit, posix)
 }
 
 #[derive(Clone, Debug)]
@@ -540,17 +590,53 @@ pub struct ExtensionGroupFiles {
     pub file_type: FileType,
     pub allocated: u64,
     pub logical: u64,
+    /// Every file in the group, whether or not it is in `files`.
+    pub file_count: u64,
+    /// The group's largest files, largest first, at most `top` of them.
     pub files: Vec<NodeId>,
 }
 
+struct GroupBuilder {
+    file_type: FileType,
+    allocated: u64,
+    logical: u64,
+    file_count: u64,
+    candidates: Vec<(u64, NodeId)>,
+    /// Once the candidates have been cut to `top`, nothing smaller can enter.
+    floor: Option<u64>,
+}
+
+fn largest_first(tree: &Tree, left: &(u64, NodeId), right: &(u64, NodeId)) -> std::cmp::Ordering {
+    right
+        .0
+        .cmp(&left.0)
+        .then_with(|| tree.name_bytes(left.1).cmp(tree.name_bytes(right.1)))
+        .then_with(|| left.1.cmp(&right.1))
+}
+
+impl GroupBuilder {
+    fn keep_top(&mut self, tree: &Tree, top: usize) {
+        self.candidates
+            .sort_unstable_by(|left, right| largest_first(tree, left, right));
+        self.candidates.truncate(top);
+        if self.candidates.len() == top {
+            self.floor = self.candidates.last().map(|(bytes, _)| *bytes);
+        }
+    }
+}
+
 /// Group all live files under `focus_id` by lowercase extension (empty string
-/// for extensionless files), sorted largest-first at both group and file level.
+/// for extensionless files), largest group first, keeping each group's `top`
+/// largest files (ties by name).
 pub fn group_files_by_extension(
     tree: &Tree,
     focus_id: NodeId,
     by_logical: bool,
+    top: usize,
 ) -> Vec<ExtensionGroupFiles> {
-    let mut by_ext: HashMap<String, ExtensionGroupFiles> = HashMap::new();
+    let spill = top.saturating_mul(2).max(64);
+    let mut by_ext: HashMap<ExtKey, GroupBuilder, FnvBuildHasher> =
+        HashMap::with_capacity_and_hasher(128, FnvBuildHasher);
     let mut stack = vec![focus_id];
     while let Some(id) = stack.pop() {
         let Some(node) = tree.nodes.get(id as usize) else {
@@ -567,35 +653,49 @@ pub fn group_files_by_extension(
             }
             continue;
         }
-        let name = tree.name_bytes(id);
-        let ext = extract_extension(name).unwrap_or_default();
-        let file_type = classify(name);
-        let group = by_ext
-            .entry(ext.clone())
-            .or_insert_with(|| ExtensionGroupFiles {
-                ext,
-                file_type,
-                allocated: 0,
-                logical: 0,
-                files: Vec::new(),
-            });
+        let ext = ExtKey::from_name(tree.name_bytes(id));
+        let group = by_ext.entry(ext).or_insert_with(|| GroupBuilder {
+            file_type: classify_extension(ext.as_str()),
+            allocated: 0,
+            logical: 0,
+            file_count: 0,
+            candidates: Vec::new(),
+            floor: None,
+        });
         group.allocated = group.allocated.saturating_add(node.allocated);
         group.logical = group.logical.saturating_add(node.size);
-        group.files.push(id);
+        group.file_count += 1;
+        if top == 0 {
+            continue;
+        }
+        let bytes = if by_logical {
+            node.size
+        } else {
+            node.allocated
+        };
+        if group.floor.is_some_and(|floor| bytes < floor) {
+            continue;
+        }
+        group.candidates.push((bytes, id));
+        if group.candidates.len() >= spill {
+            group.keep_top(tree, top);
+        }
     }
 
-    let mut groups: Vec<ExtensionGroupFiles> = by_ext.into_values().collect();
-    for group in &mut groups {
-        group.files.sort_by(|&left, &right| {
-            let a = &tree.nodes[left as usize];
-            let b = &tree.nodes[right as usize];
-            let a_bytes = if by_logical { a.size } else { a.allocated };
-            let b_bytes = if by_logical { b.size } else { b.allocated };
-            b_bytes
-                .cmp(&a_bytes)
-                .then_with(|| tree.name(left).cmp(&tree.name(right)))
-        });
-    }
+    let mut groups: Vec<ExtensionGroupFiles> = by_ext
+        .into_iter()
+        .map(|(ext, mut group)| {
+            group.keep_top(tree, top);
+            ExtensionGroupFiles {
+                ext: ext.as_str().to_owned(),
+                file_type: group.file_type,
+                allocated: group.allocated,
+                logical: group.logical,
+                file_count: group.file_count,
+                files: group.candidates.into_iter().map(|(_, id)| id).collect(),
+            }
+        })
+        .collect();
     groups.sort_by(|left, right| {
         let left_key = if by_logical {
             left.logical
@@ -609,7 +709,7 @@ pub fn group_files_by_extension(
         };
         right_key
             .cmp(&left_key)
-            .then_with(|| right.files.len().cmp(&left.files.len()))
+            .then_with(|| right.file_count.cmp(&left.file_count))
             .then_with(|| left.ext.cmp(&right.ext))
     });
     groups
@@ -716,12 +816,54 @@ mod tests {
         assert_eq!(page.rows[0].id, clip);
         assert_eq!(page.rows[0].parent_id, videos);
 
-        let groups = group_files_by_extension(&tree, root, false);
+        let groups = group_files_by_extension(&tree, root, false, 10);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].ext, "mp4");
         assert_eq!(groups[0].allocated, 4096);
         assert_eq!(groups[0].files, vec![clip]);
         assert_eq!(groups[1].ext, "");
         assert_eq!(groups[1].files.len(), 2);
+        assert_eq!(groups[1].file_count, 2);
+    }
+
+    #[test]
+    fn extension_groups_keep_the_largest_files_with_full_totals() {
+        use crate::tree::NewEntry;
+        let mut tree = Tree::new();
+        let root = tree.add_scan_root(std::path::Path::new("/data"), 0, 0, 0);
+        let mut expected = Vec::new();
+        for index in 0..500u64 {
+            let allocated = (index % 97) * 4096;
+            let id = tree
+                .insert_entry(
+                    root,
+                    NewEntry {
+                        name: format!("file-{index:03}.log").into_bytes(),
+                        kind: EntryKind::File,
+                        size: allocated,
+                        allocated,
+                        mtime: 0,
+                        flags: 0,
+                    },
+                )
+                .unwrap();
+            expected.push((allocated, format!("file-{index:03}.log"), id));
+        }
+        expected.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+
+        let groups = group_files_by_extension(&tree, root, false, 7);
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(group.file_count, 500);
+        assert_eq!(
+            group.allocated,
+            expected.iter().map(|(bytes, _, _)| bytes).sum::<u64>()
+        );
+        let top: Vec<NodeId> = expected.iter().take(7).map(|(_, _, id)| *id).collect();
+        assert_eq!(group.files, top);
+
+        let totals_only = group_files_by_extension(&tree, root, false, 0);
+        assert!(totals_only[0].files.is_empty());
+        assert_eq!(totals_only[0].file_count, 500);
     }
 }

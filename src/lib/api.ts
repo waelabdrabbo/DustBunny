@@ -85,6 +85,7 @@ export const api = {
   startScan: (request: StartScanRequest) =>
     invoke<ScanSummary>("scan_start", { request }),
   scanGet: (scanId: string) => invoke<ScanSummary>("scan_get", { scanId }),
+  scansRunning: () => invoke<ScanSummary[]>("scans_running"),
   scanCancel: (scanId: string) => invoke<boolean>("scan_cancel", { scanId }),
   releaseScan: (scanId: string) => invoke<boolean>("scan_release", { scanId }),
   scanSetLive: (scanId: string, enabled: boolean) =>
@@ -752,6 +753,18 @@ export function onReclaimProgress(
     "reclaim-progress",
     handler,
   );
+}
+
+export type CleanupProgressEvent = {
+  token: string;
+  done: number;
+  total: number;
+};
+
+export function onCleanupProgress(
+  handler: (event: CleanupProgressEvent) => void,
+): Promise<() => void> {
+  return listenEvent<CleanupProgressEvent>("cleanup-progress", handler);
 }
 
 export function onDuplicatesProgress(

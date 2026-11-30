@@ -7,9 +7,9 @@ use crate::coverage::{
 };
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
-    EntryKind, EntryMeta, FLAG_COW_CLONE, FLAG_ERROR, FLAG_HARDLINK_DUP, FLAG_HIDDEN,
-    FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id, file_physical_extent,
-    mount_usage,
+    EntryKind, EntryMeta, FLAG_COW_CLONE, FLAG_ERROR, FLAG_EXCLUDED, FLAG_HARDLINK_DUP,
+    FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id,
+    file_physical_extent, mount_usage,
 };
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -229,7 +229,7 @@ struct WorkerEntry {
     device: u64,
     identity: Option<(u64, u64)>,
     nlink: u64,
-    extent: Option<(u64, u64)>,
+    shared: Option<SharedBlocks>,
     child_path: Option<PathBuf>,
     child_device: u64,
     child_may_contain_app_data: bool,
@@ -276,10 +276,18 @@ fn dir_may_contain_mount(dir_key: &[u8], mounts: &HashSet<Vec<u8>>) -> bool {
 
 const COW_MIN_ALLOCATED_BYTES: u64 = 4096;
 
+/// What identifies a copy-on-write clone's storage on one device: the clone ID
+/// the listing reports, or the first physical extent when a probe found it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SharedBlocks {
+    CloneId(u64),
+    Extent { offset: u64, length: u64 },
+}
+
 struct ScanAccumulator {
     progress: ScanProgress,
     hardlinks_seen: HashSet<(u64, u64)>,
-    cow_extents_seen: HashSet<(u64, u64, u64)>,
+    cow_extents_seen: HashSet<(u64, SharedBlocks)>,
     issues: Vec<CoverageIssue>,
     issue_count: u64,
     mount_aliases: u64,
@@ -480,18 +488,15 @@ where
     }
     let started = Instant::now();
     let mut accumulator = ScanAccumulator::new();
-    let mut glob_builder = GlobSetBuilder::new();
-    for pattern in default_excludes(&prepared.roots) {
-        if let Ok(glob) = Glob::new(&pattern) {
-            glob_builder.add(glob);
-        }
-    }
-    add_exclude_patterns(&mut glob_builder, &prepared.options.exclude_patterns)?;
-    let globs = Arc::new(
-        glob_builder
-            .build()
-            .map_err(|err| crate::Error::InvalidPath(format!("invalid excludes: {err}")))?,
-    );
+    let root_paths: Vec<PathBuf> = prepared
+        .roots
+        .iter()
+        .map(|root| root.path.clone())
+        .collect();
+    let globs = Arc::new(exclude_globset(
+        &root_paths,
+        &prepared.options.exclude_patterns,
+    )?);
     let app_data = if prepared.options.exclude_app_data {
         Some(crate::default_data_dir())
     } else {
@@ -621,7 +626,9 @@ where
             accumulator.progress.dirs_visited += 1;
         }
 
-        if result.read_error || !result.entries.is_empty() {
+        let withheld =
+            result.excluded_entries > 0 || result.mount_aliases > 0 || !result.issues.is_empty();
+        if result.read_error || withheld || !result.entries.is_empty() {
             let mut batch: Vec<NewEntry> = Vec::with_capacity(result.entries.len());
             let mut dir_jobs: Vec<(usize, PathBuf, u64, bool, bool)> = Vec::new();
             let mut hardlink_entries: Vec<(usize, (u64, u64), u64)> = Vec::new();
@@ -641,10 +648,8 @@ where
                     }
                 }
                 if (flags & FLAG_HARDLINK_DUP == 0)
-                    && let Some((offset, length)) = entry.extent
-                    && !accumulator
-                        .cow_extents_seen
-                        .insert((entry.device, offset, length))
+                    && let Some(shared) = entry.shared
+                    && !accumulator.cow_extents_seen.insert((entry.device, shared))
                 {
                     allocated = 0;
                     flags |= FLAG_COW_CLONE;
@@ -693,6 +698,9 @@ where
                 .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
             if result.read_error {
                 tree.set_denied(result.parent_id);
+            }
+            if withheld {
+                tree.mark_flag(result.parent_id, FLAG_EXCLUDED);
             }
             let inserted_ids = if batch.is_empty() {
                 Vec::new()
@@ -1469,13 +1477,17 @@ fn admit(
         size = 0;
         allocated = 0;
     }
-    let extent = if kind == EntryKind::File
+    let shared = if kind == EntryKind::File
         && meta.device != 0
         && allocated >= COW_MIN_ALLOCATED_BYTES
         && flags & FLAG_PLACEHOLDER == 0
-        && meta.may_share_blocks != Some(false)
     {
-        file_physical_extent(candidate.path(), size).map(|ext| (ext.physical_offset, ext.length))
+        match (meta.may_share_blocks, meta.clone_id) {
+            (Some(true), Some(clone_id)) => Some(SharedBlocks::CloneId(clone_id)),
+            (Some(true), None) => probe_extent(candidate.path(), size),
+            (None, _) if PROBE_WITHOUT_SHARING_HINT => probe_extent(candidate.path(), size),
+            _ => None,
+        }
     } else {
         None
     };
@@ -1489,12 +1501,24 @@ fn admit(
         device: meta.device,
         identity,
         nlink,
-        extent,
+        shared,
         child_path,
         child_device,
         child_may_contain_app_data,
         child_may_contain_mount,
     });
+}
+
+/// Whether a file the listing says nothing about may still be a reflink. Linux
+/// listings never report sharing, so reflink filesystems are only found by
+/// probing; on macOS only APFS shares blocks and its bulk listing reports it.
+const PROBE_WITHOUT_SHARING_HINT: bool = cfg!(target_os = "linux");
+
+fn probe_extent(path: &Path, size: u64) -> Option<SharedBlocks> {
+    file_physical_extent(path, size).map(|extent| SharedBlocks::Extent {
+        offset: extent.physical_offset,
+        length: extent.length,
+    })
 }
 
 fn classify_io_error(err: &std::io::Error) -> IssueKind {
@@ -1531,9 +1555,20 @@ pub fn default_excludes_for_paths(roots: &[PathBuf]) -> Vec<String> {
     excludes
 }
 
-fn default_excludes(roots: &[PreparedRoot]) -> Vec<String> {
-    let paths: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
-    default_excludes_for_paths(&paths)
+/// The exclusions a scan of `roots` applies: the platform defaults plus the
+/// user's patterns, each expanded the way the settings describe them (a bare
+/// name matches that entry at any depth).
+pub fn exclude_globset(roots: &[PathBuf], patterns: &[String]) -> crate::Result<GlobSet> {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in default_excludes_for_paths(roots) {
+        if let Ok(glob) = Glob::new(&pattern) {
+            builder.add(glob);
+        }
+    }
+    add_exclude_patterns(&mut builder, patterns)?;
+    builder
+        .build()
+        .map_err(|err| crate::Error::InvalidPath(format!("invalid excludes: {err}")))
 }
 
 fn is_windows_drive_path(value: &str) -> bool {
@@ -1911,6 +1946,39 @@ mod tests {
         assert_eq!(outcome.status, ScanStatus::Complete);
         assert_eq!(outcome.progress.files, 1);
         assert_eq!(outcome.coverage.counts.excluded_entries, 2);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_listed_in_part_are_never_empty_clutter() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("clutter-scan");
+        fs::create_dir_all(root.join("empty")).unwrap();
+        fs::create_dir_all(root.join("holds-hidden")).unwrap();
+        fs::write(root.join("holds-hidden/.secret"), b"x").unwrap();
+        let locked = root.join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("photo.heic"), b"x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let mut req = ScanRequest::new(vec![root.clone()]);
+        req.options.include_hidden = false;
+        let prepared = prepare_scan(req).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(outcome.progress.dirs_denied >= 1);
+
+        let tree = prepared.tree.read().unwrap();
+        let clutter = crate::duplicates::structural_clutter(&tree);
+        let names: Vec<String> = clutter
+            .empty_dirs
+            .iter()
+            .map(|&id| tree.name(id).to_string())
+            .collect();
+        assert_eq!(names, vec!["empty".to_string()]);
+        drop(tree);
 
         let _ = fs::remove_dir_all(root);
     }
