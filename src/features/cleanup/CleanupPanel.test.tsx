@@ -983,7 +983,7 @@ describe("CleanupPanel", () => {
       screen.getByText("No reclaimable items in this category."),
     ).toBeInTheDocument();
   });
-  it("shows the new categories with selected totals and a definition", async () => {
+  it("shows the new categories with selected totals and a definition on hover", async () => {
     const ai = item({
       node_id: 20,
       category: "ai_tools",
@@ -1034,8 +1034,17 @@ describe("CleanupPanel", () => {
       element.textContent?.replace(/[\u2066-\u2069]/g, "") ?? "";
     expect(railText(aiButton)).toContain("0 B / 4.1 KB");
     expect(
-      screen.getByText(/Caches and downloaded models from AI tools/),
+      screen.queryByText(/Caches and downloaded models from AI tools/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "AI tools" }),
     ).toBeInTheDocument();
+    fireEvent.focus(
+      screen.getByRole("button", { name: "About this category" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Caches and downloaded models from AI tools/,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Select all items" }));
     await waitFor(() =>
@@ -1045,9 +1054,6 @@ describe("CleanupPanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /Uninstalled app leftovers/ }),
     );
-    expect(
-      screen.getByText(/Data left by apps that are no longer installed/),
-    ).toBeInTheDocument();
     fireEvent.click(
       await screen.findByRole("button", { name: "Select all items" }),
     );

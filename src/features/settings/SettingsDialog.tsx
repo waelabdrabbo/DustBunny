@@ -912,10 +912,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
             {activeTab === "general" ? (
               <>
                 <SettingsGroup title={t("settings.appearance")} id="appearance">
-                  <SettingsRow
-                    title={t("settings.theme")}
-                    hint={t("settings.themeHint")}
-                  >
+                  <SettingsRow title={t("settings.theme")}>
                     <SegmentedControl
                       className="theme-options"
                       label={t("settings.theme")}
@@ -950,10 +947,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     </div>
                   </SettingsRow>
 
-                  <SettingsRow
-                    title={t("settings.defaultChart")}
-                    hint={t("settings.defaultChartHint")}
-                  >
+                  <SettingsRow title={t("settings.defaultChart")}>
                     <SegmentedControl
                       label={t("settings.defaultChart")}
                       value={draft.chart}
@@ -1108,7 +1102,6 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
                   <ToggleRow
                     title={t("settings.lowDiskAlerts")}
-                    hint={t("settings.lowDiskAlertsHint")}
                     checked={alertsEnabled}
                     disabled={nativeControlsDisabled}
                     onCheckedChange={(checked) => {

@@ -3253,14 +3253,14 @@ export async function densitySuite(page) {
     return true;
   })()`);
   await setWindowSize(page, 980, 640);
-  await goRoute(page, "#/cleanup", ".cleanup-page");
+  await goRoute(page, "#/", ".home-page");
   await sleep(500);
   const frame = await page.evaluate(`(function(){
-    var head = document.querySelector('.cleanup-page .page-head');
-    var scroller = document.querySelector('.cleanup-page .page-scroll');
-    var body = document.querySelector('.cleanup-page .page-body');
-    var card = document.querySelector('.cleanup-page .page-body > *');
-    var start = document.querySelector('.cleanup-page .cleanup-start');
+    var head = document.querySelector('.home-page .page-head');
+    var scroller = document.querySelector('.home-page .page-scroll');
+    var body = document.querySelector('.home-page .page-body');
+    var card = document.querySelector('.home-page .page-body > *');
+    var start = document.querySelector('.home-page .home-start');
     var main = document.querySelector('.app-main');
     var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
     var headStyle = head ? getComputedStyle(head) : null;
@@ -3291,7 +3291,7 @@ export async function densitySuite(page) {
         expected:
           ".app-main clipped, .page-scroll owns the scrollbar on a page taller than the 980×640 window",
         actual: frame,
-        selector: ".cleanup-page .page-scroll",
+        selector: ".home-page .page-scroll",
         target: "src/app/Page.tsx",
       },
     ),
@@ -3319,7 +3319,7 @@ export async function densitySuite(page) {
   );
 
   await page.evaluate(`(function(){
-    var scroller = document.querySelector('.cleanup-page .page-scroll');
+    var scroller = document.querySelector('.home-page .page-scroll');
     if (!scroller) return null;
     scroller.scrollTop = 600;
     // A hidden webview may defer its native scroll event; the app reacts to the
@@ -3329,9 +3329,9 @@ export async function densitySuite(page) {
   })()`);
   await sleep(350);
   const scrolledFrame = await page.evaluate(`(function(){
-    var head = document.querySelector('.cleanup-page .page-head');
-    var start = document.querySelector('.cleanup-page .cleanup-start');
-    var scroller = document.querySelector('.cleanup-page .page-scroll');
+    var head = document.querySelector('.home-page .page-head');
+    var start = document.querySelector('.home-page .home-start');
+    var scroller = document.querySelector('.home-page .page-scroll');
     var headStyle = head ? getComputedStyle(head) : null;
     function top(el){ return el ? el.getBoundingClientRect().top : null; }
     return {
@@ -3355,7 +3355,7 @@ export async function densitySuite(page) {
         phase: 5,
         expected: "the page header stays put while the body scrolls under it",
         actual: { before: frame, after: scrolledFrame },
-        selector: ".cleanup-page .page-head",
+        selector: ".home-page .page-head",
         target: "src/app/Page.tsx",
       },
     ),
@@ -5029,7 +5029,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "the page starts from its own smart-scan card: one primary, eight text-only definitions, a scope chip with no icon, and no history-derived overview",
+          "the page starts from its own smart-scan card: one primary, eight category chips without icons, each with its definition on hover, a scope chip with no icon, and no history-derived overview",
         actual: cleanupState,
         selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",
@@ -5129,6 +5129,130 @@ export async function densitySuite(page) {
         actual: cleanupFill,
         selector: ".cleanup-page .page-scroll",
         target: "src/features/cleanup/CleanupPage.tsx",
+      },
+    ),
+  );
+
+  const toolsScanId = firstScanId();
+  const cleanupTools = {};
+  if (toolsScanId) {
+    for (const width of [1440, 1024]) {
+      await setWindowSize(page, width, 900);
+      await goRoute(
+        page,
+        `#/scan/${toolsScanId}?tab=cleanup`,
+        ".scan-tabpanel .cleanup-ledger",
+      ).catch(() => {});
+      await sleep(300);
+      cleanupTools[width] = await page.evaluate(`(function(){
+        var panel = document.querySelector('.scan-tabpanel');
+        var row = panel && panel.querySelector('.cleanup-rail-head .rail-panel-head-row');
+        var title = panel && panel.querySelector('.cleanup-ledger-title');
+        var actions = panel && panel.querySelector('.cleanup-ledger-actions');
+        if (!row || !title || !actions) return null;
+        var visible = function (el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        var t = title.getBoundingClientRect();
+        var a = actions.getBoundingClientRect();
+        return {
+          railTools: Array.from(row.querySelectorAll('.icon-button')).filter(visible).map(function (b) { return b.getAttribute('aria-label'); }),
+          ledgerTools: panel.querySelectorAll('.cleanup-ledger-head .cleanup-ledger-actions ~ * .icon-button, .cleanup-ledger-tools').length,
+          selectIcons: actions.querySelectorAll('.icon-button').length,
+          selectText: actions.querySelectorAll('.text-button').length,
+          selectRowDelta: Math.round((a.top + a.height / 2) - (t.top + t.height / 2))
+        };
+      })()`);
+    }
+    await setWindowSize(page, 1440, 900);
+  }
+  checks.push(
+    check(
+      "layout.cleanup-tools",
+      [1440, 1024].every((width) => {
+        const m = cleanupTools[width];
+        return (
+          m != null &&
+          m.railTools.length === 3 &&
+          m.ledgerTools === 0 &&
+          m.selectIcons >= 1 &&
+          m.selectText === 0 &&
+          Math.abs(m.selectRowDelta) <= 2
+        );
+      }),
+      {
+        phase: 5,
+        expected:
+          "threshold, history and export sit on the rail's summary line at 1440 and 1024, and the ledger's select controls are icon buttons level with its title",
+        actual: cleanupTools,
+        selector: ".cleanup-rail-head, .cleanup-ledger-actions",
+        target: "src/features/cleanup/CleanupPanel.tsx",
+      },
+    ),
+  );
+
+  const bandScanId = firstScanId();
+  const cleanupBands = {};
+  if (bandScanId) {
+    await setWindowSize(page, 1440, 900);
+    await goRoute(
+      page,
+      `#/scan/${bandScanId}?tab=cleanup`,
+      ".scan-tabpanel .cleanup-ledger",
+    ).catch(() => {});
+    await sleep(300);
+    const measureBand = `(function(){
+      var ledger = document.querySelector('.scan-tabpanel .cleanup-ledger');
+      var head = ledger && ledger.querySelector('.cleanup-ledger-head');
+      var band = ledger && ledger.querySelector('.cleanup-list-tools, .cleanup-duplicates-bar');
+      if (!ledger || !head || !band) return null;
+      var texts = Array.from(head.querySelectorAll('h2, p')).filter(function (el) {
+        var r = el.getBoundingClientRect(); return !el.hidden && r.height > 0;
+      });
+      var lastText = Math.max.apply(null, texts.map(function (el) { return el.getBoundingClientRect().bottom; }));
+      var l = ledger.getBoundingClientRect();
+      var h = head.getBoundingClientRect();
+      var b = band.getBoundingClientRect();
+      return {
+        band: band.className,
+        fill: getComputedStyle(band).backgroundColor,
+        headToBand: Math.round(b.top - h.bottom),
+        textToBand: Math.round(b.top - lastText),
+        titleInset: Math.round(ledger.querySelector('h2').getBoundingClientRect().top - l.top),
+        fullBleed: Math.abs(b.left - l.left) <= 1 && Math.abs(b.right - l.right) <= 1
+      };
+    })()`;
+    cleanupBands.category = await page.evaluate(measureBand);
+    await page.evaluate(`(function(){
+      var cat = Array.from(document.querySelectorAll('.scan-tabpanel .cleanup-cat'))
+        .find(function (el) { return el.textContent.indexOf('Duplicate') !== -1; });
+      if (cat) cat.click();
+    })()`);
+    await sleep(400);
+    cleanupBands.duplicates = await page.evaluate(measureBand);
+  }
+  const bandA = cleanupBands.category;
+  const bandB = cleanupBands.duplicates;
+  checks.push(
+    check(
+      "layout.cleanup-bands",
+      bandA != null &&
+        bandB != null &&
+        bandA.fill === bandB.fill &&
+        bandA.fill !== "rgba(0, 0, 0, 0)" &&
+        bandA.fullBleed &&
+        bandB.fullBleed &&
+        bandA.headToBand >= 0 &&
+        bandA.headToBand <= 1 &&
+        bandB.headToBand >= 0 &&
+        bandB.headToBand <= 1 &&
+        Math.abs(bandA.textToBand - bandB.textToBand) <= 1 &&
+        Math.abs(bandA.titleInset - bandB.titleInset) <= 1,
+      {
+        phase: 5,
+        expected:
+          "a category's search-and-filter band and the duplicates toolbar share one tint, span the ledger edge to edge, and start the same distance under the header text",
+        actual: cleanupBands,
+        selector: ".cleanup-list-tools, .cleanup-duplicates-bar",
+        target: "src/styles/app.css",
       },
     ),
   );

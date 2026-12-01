@@ -151,7 +151,6 @@ export default function RemoteReconnectDialog() {
     >
       <DialogShell
         title={t("connections.reconnectTitle")}
-        description={t("connections.reconnectHint")}
         className="reconnect-dialog"
         feedback={feedback}
       >

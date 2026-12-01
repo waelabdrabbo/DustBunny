@@ -193,7 +193,6 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
       <DialogHeader
         className="history-dialog-head"
         title={t("history.title")}
-        description={t("history.subtitle")}
         actions={
           <div className="history-dialog-actions">
             <p className="history-counts">

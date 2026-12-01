@@ -25,6 +25,8 @@ interface RailHeadProps {
   caption?: ReactNode;
   /** Sets the figure on the eyebrow's line, as a gauge reading. */
   inline?: boolean;
+  /** Controls for the whole rail, set at the end of the eyebrow's line. */
+  actions?: ReactNode;
   /** Extra content under the figure, e.g. a gauge. */
   children?: ReactNode;
   className?: string;
@@ -36,10 +38,19 @@ export function RailHead({
   value,
   caption,
   inline = false,
+  actions,
   children,
   className,
 }: RailHeadProps) {
-  const label = <span className="micro-label">{eyebrow}</span>;
+  const eyebrowLabel = <span className="micro-label">{eyebrow}</span>;
+  const label = actions ? (
+    <div className="rail-panel-head-row">
+      {eyebrowLabel}
+      <div className="rail-panel-head-actions">{actions}</div>
+    </div>
+  ) : (
+    eyebrowLabel
+  );
   const figure = <span className="rail-panel-figure">{value}</span>;
   return (
     <div className={cn("rail-panel-head", className)}>

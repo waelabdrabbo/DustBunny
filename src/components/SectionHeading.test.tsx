@@ -33,4 +33,24 @@ describe("Rail", () => {
     expect(screen.getByText("12 GB")).toHaveClass("rail-panel-figure");
     expect(screen.getByText("40 items")).toBeInTheDocument();
   });
+
+  it("sets rail-wide controls on the eyebrow's line, before the figure", () => {
+    render(
+      <Rail label="Categories">
+        <RailHead
+          eyebrow="Reclaimable"
+          value="12 GB"
+          actions={<button type="button">History</button>}
+        />
+      </Rail>,
+    );
+
+    const button = screen.getByRole("button", { name: "History" });
+    const row = button.closest(".rail-panel-head-row");
+    expect(row).toHaveTextContent("Reclaimable");
+    expect(
+      row!.compareDocumentPosition(screen.getByText("12 GB")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

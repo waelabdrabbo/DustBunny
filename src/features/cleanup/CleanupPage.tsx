@@ -229,12 +229,13 @@ export default function CleanupPage() {
             {introCategories.map((category) => {
               return (
                 <li key={category}>
-                  <div className="cleanup-def-copy">
-                    <strong>
+                  <Tooltip
+                    hint={t(`cleanup.${cleanupDefinitionKey[category]}`)}
+                  >
+                    <Chip tabIndex={0} className="cleanup-def">
                       {t(`cleanup.${cleanupCategoryKey[category]}`)}
-                    </strong>
-                    <p>{t(`cleanup.${cleanupDefinitionKey[category]}`)}</p>
-                  </div>
+                    </Chip>
+                  </Tooltip>
                 </li>
               );
             })}

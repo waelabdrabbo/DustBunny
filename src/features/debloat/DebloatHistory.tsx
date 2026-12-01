@@ -101,7 +101,6 @@ export default function DebloatHistory({
     >
       <DialogShell
         title={t("debloat.historyTitle")}
-        description={t("debloat.historySubtitle")}
         headerActions={
           <div className="debloat-history-dialog-actions">
             {busy && progress && !restoringKey ? (

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -283,6 +289,13 @@ describe("CleanupPage", () => {
     ).toBeInTheDocument();
     const definitions = screen.getByRole("list");
     expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);
+    expect(
+      screen.queryByText(/Per-app caches that rebuild themselves/),
+    ).not.toBeInTheDocument();
+    fireEvent.focus(within(definitions).getByText("Application caches"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Per-app caches that rebuild themselves/,
+    );
     expect(document.querySelector("footer")).toBeNull();
     expect(feed.historyList).not.toHaveBeenCalled();
     expect(feed.startScan).not.toHaveBeenCalled();

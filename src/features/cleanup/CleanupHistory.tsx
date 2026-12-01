@@ -146,7 +146,6 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <DialogShell
         title={t("cleanup.historyTitle")}
-        description={t("cleanup.historySubtitle")}
         className="cleanup-dialog cleanup-history-dialog"
         feedback={feedback}
       >

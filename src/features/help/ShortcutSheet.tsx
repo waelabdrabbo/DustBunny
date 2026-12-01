@@ -86,7 +86,6 @@ export default function ShortcutSheet() {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <DialogShell
         title={t("help.shortcutsTitle")}
-        description={t("help.shortcutsSubtitle")}
         className="shortcuts-dialog"
       >
         <div className="shortcut-groups">

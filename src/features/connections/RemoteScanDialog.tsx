@@ -303,7 +303,6 @@ export default function RemoteScanDialog({
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <DialogShell
         title={t("connections.title")}
-        description={t("connections.subtitle")}
         headerActions={
           <div className="remote-scan-head-actions">
             {mode === "cloud" && cloud.data?.installed !== false ? (

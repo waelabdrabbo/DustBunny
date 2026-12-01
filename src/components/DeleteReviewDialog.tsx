@@ -219,7 +219,7 @@ export default function DeleteReviewDialog({
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <DialogShell
         title={held.title ?? t("cleanup.review")}
-        description={held.description ?? t("cleanup.reviewSubtitle")}
+        description={held.description}
         className="cleanup-dialog"
         busy={executing}
       >

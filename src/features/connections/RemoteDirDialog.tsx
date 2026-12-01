@@ -48,11 +48,7 @@ export default function RemoteDirDialog({
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <DialogShell
-        title={title}
-        description={t("connections.browseHint")}
-        className="remote-dir-dialog"
-      >
+      <DialogShell title={title} className="remote-dir-dialog">
         <div className="dialog-body">
           <form
             className="remote-dir-manual"

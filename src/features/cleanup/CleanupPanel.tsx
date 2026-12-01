@@ -17,6 +17,9 @@ import {
   DownloadSimpleIcon,
   FolderOpenIcon,
   GearSixIcon,
+  InfoIcon,
+  SelectionAllIcon,
+  SelectionSlashIcon,
   SlidersHorizontalIcon,
   WarningIcon,
   XIcon,
@@ -1588,6 +1591,34 @@ export default function CleanupPanel({ scanId }: Props) {
           <RailHead
             className="cleanup-rail-head"
             eyebrow={t("cleanup.suggestions")}
+            actions={
+              <>
+                <IconButton
+                  type="button"
+                  size="sm"
+                  onClick={() => setRulesOpen(true)}
+                  label={t("cleanup.rulesAction")}
+                >
+                  <SlidersHorizontalIcon />
+                </IconButton>
+                <IconButton
+                  type="button"
+                  size="sm"
+                  onClick={() => setHistoryOpen(true)}
+                  label={t("cleanup.historyAction")}
+                >
+                  <ClockCounterClockwiseIcon />
+                </IconButton>
+                <IconButton
+                  type="button"
+                  size="sm"
+                  onClick={() => setExportOpen(true)}
+                  label={t("export.shortAction")}
+                >
+                  <DownloadSimpleIcon />
+                </IconButton>
+              </>
+            }
             value={formatBytes(totalBytes, locale)}
             caption={t(
               pluralize(
@@ -1609,8 +1640,8 @@ export default function CleanupPanel({ scanId }: Props) {
                   selectedBytesByCategory.get(value) ?? 0;
                 return (
                   <button
-                    type="button"
                     key={value}
+                    type="button"
                     data-cleanup-category={value}
                     className={cn(
                       "cleanup-cat",
@@ -1652,11 +1683,27 @@ export default function CleanupPanel({ scanId }: Props) {
         <section className="cleanup-ledger">
           <div className="cleanup-ledger-head">
             <div>
-              <h2>
-                {category
-                  ? t(`cleanup.${cleanupCategoryKey[category]}`)
-                  : t("cleanup.items")}
-              </h2>
+              <div className="cleanup-ledger-title">
+                <h2>
+                  {category
+                    ? t(`cleanup.${cleanupCategoryKey[category]}`)
+                    : t("cleanup.items")}
+                </h2>
+                {category ? (
+                  <Tooltip
+                    hint={t(`cleanup.${cleanupDefinitionKey[category]}`)}
+                  >
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      tooltip={false}
+                      label={t("cleanup.aboutCategory")}
+                    >
+                      <InfoIcon aria-hidden="true" />
+                    </IconButton>
+                  </Tooltip>
+                ) : null}
+              </div>
               {category === "trash" &&
               trashInfo.data?.supported &&
               !trashInfo.data.restricted &&
@@ -1677,64 +1724,37 @@ export default function CleanupPanel({ scanId }: Props) {
                       )} · ${formatBytes(visibleBytes, locale)}`}
                 </p>
               )}
-              {category ? (
-                <p className="cleanup-cat-def">
-                  {t(`cleanup.${cleanupDefinitionKey[category]}`)}
-                </p>
-              ) : null}
             </div>
             <div className="cleanup-ledger-end">
-              <div className="cleanup-ledger-tools">
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setRulesOpen(true)}
-                  label={t("cleanup.rulesAction")}
-                >
-                  <SlidersHorizontalIcon />
-                </IconButton>
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setHistoryOpen(true)}
-                  label={t("cleanup.historyAction")}
-                >
-                  <ClockCounterClockwiseIcon />
-                </IconButton>
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setExportOpen(true)}
-                  label={t("export.shortAction")}
-                >
-                  <DownloadSimpleIcon />
-                </IconButton>
-              </div>
               {category === "duplicates" ? (
                 duplicateData ? (
                   <div className="cleanup-ledger-actions">
-                    <TextButton
+                    <IconButton
                       type="button"
                       disabled={
                         allExtrasSelected || allDuplicateExtras.length === 0
                       }
                       onClick={selectAllDuplicateExtras}
+                      size="sm"
+                      label={t("cleanup.selectAllExtras")}
                     >
-                      {t("cleanup.selectAllExtras")}
-                    </TextButton>
-                    <TextButton
+                      <SelectionAllIcon />
+                    </IconButton>
+                    <IconButton
                       type="button"
                       disabled={duplicateSelectionCount === 0}
                       onClick={clearDuplicateSelection}
+                      size="sm"
+                      label={t("cleanup.clearSelection")}
                     >
-                      {t("cleanup.clearSelection")}
-                    </TextButton>
+                      <SelectionSlashIcon />
+                    </IconButton>
                   </div>
                 ) : null
               ) : hideGenericListForTrash ? null : (
                 <div className="cleanup-ledger-actions">
                   {selectTargetIds.length > 0 ? (
-                    <TextButton
+                    <IconButton
                       type="button"
                       disabled={allTargetsSelected}
                       onClick={() =>
@@ -1744,14 +1764,18 @@ export default function CleanupPanel({ scanId }: Props) {
                           return next;
                         })
                       }
+                      size="sm"
+                      label={
+                        visibleSafeCount > 0
+                          ? t("cleanup.selectSafe")
+                          : t("cleanup.selectAllItems")
+                      }
                     >
-                      {visibleSafeCount > 0
-                        ? t("cleanup.selectSafe")
-                        : t("cleanup.selectAllItems")}
-                    </TextButton>
+                      <SelectionAllIcon />
+                    </IconButton>
                   ) : null}
                   {visibleSelectable.length > 0 ? (
-                    <TextButton
+                    <IconButton
                       type="button"
                       disabled={visibleSelectedCount === 0}
                       onClick={() =>
@@ -1763,9 +1787,11 @@ export default function CleanupPanel({ scanId }: Props) {
                           return next;
                         })
                       }
+                      size="sm"
+                      label={t("cleanup.deselectAll")}
                     >
-                      {t("cleanup.deselectAll")}
-                    </TextButton>
+                      <SelectionSlashIcon />
+                    </IconButton>
                   ) : null}
                 </div>
               )}
@@ -2223,7 +2249,6 @@ export default function CleanupPanel({ scanId }: Props) {
       >
         <DialogShell
           title={t("cleanup.review")}
-          description={t("cleanup.reviewSubtitle")}
           className="cleanup-dialog"
           busy={execute.isPending}
         >
@@ -2328,7 +2353,6 @@ export default function CleanupPanel({ scanId }: Props) {
       <Dialog.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
         <DialogShell
           title={t("cleanup.duplicateOptionsTitle")}
-          description={t("cleanup.duplicateOptionsSubtitle")}
           className="cleanup-rules-dialog"
         >
           <div className="dialog-body cleanup-rules-body">
@@ -2429,7 +2453,6 @@ export default function CleanupPanel({ scanId }: Props) {
       <Dialog.Root open={rulesOpen} onOpenChange={setRulesOpen}>
         <DialogShell
           title={t("cleanup.rulesTitle")}
-          description={t("cleanup.rulesSubtitle")}
           className="cleanup-rules-dialog"
         >
           <div className="dialog-body cleanup-rules-body">

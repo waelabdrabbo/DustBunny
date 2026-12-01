@@ -70,7 +70,6 @@ export default function ScanSettingsDialog({ trigger }: Props) {
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       <DialogShell
         title={t("home.scanSettings")}
-        description={t("home.scanSettingsHint")}
         className="scan-settings-dialog"
         returnFocus={false}
         feedback={feedback}
