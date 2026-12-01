@@ -360,9 +360,10 @@ export const api = {
         mode,
       },
     ),
-  domainCleanersScan: (includeSystemWide = false) =>
+  domainCleanersScan: (includeSystemWide = false, force = false) =>
     invoke<import("./types").DomainCleanerScan>("domain_cleaners_scan", {
       includeSystemWide,
+      force,
     }),
   domainCleanersExecute: (
     selections: import("./types").DomainCleanSelection[],
@@ -790,6 +791,15 @@ export function onAppsUpdated(
 ): Promise<() => void> {
   return listenEvent<import("./types").InstalledAppRecord[]>(
     "apps-updated",
+    handler,
+  );
+}
+
+export function onDomainCleanersUpdated(
+  handler: (update: import("./types").DomainCleanersUpdated) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").DomainCleanersUpdated>(
+    "domain-cleaners-updated",
     handler,
   );
 }

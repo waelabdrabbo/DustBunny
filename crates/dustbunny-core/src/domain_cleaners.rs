@@ -5,6 +5,7 @@
 //! - iOS / iPadOS Device Backups (`MobileSync/Backup`)
 //! - Opt-in Scoped System-Wide Cleanup with strict allowlist validation
 
+use crate::apps::AppSizeCache;
 use crate::cleanup::{
     CleanupCategory, CleanupFailure, CleanupPlan, CleanupPlanItem, SafetyLevel,
     delete_paths_permanently, trash_paths, validate_path_for_cleanup_with_protected,
@@ -71,6 +72,14 @@ pub struct DomainCleanerItem {
     pub blocked_by_running_app: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<DomainItemMetadata>,
+    /// Set while `bytes` is the last known size (or 0 when there is none)
+    /// and a background pass is still measuring the path.
+    #[serde(default)]
+    pub sizes_pending: bool,
+    /// Smallest measured size worth listing; a background pass drops the
+    /// item when the path turns out smaller.
+    #[serde(skip)]
+    pub min_bytes: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -79,6 +88,9 @@ pub struct DomainCleanerScan {
     pub total_bytes: u64,
     pub running_browsers: Vec<String>,
     pub scanned_at: String,
+    /// Set while any item still waits for its size.
+    #[serde(default)]
+    pub sizes_pending: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,6 +160,7 @@ impl DomainEnvironment {
     }
 }
 
+/// Full scan that measures every candidate before returning.
 pub fn scan_domain_cleaners(include_system_wide: bool) -> DomainCleanerScan {
     let env = DomainEnvironment::current();
     scan_domain_cleaners_in(&env, include_system_wide)
@@ -157,29 +170,159 @@ pub fn scan_domain_cleaners_in(
     env: &DomainEnvironment,
     include_system_wide: bool,
 ) -> DomainCleanerScan {
+    collect_items(env, include_system_wide, &mut Sizer::measure_now())
+}
+
+/// A scan that skips walking folders: sizes come from `cache` when the folder
+/// is unchanged, and every other path is listed in `pending_paths` with its
+/// last known size so [`finish_domain_sizes`] can measure it in the
+/// background.
+#[derive(Clone, Debug)]
+pub struct FastDomainScan {
+    pub scan: DomainCleanerScan,
+    pub pending_paths: Vec<PathBuf>,
+}
+
+pub fn scan_domain_cleaners_fast(
+    include_system_wide: bool,
+    cache: &AppSizeCache,
+    force: bool,
+) -> FastDomainScan {
+    let env = DomainEnvironment::current();
+    scan_domain_cleaners_fast_in(&env, include_system_wide, cache, force)
+}
+
+/// [`scan_domain_cleaners_fast`] for a given environment. With `force`, every
+/// path is measured again even when its cached size is still valid.
+pub fn scan_domain_cleaners_fast_in(
+    env: &DomainEnvironment,
+    include_system_wide: bool,
+    cache: &AppSizeCache,
+    force: bool,
+) -> FastDomainScan {
+    let mut sizer = Sizer::from_cache(cache, force);
+    let scan = collect_items(env, include_system_wide, &mut sizer);
+    FastDomainScan {
+        scan,
+        pending_paths: sizer.pending,
+    }
+}
+
+/// Measure the paths a fast scan left pending, record them in `cache`, and
+/// settle `scan`: items get their real size, and items that turn out too
+/// small to list are dropped.
+pub fn finish_domain_sizes(
+    scan: &mut DomainCleanerScan,
+    pending_paths: &[PathBuf],
+    cache: &mut AppSizeCache,
+) {
+    let measured = crate::runtimes::map_bounded(pending_paths, |path| dir_or_file_size(path));
+    let mut by_path = std::collections::HashMap::with_capacity(pending_paths.len());
+    for (path, bytes) in pending_paths.iter().zip(measured) {
+        cache.insert(path, bytes);
+        by_path.insert(path.display().to_string(), bytes);
+    }
+    scan.items.retain_mut(|item| {
+        if !item.sizes_pending {
+            return true;
+        }
+        let Some(&bytes) = by_path.get(&item.path) else {
+            return true;
+        };
+        item.bytes = bytes;
+        item.sizes_pending = false;
+        bytes >= item.min_bytes
+    });
+    settle_scan(scan);
+}
+
+fn collect_items(
+    env: &DomainEnvironment,
+    include_system_wide: bool,
+    sizer: &mut Sizer<'_>,
+) -> DomainCleanerScan {
     let mut items = Vec::new();
     let running_browsers = detect_running_browsers(&env.running_processes);
 
-    scan_browsers(env, &running_browsers, &mut items);
-    scan_messaging_and_mail(env, &mut items);
-    scan_ios_backups(env, &mut items);
+    scan_browsers(env, &running_browsers, sizer, &mut items);
+    scan_messaging_and_mail(env, sizer, &mut items);
+    scan_ios_backups(env, sizer, &mut items);
     if include_system_wide {
-        scan_system_wide(env, &mut items);
+        scan_system_wide(env, sizer, &mut items);
     }
 
-    items.sort_by(|left, right| {
+    let mut scan = DomainCleanerScan {
+        items,
+        total_bytes: 0,
+        running_browsers: running_browsers.into_iter().collect(),
+        scanned_at: crate::now_rfc3339(),
+        sizes_pending: false,
+    };
+    settle_scan(&mut scan);
+    scan
+}
+
+/// Re-sort a scan by size and bring its totals in line with its items.
+fn settle_scan(scan: &mut DomainCleanerScan) {
+    scan.items.sort_by(|left, right| {
         right
             .bytes
             .cmp(&left.bytes)
             .then_with(|| left.group.cmp(&right.group))
             .then_with(|| left.label.cmp(&right.label))
     });
-    let total_bytes = items.iter().map(|item| item.bytes).sum();
-    DomainCleanerScan {
-        items,
-        total_bytes,
-        running_browsers: running_browsers.into_iter().collect(),
-        scanned_at: crate::now_rfc3339(),
+    scan.total_bytes = scan.items.iter().map(|item| item.bytes).sum();
+    scan.sizes_pending = scan.items.iter().any(|item| item.sizes_pending);
+}
+
+/// Decides how a scan learns a path's size: by walking it now, or from the
+/// cache with a background walk queued.
+struct Sizer<'a> {
+    cache: Option<&'a AppSizeCache>,
+    force: bool,
+    pending: Vec<PathBuf>,
+}
+
+impl<'a> Sizer<'a> {
+    fn measure_now() -> Self {
+        Self {
+            cache: None,
+            force: false,
+            pending: Vec::new(),
+        }
+    }
+
+    fn from_cache(cache: &'a AppSizeCache, force: bool) -> Self {
+        Self {
+            cache: Some(cache),
+            force,
+            pending: Vec::new(),
+        }
+    }
+
+    /// The size to list for `path` and whether it is still pending, or
+    /// `None` when a measured size is below `min_bytes`. A pending path is
+    /// listed with its last known size until the background pass settles it.
+    fn measure(&mut self, path: &Path, min_bytes: u64) -> Option<(u64, bool)> {
+        let Some(cache) = self.cache else {
+            let bytes = dir_or_file_size(path);
+            return (bytes >= min_bytes).then_some((bytes, false));
+        };
+        if !self.force
+            && let Some(bytes) = cache.get(path)
+        {
+            return (bytes >= min_bytes).then_some((bytes, false));
+        }
+        self.pending.push(path.to_path_buf());
+        Some((cache.last_known(path).unwrap_or(0), true))
+    }
+}
+
+impl DomainCleanerItem {
+    fn sized(mut self, sizes_pending: bool, min_bytes: u64) -> Self {
+        self.sizes_pending = sizes_pending;
+        self.min_bytes = min_bytes;
+        self
     }
 }
 
@@ -220,6 +363,7 @@ fn detect_running_browsers(procs: &HashSet<String>) -> HashSet<String> {
 fn scan_browsers(
     env: &DomainEnvironment,
     running_browsers: &HashSet<String>,
+    sizer: &mut Sizer<'_>,
     out: &mut Vec<DomainCleanerItem>,
 ) {
     let home = &env.home_dir;
@@ -259,10 +403,11 @@ fn scan_browsers(
         ),
     ];
     for (label, path, safety, detail) in safari_targets {
-        if path.exists() {
-            let bytes = dir_or_file_size(path);
-            if bytes > 0 {
-                out.push(make_browser_item(
+        if path.exists()
+            && let Some((bytes, pending)) = sizer.measure(path, 1)
+        {
+            out.push(
+                make_browser_item(
                     "Safari",
                     "Default",
                     label,
@@ -273,8 +418,9 @@ fn scan_browsers(
                     DomainActionKind::DeletePath,
                     running_guard("Safari"),
                     None,
-                ));
-            }
+                )
+                .sized(pending, 1),
+            );
         }
     }
     let safari_history = home.join("Library/Safari/History.db");
@@ -357,10 +503,11 @@ fn scan_browsers(
                     .to_owned();
                 for sub in ["Cache", "Code Cache", "GPUCache"] {
                     let target = profile.join(sub);
-                    if target.exists() {
-                        let bytes = dir_or_file_size(&target);
-                        if bytes > 0 {
-                            out.push(make_browser_item(
+                    if target.exists()
+                        && let Some((bytes, pending)) = sizer.measure(&target, 1)
+                    {
+                        out.push(
+                            make_browser_item(
                                 browser,
                                 &profile_name,
                                 &format!("{sub} (System Cache)"),
@@ -371,8 +518,9 @@ fn scan_browsers(
                                 DomainActionKind::DeletePath,
                                 blocked.clone(),
                                 None,
-                            ));
-                        }
+                            )
+                            .sized(pending, 1),
+                        );
                     }
                 }
             }
@@ -434,10 +582,11 @@ fn scan_browsers(
                 ];
                 for (sub, label, safety, detail) in profile_targets {
                     let target = profile.join(sub);
-                    if target.exists() {
-                        let bytes = dir_or_file_size(&target);
-                        if bytes > 0 {
-                            out.push(make_browser_item(
+                    if target.exists()
+                        && let Some((bytes, pending)) = sizer.measure(&target, 1)
+                    {
+                        out.push(
+                            make_browser_item(
                                 browser,
                                 &profile_name,
                                 label,
@@ -448,8 +597,9 @@ fn scan_browsers(
                                 DomainActionKind::DeletePath,
                                 blocked.clone(),
                                 None,
-                            ));
-                        }
+                            )
+                            .sized(pending, 1),
+                        );
                     }
                 }
                 for db_name in ["History", "Favicons", "Web Data"] {
@@ -497,10 +647,11 @@ fn scan_browsers(
                 }
                 let profile_name = entry.file_name().to_string_lossy().into_owned();
                 let cache2 = profile_dir.join("cache2");
-                if cache2.exists() {
-                    let bytes = dir_or_file_size(&cache2);
-                    if bytes > 0 {
-                        out.push(make_browser_item(
+                if cache2.exists()
+                    && let Some((bytes, pending)) = sizer.measure(&cache2, 1)
+                {
+                    out.push(
+                        make_browser_item(
                             "Firefox",
                             &profile_name,
                             "Disk Cache (cache2)",
@@ -511,8 +662,9 @@ fn scan_browsers(
                             DomainActionKind::DeletePath,
                             ff_blocked.clone(),
                             None,
-                        ));
-                    }
+                        )
+                        .sized(pending, 1),
+                    );
                 }
             }
         }
@@ -554,10 +706,11 @@ fn scan_browsers(
                 ];
                 for (sub, label, safety, detail) in targets {
                     let target = profile_dir.join(sub);
-                    if target.exists() {
-                        let bytes = dir_or_file_size(&target);
-                        if bytes > 0 {
-                            out.push(make_browser_item(
+                    if target.exists()
+                        && let Some((bytes, pending)) = sizer.measure(&target, 1)
+                    {
+                        out.push(
+                            make_browser_item(
                                 "Firefox",
                                 &profile_name,
                                 label,
@@ -568,8 +721,9 @@ fn scan_browsers(
                                 DomainActionKind::DeletePath,
                                 ff_blocked.clone(),
                                 None,
-                            ));
-                        }
+                            )
+                            .sized(pending, 1),
+                        );
                     }
                 }
                 for db_name in ["places.sqlite", "favicons.sqlite"] {
@@ -629,6 +783,8 @@ fn make_browser_item(
             freelist_bytes,
             ..Default::default()
         }),
+        sizes_pending: false,
+        min_bytes: 0,
     }
 }
 
@@ -650,7 +806,11 @@ fn chromium_profiles(root: &Path) -> Vec<PathBuf> {
     profiles
 }
 
-fn scan_messaging_and_mail(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+fn scan_messaging_and_mail(
+    env: &DomainEnvironment,
+    sizer: &mut Sizer<'_>,
+    out: &mut Vec<DomainCleanerItem>,
+) {
     let home = &env.home_dir;
     let specs: &[(&str, &str, PathBuf, SafetyLevel, &str)] = &[
         (
@@ -759,10 +919,10 @@ fn scan_messaging_and_mail(env: &DomainEnvironment, out: &mut Vec<DomainCleanerI
         if !path.exists() {
             continue;
         }
-        let bytes = dir_or_file_size(path);
-        if bytes == 0 {
+        let min_bytes = 1;
+        let Some((bytes, sizes_pending)) = sizer.measure(path, min_bytes) else {
             continue;
-        }
+        };
         let path_b64 = encode_path(path);
         out.push(DomainCleanerItem {
             id: format!("messaging:{group}:{label}:{path_b64}"),
@@ -778,11 +938,17 @@ fn scan_messaging_and_mail(env: &DomainEnvironment, out: &mut Vec<DomainCleanerI
             requires_elevation: false,
             blocked_by_running_app: None,
             metadata: None,
+            sizes_pending,
+            min_bytes,
         });
     }
 }
 
-fn scan_ios_backups(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+fn scan_ios_backups(
+    env: &DomainEnvironment,
+    sizer: &mut Sizer<'_>,
+    out: &mut Vec<DomainCleanerItem>,
+) {
     let home = &env.home_dir;
     let backup_roots = [
         home.join("Library/Application Support/MobileSync/Backup"),
@@ -802,10 +968,10 @@ fn scan_ios_backups(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
             let udid = entry.file_name().to_string_lossy().into_owned();
             let info_plist = backup_dir.join("Info.plist");
             let meta = parse_ios_backup_info(&info_plist, &udid);
-            let bytes = dir_or_file_size(&backup_dir);
-            if bytes == 0 {
+            let min_bytes = 1;
+            let Some((bytes, sizes_pending)) = sizer.measure(&backup_dir, min_bytes) else {
                 continue;
-            }
+            };
             let device_name = meta
                 .device_name
                 .clone()
@@ -840,6 +1006,8 @@ fn scan_ios_backups(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 requires_elevation: false,
                 blocked_by_running_app: None,
                 metadata: Some(meta),
+                sizes_pending,
+                min_bytes,
             });
         }
     }
@@ -877,7 +1045,11 @@ pub fn parse_ios_backup_info(info_plist: &Path, udid: &str) -> DomainItemMetadat
     meta
 }
 
-fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
+fn scan_system_wide(
+    env: &DomainEnvironment,
+    sizer: &mut Sizer<'_>,
+    out: &mut Vec<DomainCleanerItem>,
+) {
     // macOS /Library/Caches (third-party subdirs only)
     if let Some(sys_caches) = &env.system_library_caches
         && let Ok(entries) = std::fs::read_dir(sys_caches)
@@ -888,10 +1060,10 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
             if is_apple_system_name(&name) {
                 continue;
             }
-            let bytes = dir_or_file_size(&path);
-            if bytes < 1024 * 1024 {
+            let min_bytes = 1024 * 1024;
+            let Some((bytes, sizes_pending)) = sizer.measure(&path, min_bytes) else {
                 continue;
-            }
+            };
             let path_b64 = encode_path(&path);
             out.push(DomainCleanerItem {
                 id: format!("sys:macos-cache:{path_b64}"),
@@ -907,6 +1079,8 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 requires_elevation: true,
                 blocked_by_running_app: None,
                 metadata: None,
+                sizes_pending,
+                min_bytes,
             });
         }
     }
@@ -924,10 +1098,10 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 if !c_dir.is_dir() {
                     continue;
                 }
-                let bytes = dir_or_file_size(&c_dir);
-                if bytes < 10 * 1024 * 1024 {
+                let min_bytes = 10 * 1024 * 1024;
+                let Some((bytes, sizes_pending)) = sizer.measure(&c_dir, min_bytes) else {
                     continue;
-                }
+                };
                 let path_b64 = encode_path(&c_dir);
                 out.push(DomainCleanerItem {
                     id: format!("sys:var-folders:{path_b64}"),
@@ -944,6 +1118,8 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                     requires_elevation: true,
                     blocked_by_running_app: None,
                     metadata: None,
+                    sizes_pending,
+                    min_bytes,
                 });
             }
         }
@@ -967,10 +1143,10 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
             if !path.is_dir() {
                 continue;
             }
-            let bytes = dir_or_file_size(&path);
-            if bytes == 0 {
+            let min_bytes = 1;
+            let Some((bytes, sizes_pending)) = sizer.measure(&path, min_bytes) else {
                 continue;
-            }
+            };
             let path_b64 = encode_path(&path);
             out.push(DomainCleanerItem {
                 id: format!("sys:win:{label}"),
@@ -986,6 +1162,8 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 requires_elevation: true,
                 blocked_by_running_app: None,
                 metadata: None,
+                sizes_pending,
+                min_bytes,
             });
         }
     }
@@ -994,8 +1172,8 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
     if let Some(apt_dir) = &env.linux_apt_archives
         && apt_dir.is_dir()
     {
-        let bytes = dir_or_file_size(apt_dir);
-        if bytes > 0 {
+        let min_bytes = 1;
+        if let Some((bytes, sizes_pending)) = sizer.measure(apt_dir, min_bytes) {
             let path_b64 = encode_path(apt_dir);
             out.push(DomainCleanerItem {
                 id: "sys:linux:apt-archives".to_owned(),
@@ -1011,14 +1189,16 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 requires_elevation: true,
                 blocked_by_running_app: None,
                 metadata: None,
+                sizes_pending,
+                min_bytes,
             });
         }
     }
     if let Some(journal_dir) = &env.linux_journal_dir
         && journal_dir.is_dir()
     {
-        let bytes = dir_or_file_size(journal_dir);
-        if bytes > 0 {
+        let min_bytes = 1;
+        if let Some((bytes, sizes_pending)) = sizer.measure(journal_dir, min_bytes) {
             let path_b64 = encode_path(journal_dir);
             out.push(DomainCleanerItem {
                 id: "sys:linux:journald".to_owned(),
@@ -1034,6 +1214,8 @@ fn scan_system_wide(env: &DomainEnvironment, out: &mut Vec<DomainCleanerItem>) {
                 requires_elevation: true,
                 blocked_by_running_app: None,
                 metadata: None,
+                sizes_pending,
+                min_bytes,
             });
         }
     }
@@ -1554,6 +1736,97 @@ mod tests {
 
         let _ = fs::remove_dir_all(home);
         let _ = fs::remove_dir_all(data_dir);
+    }
+
+    fn home_env(home: &Path) -> DomainEnvironment {
+        DomainEnvironment {
+            home_dir: home.to_path_buf(),
+            system_library_caches: None,
+            private_var_folders: None,
+            windows_root: None,
+            linux_apt_archives: None,
+            linux_journal_dir: None,
+            running_processes: HashSet::new(),
+        }
+    }
+
+    fn item<'a>(scan: &'a DomainCleanerScan, label: &str) -> Option<&'a DomainCleanerItem> {
+        scan.items.iter().find(|item| item.label == label)
+    }
+
+    #[test]
+    fn fast_scan_lists_items_before_sizing_and_finish_settles_them() {
+        let home = temp_dir("fast");
+        let mail = home.join("Library/Mail Downloads");
+        fs::create_dir_all(&mail).unwrap();
+        fs::write(mail.join("invoice.pdf"), vec![3u8; 16_384]).unwrap();
+        // An empty cache folder is listed while pending, then dropped once
+        // it measures as empty, as the full scan would have skipped it.
+        fs::create_dir_all(home.join("Library/Application Support/Slack/Cache")).unwrap();
+        let env = home_env(&home);
+        let full = scan_domain_cleaners_in(&env, false);
+
+        let mut cache = AppSizeCache::default();
+        let mut fast = scan_domain_cleaners_fast_in(&env, false, &cache, false);
+        assert!(fast.scan.sizes_pending);
+        assert_eq!(fast.pending_paths.len(), 2);
+        let pending = item(&fast.scan, "Legacy Mail Downloads").expect("listed before sizing");
+        assert!(pending.sizes_pending);
+        assert_eq!(pending.bytes, 0);
+        assert!(item(&fast.scan, "Slack Media & Web Cache").is_some());
+
+        finish_domain_sizes(&mut fast.scan, &fast.pending_paths, &mut cache);
+        assert!(!fast.scan.sizes_pending);
+        assert!(item(&fast.scan, "Slack Media & Web Cache").is_none());
+        assert_eq!(fast.scan.items.len(), full.items.len());
+        assert_eq!(fast.scan.total_bytes, full.total_bytes);
+        assert_eq!(
+            item(&fast.scan, "Legacy Mail Downloads").unwrap().bytes,
+            item(&full, "Legacy Mail Downloads").unwrap().bytes
+        );
+
+        // An unchanged folder comes straight from the cache.
+        let warm = scan_domain_cleaners_fast_in(&env, false, &cache, false);
+        assert!(
+            warm.pending_paths
+                .iter()
+                .all(|path| !path.ends_with("Mail Downloads"))
+        );
+        let cached = item(&warm.scan, "Legacy Mail Downloads").unwrap();
+        assert!(!cached.sizes_pending);
+        assert_eq!(cached.bytes, 16_384);
+
+        // A forced refresh measures again but keeps the last size on screen.
+        let forced = scan_domain_cleaners_fast_in(&env, false, &cache, true);
+        let refreshing = item(&forced.scan, "Legacy Mail Downloads").unwrap();
+        assert!(refreshing.sizes_pending);
+        assert_eq!(refreshing.bytes, 16_384);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn changed_folder_shows_last_known_size_until_measured() {
+        let home = temp_dir("changed");
+        let mail = home.join("Library/Mail Downloads");
+        fs::create_dir_all(&mail).unwrap();
+        fs::write(mail.join("a.pdf"), vec![1u8; 4096]).unwrap();
+        let env = home_env(&home);
+        let mut cache = AppSizeCache::default();
+        let mut first = scan_domain_cleaners_fast_in(&env, false, &cache, false);
+        finish_domain_sizes(&mut first.scan, &first.pending_paths, &mut cache);
+
+        fs::write(mail.join("b.pdf"), vec![2u8; 8192]).unwrap();
+        let mut second = scan_domain_cleaners_fast_in(&env, false, &cache, false);
+        let stale = item(&second.scan, "Legacy Mail Downloads").unwrap();
+        assert!(stale.sizes_pending);
+        assert_eq!(stale.bytes, 4096);
+        finish_domain_sizes(&mut second.scan, &second.pending_paths, &mut cache);
+        assert_eq!(
+            item(&second.scan, "Legacy Mail Downloads").unwrap().bytes,
+            4096 + 8192
+        );
+        assert_eq!(second.scan.total_bytes, 4096 + 8192);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

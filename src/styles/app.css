@@ -10050,6 +10050,13 @@ button.chip:hover svg {
   gap: var(--space-3);
 }
 
+.pro-cleanup-measuring {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--muted);
+}
+
 .pro-cleanup-toolbar-end {
   display: flex;
   align-items: center;

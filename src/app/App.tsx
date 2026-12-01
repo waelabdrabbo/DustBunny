@@ -17,6 +17,7 @@ import {
   api,
   isTauri,
   onAppsUpdated,
+  onDomainCleanersUpdated,
   onIndexStatus,
   onOpenGlobalSearch,
   onOpenPath,
@@ -546,6 +547,13 @@ export default function App() {
       onAppsUpdated((apps) => {
         if (disposed) return;
         queryClient.setQueryData(["apps"], apps);
+      }),
+      onDomainCleanersUpdated((update) => {
+        if (disposed) return;
+        queryClient.setQueryData(
+          ["domainCleaners", update.include_system_wide],
+          update.scan,
+        );
       }),
       onSmartDeleteApp((event) => {
         if (disposed) return;

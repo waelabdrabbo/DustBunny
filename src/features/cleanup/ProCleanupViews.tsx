@@ -34,6 +34,7 @@ import {
   formatRelative,
 } from "@/lib/format";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { domainCleanersQuery } from "./domainCleanersQuery";
 import type {
   DeleteMode,
   DomainCleanerItem,
@@ -132,9 +133,12 @@ export function DomainCleanersView() {
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
 
-  const scan = useQuery({
-    queryKey: ["domainCleaners", includeSystemWide],
-    queryFn: () => api.domainCleanersScan(includeSystemWide),
+  const scan = useQuery(domainCleanersQuery(includeSystemWide));
+  const sizing = Boolean(scan.data?.sizes_pending);
+  const refreshing = useMutation({
+    mutationFn: () => api.domainCleanersScan(includeSystemWide, true),
+    onSuccess: (next) =>
+      queryClient.setQueryData(["domainCleaners", includeSystemWide], next),
   });
 
   // Browser groups carry the app's identity and quit control, so the installed
@@ -422,14 +426,20 @@ export function DomainCleanersView() {
               >
                 {t("cleanup.selectSafe")}
               </Button>
+              {sizing ? (
+                <span className="pro-cleanup-measuring" role="status">
+                  <Spinner size={12} />
+                  <span>{t("cleanup.domainMeasuring")}</span>
+                </span>
+              ) : null}
               <IconButton
                 type="button"
                 size="sm"
                 label={t("common.refresh")}
-                disabled={scan.isFetching}
-                onClick={() => void scan.refetch()}
+                disabled={scan.isFetching || refreshing.isPending || sizing}
+                onClick={() => refreshing.mutate()}
               >
-                {scan.isFetching ? (
+                {scan.isFetching || refreshing.isPending ? (
                   <Spinner size={12} />
                 ) : (
                   <ArrowsClockwiseIcon />
@@ -501,6 +511,9 @@ export function DomainCleanersView() {
                 if (!firstItem) return null;
                 const GroupIcon = domainIcon(firstItem.domain);
                 const groupTotal = groupItems.reduce((s, i) => s + i.bytes, 0);
+                const groupSizeUnknown =
+                  groupTotal === 0 &&
+                  groupItems.some((item) => item.sizes_pending);
                 const safeBytes = groupItems
                   .filter((i) => i.safety === "safe")
                   .reduce((s, i) => s + i.bytes, 0);
@@ -660,7 +673,11 @@ export function DomainCleanersView() {
                         ) : null}
                         <SizeFigure
                           className="pro-cleanup-group-size"
-                          value={formatBytes(groupTotal, locale)}
+                          value={
+                            groupSizeUnknown
+                              ? "—"
+                              : formatBytes(groupTotal, locale)
+                          }
                           size="sm"
                         />
                         <DisclosureChevron
@@ -752,7 +769,11 @@ export function DomainCleanersView() {
                                 </IconButton>
                               </span>
                               <SizeFigure
-                                value={formatBytes(item.bytes, locale)}
+                                value={
+                                  item.sizes_pending && item.bytes === 0
+                                    ? "—"
+                                    : formatBytes(item.bytes, locale)
+                                }
                                 size="sm"
                               />
                             </li>

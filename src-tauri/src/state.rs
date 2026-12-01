@@ -481,6 +481,12 @@ pub struct AppState {
     pub apps_cache: Mutex<Option<AppsCache>>,
     pub apps_size_cache: Mutex<Option<AppSizeCache>>,
     pub apps_generation: AtomicU64,
+    /// Folder sizes behind App & System Junk, so the list opens without
+    /// walking browser and chat caches first.
+    pub domain_size_cache: Mutex<Option<AppSizeCache>>,
+    /// Bumped per junk list built, indexed by `include_system_wide`, so a
+    /// background size pass never replaces a newer list.
+    pub domain_generation: [AtomicU64; 2],
     pub app_icons: Mutex<HashMap<String, Option<String>>>,
     pub ssh_challenges: Mutex<HashMap<String, SshChallenge>>,
     pub cloud_connect: Mutex<Option<Arc<CloudConnectJob>>>,
@@ -588,6 +594,8 @@ impl AppState {
             runtime_generation: AtomicU64::new(0),
             apps_size_cache: Mutex::new(None),
             apps_generation: AtomicU64::new(0),
+            domain_size_cache: Mutex::new(None),
+            domain_generation: [AtomicU64::new(0), AtomicU64::new(0)],
             app_icons: Mutex::new(HashMap::new()),
             ssh_challenges: Mutex::new(HashMap::new()),
             cloud_connect: Mutex::new(None),
@@ -745,6 +753,33 @@ impl AppState {
             return loaded;
         }
         AppSizeCache::load(&self.store.paths.root)
+    }
+
+    fn domain_size_cache_path(&self) -> std::path::PathBuf {
+        self.store
+            .paths
+            .root
+            .join("cleanup")
+            .join("domain-size-cache.json")
+    }
+
+    pub fn load_domain_size_cache(&self) -> AppSizeCache {
+        if let Ok(mut slot) = self.domain_size_cache.lock() {
+            if let Some(cache) = slot.as_ref() {
+                return cache.clone();
+            }
+            let loaded = AppSizeCache::load_file(&self.domain_size_cache_path());
+            *slot = Some(loaded.clone());
+            return loaded;
+        }
+        AppSizeCache::load_file(&self.domain_size_cache_path())
+    }
+
+    pub fn store_domain_size_cache(&self, cache: AppSizeCache) {
+        let _ = cache.save_file(&self.domain_size_cache_path());
+        if let Ok(mut slot) = self.domain_size_cache.lock() {
+            *slot = Some(cache);
+        }
     }
 
     pub fn store_apps_size_cache(&self, cache: AppSizeCache) {

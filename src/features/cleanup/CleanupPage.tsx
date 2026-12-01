@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   FolderOpenIcon,
   HardDriveIcon,
@@ -23,6 +24,7 @@ import Page from "@/app/Page";
 import CleanupPanel from "./CleanupPanel";
 import { AutomationView, DomainCleanersView } from "./ProCleanupViews";
 import { useSmartCleanup } from "./useSmartCleanup";
+import { domainCleanersQuery } from "./domainCleanersQuery";
 import AccessNotice from "@/features/access/AccessNotice";
 
 import BrandIllustration from "@/components/BrandIllustration";
@@ -69,6 +71,13 @@ export default function CleanupPage() {
     stop,
     retryCleanup,
   } = useSmartCleanup();
+  const queryClient = useQueryClient();
+
+  // Start the junk list while the Smart tab is showing, so switching tabs
+  // finds it ready instead of waiting on the first answer.
+  useEffect(() => {
+    void queryClient.prefetchQuery(domainCleanersQuery(false));
+  }, [queryClient]);
 
   const summary = scan.data;
   const progress = summary?.progress;

@@ -819,6 +819,7 @@
     "domainSystemWide": "System-Wide",
     "includeSystemWide": "Include system caches (admin)",
     "browserRunningHint": "Quit {{app}} to safely clean or vacuum its profile data.",
+    "domainMeasuring": "Measuring sizes…",
     "domainScanning": "Inspecting browser profiles, messaging caches, and device backups…",
     "domainEmptyTitle": "No app or system junk found",
     "domainEmptyBody": "No reclaimable browser caches, messaging attachments, or device backups were detected.",

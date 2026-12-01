@@ -726,6 +726,8 @@ export interface DomainCleanerItem {
   requires_elevation: boolean;
   blocked_by_running_app?: string;
   metadata?: DomainItemMetadata;
+  /** `bytes` is the last known size while a background pass measures it. */
+  sizes_pending?: boolean;
 }
 
 export interface DomainCleanerScan {
@@ -733,6 +735,12 @@ export interface DomainCleanerScan {
   total_bytes: number;
   running_browsers: string[];
   scanned_at: string;
+  sizes_pending?: boolean;
+}
+
+export interface DomainCleanersUpdated {
+  include_system_wide: boolean;
+  scan: DomainCleanerScan;
 }
 
 export interface DomainCleanSelection {

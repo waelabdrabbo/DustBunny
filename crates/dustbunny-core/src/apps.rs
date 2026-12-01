@@ -143,15 +143,23 @@ impl AppSizeCache {
     const RELATIVE_PATH: &'static str = "apps/size-cache.json";
 
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join(Self::RELATIVE_PATH);
-        let Ok(bytes) = std::fs::read(&path) else {
+        Self::load_file(&data_dir.join(Self::RELATIVE_PATH))
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<()> {
+        self.save_file(&data_dir.join(Self::RELATIVE_PATH))
+    }
+
+    /// Load a cache kept at `path`; an unreadable file is an empty cache.
+    pub fn load_file(path: &Path) -> Self {
+        let Ok(bytes) = std::fs::read(path) else {
             return Self::default();
         };
         serde_json::from_slice(&bytes).unwrap_or_default()
     }
 
-    pub fn save(&self, data_dir: &Path) -> Result<()> {
-        let path = data_dir.join(Self::RELATIVE_PATH);
+    /// Write the cache to `path` atomically.
+    pub fn save_file(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -163,13 +171,13 @@ impl AppSizeCache {
             file.write_all(&encoded)?;
             let _ = file.sync_all();
         }
-        match std::fs::rename(&temp, &path) {
+        match std::fs::rename(&temp, path) {
             Ok(()) => Ok(()),
             Err(err) => {
                 #[cfg(windows)]
                 if path.exists()
-                    && std::fs::remove_file(&path).is_ok()
-                    && std::fs::rename(&temp, &path).is_ok()
+                    && std::fs::remove_file(path).is_ok()
+                    && std::fs::rename(&temp, path).is_ok()
                 {
                     return Ok(());
                 }
@@ -193,6 +201,14 @@ impl AppSizeCache {
             && entry.child_mtime_secs == child_mtime_secs
             && entry.child_count == child_count)
             .then_some(entry.allocated)
+    }
+
+    /// The size last recorded for `path`, even when the folder has changed
+    /// since: a placeholder to show while it is measured again.
+    pub fn last_known(&self, path: &Path) -> Option<u64> {
+        self.entries
+            .get(path.to_string_lossy().as_ref())
+            .map(|entry| entry.allocated)
     }
 
     pub fn insert(&mut self, path: &Path, allocated: u64) {
