@@ -227,12 +227,12 @@ export default function MillerColumnsView({
           onChoose={(item, mode) => choose(columnIndex, item, mode)}
           onActivate={activate}
           onContextRow={(item) => {
-            if (!(
-              columnIndex === selectionColumn && selected.has(item.row.id)
-            )) {
+            const inSelection =
+              columnIndex === selectionColumn && selected.has(item.row.id);
+            if (!inSelection) {
               choose(columnIndex, item, "replace");
             }
-            kit.menuFor(item.row);
+            kit.menuFor(item.row, inSelection ? actedRows : [item.row]);
           }}
           onKey={(event, item) => {
             const mod = matchesModifier(event, useAppStore.getState().platform);
@@ -252,6 +252,7 @@ export default function MillerColumnsView({
             const back = rtl ? "ArrowRight" : "ArrowLeft";
             if (event.key === back && columnIndex > 0) {
               event.preventDefault();
+              setSelectionColumn(columnIndex - 1);
               const parent = columnElement(
                 scrollerRef.current,
                 columnIndex - 1,
@@ -269,7 +270,9 @@ export default function MillerColumnsView({
             if (!item.actionable || kit.readOnly) return;
             if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
               event.preventDefault();
-              void kit.actions.preview([item.row]);
+              void kit.actions.preview(
+                actedRows.length > 0 ? actedRows : [item.row],
+              );
               return;
             }
             if (event.key === "Delete" && actedRows.length > 0) {
@@ -414,7 +417,10 @@ function MillerColumn({
                         : [row],
                     );
                   }}
-                  onClick={(event) => onChoose(item, selectModeFor(event))}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    onChoose(item, selectModeFor(event));
+                  }}
                   onDoubleClick={() => onActivate(item)}
                   onContextMenu={() => {
                     if (actionable) onContextRow(item);

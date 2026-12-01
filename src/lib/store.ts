@@ -161,14 +161,41 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   setChartMaxChildren: (chartMaxChildren) => set({ chartMaxChildren }),
   setChartMetric: (chartMetric) => set({ chartMetric }),
   setLiveUpdates: (liveUpdates) => set({ liveUpdates }),
-  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  setShortcutsOpen: (shortcutsOpen) =>
+    set(
+      shortcutsOpen
+        ? {
+            shortcutsOpen: true,
+            settingsSection: null,
+            helpOpen: false,
+            searchOpen: false,
+          }
+        : { shortcutsOpen: false },
+    ),
   openSettings: (settingsSection = "general") =>
-    set({ settingsSection, helpOpen: false }),
+    set({
+      settingsSection,
+      helpOpen: false,
+      searchOpen: false,
+      shortcutsOpen: false,
+    }),
   closeSettings: () => set({ settingsSection: null }),
-  openHelp: () => set({ helpOpen: true, settingsSection: null }),
+  openHelp: () =>
+    set({
+      helpOpen: true,
+      settingsSection: null,
+      searchOpen: false,
+      shortcutsOpen: false,
+    }),
   closeHelp: () => set({ helpOpen: false }),
   setSearchOpen: (searchOpen, entry) =>
-    set(entry ? { searchOpen, searchEntry: entry } : { searchOpen }),
+    set({
+      searchOpen,
+      ...(entry ? { searchEntry: entry } : {}),
+      ...(searchOpen
+        ? { settingsSection: null, helpOpen: false, shortcutsOpen: false }
+        : {}),
+    }),
   setSearchSeed: (searchSeed, searchSourceHint = null) =>
     set({ searchSeed, searchSourceHint, searchFolder: null }),
   openSearchInFolder: (searchFolder) =>
@@ -177,6 +204,9 @@ export const useAppStore = create<AppUiState>((set, get) => ({
       searchSeed: "",
       searchSourceHint: "scan",
       searchFolder,
+      settingsSection: null,
+      helpOpen: false,
+      shortcutsOpen: false,
     }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),

@@ -1313,14 +1313,14 @@ describe("ScanPage discovery", () => {
     mountScanPage();
 
     expect(
-      await screen.findByText(/Click a slice to zoom/),
+      await screen.findByText(/Click to select · Double-click to zoom/),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "drill-bulk" }));
 
     await waitFor(() =>
       expect(
-        screen.queryByText(/Click a slice to zoom/),
+        screen.queryByText(/Click to select · Double-click to zoom/),
       ).not.toBeInTheDocument(),
     );
   });

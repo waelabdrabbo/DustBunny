@@ -27,6 +27,8 @@ interface Props extends ContentProps {
   description?: string;
   /** Controls beside the title; defaults to the close button. */
   headerActions?: ReactNode;
+  /** Disables the close button and blocks Escape/outside clicks while work runs. */
+  busy?: boolean;
   /** A dialog opened by a `Dialog.Trigger` gets Radix's own focus restore. */
   returnFocus?: boolean;
   /**
@@ -45,11 +47,14 @@ export default function DialogShell({
   title,
   description,
   headerActions,
+  busy = false,
   returnFocus = true,
   feedback,
   className,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onEscapeKeyDown,
+  onPointerDownOutside,
   children,
   ...rest
 }: Props) {
@@ -68,6 +73,14 @@ export default function DialogShell({
         className={cn("dialog-content", className)}
         {...describedBy}
         {...rest}
+        onEscapeKeyDown={(event) => {
+          onEscapeKeyDown?.(event);
+          if (busy) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => {
+          onPointerDownOutside?.(event);
+          if (busy) event.preventDefault();
+        }}
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event);
           if (returnFocus && !event.defaultPrevented) {
@@ -88,7 +101,7 @@ export default function DialogShell({
               description={description}
               actions={
                 headerActions === undefined ? (
-                  <DialogCloseButton />
+                  <DialogCloseButton disabled={busy} />
                 ) : (
                   headerActions
                 )

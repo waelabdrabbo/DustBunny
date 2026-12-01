@@ -10,6 +10,7 @@ export type CommandId =
   | "scan"
   | "cleanup"
   | "apps"
+  | "runtimes"
   | "debloat"
   | "quick-look"
   | "reveal"

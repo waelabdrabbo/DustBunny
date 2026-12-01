@@ -6,10 +6,15 @@ import IconButton from "./IconButton";
 interface Props {
   size?: "md" | "sm";
   className?: string;
+  disabled?: boolean;
 }
 
 /** The one dialog dismiss control: a named X at the size the header expects. */
-export default function DialogCloseButton({ size = "md", className }: Props) {
+export default function DialogCloseButton({
+  size = "md",
+  className,
+  disabled,
+}: Props) {
   const { t } = useTranslation();
   return (
     <Dialog.Close asChild>
@@ -17,6 +22,7 @@ export default function DialogCloseButton({ size = "md", className }: Props) {
         type="button"
         size={size}
         className={className}
+        disabled={disabled}
         label={t("common.close")}
         tooltip={false}
       >

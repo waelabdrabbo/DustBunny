@@ -547,4 +547,24 @@ describe("SearchOverlay", () => {
     expect(feedback).toHaveTextContent("no app");
     expect(feedback?.previousElementSibling).toHaveClass("search-result");
   });
+
+  it("navigates and executes command mode (>) items with Arrow keys and Enter", async () => {
+    renderOverlay();
+
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: ">" } });
+
+    const options = await screen.findAllByRole("option");
+    expect(options.length).toBeGreaterThan(1);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(options[1]).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(options[0]).toHaveAttribute("aria-selected", "false");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(input).toHaveAttribute("aria-activedescendant", options[1]!.id);
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(useAppStore.getState().searchOpen).toBe(false);
+  });
 });

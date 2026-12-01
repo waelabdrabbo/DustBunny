@@ -11,7 +11,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowSquareOutIcon,
-  ArrowsClockwiseIcon,
   BellRingingIcon,
   CheckIcon,
   CopyIcon,
@@ -21,7 +20,6 @@ import {
   GearIcon,
   HardDriveIcon,
   InfoIcon,
-  PaperPlaneTiltIcon,
   ScanIcon,
   ShieldIcon,
   WarningCircleIcon,
@@ -77,6 +75,24 @@ const AUTHOR_GITHUB_URL = "https://github.com/waelabdrabbo";
 
 const THRESHOLD_PCT = { min: 2, max: 40, fallback: 10 } as const;
 const THRESHOLD_GB = { min: 1, max: 500, fallback: 15 } as const;
+const MAX_SNAPSHOTS = { min: 1, max: 500, fallback: 25 } as const;
+const MAX_SNAPSHOT_AGE_DAYS = { min: 1, max: 3650, fallback: 90 } as const;
+
+type NumericSettingKey =
+  | "low_disk_threshold_pct"
+  | "low_disk_threshold_gb"
+  | "max_snapshots"
+  | "max_snapshot_age_days";
+
+const NUMERIC_RANGES: Record<
+  NumericSettingKey,
+  { min: number; max: number; fallback: number }
+> = {
+  low_disk_threshold_pct: THRESHOLD_PCT,
+  low_disk_threshold_gb: THRESHOLD_GB,
+  max_snapshots: MAX_SNAPSHOTS,
+  max_snapshot_age_days: MAX_SNAPSHOT_AGE_DAYS,
+};
 
 function clampThreshold(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
@@ -322,6 +338,24 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [thresholdPctText, setThresholdPctText] = useState<string | null>(null);
   const [thresholdGbText, setThresholdGbText] = useState<string | null>(null);
+  const [maxSnapshotsText, setMaxSnapshotsText] = useState<string | null>(null);
+  const [maxSnapshotAgeText, setMaxSnapshotAgeText] = useState<string | null>(
+    null,
+  );
+  const numericDraftsRef = useRef<Record<NumericSettingKey, string | null>>({
+    low_disk_threshold_pct: null,
+    low_disk_threshold_gb: null,
+    max_snapshots: null,
+    max_snapshot_age_days: null,
+  });
+  useEffect(() => {
+    numericDraftsRef.current = {
+      low_disk_threshold_pct: thresholdPctText,
+      low_disk_threshold_gb: thresholdGbText,
+      max_snapshots: maxSnapshotsText,
+      max_snapshot_age_days: maxSnapshotAgeText,
+    };
+  }, [thresholdPctText, thresholdGbText, maxSnapshotsText, maxSnapshotAgeText]);
 
   const trayStatus = useQuery({
     queryKey: ["trayStatus"],
@@ -342,10 +376,14 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   useEffect(() => {
     setThresholdPctText(null);
     setThresholdGbText(null);
+    setMaxSnapshotsText(null);
+    setMaxSnapshotAgeText(null);
   }, [
     draft?.low_disk_alert_enabled,
     draft?.low_disk_threshold_pct,
     draft?.low_disk_threshold_gb,
+    draft?.max_snapshots,
+    draft?.max_snapshot_age_days,
   ]);
 
   useEffect(() => {
@@ -586,11 +624,33 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    const pending = pendingRef.current;
-    if (!pending) return;
+    let next = pendingRef.current;
+    const base = next ?? draftRef.current;
+    if (base) {
+      let patched = base;
+      let dirty = false;
+      for (const key of Object.keys(NUMERIC_RANGES) as NumericSettingKey[]) {
+        const text = numericDraftsRef.current[key];
+        if (text === null) continue;
+        const trimmed = text.trim();
+        const parsed = Number(trimmed);
+        if (!trimmed || !Number.isFinite(parsed)) continue;
+        const range = NUMERIC_RANGES[key];
+        const clamped = clampThreshold(parsed, range.min, range.max);
+        if (clamped !== (patched[key] ?? range.fallback)) {
+          patched = { ...patched, [key]: clamped };
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        next = patched;
+        draftRef.current = patched;
+      }
+    }
+    if (!next) return;
     pendingRef.current = null;
     setSaveState("saving");
-    saveMutate(pending);
+    saveMutate(next);
   }, [saveMutate]);
 
   useEffect(() => {
@@ -690,7 +750,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   };
 
   const commitThreshold = (
-    key: "low_disk_threshold_pct" | "low_disk_threshold_gb",
+    key: NumericSettingKey,
     text: string,
     range: { min: number; max: number; fallback: number },
   ) => {
@@ -1150,26 +1210,15 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       ) : null}
                       <SectionFeedback anchor="settings-notifications" />
                       <div className="settings-action-row">
-                        <IconButton
+                        <Button
                           type="button"
                           size="sm"
-                          label={t("settings.sendTestNotification")}
-                          aria-busy={
-                            sendTestNotification.isPending || undefined
-                          }
-                          disabled={
-                            !alertsEnabled ||
-                            nativeControlsDisabled ||
-                            sendTestNotification.isPending
-                          }
+                          loading={sendTestNotification.isPending}
+                          disabled={!alertsEnabled || nativeControlsDisabled}
                           onClick={() => sendTestNotification.mutate()}
                         >
-                          {sendTestNotification.isPending ? (
-                            <Spinner size={14} />
-                          ) : (
-                            <PaperPlaneTiltIcon />
-                          )}
-                        </IconButton>
+                          {t("settings.sendTestNotification")}
+                        </Button>
                       </div>
                       <SectionFeedback anchor="settings-test-notification" />
                     </div>
@@ -1321,25 +1370,49 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       <TextField
                         label={t("settings.keepScans")}
                         type="number"
-                        min={1}
-                        max={500}
-                        value={draft.max_snapshots}
-                        onChange={(event) =>
-                          update("max_snapshots", Number(event.target.value))
+                        numeric
+                        min={MAX_SNAPSHOTS.min}
+                        max={MAX_SNAPSHOTS.max}
+                        step={1}
+                        value={
+                          maxSnapshotsText ??
+                          String(draft.max_snapshots ?? MAX_SNAPSHOTS.fallback)
                         }
+                        onChange={(event) =>
+                          setMaxSnapshotsText(event.target.value)
+                        }
+                        onBlur={(event) => {
+                          const text = event.currentTarget.value;
+                          setMaxSnapshotsText(null);
+                          commitThreshold("max_snapshots", text, MAX_SNAPSHOTS);
+                        }}
                       />
                       <TextField
                         label={t("settings.keepDays")}
                         type="number"
-                        min={1}
-                        max={3650}
-                        value={draft.max_snapshot_age_days}
-                        onChange={(event) =>
-                          update(
-                            "max_snapshot_age_days",
-                            Number(event.target.value),
+                        numeric
+                        min={MAX_SNAPSHOT_AGE_DAYS.min}
+                        max={MAX_SNAPSHOT_AGE_DAYS.max}
+                        step={1}
+                        value={
+                          maxSnapshotAgeText ??
+                          String(
+                            draft.max_snapshot_age_days ??
+                              MAX_SNAPSHOT_AGE_DAYS.fallback,
                           )
                         }
+                        onChange={(event) =>
+                          setMaxSnapshotAgeText(event.target.value)
+                        }
+                        onBlur={(event) => {
+                          const text = event.currentTarget.value;
+                          setMaxSnapshotAgeText(null);
+                          commitThreshold(
+                            "max_snapshot_age_days",
+                            text,
+                            MAX_SNAPSHOT_AGE_DAYS,
+                          );
+                        }}
                       />
                     </div>
                   </div>
@@ -1506,18 +1579,12 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       ) : null}
                     </div>
                     <div className="settings-action-row">
-                      <IconButton
+                      <Button
                         type="button"
                         size="sm"
-                        label={
-                          indexStatus.data?.state === "ready"
-                            ? t("settings.rebuild")
-                            : t("settings.build")
-                        }
-                        aria-busy={
+                        loading={
                           indexStatus.data?.state === "building" ||
-                          buildIndex.isPending ||
-                          undefined
+                          buildIndex.isPending
                         }
                         disabled={
                           indexStatus.data?.state === "building" ||
@@ -1526,13 +1593,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         }
                         onClick={() => buildIndex.mutate()}
                       >
-                        {indexStatus.data?.state === "building" ||
-                        buildIndex.isPending ? (
-                          <Spinner size={14} />
-                        ) : (
-                          <ArrowsClockwiseIcon />
-                        )}
-                      </IconButton>
+                        {indexStatus.data?.state === "ready"
+                          ? t("settings.rebuild")
+                          : t("settings.build")}
+                      </Button>
                       <Button
                         type="button"
                         onClick={requestClearIndex}
@@ -1631,6 +1695,43 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       </div>
                     ) : null}
                   </div>
+                  {(() => {
+                    const savedRoots = (indexStatus.data?.roots ?? []).map(
+                      (root) => root.display_path,
+                    );
+                    const dirty =
+                      indexRoots.length !== savedRoots.length ||
+                      indexRoots.some((root, i) => root !== savedRoots[i]);
+                    if (!dirty) return null;
+                    const busy =
+                      indexStatus.data?.state === "building" ||
+                      indexStatus.data?.live_state === "syncing" ||
+                      buildIndex.isPending;
+                    return (
+                      <Notice
+                        variant="note"
+                        actions={
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            loading={
+                              indexStatus.data?.state === "building" ||
+                              buildIndex.isPending
+                            }
+                            disabled={busy}
+                            onClick={() => buildIndex.mutate()}
+                          >
+                            {indexStatus.data?.state === "ready"
+                              ? t("settings.rebuild")
+                              : t("settings.build")}
+                          </Button>
+                        }
+                      >
+                        {t("settings.indexRootsDirty")}
+                      </Notice>
+                    );
+                  })()}
                 </div>
               </SettingsGroup>
             ) : null}
@@ -1673,23 +1774,15 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         </p>
                       </div>
                     </div>
-                    <IconButton
+                    <Button
                       type="button"
                       size="sm"
-                      label={t("settings.checkUpdates")}
-                      aria-busy={updateState === "checking" || undefined}
-                      disabled={
-                        updateState === "checking" ||
-                        updateState === "downloading"
-                      }
+                      loading={updateState === "checking"}
+                      disabled={updateState === "downloading"}
                       onClick={() => checkUpdate.mutate()}
                     >
-                      {updateState === "checking" ? (
-                        <Spinner size={14} />
-                      ) : (
-                        <ArrowsClockwiseIcon />
-                      )}
-                    </IconButton>
+                      {t("settings.checkUpdates")}
+                    </Button>
                   </div>
 
                   {updateState === "upToDate" ? (

@@ -98,7 +98,6 @@ export function useRowActions({
   const revealLabel = useRevealLabel();
   const { scan } = useStartScan();
   const removeQueued = useTrashQueue((state) => state.remove);
-  const clearQueue = useTrashQueue((state) => state.clear);
   const [reclaim, setReclaim] = useState<{
     open: boolean;
     mode: ReclaimDialogMode;
@@ -110,7 +109,14 @@ export function useRowActions({
     initialMode?: DeleteMode;
     plan: CleanupPlan | null;
     error: string | null;
-  }>({ open: false, rows: [], plan: null, error: null });
+    executeError: string | null;
+  }>({
+    open: false,
+    rows: [],
+    plan: null,
+    error: null,
+    executeError: null,
+  });
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
@@ -170,6 +176,20 @@ export function useRowActions({
       try {
         await withPaths([row], async ([resolved]) => {
           if (resolved) await api.revealPath(resolved.path);
+        });
+      } catch (error) {
+        fail(error, t("errors.pathMissing"), [row]);
+      }
+    },
+    [fail, readOnly, t, withPaths],
+  );
+
+  const openFile = useCallback(
+    async (row: NodeRow) => {
+      if (readOnly) return;
+      try {
+        await withPaths([row], async ([resolved]) => {
+          if (resolved) await api.openPath(resolved.path);
         });
       } catch (error) {
         fail(error, t("errors.pathMissing"), [row]);
@@ -303,7 +323,12 @@ export function useRowActions({
       beforeBytes: number;
     }) => api.cleanupExecute(token, mode, true),
     onSuccess: (result, { rows, mode, beforeBytes }) => {
-      setDeleteReview((prev) => ({ ...prev, open: false, plan: null }));
+      setDeleteReview((prev) => ({
+        ...prev,
+        open: false,
+        plan: null,
+        executeError: null,
+      }));
       setResultSummary({
         removed: result.removed,
         failed: result.failed,
@@ -326,8 +351,11 @@ export function useRowActions({
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
-    onError: (error, variables) =>
-      fail(error, t("errors.generic"), variables.rows),
+    onError: (error) =>
+      setDeleteReview((prev) => ({
+        ...prev,
+        executeError: errorMessage(error),
+      })),
   });
 
   const previewMutate = previewDelete.mutate;
@@ -343,6 +371,7 @@ export function useRowActions({
         initialMode: modeOverride ?? deleteMode,
         plan: null,
         error: null,
+        executeError: null,
       });
       previewMutate(list);
     },
@@ -350,26 +379,36 @@ export function useRowActions({
   );
 
   const menuFor = useCallback(
-    (row: NodeRow): ContextMenuEntry[] => {
+    (row: NodeRow, group?: readonly NodeRow[]): ContextMenuEntry[] => {
+      const targets = group && group.length > 0 ? [...group] : [row];
+      const single = targets.length === 1;
       const items: ContextMenuEntry[] = [];
       if (!readOnly) {
-        items.push(
-          { label: t("common.open"), onSelect: () => activate(row) },
-          { label: revealLabel, onSelect: () => void reveal(row) },
-        );
+        if (single) {
+          items.push(
+            {
+              label: t("common.open"),
+              onSelect: () => {
+                if (row.is_dir) onFocus(row.id);
+                else void openFile(row);
+              },
+            },
+            { label: revealLabel, onSelect: () => void reveal(row) },
+          );
+        }
         if (canQuickLook()) {
           items.push({
             label: t("common.quickLook"),
             icon: <EyeIcon size={14} />,
-            onSelect: () => void preview([row]),
+            onSelect: () => void preview(targets),
           });
         }
       }
       items.push({
         label: t("shortcuts.copyPath"),
-        onSelect: () => void copy([row]),
+        onSelect: () => void copy(targets),
       });
-      if (row.is_dir) {
+      if (single && row.is_dir) {
         items.push({
           label: t("search.inFolder"),
           icon: <MagnifyingGlassIcon size={14} />,
@@ -395,13 +434,13 @@ export function useRowActions({
           { separator: true },
           {
             label: t("reclaim.moveToFolderMenu"),
-            onSelect: () => void openReclaim("offload", [row]),
+            onSelect: () => void openReclaim("offload", targets),
           },
           {
             label: t("reclaim.compressMenu"),
-            onSelect: () => void openReclaim("archive", [row]),
+            onSelect: () => void openReclaim("archive", targets),
           },
-          ...(isCloudSyncPath(row.path)
+          ...(single && isCloudSyncPath(row.path)
             ? [
                 {
                   label: t("reclaim.evictCloudMenu"),
@@ -414,17 +453,18 @@ export function useRowActions({
             label: t("inspector.trash"),
             icon: <TrashIcon size={14} />,
             danger: true,
-            onSelect: () => void requestTrash([row]),
+            onSelect: () => void requestTrash(targets),
           },
         );
       }
       return items;
     },
     [
-      activate,
       copy,
       evictCloud,
       fail,
+      onFocus,
+      openFile,
       openReclaim,
       preview,
       readOnly,
@@ -469,7 +509,12 @@ export function useRowActions({
         rows={reclaim.rows}
         readOnly={readOnly}
         onCompleted={(result) => {
-          if (result.trashed_originals) clearQueue(scanId);
+          if (result.trashed_originals) {
+            removeQueued(
+              scanId,
+              reclaim.rows.map((row) => row.id),
+            );
+          }
           invalidateTree();
           setReclaimResult({
             summary: {
@@ -501,17 +546,28 @@ export function useRowActions({
       />
       <DeleteReviewDialog
         open={deleteReview.open}
-        onOpenChange={(open) => setDeleteReview((prev) => ({ ...prev, open }))}
+        onOpenChange={(open) =>
+          setDeleteReview((prev) => ({
+            ...prev,
+            open,
+            ...(open ? {} : { executeError: null }),
+          }))
+        }
         items={deleteReviewItems}
         totalBytes={deleteReviewTotalBytes}
         warnings={deleteReview.plan?.warnings ?? []}
         loading={previewDelete.isPending}
-        error={deleteReview.error}
-        onRetry={() => previewMutate(deleteReview.rows)}
+        error={deleteReview.error ?? deleteReview.executeError}
+        onRetry={
+          deleteReview.error
+            ? () => previewMutate(deleteReview.rows)
+            : undefined
+        }
         executing={trash.isPending}
         initialMode={deleteReview.initialMode}
         onExecute={(mode) => {
           if (!deleteReview.plan) return;
+          setDeleteReview((prev) => ({ ...prev, executeError: null }));
           trash.mutate({
             token: deleteReview.plan.token,
             rows: deleteReview.rows,

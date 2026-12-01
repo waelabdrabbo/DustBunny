@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/format";
 import {
   isTweakApplied,
+  localizedState,
   localizedTweakCopy,
   restartKey,
   riskKey,
@@ -81,6 +82,11 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
     .filter(Boolean)
     .join(" · ");
 
+  const currentState = localizedState(t, tweak.state_label);
+  const desiredState = desired
+    ? t("debloat.state.enabled")
+    : t("debloat.state.disabled");
+
   return (
     <li
       className={cn(
@@ -107,8 +113,10 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
               <strong>{copy.name}</strong>
               {pending ? (
                 <Tag tone="neutral" className="debloat-pending-tag">
-                  {t("debloat.pending")}
+                  {t("debloat.pending")} · {currentState} → {desiredState}
                 </Tag>
+              ) : !unavailable && currentState ? (
+                <Tag tone="quiet">{currentState}</Tag>
               ) : null}
               {tweak.drifted ? (
                 <Tag tone="warning">{t("debloat.driftedTag")}</Tag>
@@ -141,8 +149,8 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 aria-controls={detailsId}
                 label={
                   expanded
-                    ? t("debloat.hideDetails", { name: tweak.name })
-                    : t("debloat.showDetails", { name: tweak.name })
+                    ? t("debloat.hideDetails", { name: copy.name })
+                    : t("debloat.showDetails", { name: copy.name })
                 }
                 onClick={onExpand}
               >

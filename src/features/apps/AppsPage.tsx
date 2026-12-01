@@ -508,11 +508,41 @@ function AppReviewDialog({
     executeMutation.mutate();
   };
 
+  const requestCaskUninstall = async () => {
+    if (
+      !app?.cask_name ||
+      running ||
+      executeMutation.isPending ||
+      caskMutation.isPending
+    ) {
+      return;
+    }
+    const returnFocusTarget =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const confirmed = await confirmDestructive({
+      title: t("apps.confirmCaskTitle"),
+      message: t("apps.confirmCaskBody", {
+        name: app.name,
+        cask: app.cask_name,
+      }),
+      okLabel: t("apps.uninstallCask"),
+      cancelLabel: t("common.cancel"),
+      tone: "danger",
+      returnFocus: returnFocusTarget,
+    });
+    if (!confirmed) return;
+    caskMutation.mutate();
+  };
+
+  const reviewBusy = executeMutation.isPending || caskMutation.isPending;
+
   return (
     <Dialog.Root
       open={Boolean(request)}
       onOpenChange={(next) => {
-        if (!next && !executeMutation.isPending) onClose();
+        if (!next && !reviewBusy) onClose();
       }}
     >
       <DialogShell
@@ -536,6 +566,7 @@ function AppReviewDialog({
             : undefined
         }
         className="cleanup-dialog apps-review-dialog"
+        busy={reviewBusy}
       >
         {app ? (
           <>
@@ -631,7 +662,7 @@ function AppReviewDialog({
             </div>
             <DialogActions>
               <Dialog.Close asChild>
-                <Button type="button" variant="ghost">
+                <Button type="button" variant="ghost" disabled={reviewBusy}>
                   {t("common.cancel")}
                 </Button>
               </Dialog.Close>
@@ -641,9 +672,9 @@ function AppReviewDialog({
                 <Button
                   type="button"
                   variant="ghost"
-                  disabled={running || executeMutation.isPending}
+                  disabled={running || reviewBusy}
                   loading={caskMutation.isPending}
-                  onClick={() => caskMutation.mutate()}
+                  onClick={() => void requestCaskUninstall()}
                 >
                   {t("apps.uninstallCask")}
                 </Button>
@@ -670,26 +701,29 @@ function AppBatchReviewDialog({
   open,
   onOpenChange,
   entries,
+  error = null,
   executing,
   onExecute,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entries: BatchReviewEntry[];
+  error?: string | null;
   executing: boolean;
   onExecute: (mode: DeleteMode) => void;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const [deleteMode, setDeleteMode] = useState<DeleteMode>("trash");
+  const defaultDeleteMode = useAppStore((state) => state.deleteMode);
+  const [deleteMode, setDeleteMode] = useState<DeleteMode>(defaultDeleteMode);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const shownEntries = useHeldValue(open && entries.length > 0, entries);
 
   useEffect(() => {
     if (!open) return;
-    setDeleteMode("trash");
+    setDeleteMode(defaultDeleteMode);
     setExpandedIds(new Set());
-  }, [open]);
+  }, [defaultDeleteMode, open]);
 
   const toggleExpanded = (appId: string) => {
     setExpandedIds((current) => {
@@ -778,6 +812,7 @@ function AppBatchReviewDialog({
           shownEntries.length > 0 ? t("apps.batchExplanation") : undefined
         }
         className="cleanup-dialog apps-review-dialog apps-batch-review-dialog"
+        busy={executing}
       >
         {shownEntries.length > 0 ? (
           <>
@@ -925,6 +960,11 @@ function AppBatchReviewDialog({
               ) : null}
 
               <DeleteModeField value={deleteMode} onChange={setDeleteMode} />
+              {error ? (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
             </div>
             <DialogActions>
               <Dialog.Close asChild>
@@ -1105,12 +1145,7 @@ function AppsContent() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
-    onError: (error) =>
-      feedback.notifySection("apps.batch", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(error),
-      }),
+    onError: () => {},
   });
 
   useEffect(() => {
@@ -1622,7 +1657,12 @@ function AppsContent() {
                               onClick={() => quitMutation.mutate(app)}
                               label={t("apps.quit")}
                             >
-                              <PowerIcon />
+                              {quitMutation.isPending &&
+                              quitMutation.variables?.id === app.id ? (
+                                <Spinner size={12} />
+                              ) : (
+                                <PowerIcon />
+                              )}
                             </IconButton>
                           ) : null}
                           <IconButton
@@ -1800,6 +1840,33 @@ function AppsContent() {
                 {t("apps.batchUninstall")}
               </Button>
             </>
+          ) : expandedApp ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={
+                  expandedApp.protected ||
+                  expandedApp.running ||
+                  !selectedArtifacts.some(
+                    (artifact) => artifact.kind !== "bundle",
+                  )
+                }
+                onClick={() => openReview(expandedApp, "reset")}
+              >
+                {t("apps.reset")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={expandedApp.protected || expandedApp.running}
+                onClick={() => openReview(expandedApp, "uninstall")}
+              >
+                {t("apps.uninstall")}
+              </Button>
+            </>
           ) : null}
         </SelectionBar>
       </section>
@@ -1816,8 +1883,12 @@ function AppsContent() {
       />
       <AppBatchReviewDialog
         open={batchReviewOpen}
-        onOpenChange={setBatchReviewOpen}
+        onOpenChange={(next) => {
+          if (!next) batchMutation.reset();
+          setBatchReviewOpen(next);
+        }}
         entries={batchEntries}
+        error={batchMutation.isError ? errorMessage(batchMutation.error) : null}
         executing={batchMutation.isPending}
         onExecute={(mode) => batchMutation.mutate({ targets: batchApps, mode })}
       />

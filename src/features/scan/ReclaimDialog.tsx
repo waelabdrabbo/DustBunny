@@ -87,8 +87,10 @@ export default function ReclaimDialog({
   const [archivePath, setArchivePath] = useState("");
   const [trashOriginals, setTrashOriginals] = useState(true);
   const [running, setRunning] = useState(false);
+  const [canceling, setCanceling] = useState(false);
   const [progress, setProgress] = useState<ReclaimProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const rowsKey = useMemo(() => rows.map((row) => row.id).join(","), [rows]);
 
   const volumesQuery = useQuery({
     queryKey: ["volumes"],
@@ -122,8 +124,16 @@ export default function ReclaimDialog({
 
   useEffect(() => {
     if (!open) return;
+    setDestDir("");
+    setArchivePath("");
+    setTrashOriginals(true);
+    setCanceling(false);
     setError(null);
     setProgress(null);
+  }, [open, mode, rowsKey]);
+
+  useEffect(() => {
+    if (!open) return;
     let unlisten: (() => void) | null = null;
     void onReclaimProgress((event) => {
       setProgress(event);
@@ -179,13 +189,14 @@ export default function ReclaimDialog({
       setError(errorMessage(err));
     } finally {
       setRunning(false);
+      setCanceling(false);
     }
   };
 
   const cancelRunning = () => {
-    if (progress?.op_id) {
-      void api.reclaimCancel(progress.op_id);
-    }
+    if (!progress?.op_id || canceling) return;
+    setCanceling(true);
+    void api.reclaimCancel(progress.op_id);
   };
 
   const canSubmit =
@@ -219,6 +230,7 @@ export default function ReclaimDialog({
     >
       <DialogShell
         className="reclaim-dialog"
+        busy={running}
         title={t(
           mode === "offload" ? "reclaim.offloadTitle" : "reclaim.archiveTitle",
         )}
@@ -231,147 +243,172 @@ export default function ReclaimDialog({
           },
         )}
       >
-        {readOnly ? (
-          <Notice tone="warning" icon={WarningIcon}>
-            {t("reclaim.readOnlyBlocked")}
-          </Notice>
-        ) : null}
+        <div className="dialog-body reclaim-dialog-body">
+          {readOnly ? (
+            <Notice tone="warning" icon={WarningIcon}>
+              {t("reclaim.readOnlyBlocked")}
+            </Notice>
+          ) : null}
 
-        <ReviewList>
-          {rows.slice(0, 8).map((row) => (
-            <ReviewRow
-              key={row.id}
-              safety="safe"
-              path={<ReviewPath path={row.path} display={row.name} />}
-              size={formatBytes(row.allocated || row.size, locale)}
-            />
-          ))}
-        </ReviewList>
+          <ReviewList>
+            {rows.slice(0, 8).map((row) => (
+              <ReviewRow
+                key={row.id}
+                safety="safe"
+                path={<ReviewPath path={row.path} display={row.name} />}
+                size={formatBytes(row.allocated || row.size, locale)}
+              />
+            ))}
+          </ReviewList>
+          {rows.length > 8 ? (
+            <p className="reclaim-more-note">
+              {t("reclaim.moreItems", {
+                count: rows.length - 8,
+                formatted: formatCount(rows.length - 8, locale),
+              })}
+            </p>
+          ) : null}
 
-        {mode === "offload" ? (
-          <div className="reclaim-field">
-            {externalVolumes.length > 0 ? (
-              <div className="reclaim-drive-chips">
-                {externalVolumes.map((vol) => (
-                  <ChipButton
-                    key={vol.id}
-                    type="button"
-                    className={destDir === vol.mount ? "is-active" : undefined}
-                    aria-pressed={destDir === vol.mount}
-                    disabled={running || readOnly}
-                    onClick={() => {
-                      setDestDir(vol.mount);
-                      setError(null);
-                    }}
-                  >
-                    {vol.name || vol.mount} ·{" "}
-                    {t("home.free", {
-                      size: formatBytes(vol.available_bytes, locale),
-                    })}
-                  </ChipButton>
-                ))}
+          {mode === "offload" ? (
+            <div className="reclaim-field">
+              {externalVolumes.length > 0 ? (
+                <div className="reclaim-drive-chips">
+                  {externalVolumes.map((vol) => (
+                    <ChipButton
+                      key={vol.id}
+                      type="button"
+                      className={
+                        destDir === vol.mount ? "is-active" : undefined
+                      }
+                      aria-pressed={destDir === vol.mount}
+                      disabled={running || readOnly}
+                      onClick={() => {
+                        setDestDir(vol.mount);
+                        setError(null);
+                      }}
+                    >
+                      {vol.name || vol.mount} ·{" "}
+                      {t("home.free", {
+                        size: formatBytes(vol.available_bytes, locale),
+                      })}
+                    </ChipButton>
+                  ))}
+                </div>
+              ) : null}
+              <div className="reclaim-picker-row">
+                <span className="reclaim-dest-value" dir="ltr">
+                  {destDir || t("reclaim.noDestination")}
+                </span>
+                <Button
+                  type="button"
+                  disabled={running || readOnly}
+                  onClick={() => void chooseOffloadFolder()}
+                >
+                  {t("reclaim.chooseFolder")}
+                </Button>
               </div>
-            ) : null}
-            <div className="reclaim-picker-row">
-              <span className="reclaim-dest-value" dir="ltr">
-                {destDir || t("reclaim.noDestination")}
-              </span>
-              <Button
-                type="button"
-                disabled={running || readOnly}
-                onClick={() => void chooseOffloadFolder()}
-              >
-                {t("reclaim.chooseFolder")}
-              </Button>
+              {insufficientSpace && targetVolume ? (
+                <Notice tone="warning" icon={WarningIcon}>
+                  {t("reclaim.insufficientSpace", {
+                    available: formatBytes(
+                      targetVolume.available_bytes,
+                      locale,
+                    ),
+                    needed: formatBytes(requiredOffloadBytes, locale),
+                  })}
+                </Notice>
+              ) : null}
             </div>
-            {insufficientSpace && targetVolume ? (
-              <Notice tone="warning" icon={WarningIcon}>
-                {t("reclaim.insufficientSpace", {
-                  available: formatBytes(targetVolume.available_bytes, locale),
-                  needed: formatBytes(requiredOffloadBytes, locale),
-                })}
-              </Notice>
-            ) : null}
-          </div>
-        ) : (
-          <div className="reclaim-field">
-            <SegmentedControl
-              label={t("reclaim.formatLabel")}
-              value={archiveFormat}
-              onChange={(next) => {
-                setArchiveFormat(next);
-                if (archivePath) {
-                  setArchivePath(
-                    archivePath.replace(/\.(zip|tar\.zst)$/i, "") +
-                      (next === "zip" ? ".zip" : ".tar.zst"),
-                  );
-                }
-              }}
-              options={[
-                { value: "tar_zst", label: t("reclaim.formatTarZst") },
-                { value: "zip", label: t("reclaim.formatZip") },
-              ]}
+          ) : (
+            <div className="reclaim-field">
+              <SegmentedControl
+                label={t("reclaim.formatLabel")}
+                value={archiveFormat}
+                onChange={(next) => {
+                  setArchiveFormat(next);
+                  if (archivePath) {
+                    setArchivePath(
+                      archivePath.replace(/\.(zip|tar\.zst)$/i, "") +
+                        (next === "zip" ? ".zip" : ".tar.zst"),
+                    );
+                  }
+                }}
+                options={[
+                  { value: "tar_zst", label: t("reclaim.formatTarZst") },
+                  { value: "zip", label: t("reclaim.formatZip") },
+                ]}
+              />
+              <div className="reclaim-picker-row">
+                <span className="reclaim-dest-value" dir="ltr">
+                  {archivePath || t("reclaim.noArchivePath")}
+                </span>
+                <Button
+                  type="button"
+                  disabled={running || readOnly}
+                  onClick={() => void chooseArchiveDest()}
+                >
+                  {t("reclaim.chooseSavePath")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <label className="reclaim-checkbox-row">
+            <Checkbox
+              checked={trashOriginals}
+              disabled={running || readOnly}
+              onChange={(event) => setTrashOriginals(event.target.checked)}
             />
-            <div className="reclaim-picker-row">
-              <span className="reclaim-dest-value" dir="ltr">
-                {archivePath || t("reclaim.noArchivePath")}
-              </span>
-              <Button
-                type="button"
-                disabled={running || readOnly}
-                onClick={() => void chooseArchiveDest()}
-              >
-                {t("reclaim.chooseSavePath")}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <label className="reclaim-checkbox-row">
-          <Checkbox
-            checked={trashOriginals}
-            disabled={running || readOnly}
-            onChange={(event) => setTrashOriginals(event.target.checked)}
-          />
-          <span>
-            {t(
-              mode === "offload"
-                ? "reclaim.trashAfterOffload"
-                : "reclaim.trashAfterArchive",
-            )}
-          </span>
-        </label>
-
-        {running && progress ? (
-          <div className="reclaim-progress" role="status" aria-live="polite">
-            <div className="reclaim-progress-head">
-              <span dir="ltr">{progress.current_path}</span>
-              <span>{pct}%</span>
-            </div>
-            <ProgressBar
-              value={pct / 100}
-              label={t(
+            <span>
+              {t(
                 mode === "offload"
-                  ? "reclaim.offloadTitle"
-                  : "reclaim.archiveTitle",
+                  ? "reclaim.trashAfterOffload"
+                  : "reclaim.trashAfterArchive",
               )}
-            />
-          </div>
-        ) : null}
+            </span>
+          </label>
 
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+          {running && progress ? (
+            <div className="reclaim-progress" role="status" aria-live="polite">
+              <div className="reclaim-progress-head">
+                <span dir="ltr">{progress.current_path}</span>
+                <span>{pct}%</span>
+              </div>
+              <ProgressBar
+                value={pct / 100}
+                label={t(
+                  mode === "offload"
+                    ? "reclaim.offloadTitle"
+                    : "reclaim.archiveTitle",
+                )}
+              />
+            </div>
+          ) : null}
+
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
 
         <DialogActions>
           {running ? (
-            <Button type="button" onClick={cancelRunning}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={!progress?.op_id || canceling}
+              loading={canceling}
+              onClick={cancelRunning}
+            >
               {t("common.cancel")}
             </Button>
           ) : (
-            <Button type="button" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+            >
               {t("common.cancel")}
             </Button>
           )}

@@ -114,7 +114,7 @@
 }
 
 .pro-table-row.is-selected {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: var(--row-selected);
 }
 
 .pro-table-row.is-queued {
@@ -337,7 +337,7 @@
 }
 
 .miller-item.is-active {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: var(--row-selected);
 }
 
 .miller-item-bar {
@@ -505,10 +505,16 @@
   color: var(--positive);
 }
 
-.reclaim-dialog {
+.reclaim-dialog-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.reclaim-more-note {
+  margin: 0;
+  font-size: var(--fs-micro);
+  color: var(--muted);
 }
 
 .reclaim-field {

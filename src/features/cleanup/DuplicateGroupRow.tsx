@@ -484,6 +484,7 @@ function DuplicateCompareDialog({
   locale,
   revealLabel,
   onReveal,
+  onKeep,
   onClose,
 }: {
   open: boolean;
@@ -492,6 +493,7 @@ function DuplicateCompareDialog({
   locale: string;
   revealLabel: string;
   onReveal: (path: string) => void;
+  onKeep: (groupId: number, nodeId: number) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -566,6 +568,16 @@ function DuplicateCompareDialog({
           </p>
         </div>
         <DialogActions>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              onKeep(group.group_id, candidate.node_id);
+              onClose();
+            }}
+          >
+            {t("cleanup.keepThisCopy")}
+          </Button>
           <Dialog.Close asChild>
             <Button type="button" variant="primary">
               {t("cleanup.done")}
@@ -768,6 +780,7 @@ export default function DuplicateGroupList({
           locale={locale}
           revealLabel={revealLabel}
           onReveal={onReveal}
+          onKeep={onKeep}
           onClose={() => setCompareOpen(false)}
         />
       ) : null}

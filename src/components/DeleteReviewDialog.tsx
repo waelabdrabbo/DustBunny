@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import { confirmDestructive } from "@/lib/confirm";
@@ -106,12 +106,15 @@ export default function DeleteReviewDialog({
 
   const handleOpenChange = (next: boolean) => {
     if (!next && executing) return;
-    if (!next) {
+    onOpenChange(next);
+  };
+
+  useEffect(() => {
+    if (!open) {
       setPickedMode(null);
       setExpandedGroups(new Set());
     }
-    onOpenChange(next);
-  };
+  }, [open]);
 
   const toggleGroup = (key: string) => {
     setExpandedGroups((current) => {
@@ -160,8 +163,6 @@ export default function DeleteReviewDialog({
       });
       if (!confirmed) return;
     }
-    setPickedMode(null);
-    setExpandedGroups(new Set());
     onExecute(mode);
   };
 
@@ -220,6 +221,7 @@ export default function DeleteReviewDialog({
         title={held.title ?? t("cleanup.review")}
         description={held.description ?? t("cleanup.reviewSubtitle")}
         className="cleanup-dialog"
+        busy={executing}
       >
         <div className="dialog-body review-dialog-body">
           {loading ? (

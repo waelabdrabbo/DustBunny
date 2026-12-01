@@ -40,8 +40,8 @@ export interface ListKit {
   queue: (rows: NodeRow[]) => void;
   /** Starts a possible carry of `rows` towards the tray. */
   grab: (event: ReactPointerEvent<HTMLElement>, rows: NodeRow[]) => void;
-  /** Names the row a right-click is about to open the menu for. */
-  menuFor: (row: NodeRow) => void;
+  /** Names the row (and optional multi-selection group) a right-click opens the menu for. */
+  menuFor: (row: NodeRow, group?: readonly NodeRow[]) => void;
   /** The rows the menu-bar commands act on right now. */
   setActed: (acted: () => NodeRow[]) => void;
   sort: ListSort;
@@ -166,7 +166,11 @@ export default function ScanListView({
     actedRef.current = next;
   }, []);
 
-  const [menuRow, setMenuRow] = useState<NodeRow | null>(null);
+  const [menuTarget, setMenuTarget] = useState<{
+    row: NodeRow;
+    group?: readonly NodeRow[];
+  } | null>(null);
+  const menuRow = menuTarget?.row ?? null;
   const pendingMenu = useRef(false);
   const menuPath = useQuery({
     queryKey: nodeQueryKey(scanId, menuRow?.id ?? -1),
@@ -181,13 +185,14 @@ export default function ScanListView({
             menuRow.path
               ? menuRow
               : { ...menuRow, path: menuPath.data?.path ?? "" },
+            menuTarget?.group,
           )
         : [],
-    [actions, menuPath.data?.path, menuRow],
+    [actions, menuPath.data?.path, menuRow, menuTarget?.group],
   );
-  const menuFor = useCallback((row: NodeRow) => {
+  const menuFor = useCallback((row: NodeRow, group?: readonly NodeRow[]) => {
     pendingMenu.current = true;
-    setMenuRow(row);
+    setMenuTarget({ row, group });
   }, []);
   const onHostContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!pendingMenu.current) event.preventDefault();

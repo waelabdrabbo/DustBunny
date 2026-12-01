@@ -115,71 +115,95 @@ export default function AppShell({ version }: Props) {
         </div>
         <SearchLauncher />
         <nav className="rail-nav" aria-label={t("nav.primary")}>
-          {items.map(({ to, key, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              onPointerEnter={() => prefetchRoute(to)}
-              onFocus={() => prefetchRoute(to)}
-              className={({ isActive }) =>
-                cn("rail-link", isActive && "is-active")
-              }
-            >
-              {({ isActive }) => (
-                <>
+          {items.map(({ to, key, icon: Icon, end }) => {
+            const isActive = end
+              ? pathname === to
+              : pathname === to || pathname.startsWith(`${to}/`);
+            return (
+              <Tooltip
+                key={to}
+                label={collapsed ? t(key) : undefined}
+                side="right"
+              >
+                <NavLink
+                  to={to}
+                  end={end}
+                  onPointerEnter={() => prefetchRoute(to)}
+                  onFocus={() => prefetchRoute(to)}
+                  className={cn("rail-link", isActive && "is-active")}
+                >
                   <Icon
                     size={18}
                     weight={isActive ? "fill" : "duotone"}
                     aria-hidden="true"
                   />
                   <span>{t(key)}</span>
-                </>
-              )}
-            </NavLink>
-          ))}
+                </NavLink>
+              </Tooltip>
+            );
+          })}
         </nav>
         <div className="rail-nav rail-utility">
-          <button
-            type="button"
-            className={cn("rail-link", helpOpen && "is-active")}
-            aria-haspopup="dialog"
-            aria-expanded={helpOpen}
-            onClick={openHelp}
-          >
-            <QuestionIcon size={18} weight="duotone" aria-hidden="true" />
-            <span>{t("nav.help")}</span>
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "rail-link",
-              settingsOpen && "is-active",
-              gearMarksUpdate && "has-update",
-            )}
-            aria-label={
-              gearMarksUpdate
-                ? `${t("nav.settings")} · ${t("settings.updateAvailable")}`
-                : undefined
-            }
-            aria-haspopup="dialog"
-            aria-expanded={settingsOpen}
-            onClick={() => openSettings(gearMarksUpdate ? "about" : undefined)}
-          >
-            <GearSixIcon size={18} weight="duotone" aria-hidden="true" />
-            <span>{t("nav.settings")}</span>
-          </button>
-          <div className="rail-utility-row">
+          <Tooltip label={collapsed ? t("nav.help") : undefined} side="right">
             <button
               type="button"
-              className={cn("rail-link", shortcutsOpen && "is-active")}
+              className={cn("rail-link", helpOpen && "is-active")}
               aria-haspopup="dialog"
-              aria-expanded={shortcutsOpen}
-              onClick={() => useAppStore.getState().setShortcutsOpen(true)}
+              aria-expanded={helpOpen}
+              onClick={openHelp}
             >
-              <KeyboardIcon size={18} weight="duotone" aria-hidden="true" />
-              <span>{t("help.shortcutsTitle")}</span>
+              <QuestionIcon size={18} weight="duotone" aria-hidden="true" />
+              <span>{t("nav.help")}</span>
             </button>
+          </Tooltip>
+          <Tooltip
+            label={
+              collapsed
+                ? gearMarksUpdate
+                  ? `${t("nav.settings")} · ${t("settings.updateAvailable")}`
+                  : t("nav.settings")
+                : undefined
+            }
+            side="right"
+          >
+            <button
+              type="button"
+              className={cn(
+                "rail-link",
+                settingsOpen && "is-active",
+                gearMarksUpdate && "has-update",
+              )}
+              aria-label={
+                gearMarksUpdate
+                  ? `${t("nav.settings")} · ${t("settings.updateAvailable")}`
+                  : undefined
+              }
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              onClick={() =>
+                openSettings(gearMarksUpdate ? "about" : undefined)
+              }
+            >
+              <GearSixIcon size={18} weight="duotone" aria-hidden="true" />
+              <span>{t("nav.settings")}</span>
+            </button>
+          </Tooltip>
+          <div className="rail-utility-row">
+            <Tooltip
+              label={collapsed ? t("help.shortcutsTitle") : undefined}
+              side="right"
+            >
+              <button
+                type="button"
+                className={cn("rail-link", shortcutsOpen && "is-active")}
+                aria-haspopup="dialog"
+                aria-expanded={shortcutsOpen}
+                onClick={() => useAppStore.getState().setShortcutsOpen(true)}
+              >
+                <KeyboardIcon size={18} weight="duotone" aria-hidden="true" />
+                <span>{t("help.shortcutsTitle")}</span>
+              </button>
+            </Tooltip>
             {availableUpdate ? (
               <Tooltip
                 label={t("settings.updateAvailable")}

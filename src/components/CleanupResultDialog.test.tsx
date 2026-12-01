@@ -183,4 +183,65 @@ describe("CleanupResultDialog", () => {
       "Offload complete",
     );
   });
+
+  it("derives error tone, pluralizes failures, and expands errors past eight", async () => {
+    const user = userEvent.setup();
+    const errors = Array.from({ length: 10 }, (_, i) => ({
+      path: `/tmp/locked-${i + 1}`,
+      message: `Error ${i + 1}`,
+    }));
+    renderDialog({
+      open: true,
+      onOpenChange: vi.fn(),
+      summary: {
+        removed: 0,
+        failed: 10,
+        bytes: 0,
+        mode: "trash",
+        errors,
+      },
+      activity: null,
+    });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Cleanup could not remove items"),
+    ).toBeInTheDocument();
+    expect(dialog.querySelector(".result-icon")).toHaveClass("is-error");
+    expect(dialog.querySelector(".result-figure")).toBeNull();
+    expect(
+      within(dialog).getByText("10 items could not be removed."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("/tmp/locked-9")).toBeNull();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Show 2 more errors" }),
+    );
+    expect(within(dialog).getByText("/tmp/locked-9")).toBeInTheDocument();
+    expect(within(dialog).getByText("/tmp/locked-10")).toBeInTheDocument();
+  });
+
+  it("derives warning tone and singular failure copy for partial failures", async () => {
+    renderDialog({
+      open: true,
+      onOpenChange: vi.fn(),
+      summary: {
+        removed: 2,
+        failed: 1,
+        bytes: 5_000_000,
+        mode: "trash",
+        errors: [{ path: "/tmp/locked-1", message: "Busy" }],
+      },
+      activity: null,
+    });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Cleanup finished with errors"),
+    ).toBeInTheDocument();
+    expect(dialog.querySelector(".result-icon")).toHaveClass("is-warning");
+    expect(
+      within(dialog).getByText("1 item could not be removed."),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,6 +1,20 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { formatBytes, shortName, cn } from "@/lib/format";
+import {
+  cn,
+  formatBytes,
+  formatPercent,
+  percentOf,
+  shortName,
+} from "@/lib/format";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import Tooltip from "@/components/Tooltip";
@@ -194,6 +208,15 @@ const SunburstCanvas = memo(function SunburstCanvas({
     item: ChartCarryItem;
   } | null>(null);
   const suppressClickRef = useRef(0);
+  const [tooltip, setTooltip] = useState<{
+    key: string;
+    name: string;
+    bytes: number;
+    share: number;
+  } | null>(null);
+  const tooltipKeyRef = useRef<string | null>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const tooltipPointRef = useRef({ x: 0, y: 0 });
   const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
   const reclaimable = useMemo(
     () => buildReclaimableIndex(focus, reclaimableIds),
@@ -219,6 +242,18 @@ const SunburstCanvas = memo(function SunburstCanvas({
       drawRef.current();
     });
   }, []);
+
+  useEffect(() => {
+    tooltipKeyRef.current = null;
+    setTooltip(null);
+  }, [focus, metric]);
+
+  useLayoutEffect(() => {
+    const tip = tooltipRef.current;
+    if (!tip || !tooltip) return;
+    tip.style.left = `${tooltipPointRef.current.x}px`;
+    tip.style.top = `${tooltipPointRef.current.y}px`;
+  }, [tooltip]);
 
   useEffect(() => {
     return () => {
@@ -754,9 +789,54 @@ const SunburstCanvas = memo(function SunburstCanvas({
           };
         }}
         onPointerMove={(event) => {
-          if (dragRef.current?.active) return;
+          if (dragRef.current?.active) {
+            if (tooltipKeyRef.current !== null) {
+              tooltipKeyRef.current = null;
+              setTooltip(null);
+            }
+            return;
+          }
           const hit = hitTest(event);
           setHoverKey(hit?.key ?? null);
+          const host = hostRef.current;
+          if (hit && host) {
+            const rect = host.getBoundingClientRect();
+            const x = Math.max(
+              8,
+              Math.min(event.clientX - rect.left + 14, rect.width - 215),
+            );
+            const y = Math.max(
+              8,
+              Math.min(event.clientY - rect.top + 14, rect.height - 76),
+            );
+            tooltipPointRef.current = { x, y };
+            if (tooltipRef.current) {
+              tooltipRef.current.style.left = `${x}px`;
+              tooltipRef.current.style.top = `${y}px`;
+            }
+            if (tooltipKeyRef.current !== hit.key) {
+              tooltipKeyRef.current = hit.key;
+              const bytes =
+                metric === "logical"
+                  ? hit.node.data.size
+                  : hit.node.data.allocated;
+              const focusTotal =
+                metric === "logical" ? focus.size : focus.allocated;
+              setTooltip({
+                key: hit.key,
+                name: hit.node.data.is_other
+                  ? t("chart.otherShort", {
+                      count: hit.node.data.other_count,
+                    })
+                  : shortName(hit.node.data.name) || hit.node.data.name,
+                bytes,
+                share: percentOf(bytes, focusTotal),
+              });
+            }
+          } else if (tooltipKeyRef.current !== null) {
+            tooltipKeyRef.current = null;
+            setTooltip(null);
+          }
           if (onHoverId) {
             let nextHoverId: number | null = null;
             if (hit?.node.data.is_other && hit.node.depth === 1) {
@@ -776,6 +856,10 @@ const SunburstCanvas = memo(function SunburstCanvas({
         }}
         onPointerLeave={() => {
           setHoverKey(null);
+          if (tooltipKeyRef.current !== null) {
+            tooltipKeyRef.current = null;
+            setTooltip(null);
+          }
           if (lastHoverIdRef.current !== null) {
             lastHoverIdRef.current = null;
             onHoverId?.(null);
@@ -821,6 +905,18 @@ const SunburstCanvas = memo(function SunburstCanvas({
             }}
           />
         </Tooltip>
+      ) : null}
+      {tooltip ? (
+        <div
+          ref={tooltipRef}
+          className="chart-tooltip"
+          role="presentation"
+          aria-hidden="true"
+        >
+          <strong dir="auto">{tooltip.name}</strong>
+          <span>{formatBytes(tooltip.bytes, locale)}</span>
+          <small>{formatPercent(tooltip.share, locale)}</small>
+        </div>
       ) : null}
     </div>
   );

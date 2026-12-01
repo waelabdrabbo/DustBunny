@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -18,11 +18,13 @@ export function useRemoteScan(scope?: FeedbackApi) {
   const surface = useSurfaceFeedback();
   const feedback = scope ?? surface;
   const pending = useRef(false);
+  const [starting, setStarting] = useState(false);
 
   const start = useCallback(
     async (source: StartSource): Promise<ScanSummary | null> => {
       if (pending.current) return null;
       pending.current = true;
+      setStarting(true);
       try {
         const summary = await api.startScan({ roots: [], source, save: true });
         navigate(`/scan/${summary.id}`);
@@ -36,6 +38,7 @@ export function useRemoteScan(scope?: FeedbackApi) {
         return null;
       } finally {
         pending.current = false;
+        setStarting(false);
       }
     },
     [feedback, navigate, t],
@@ -57,5 +60,5 @@ export function useRemoteScan(scope?: FeedbackApi) {
     [start],
   );
 
-  return { start, openOrigin };
+  return { start, openOrigin, starting };
 }

@@ -121,7 +121,6 @@ function findInstalledApp(
 export function DomainCleanersView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const feedback = useFeedback();
   const rows = useRowFeedback<string>();
   const queryClient = useQueryClient();
   const revealLabel = useRevealLabel();
@@ -333,13 +332,7 @@ export function DomainCleanersView() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
-    onError: (err) => {
-      feedback.notifySection("domain-cleaners", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      });
-    },
+    onError: () => {},
   });
 
   const quitApp = useMutation({
@@ -370,6 +363,7 @@ export function DomainCleanersView() {
 
   const openReview = () => {
     if (selectedItems.length === 0 || execute.isPending) return;
+    execute.reset();
     setReviewOpen(true);
   };
 
@@ -471,12 +465,36 @@ export function DomainCleanersView() {
               }}
             />
           ) : grouped.length === 0 ? (
-            <EmptyState
-              size="large"
-              icon={BroomIcon}
-              title={t("cleanup.domainEmptyTitle")}
-              body={t("cleanup.domainEmptyBody")}
-            />
+            filter === "system_wide" && !includeSystemWide ? (
+              <EmptyState
+                size="large"
+                icon={HardDrivesIcon}
+                title={t("cleanup.domainSystemWideDisabledTitle")}
+                body={t("cleanup.domainSystemWideDisabledBody")}
+                action={{
+                  label: t("cleanup.includeSystemWide"),
+                  primary: true,
+                  onClick: () => setIncludeSystemWide(true),
+                }}
+              />
+            ) : filter !== "all" && (scan.data?.items.length ?? 0) > 0 ? (
+              <EmptyState
+                size="large"
+                icon={BroomIcon}
+                title={t("cleanup.domainFilterEmptyTitle")}
+                action={{
+                  label: t("cleanup.filterAll"),
+                  onClick: () => setFilter("all"),
+                }}
+              />
+            ) : (
+              <EmptyState
+                size="large"
+                icon={BroomIcon}
+                title={t("cleanup.domainEmptyTitle")}
+                body={t("cleanup.domainEmptyBody")}
+              />
+            )
           ) : (
             <div className="pro-cleanup-panel-groups">
               {grouped.map(([groupName, groupItems]) => {
@@ -793,11 +811,15 @@ export function DomainCleanersView() {
       </section>
       <DeleteReviewDialog
         open={reviewOpen}
-        onOpenChange={setReviewOpen}
+        onOpenChange={(next) => {
+          if (!next) execute.reset();
+          setReviewOpen(next);
+        }}
         items={reviewItems}
         groups={reviewGroups}
         totalBytes={selectedBytes}
         warnings={reviewWarnings}
+        error={execute.isError ? errorMessage(execute.error) : null}
         executing={execute.isPending}
         onExecute={(mode) => execute.mutate({ mode })}
       />
@@ -1153,6 +1175,44 @@ export function AutomationView() {
     });
   };
 
+  const confirmRunRule = async (rule: HygieneRule) => {
+    if (runRule.isPending || rule.action === "preview_only") return;
+    const returnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const confirmed = await confirmDestructive({
+      title: t("cleanup.confirmRunRuleTitle"),
+      message: t("cleanup.confirmRunRuleBody", {
+        name: rule.name,
+        folder: compactPath(rule.folder, 48),
+      }),
+      okLabel: t("cleanup.runRuleNow"),
+      cancelLabel: t("common.cancel"),
+      tone: "primary",
+      returnFocus,
+    });
+    if (!confirmed) return;
+    runRule.mutate(rule);
+  };
+
+  const confirmDeleteRule = async (rule: HygieneRule) => {
+    const returnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const confirmed = await confirmDestructive({
+      title: t("cleanup.confirmDeleteRuleTitle"),
+      message: t("cleanup.confirmDeleteRuleBody", { name: rule.name }),
+      okLabel: t("cleanup.deleteRule"),
+      cancelLabel: t("common.cancel"),
+      tone: "danger",
+      returnFocus,
+    });
+    if (!confirmed) return;
+    updateRules(rules.filter((r) => r.id !== rule.id));
+  };
+
   const addRule = () => {
     if (!settings || !newFolder.trim()) return;
     const exts = newExtensions
@@ -1407,25 +1467,41 @@ export function AutomationView() {
                     type="button"
                     size="sm"
                     label={t("cleanup.previewRule")}
+                    disabled={previewRule.isPending || runRule.isPending}
                     onClick={() => previewRule.mutate(rule)}
                   >
-                    <EyeIcon />
+                    {previewRule.isPending &&
+                    previewRule.variables?.id === rule.id ? (
+                      <Spinner size={12} />
+                    ) : (
+                      <EyeIcon />
+                    )}
                   </IconButton>
-                  <IconButton
-                    type="button"
-                    size="sm"
-                    label={t("cleanup.runRuleNow")}
-                    onClick={() => runRule.mutate(rule)}
-                  >
-                    <PlayIcon />
-                  </IconButton>
+                  {rule.action !== "preview_only" ? (
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      label={t("cleanup.runRuleNow")}
+                      disabled={previewRule.isPending || runRule.isPending}
+                      onClick={() => void confirmRunRule(rule)}
+                    >
+                      {runRule.isPending &&
+                      runRule.variables?.id === rule.id ? (
+                        <Spinner size={12} />
+                      ) : (
+                        <PlayIcon />
+                      )}
+                    </IconButton>
+                  ) : null}
                   <IconButton
                     type="button"
                     size="sm"
                     label={t("cleanup.deleteRule")}
-                    onClick={() =>
-                      updateRules(rules.filter((r) => r.id !== rule.id))
+                    disabled={
+                      saveSettings.isPending ||
+                      (runRule.isPending && runRule.variables?.id === rule.id)
                     }
+                    onClick={() => void confirmDeleteRule(rule)}
                   >
                     <TrashIcon />
                   </IconButton>

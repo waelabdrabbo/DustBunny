@@ -159,14 +159,14 @@ export default function AccessNotice({
         actions={
           <>
             {homeDir ? (
-              <IconButton
+              <Button
                 type="button"
+                variant="primary"
                 size="sm"
-                label={t("access.rescan")}
                 onClick={rescan}
               >
-                <ArrowsClockwiseIcon />
-              </IconButton>
+                {t("access.rescan")}
+              </Button>
             ) : null}
             <TextButton type="button" onClick={hideGranted}>
               {t("access.dismiss")}

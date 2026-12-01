@@ -104,4 +104,54 @@ describe("DialogShell", () => {
     await screen.findByRole("dialog", { name: "History" });
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("does not auto-focus consent checkboxes when opening a dialog", async () => {
+    const user = userEvent.setup();
+    function ConsentHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open consent
+          </button>
+          <Dialog.Root open={open} onOpenChange={setOpen}>
+            <DialogShell title="Confirm plan" description="Review first">
+              <label>
+                <input type="checkbox" />
+                Confirm risky change
+              </label>
+              <DialogActions>
+                <Dialog.Close>Cancel</Dialog.Close>
+              </DialogActions>
+            </DialogShell>
+          </Dialog.Root>
+        </>
+      );
+    }
+    render(<ConsentHarness />);
+    await user.click(screen.getByRole("button", { name: "Open consent" }));
+    await screen.findByRole("dialog", { name: "Confirm plan" });
+    expect(
+      screen.getByRole("checkbox", { name: "Confirm risky change" }),
+    ).not.toHaveFocus();
+  });
+
+  it("blocks Escape and disables the close button when busy", async () => {
+    const user = userEvent.setup();
+    function BusyHarness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Dialog.Root open={open} onOpenChange={setOpen}>
+          <DialogShell title="Working" description="In progress" busy>
+            <p>Running task</p>
+          </DialogShell>
+        </Dialog.Root>
+      );
+    }
+    render(<BusyHarness />);
+    expect(screen.getByRole("dialog", { name: "Working" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /close/i })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Working" })).toBeInTheDocument();
+  });
 });

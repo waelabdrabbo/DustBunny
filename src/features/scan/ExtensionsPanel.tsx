@@ -67,7 +67,9 @@ import type {
   DeleteMode,
   ExtensionFileRow,
   ExtensionStat,
+  NodeRow,
 } from "@/lib/types";
+import { useQueuedRows, useTrashQueue } from "./trashQueue";
 import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
@@ -97,7 +99,21 @@ interface StagedItem {
   is_dir: boolean;
 }
 
-const EMPTY_QUEUE: StagedItem[] = [];
+function toNodeRow(item: StagedItem): NodeRow {
+  return {
+    id: item.id,
+    name: item.name,
+    path: item.path ?? "",
+    kind: item.is_dir ? "dir" : "file",
+    is_dir: item.is_dir,
+    size: item.bytes,
+    allocated: item.bytes,
+    file_count: item.is_dir ? 0 : 1,
+    flags: 0,
+    mtime: 0,
+  };
+}
+
 const CARRY_INTENT = 8;
 
 export interface ExtensionsPageSlice {
@@ -176,13 +192,12 @@ export default function ExtensionsPanel({
   onOpenFolder,
 }: Props) {
   const { t } = useTranslation();
-  const feedback = useFeedback();
   const queryClient = useQueryClient();
 
-  const [queue, setQueue] = useState<{ scope: string; rows: StagedItem[] }>({
-    scope: scanId,
-    rows: EMPTY_QUEUE,
-  });
+  const queuedRows = useQueuedRows(scanId);
+  const addQueued = useTrashQueue((state) => state.add);
+  const removeQueued = useTrashQueue((state) => state.remove);
+  const clearQueued = useTrashQueue((state) => state.clear);
   const [carry, setCarry] = useState<{ rows: StagedItem[] } | null>(null);
   const [overTray, setOverTray] = useState(false);
 
@@ -200,9 +215,16 @@ export default function ExtensionsPanel({
     active: boolean;
   } | null>(null);
 
-  const queued = useMemo(
-    () => (queue.scope === scanId ? queue.rows : EMPTY_QUEUE),
-    [queue, scanId],
+  const queued = useMemo<StagedItem[]>(
+    () =>
+      queuedRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        path: row.path || undefined,
+        bytes: metric === "logical" ? row.size : row.allocated,
+        is_dir: row.is_dir,
+      })),
+    [metric, queuedRows],
   );
   const queuedIds = useMemo(
     () => new Set(queued.map((item) => item.id)),
@@ -220,15 +242,9 @@ export default function ExtensionsPanel({
   const stageItems = useCallback(
     (items: StagedItem[]) => {
       if (readOnly || items.length === 0) return;
-      setQueue((current) => {
-        const existing = current.scope === scanId ? current.rows : EMPTY_QUEUE;
-        const known = new Set(existing.map((item) => item.id));
-        const additions = items.filter((item) => !known.has(item.id));
-        if (additions.length === 0) return current;
-        return { scope: scanId, rows: [...existing, ...additions] };
-      });
+      addQueued(scanId, items.map(toNodeRow));
     },
-    [readOnly, scanId],
+    [addQueued, readOnly, scanId],
   );
 
   useLayoutEffect(() => {
@@ -366,7 +382,8 @@ export default function ExtensionsPanel({
     items: StagedItem[];
     plan: CleanupPlan | null;
     error: string | null;
-  }>({ open: false, items: [], plan: null, error: null });
+    executeError: string | null;
+  }>({ open: false, items: [], plan: null, error: null, executeError: null });
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
@@ -403,7 +420,12 @@ export default function ExtensionsPanel({
       beforeBytes: number;
     }) => api.cleanupExecute(token, mode, true),
     onSuccess: (result, { items, mode, beforeBytes }) => {
-      setDeleteReview((prev) => ({ ...prev, open: false, plan: null }));
+      setDeleteReview((prev) => ({
+        ...prev,
+        open: false,
+        plan: null,
+        executeError: null,
+      }));
       setResultSummary({
         removed: result.removed,
         failed: result.failed,
@@ -413,12 +435,10 @@ export default function ExtensionsPanel({
         errors: result.errors,
       });
       setResultOpen(true);
-      setQueue((current) => ({
-        scope: scanId,
-        rows: current.rows.filter(
-          (item) => !items.some((removed) => removed.id === item.id),
-        ),
-      }));
+      removeQueued(
+        scanId,
+        items.map((item) => item.id),
+      );
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["children", scanId] });
@@ -434,11 +454,10 @@ export default function ExtensionsPanel({
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (err) =>
-      feedback.notifySection("extensions-cleanup", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      }),
+      setDeleteReview((prev) => ({
+        ...prev,
+        executeError: errorMessage(err),
+      })),
   });
 
   const previewMutate = previewDelete.mutate;
@@ -448,7 +467,13 @@ export default function ExtensionsPanel({
     async (items: StagedItem[]) => {
       if (trashPending || items.length === 0) return;
       const list = [...items];
-      setDeleteReview({ open: true, items: list, plan: null, error: null });
+      setDeleteReview({
+        open: true,
+        items: list,
+        plan: null,
+        error: null,
+        executeError: null,
+      });
       previewMutate(list);
     },
     [previewMutate, trashPending],
@@ -497,9 +522,7 @@ export default function ExtensionsPanel({
                 <div className="inspector-tray-actions">
                   <TextButton
                     type="button"
-                    onClick={() =>
-                      setQueue({ scope: scanId, rows: EMPTY_QUEUE })
-                    }
+                    onClick={() => clearQueued(scanId)}
                     disabled={trash.isPending}
                   >
                     {t("common.clear")}
@@ -510,7 +533,11 @@ export default function ExtensionsPanel({
                     loading={trash.isPending}
                     onClick={() => void requestTrash(queued)}
                   >
-                    {t("inspector.trash")}
+                    {t(
+                      deleteMode === "permanent"
+                        ? "inspector.delete"
+                        : "inspector.trash",
+                    )}
                   </Button>
                 </div>
               </>
@@ -561,17 +588,28 @@ export default function ExtensionsPanel({
     <>
       <DeleteReviewDialog
         open={deleteReview.open}
-        onOpenChange={(open) => setDeleteReview((prev) => ({ ...prev, open }))}
+        onOpenChange={(open) =>
+          setDeleteReview((prev) => ({
+            ...prev,
+            open,
+            ...(open ? {} : { executeError: null }),
+          }))
+        }
         items={deleteReviewItems}
         totalBytes={deleteReviewTotalBytes}
         warnings={deleteReview.plan?.warnings ?? []}
         loading={previewDelete.isPending}
-        error={deleteReview.error}
-        onRetry={() => previewMutate(deleteReview.items)}
+        error={deleteReview.error ?? deleteReview.executeError}
+        onRetry={
+          deleteReview.error
+            ? () => previewMutate(deleteReview.items)
+            : undefined
+        }
         executing={trash.isPending}
         initialMode={deleteMode}
         onExecute={(mode) => {
           if (!deleteReview.plan) return;
+          setDeleteReview((prev) => ({ ...prev, executeError: null }));
           trash.mutate({
             token: deleteReview.plan.token,
             items: deleteReview.items,
@@ -1475,7 +1513,8 @@ function ExtensionFilesInspector({
             const color =
               swatchById?.get(row.id) ?? fileTypeColor(row.file_type, theme);
             const selected = selectedSet.has(row.id);
-            const choose = (event: ReactMouseEvent<HTMLElement>) =>
+            const choose = (event: ReactMouseEvent<HTMLButtonElement>) => {
+              event.currentTarget.focus({ preventScroll: true });
               selectRowWith(
                 row,
                 event.shiftKey
@@ -1484,6 +1523,7 @@ function ExtensionFilesInspector({
                     ? "toggle"
                     : "replace",
               );
+            };
             const grabGroup = (event: ReactPointerEvent<HTMLButtonElement>) => {
               const group = actedIds.includes(row.id)
                 ? stagedForIds(actedIds)

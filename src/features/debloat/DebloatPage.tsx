@@ -1241,6 +1241,13 @@ export default function DebloatPage() {
                     >
                       {data.presets.map((preset) => {
                         const active = presetActive(preset);
+                        const nextSelection =
+                          presetSelections.get(preset.id) ??
+                          presetSelection(preset, tweaks);
+                        const remainingChanges =
+                          Object.keys(nextSelection).length;
+                        const alreadyApplied =
+                          remainingChanges === 0 && !active;
                         const capitalization =
                           preset.id.charAt(0).toUpperCase() +
                           preset.id.slice(1);
@@ -1252,6 +1259,7 @@ export default function DebloatPage() {
                               active && "is-active",
                             )}
                             aria-pressed={active}
+                            disabled={alreadyApplied}
                             onPointerEnter={() => enterPreset(preset)}
                             onPointerLeave={() => leavePreset(preset.id)}
                             onFocus={() => enterPreset(preset)}
@@ -1260,15 +1268,12 @@ export default function DebloatPage() {
                               if (active) {
                                 setSelection({});
                               } else {
-                                setSelection(
-                                  presetSelections.get(preset.id) ??
-                                    presetSelection(preset, tweaks),
-                                );
+                                setSelection(nextSelection);
                               }
                             }}
                           >
                             <span className="debloat-preset-name">
-                              {active ? (
+                              {active || alreadyApplied ? (
                                 <CheckIcon size={12} aria-hidden="true" />
                               ) : null}
                               <span>
@@ -1276,9 +1281,11 @@ export default function DebloatPage() {
                               </span>
                             </span>
                             <span className="debloat-preset-count">
-                              {t("debloat.changeCount", {
-                                count: preset.available_count,
-                              })}
+                              {alreadyApplied
+                                ? t("debloat.presetApplied")
+                                : t("debloat.changeCount", {
+                                    count: remainingChanges,
+                                  })}
                             </span>
                           </ChipButton>
                         );

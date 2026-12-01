@@ -26,6 +26,7 @@ import Button from "./Button";
 import DialogActions from "./DialogActions";
 import DialogCloseButton from "./DialogCloseButton";
 import DialogShell from "./DialogShell";
+import TextButton from "./TextButton";
 
 function useAnimatedNumber(
   target: number,
@@ -117,6 +118,7 @@ export default function CleanupResultDialog({
   const feedback = feedbackProp ?? owned;
   const { notify, clear } = feedback;
   const shown = useHeldValue(open, summary);
+  const [showAllErrors, setShowAllErrors] = useState(false);
 
   const activityQuery = useQuery({
     queryKey: ["cleanupActivity"],
@@ -148,13 +150,47 @@ export default function CleanupResultDialog({
   };
 
   useEffect(() => {
-    if (open) clear();
+    if (open) {
+      clear();
+      setShowAllErrors(false);
+    }
   }, [clear, open]);
+
+  const derivedTone = shown
+    ? (shown.tone ??
+      (shown.failed > 0
+        ? shown.removed === 0
+          ? "error"
+          : "warning"
+        : "success"))
+    : "success";
+  const resolvedTitle =
+    shown?.title ??
+    (derivedTone === "error"
+      ? t("cleanup.resultFailedTitle")
+      : derivedTone === "warning"
+        ? t("cleanup.resultPartialTitle")
+        : t("cleanup.resultTitle"));
 
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      signalIfInBackground(summary?.title ?? t("cleanup.resultTitle"));
+      const nextTone = summary
+        ? (summary.tone ??
+          (summary.failed > 0
+            ? summary.removed === 0
+              ? "error"
+              : "warning"
+            : "success"))
+        : "success";
+      const nextTitle =
+        summary?.title ??
+        (nextTone === "error"
+          ? t("cleanup.resultFailedTitle")
+          : nextTone === "warning"
+            ? t("cleanup.resultPartialTitle")
+            : t("cleanup.resultTitle"));
+      signalIfInBackground(nextTitle);
     }
     wasOpen.current = open;
   }, [open, summary, t]);
@@ -164,12 +200,16 @@ export default function CleanupResultDialog({
     : false;
   const beforeBytes = shown?.beforeBytes ?? 0;
   const showFigure = Boolean(
-    shown && (shown.bytes > 0 || !shown.hideZeroBytes),
+    shown &&
+    (shown.bytes > 0 ||
+      (!shown.hideZeroBytes && !(shown.removed === 0 && shown.failed > 0))),
   );
   const showMeter = Boolean(shown && shown.bytes > 0);
   const meterTotal = shown ? Math.max(beforeBytes, shown.bytes, 1) : 1;
   const remainingBytes = shown ? Math.max(0, beforeBytes - shown.bytes) : 0;
   const errors = shown?.errors ?? [];
+  const visibleErrors = showAllErrors ? errors : errors.slice(0, 8);
+  const hiddenErrorCount = Math.max(0, errors.length - visibleErrors.length);
 
   const description = shown
     ? (shown.description ??
@@ -198,21 +238,19 @@ export default function CleanupResultDialog({
           <div
             className={cn(
               "result-icon",
-              shown?.tone === "error" && "is-error",
-              shown?.tone === "warning" && "is-warning",
+              derivedTone === "error" && "is-error",
+              derivedTone === "warning" && "is-warning",
             )}
           >
-            {shown?.tone === "error" ? (
+            {derivedTone === "error" ? (
               <WarningCircleIcon size={22} />
-            ) : shown?.tone === "warning" ? (
+            ) : derivedTone === "warning" ? (
               <WarningIcon size={22} />
             ) : (
               <CheckIcon size={22} />
             )}
           </div>
-          <Dialog.Title className="dialog-title">
-            {shown?.title ?? t("cleanup.resultTitle")}
-          </Dialog.Title>
+          <Dialog.Title className="dialog-title">{resolvedTitle}</Dialog.Title>
           {shown && showFigure ? (
             <AnimatedFreedBytes
               bytes={shown.bytes}
@@ -260,12 +298,22 @@ export default function CleanupResultDialog({
               <p className="form-error">
                 {t("cleanup.resultFailed", { count: shown.failed })}
               </p>
-              {errors.slice(0, 8).map((failure, index) => (
+              {visibleErrors.map((failure, index) => (
                 <div key={`${failure.path}-${index}`}>
                   {failure.path ? <span dir="ltr">{failure.path}</span> : null}
                   <small>{failure.message}</small>
                 </div>
               ))}
+              {hiddenErrorCount > 0 ? (
+                <TextButton
+                  type="button"
+                  onClick={() => setShowAllErrors(true)}
+                >
+                  {t("cleanup.resultShowMoreErrors", {
+                    count: hiddenErrorCount,
+                  })}
+                </TextButton>
+              ) : null}
             </div>
           ) : null}
           {activity && activity.session_count > 0 ? (

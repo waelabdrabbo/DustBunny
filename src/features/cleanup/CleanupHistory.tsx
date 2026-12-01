@@ -65,7 +65,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
   const [limit, setLimit] = useState(25);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [expanded, toggle] = useToggleSet<number>();
+  const [expanded, toggle] = useToggleSet<string>();
 
   const activity = useQuery({
     queryKey: ["cleanupActivity"],
@@ -219,6 +219,17 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
 
           {journal.isLoading ? (
             <InlineLoading label={t("common.loading")} />
+          ) : journal.isError ? (
+            <EmptyState
+              icon={ClockCounterClockwiseIcon}
+              title={t("errors.generic")}
+              body={errorMessage(journal.error)}
+              action={{
+                label: t("common.retry"),
+                primary: true,
+                onClick: () => void journal.refetch(),
+              }}
+            />
           ) : entries.length === 0 ? (
             <EmptyState
               icon={ClockCounterClockwiseIcon}
@@ -234,11 +245,12 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
             <ul className="disclosure-list cleanup-history-list">
               {filtered.map((entry, index) => {
                 const catKey = entryCategoryKey(entry.category);
+                const rowKey = `${entry.at}-${entry.mode}-${entry.removed}-${entry.bytes}-${index}`;
                 return (
                   <DisclosureItem
-                    key={`${entry.at}-${index}`}
-                    open={expanded.has(index)}
-                    onToggle={() => toggle(index)}
+                    key={rowKey}
+                    open={expanded.has(rowKey)}
+                    onToggle={() => toggle(rowKey)}
                     summary={
                       <>
                         <Tag tone={modeTone[entry.mode] ?? "quiet"}>
@@ -261,18 +273,31 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
                     }
                   >
                     {entry.items.length > 0 ? (
-                      <ul className="cleanup-history-items">
-                        {entry.items.slice(0, 50).map((item, itemIndex) => (
-                          <li key={`${item.path}-${itemIndex}`}>
-                            <span className="cleanup-history-path" dir="ltr">
-                              {item.path}
-                            </span>
-                            <span className="cleanup-history-bytes">
-                              {formatBytes(item.allocated, locale)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
+                      <>
+                        <ul className="cleanup-history-items">
+                          {entry.items.slice(0, 50).map((item, itemIndex) => (
+                            <li key={`${item.path}-${itemIndex}`}>
+                              <span className="cleanup-history-path" dir="ltr">
+                                {item.path}
+                              </span>
+                              <span className="cleanup-history-bytes">
+                                {formatBytes(item.allocated, locale)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {entry.items.length > 50 ? (
+                          <p className="field-hint">
+                            {t("reclaim.moreItems", {
+                              count: entry.items.length - 50,
+                              formatted: formatCount(
+                                entry.items.length - 50,
+                                locale,
+                              ),
+                            })}
+                          </p>
+                        ) : null}
+                      </>
                     ) : null}
                   </DisclosureItem>
                 );

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import ExtensionsPanel from "./ExtensionsPanel";
+import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
 
 const mockApi = vi.hoisted(() => ({
   scanExtensions: vi.fn(),
@@ -104,6 +105,7 @@ describe("ExtensionsPanel", () => {
         },
       ],
     });
+    useTrashQueue.setState({ scanId: "", rows: EMPTY_QUEUE });
   });
 
   it("renders resolved sort label and drills into an extension on click", async () => {

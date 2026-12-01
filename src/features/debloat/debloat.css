@@ -198,9 +198,9 @@
 }
 
 .debloat-rail-divider {
-  block-size: 1px;
-  margin-block: var(--space-2);
-  background: var(--row-hover);
+  block-size: var(--space-3);
+  margin: 0;
+  background: transparent;
   flex: 0 0 auto;
 }
 
@@ -1237,7 +1237,6 @@
 .startup-row-detail {
   display: block;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--fs-micro);
   white-space: nowrap;
   overflow: hidden;

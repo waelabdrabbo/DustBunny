@@ -6,6 +6,7 @@ import {
   PackageIcon,
   SortAscendingIcon,
   WarningIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
@@ -22,6 +23,7 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
+import { ChipButton } from "@/components/Chip";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
@@ -125,10 +127,18 @@ export default function ProjectArtifactsPanel() {
   );
 
   const chooseFolder = async () => {
-    const picked = await api.pickFolder(t("common.chooseFolder"));
-    if (picked) {
-      setCustomRoots([picked]);
-      setSelected(new Set());
+    try {
+      const picked = await api.pickFolder(t("common.chooseFolder"));
+      if (picked) {
+        setCustomRoots([picked]);
+        setSelected(new Set());
+      }
+    } catch (err) {
+      notifySection("project-artifacts-clean", {
+        tone: "error",
+        title: t("errors.generic"),
+        message: errorMessage(err),
+      });
     }
   };
 
@@ -215,17 +225,12 @@ export default function ProjectArtifactsPanel() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
-    onError: (err) => {
-      notifySection("project-artifacts-clean", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      });
-    },
+    onError: () => {},
   });
 
   const openReview = () => {
     if (selectedItems.length === 0 || clean.isPending) return;
+    clean.reset();
     setReviewOpen(true);
   };
 
@@ -274,6 +279,19 @@ export default function ProjectArtifactsPanel() {
                 { value: "size", label: t("runtimes.sortSize") },
               ]}
             />
+            {customRoots && customRoots.length > 0 ? (
+              <ChipButton
+                type="button"
+                aria-label={t("common.clear")}
+                onClick={() => {
+                  setCustomRoots(null);
+                  setSelected(new Set());
+                }}
+              >
+                <span dir="ltr">{compactPath(customRoots[0]!, 28)}</span>
+                <XIcon size={12} aria-hidden="true" />
+              </ChipButton>
+            ) : null}
             <IconButton
               type="button"
               size="sm"
@@ -481,10 +499,14 @@ export default function ProjectArtifactsPanel() {
       </section>
       <DeleteReviewDialog
         open={reviewOpen}
-        onOpenChange={setReviewOpen}
+        onOpenChange={(next) => {
+          if (!next) clean.reset();
+          setReviewOpen(next);
+        }}
         items={reviewItems}
         groups={reviewGroups}
         totalBytes={selectedBytes}
+        error={clean.isError ? errorMessage(clean.error) : null}
         executing={clean.isPending}
         onExecute={(mode) => clean.mutate({ mode })}
       />

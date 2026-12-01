@@ -37,7 +37,6 @@ import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
 import Tabs from "@/components/Tabs";
-import Spinner from "@/components/Spinner";
 import IconButton from "@/components/IconButton";
 import DialogCloseButton from "@/components/DialogCloseButton";
 import LoadingState from "@/components/LoadingState";
@@ -96,7 +95,7 @@ export default function RemoteScanDialog({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const feedback = useFeedbackState();
-  const { start } = useRemoteScan(feedback);
+  const { start, starting } = useRemoteScan(feedback);
   const [mode, setMode] = useState<"ssh" | "cloud">("ssh");
   const cloud = useQuery({
     queryKey: ["cloudStatus"],
@@ -114,7 +113,10 @@ export default function RemoteScanDialog({
   const [dirPath, setDirPath] = useState("");
   const [dirs, setDirs] = useState<Array<SshDir | CloudDir>>([]);
   const [dirMode, setDirMode] = useState<"ssh" | "cloud" | null>(null);
-  const [cloudRemote, setCloudRemote] = useState<string | null>(null);
+  const [cloudRemote, setCloudRemote] = useState<{
+    name: string;
+    provider?: string | null;
+  } | null>(null);
   const [connectProvider, setConnectProvider] = useState<string | null>(null);
   const [commandCopied, setCommandCopied] = useState(false);
   const clearFeedback = feedback.clear;
@@ -207,9 +209,13 @@ export default function RemoteScanDialog({
     }
   };
 
-  const loadCloudDirs = async (remote: string, path: string) => {
+  const loadCloudDirs = async (
+    remote: string,
+    path: string,
+    provider?: string | null,
+  ) => {
     setDirMode("cloud");
-    setCloudRemote(remote);
+    setCloudRemote({ name: remote, provider });
     setDirOpen(true);
     setDirLoading(true);
     setDirError(null);
@@ -240,7 +246,7 @@ export default function RemoteScanDialog({
       return;
     }
     if (dirMode === "cloud" && cloudRemote) {
-      await scanCloud(cloudRemote, path);
+      await scanCloud(cloudRemote.name, path, cloudRemote.provider);
     }
   };
 
@@ -344,7 +350,13 @@ export default function RemoteScanDialog({
               className="connection-section"
             >
               <p className="remote-scan-hint">{t("connections.sshHint")}</p>
-              <div className="connection-form">
+              <form
+                className="connection-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void scanSsh();
+                }}
+              >
                 <div className="field-row">
                   <TextField
                     label={t("connections.host")}
@@ -492,25 +504,35 @@ export default function RemoteScanDialog({
                 ) : null}
                 {message ? <p className="field-hint">{message}</p> : null}
                 <div className="connection-actions">
-                  <IconButton
-                    type="button"
-                    label={t("connections.test")}
-                    disabled={testing}
-                    onClick={() => void test()}
-                  >
-                    {testing ? <Spinner /> : <HardDrivesIcon />}
-                  </IconButton>
                   <Button
                     type="button"
-                    onClick={() => void scanSsh()}
-                    disabled={testing || !form.host.trim() || !form.user.trim()}
+                    loading={testing}
+                    disabled={
+                      testing ||
+                      starting ||
+                      !form.host.trim() ||
+                      !form.user.trim()
+                    }
+                    onClick={() => void test()}
+                  >
+                    {t("connections.test")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    loading={starting}
+                    disabled={
+                      testing ||
+                      starting ||
+                      !form.host.trim() ||
+                      !form.user.trim()
+                    }
                     variant="primary"
                   >
                     {t("connections.scan")}
                   </Button>
                 </div>
                 <p className="field-hint">{t("connections.readOnlyHint")}</p>
-              </div>
+              </form>
             </section>
           ) : (
             <section
@@ -577,6 +599,7 @@ export default function RemoteScanDialog({
                       onScan={scanLocal}
                     />
                   ) : null}
+                  <p className="field-hint">{t("connections.readOnlyHint")}</p>
                 </>
               ) : (
                 <>
@@ -618,9 +641,16 @@ export default function RemoteScanDialog({
                           </span>
                           <Button
                             type="button"
-                            onClick={() => void loadCloudDirs(remote.name, "")}
+                            onClick={() =>
+                              void loadCloudDirs(
+                                remote.name,
+                                "",
+                                remote.provider,
+                              )
+                            }
                             variant="ghost"
                             size="sm"
+                            disabled={starting}
                           >
                             {t("connections.browse")}
                           </Button>
@@ -629,8 +659,9 @@ export default function RemoteScanDialog({
                             onClick={() =>
                               void scanCloud(remote.name, "", remote.provider)
                             }
-                            variant="primary"
+                            variant="default"
                             size="sm"
+                            disabled={starting}
                           >
                             {t("connections.scan")}
                           </Button>
@@ -646,6 +677,7 @@ export default function RemoteScanDialog({
                       onScan={scanLocal}
                     />
                   ) : null}
+                  <p className="field-hint">{t("connections.readOnlyHint")}</p>
                 </>
               )}
             </section>
@@ -667,7 +699,7 @@ export default function RemoteScanDialog({
           onNavigate={(path) => {
             if (dirMode === "ssh") void loadSshDirs(path);
             else if (dirMode === "cloud" && cloudRemote)
-              void loadCloudDirs(cloudRemote, path);
+              void loadCloudDirs(cloudRemote.name, path, cloudRemote.provider);
           }}
           onPick={(path) => void pickDir(path)}
         />

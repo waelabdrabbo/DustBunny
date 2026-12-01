@@ -10,7 +10,7 @@ interface OpenFocusEvent {
 }
 
 const FIRST_FIELD =
-  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])';
+  'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([disabled]), textarea:not([disabled]), select:not([disabled])';
 
 /**
  * Hands focus back to the control that opened a dialog. Radix restores it only

@@ -1,10 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  FolderOpenIcon,
-  KeyIcon,
-  ShieldWarningIcon,
-} from "@phosphor-icons/react";
+import { FolderOpenIcon, ShieldWarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -25,7 +21,6 @@ import IconButton from "@/components/IconButton";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
 import Select from "@/components/Select";
-import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
 import { useFeedbackState } from "@/lib/feedback";
 import DialogActions from "@/components/DialogActions";
@@ -72,7 +67,7 @@ export default function RemoteReconnectDialog() {
   const origin = useAppStore((state) => state.reconnectOrigin);
   const close = useAppStore((state) => state.closeReconnect);
   const feedback = useFeedbackState();
-  const { start } = useRemoteScan(feedback);
+  const { start, starting } = useRemoteScan(feedback);
   const sshOrigin = origin?.kind === "ssh" ? origin : null;
   const [form, setForm] = useState<FormState | null>(
     sshOrigin ? fromOrigin(sshOrigin) : null,
@@ -80,17 +75,20 @@ export default function RemoteReconnectDialog() {
   const shownForm = useHeldValue(Boolean(sshOrigin), form);
   const [probe, setProbe] = useState<SshProbeResponse | null>(null);
   const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setForm(sshOrigin ? fromOrigin(sshOrigin) : null);
     setProbe(null);
+    setMessage(null);
     setError(null);
   }, [sshOrigin]);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => (current ? { ...current, [key]: value } : current));
     setProbe(null);
+    setMessage(null);
     setError(null);
   };
 
@@ -98,15 +96,19 @@ export default function RemoteReconnectDialog() {
     if (!form) return null;
     setTesting(true);
     setError(null);
+    setMessage(null);
     try {
       const result = await api.sshTest(toRequest(form));
       setProbe(result);
-      if (
+      if (result.status === "ok") setMessage(t("connections.connected"));
+      else if (
         result.status === "auth_failed" ||
         result.status === "unreachable" ||
         result.status === "no_sftp"
       ) {
         setError(result.message);
+      } else if (result.status === "passphrase_required") {
+        setError(t("connections.passphraseRequired"));
       }
       return result;
     } catch (err) {
@@ -154,7 +156,14 @@ export default function RemoteReconnectDialog() {
         feedback={feedback}
       >
         {shownForm ? (
-          <div className="connection-form dialog-body">
+          <form
+            id="remote-reconnect-form"
+            className="connection-form dialog-body"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void scan();
+            }}
+          >
             <div className="field-row">
               <TextField
                 label={t("connections.host")}
@@ -282,26 +291,45 @@ export default function RemoteReconnectDialog() {
                 {error}
               </p>
             ) : null}
-          </div>
+            {message ? <p className="field-hint">{message}</p> : null}
+            <p className="field-hint">{t("connections.readOnlyHint")}</p>
+          </form>
         ) : null}
         <DialogActions>
           <Dialog.Close asChild>
-            <Button type="button" variant="ghost">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={testing || starting}
+            >
               {t("common.cancel")}
             </Button>
           </Dialog.Close>
-          <IconButton
-            type="button"
-            onClick={() => void test()}
-            disabled={testing}
-            label={t("connections.test")}
-          >
-            {testing ? <Spinner /> : <KeyIcon />}
-          </IconButton>
           <Button
             type="button"
-            onClick={() => void scan()}
-            disabled={!form || testing}
+            onClick={() => void test()}
+            loading={testing}
+            disabled={
+              !form ||
+              testing ||
+              starting ||
+              !form.host.trim() ||
+              !form.user.trim()
+            }
+          >
+            {t("connections.test")}
+          </Button>
+          <Button
+            type="submit"
+            form="remote-reconnect-form"
+            loading={starting}
+            disabled={
+              !form ||
+              testing ||
+              starting ||
+              !form.host.trim() ||
+              !form.user.trim()
+            }
             variant="primary"
           >
             {t("connections.scan")}

@@ -411,10 +411,27 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     () => (queryActive ? (search.data?.hits ?? []) : []),
     [queryActive, search.data?.hits],
   );
+  const activeCommandIndex = isCommandMode
+    ? Math.min(active, Math.max(0, matchedCommands.length - 1))
+    : -1;
+  const activeCommand =
+    isCommandMode && matchedCommands.length > 0
+      ? matchedCommands[activeCommandIndex]
+      : undefined;
   const activeHit = hits[Math.min(active, hits.length - 1)];
-  const activeHitId = activeHit ? `search-hit-${activeHit.node_id}` : undefined;
+  const activeHitId = isCommandMode
+    ? activeCommand
+      ? `search-cmd-${activeCommand.id}`
+      : undefined
+    : activeHit
+      ? `search-hit-${activeHit.node_id}`
+      : undefined;
+  const optionCount = isCommandMode ? matchedCommands.length : hits.length;
 
-  useEffect(() => setActive(0), [debounced, source]);
+  useEffect(
+    () => setActive(0),
+    [debounced, source, isCommandMode, commandQuery],
+  );
 
   useEffect(() => {
     if (!open || !activeHitId || !navByKeyboardRef.current) return;
@@ -475,10 +492,11 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    const last = Math.max(0, optionCount - 1);
     if (event.key === "ArrowDown") {
       event.preventDefault();
       navByKeyboardRef.current = true;
-      setActive((value) => Math.min(hits.length - 1, value + 1));
+      setActive((value) => Math.min(last, value + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       navByKeyboardRef.current = true;
@@ -490,15 +508,18 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     } else if (event.key === "End") {
       event.preventDefault();
       navByKeyboardRef.current = true;
-      setActive(Math.max(0, hits.length - 1));
+      setActive(last);
     } else if (event.key === "PageDown") {
       event.preventDefault();
       navByKeyboardRef.current = true;
-      setActive((value) => Math.min(hits.length - 1, value + 5));
+      setActive((value) => Math.min(last, value + 5));
     } else if (event.key === "PageUp") {
       event.preventDefault();
       navByKeyboardRef.current = true;
       setActive((value) => Math.max(0, value - 5));
+    } else if (event.key === "Enter" && isCommandMode && activeCommand) {
+      event.preventDefault();
+      activeCommand.run();
     } else if (event.key === "Enter" && activeHit) {
       event.preventDefault();
       if (matchesModifier(event, platform)) void reveal(activeHit);
@@ -541,7 +562,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             label={t("common.search")}
             clearLabel={t("common.clear")}
             role="combobox"
-            aria-expanded={hits.length > 0}
+            aria-expanded={optionCount > 0}
             aria-controls="search-results"
             aria-autocomplete="list"
             aria-activedescendant={activeHitId}
@@ -754,6 +775,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
 
         {isCommandMode ? (
           <div
+            id="search-results"
             className="search-commands"
             role="listbox"
             aria-label={t("search.quickActions")}
@@ -762,13 +784,24 @@ function SearchOverlayContent({ open }: { open: boolean }) {
               <span>{t("search.quickActions")}</span>
             </div>
             {matchedCommands.length > 0 ? (
-              matchedCommands.map((action) => {
+              matchedCommands.map((action, index) => {
                 const ActionIcon = action.icon;
+                const isSelected = index === activeCommandIndex;
                 return (
                   <button
                     type="button"
                     key={action.id}
-                    className="search-command-row"
+                    id={`search-cmd-${action.id}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    className={cn(
+                      "search-command-row",
+                      isSelected && "is-active",
+                    )}
+                    onMouseEnter={() => {
+                      navByKeyboardRef.current = false;
+                      setActive(index);
+                    }}
                     onClick={action.run}
                   >
                     <RowMark className="search-result-icon" tile size="md">

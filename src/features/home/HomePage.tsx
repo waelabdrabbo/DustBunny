@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
-  ClockCounterClockwiseIcon,
   FolderOpenIcon,
   HardDriveIcon,
   LaptopIcon,
@@ -324,6 +323,10 @@ export default function HomePage() {
         >
           {recent.map(({ scan, previous }) => {
             const path = scan.roots.map((root) => root.display_path).join(", ");
+            const canReveal =
+              Boolean(path) &&
+              !isRemoteSummary(scan) &&
+              scan.roots.length === 1;
             const menuItems: ContextMenuEntry[] = [
               {
                 label: scan.available ? t("common.open") : t("scan.rescan"),
@@ -331,7 +334,7 @@ export default function HomePage() {
               },
               {
                 label: revealLabel,
-                disabled: !path,
+                disabled: !canReveal,
                 onSelect: () => reveal(scan.id, path),
               },
               {
@@ -378,13 +381,6 @@ export default function HomePage() {
           subtitle={subtitle}
           actions={
             <>
-              <IconButton
-                type="button"
-                onClick={() => setHistoryOpen(true)}
-                label={t("home.scanHistory")}
-              >
-                <ClockCounterClockwiseIcon />
-              </IconButton>
               <ScanSettingsDialog
                 trigger={
                   <IconButton type="button" label={t("home.scanSettings")}>

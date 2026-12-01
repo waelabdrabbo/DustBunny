@@ -234,7 +234,9 @@ export default function ScanTableView({
     if (!focused.actionable || kit.readOnly) return;
     if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
       event.preventDefault();
-      void kit.actions.preview([focused.row]);
+      void kit.actions.preview(
+        actedRows.length > 0 ? actedRows : [focused.row],
+      );
       return;
     }
     if (event.key === "Delete" && actedRows.length > 0) {
@@ -405,8 +407,9 @@ export default function ScanTableView({
                 onContextMenu={() => {
                   if (!actionable) return;
                   if (!isSelected) select(row.id, "replace");
-                  kit.menuFor(row);
+                  kit.menuFor(row, isSelected ? actedRows : [row]);
                 }}
+                onDragStart={(event) => event.preventDefault()}
                 {...itemProps}
               >
                 <div className="pro-table-cell is-name" style={indent}>

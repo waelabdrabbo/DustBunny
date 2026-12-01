@@ -41,6 +41,7 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
+import Spinner from "@/components/Spinner";
 import {
   ReviewItemsSummary,
   ReviewList,
@@ -194,6 +195,7 @@ export default function StartupItemsView({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashBusy, setTrashBusy] = useState(false);
+  const [trashError, setTrashError] = useState<string | null>(null);
   const [removeExtTarget, setRemoveExtTarget] =
     useState<SystemExtensionItem | null>(null);
   const [resultSummary, setResultSummary] =
@@ -254,12 +256,7 @@ export default function StartupItemsView({
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
-    onError: (err) =>
-      feedback.notifySection("debloat.startup.extension", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      }),
+    onError: () => {},
   });
 
   const startupItems = useMemo(
@@ -432,6 +429,7 @@ export default function StartupItemsView({
   const confirmTrashOrphans = async () => {
     if (userOrphans.length === 0) return;
     setTrashBusy(true);
+    setTrashError(null);
     try {
       const result = await api.startupTrashOrphans(
         userOrphans.map((item) => item.id),
@@ -451,11 +449,7 @@ export default function StartupItemsView({
       });
       setResultOpen(true);
     } catch (error) {
-      feedback.notifySection("debloat.startup.orphans", {
-        tone: "error",
-        title: t("debloat.startup.orphansError"),
-        message: errorMessage(error),
-      });
+      setTrashError(errorMessage(error));
     } finally {
       setTrashBusy(false);
     }
@@ -726,6 +720,11 @@ export default function StartupItemsView({
                           {ext.name}
                         </span>
                         <Tag tone="quiet">{t(extensionKindKey[ext.kind])}</Tag>
+                        {ext.toggleable ? (
+                          <Tag tone="quiet">
+                            {t("debloat.startup.appliesImmediately")}
+                          </Tag>
+                        ) : null}
                         {ext.scope === "system" ? (
                           <Tag tone="neutral">
                             {t("debloat.startup.scopeSystem")}
@@ -765,6 +764,10 @@ export default function StartupItemsView({
                           </IconButton>
                         ) : null}
                       </span>
+                      {toggleExtensionMutation.isPending &&
+                      toggleExtensionMutation.variables?.id === ext.id ? (
+                        <Spinner size={12} />
+                      ) : null}
                       <Switch
                         checked={ext.enabled}
                         disabled={
@@ -811,6 +814,7 @@ export default function StartupItemsView({
             size="sm"
             variant="primary"
             disabled={planBusy}
+            loading={planBusy}
             onClick={() => void openReview()}
           >
             {t("debloat.review")}
@@ -818,43 +822,55 @@ export default function StartupItemsView({
         </SelectionBar>
       ) : null}
 
-      <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
+      <Dialog.Root
+        open={reviewOpen}
+        onOpenChange={(next) => {
+          if (!next && applyBusy) return;
+          if (!next) setApplyError(null);
+          setReviewOpen(next);
+        }}
+      >
         <DialogShell
           title={t("debloat.startup.reviewTitle")}
           description={t("debloat.startup.reviewBody")}
+          className="cleanup-dialog"
+          busy={applyBusy}
         >
-          {plan?.requires_admin ? (
-            <Notice tone="warning" icon={LockKeyIcon}>
-              {t("debloat.startup.adminPromptNotice")}
-            </Notice>
-          ) : null}
-          {applyError ? (
-            <p className="form-error" role="alert">
-              {applyError}
-            </p>
-          ) : null}
-          <ReviewList>
-            {(plan?.items ?? []).map((step) => (
-              <ReviewRow
-                key={step.id}
-                safety={step.requires_admin ? "risky" : "safe"}
-                path={
-                  <ReviewPath
-                    path={step.definition_path}
-                    display={step.app_name || step.label}
-                  />
-                }
-                size={
-                  step.desired_enabled
-                    ? t("debloat.state.enabled")
-                    : t("debloat.state.disabled")
-                }
-              />
-            ))}
-          </ReviewList>
+          <div className="dialog-body review-dialog-body">
+            {plan?.requires_admin ? (
+              <Notice tone="warning" icon={LockKeyIcon}>
+                {t("debloat.startup.adminPromptNotice")}
+              </Notice>
+            ) : null}
+            <ReviewList>
+              {(plan?.items ?? []).map((step) => (
+                <ReviewRow
+                  key={step.id}
+                  safety={step.requires_admin ? "risky" : "safe"}
+                  path={
+                    <ReviewPath
+                      path={step.definition_path}
+                      display={step.app_name || step.label}
+                    />
+                  }
+                  size={
+                    step.desired_enabled
+                      ? t("debloat.state.enabled")
+                      : t("debloat.state.disabled")
+                  }
+                />
+              ))}
+            </ReviewList>
+            {applyError ? (
+              <p className="form-error" role="alert">
+                {applyError}
+              </p>
+            ) : null}
+          </div>
           <DialogActions>
             <Button
               type="button"
+              variant="ghost"
               onClick={() => setReviewOpen(false)}
               disabled={applyBusy}
             >
@@ -864,6 +880,7 @@ export default function StartupItemsView({
               type="button"
               variant="primary"
               disabled={applyBusy}
+              loading={applyBusy}
               onClick={() => void confirmApply()}
             >
               {t("debloat.applyChanges")}
@@ -872,11 +889,19 @@ export default function StartupItemsView({
         </DialogShell>
       </Dialog.Root>
 
-      <Dialog.Root open={trashOpen} onOpenChange={setTrashOpen}>
+      <Dialog.Root
+        open={trashOpen}
+        onOpenChange={(next) => {
+          if (!next && trashBusy) return;
+          if (!next) setTrashError(null);
+          setTrashOpen(next);
+        }}
+      >
         <DialogShell
           title={t("debloat.startup.cleanOrphansTitle")}
           description={t("debloat.startup.cleanOrphansBody")}
           className="cleanup-dialog"
+          busy={trashBusy}
         >
           <div className="dialog-body review-dialog-body">
             <ReviewItemsSummary
@@ -903,6 +928,11 @@ export default function StartupItemsView({
                 />
               ))}
             </ReviewList>
+            {trashError ? (
+              <p className="form-error" role="alert">
+                {trashError}
+              </p>
+            ) : null}
           </div>
           <DialogActions>
             <Button
@@ -917,6 +947,7 @@ export default function StartupItemsView({
               type="button"
               variant="primary"
               disabled={trashBusy}
+              loading={trashBusy}
               onClick={() => void confirmTrashOrphans()}
             >
               {t("cleanup.moveToTrash")}
@@ -927,7 +958,10 @@ export default function StartupItemsView({
       <DeleteReviewDialog
         open={Boolean(removeExtTarget)}
         onOpenChange={(open) => {
-          if (!open) setRemoveExtTarget(null);
+          if (!open) {
+            removeExtensionMutation.reset();
+            setRemoveExtTarget(null);
+          }
         }}
         title={
           removeExtTarget
@@ -948,6 +982,11 @@ export default function StartupItemsView({
             : []
         }
         totalBytes={0}
+        error={
+          removeExtensionMutation.isError
+            ? errorMessage(removeExtensionMutation.error)
+            : null
+        }
         executing={removeExtensionMutation.isPending}
         onExecute={(mode) => {
           if (removeExtTarget?.path) {

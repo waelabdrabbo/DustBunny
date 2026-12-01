@@ -216,7 +216,8 @@ export default function CoveragePanel({
   const space = snapshotsQuery.data ?? report.space;
   const snapshotRows = space?.snapshots ?? [];
   const showSnapshots =
-    mount !== null && (snapshotRows.length > 0 || (macos && volumeAtRoot));
+    mount !== null &&
+    (snapshotRows.length > 0 || (!remote && macos && volumeAtRoot));
   const openPrivacy = () =>
     void api.openPrivacySettings().catch((error) =>
       feedback.notifySection("coverage-privacy", {
@@ -228,7 +229,7 @@ export default function CoveragePanel({
   const advice: AdviceItem[] = [];
   if (denied) {
     advice.push(
-      macos
+      macos && !remote
         ? {
             text: t("coverage.adviceFda"),
             icon: ShieldWarningIcon,

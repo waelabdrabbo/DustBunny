@@ -87,6 +87,7 @@ export default function DebloatReviewDialog({
           os: shownPlan?.os_name ?? "",
         })}
         className="debloat-review-dialog"
+        busy={busy || dryRunBusy}
       >
         {shownPlan ? (
           <div className="debloat-review-body dialog-body">

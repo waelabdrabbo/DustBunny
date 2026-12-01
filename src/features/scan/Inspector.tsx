@@ -392,7 +392,7 @@ export default function Inspector({
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const selectedSet = useMemo(() => new Set(selection.ids), [selection.ids]);
   const externalSelectionToken = useRef(0);
-  const focusedId = order[Math.min(activeIndex, order.length - 1)];
+  const focusedId = activeIndex < order.length ? order[activeIndex] : undefined;
   const actedIds = useMemo(
     () => effectiveIds(selection, order, focusedId),
     [selection, order, focusedId],
@@ -491,10 +491,11 @@ export default function Inspector({
       if (event.key === " " && !mod && !event.altKey) {
         if (!row || readOnly || !canQuickLook()) return;
         event.preventDefault();
-        void preview([row]);
+        const rows = pickRows(actedIds);
+        void preview(rows.length > 0 ? rows : [row]);
         return;
       }
-      if (event.key === "Delete" && !readOnly && actedIds.length > 0) {
+      if (event.key === "Delete" && !readOnly && row && actedIds.length > 0) {
         event.preventDefault();
         queueRows(pickRows(actedIds));
       }
@@ -611,7 +612,10 @@ export default function Inspector({
             itemProps={getItemProps(index)}
             fraction={percentOf(rowBytes(row, metric), total)}
             locale={locale}
-            menuItems={actions.menuFor(row)}
+            menuItems={actions.menuFor(
+              row,
+              selectedSet.has(row.id) ? pickRows(actedIds) : undefined,
+            )}
             selected={selectedSet.has(row.id)}
             chartHovered={hoveredId === row.id}
             swatch={swatchById?.get(row.id)}
@@ -809,7 +813,8 @@ const ChildRow = memo(function ChildRow({
     : row.kind === "symlink"
       ? LinkIcon
       : FileIcon;
-  const choose = (event: ReactMouseEvent<HTMLElement>) =>
+  const choose = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.focus({ preventScroll: true });
     onSelect(
       event.shiftKey
         ? "extend"
@@ -817,6 +822,7 @@ const ChildRow = memo(function ChildRow({
           ? "toggle"
           : "replace",
     );
+  };
   return (
     <div
       className={cn(

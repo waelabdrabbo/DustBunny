@@ -121,6 +121,7 @@ const categoryOrder: CleanupCategory[] = [
   "old_downloads",
   "old_files",
   "duplicates",
+  "cloud_local_copies",
   "structural",
   "large_files",
   "trash",
@@ -1438,9 +1439,15 @@ export default function CleanupPanel({ scanId }: Props) {
     setDuplicateEpoch((value) => value + 1);
   }, [adoptDuplicateResult, scanId]);
 
+  const [executeError, setExecuteError] = useState<string | null>(null);
+
   const execute = useMutation({
     mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
+    onMutate: () => {
+      setExecuteError(null);
+    },
     onSuccess: (next) => {
+      setExecuteError(null);
       setResultSummary({
         removed: next.removed,
         failed: next.failed,
@@ -1465,7 +1472,9 @@ export default function CleanupPanel({ scanId }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
-    onError: fail,
+    onError: (err) => {
+      setExecuteError(errorMessage(err));
+    },
   });
 
   useEffect(() => {
@@ -2199,11 +2208,19 @@ export default function CleanupPanel({ scanId }: Props) {
         </section>
       </div>
 
-      <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
+      <Dialog.Root
+        open={reviewOpen}
+        onOpenChange={(next) => {
+          if (!next && execute.isPending) return;
+          setExecuteError(null);
+          setReviewOpen(next);
+        }}
+      >
         <DialogShell
           title={t("cleanup.review")}
           description={t("cleanup.reviewSubtitle")}
           className="cleanup-dialog"
+          busy={execute.isPending}
         >
           <div className="dialog-body review-dialog-body">
             {shownPlan ? (
@@ -2256,6 +2273,11 @@ export default function CleanupPanel({ scanId }: Props) {
                     })}
                   />
                 ) : null}
+                {executeError ? (
+                  <p className="form-error" role="alert">
+                    {executeError}
+                  </p>
+                ) : null}
               </>
             ) : (
               <InlineLoading label={t("cleanup.preflight")} />
@@ -2263,7 +2285,11 @@ export default function CleanupPanel({ scanId }: Props) {
           </div>
           <DialogActions>
             <Dialog.Close asChild>
-              <Button type="button" variant="ghost">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={execute.isPending}
+              >
                 {t("common.cancel")}
               </Button>
             </Dialog.Close>
@@ -2377,7 +2403,11 @@ export default function CleanupPanel({ scanId }: Props) {
             </div>
           </div>
           <DialogActions>
-            <Button type="button" onClick={() => setOptionsOpen(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOptionsOpen(false)}
+            >
               {t("common.cancel")}
             </Button>
             <Button

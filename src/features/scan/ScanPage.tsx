@@ -467,10 +467,12 @@ export default function ScanPage() {
     const disposers = [
       registerCommand("sunburst", () => {
         setChart("sunburst");
+        setViewMode("sunburst");
         setTab("results");
       }),
       registerCommand("treemap", () => {
         setChart("treemap");
+        setViewMode("treemap");
         setTab("results");
       }),
       registerCommand("live", () => {
@@ -685,8 +687,12 @@ export default function ScanPage() {
       }
       if (event.key.toLowerCase() === "s") {
         setChart("sunburst");
+        setViewMode("sunburst");
+        setTab("results");
       } else if (event.key.toLowerCase() === "t") {
         setChart("treemap");
+        setViewMode("treemap");
+        setTab("results");
       } else if (
         event.key.toLowerCase() === "l" &&
         hasScan &&
@@ -1369,7 +1375,10 @@ export default function ScanPage() {
                 <MagnifyingGlassIcon aria-hidden="true" />
               </IconButton>
             ) : null}
-            {layout.data && focusDisplay && focusDisplay.children.length > 0 ? (
+            {!listView &&
+            layout.data &&
+            focusDisplay &&
+            focusDisplay.children.length > 0 ? (
               <IconButton
                 type="button"
                 label={t("chart.exportPng")}
@@ -1455,35 +1464,39 @@ export default function ScanPage() {
                 { value: "columns", label: t("chart.columnsView") },
               ]}
             />
-            <Select
-              className="compact"
-              value={activeLens}
-              onValueChange={(value) => setChartLens(value as ChartLens)}
-              aria-label={t("chart.lens")}
-              options={[
-                { value: "structure", label: t("chart.lensStructure") },
-                { value: "age", label: t("chart.lensAge") },
-                { value: "type", label: t("chart.lensType") },
-                ...(!remote && !readOnlyVolume
-                  ? [
-                      {
-                        value: "reclaimable",
-                        label: t("chart.lensReclaimable"),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-            <Select
-              className="compact"
-              value={String(chartDepth)}
-              onValueChange={(value) => setChartDepth(Number(value))}
-              aria-label={t("chart.depth")}
-              options={[2, 3, 4, 5, 6, 7].map((depth) => ({
-                value: String(depth),
-                label: `${t("chart.depth")} ${depth}`,
-              }))}
-            />
+            {!listView ? (
+              <>
+                <Select
+                  className="compact"
+                  value={activeLens}
+                  onValueChange={(value) => setChartLens(value as ChartLens)}
+                  aria-label={t("chart.lens")}
+                  options={[
+                    { value: "structure", label: t("chart.lensStructure") },
+                    { value: "age", label: t("chart.lensAge") },
+                    { value: "type", label: t("chart.lensType") },
+                    ...(!remote && !readOnlyVolume
+                      ? [
+                          {
+                            value: "reclaimable",
+                            label: t("chart.lensReclaimable"),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+                <Select
+                  className="compact"
+                  value={String(chartDepth)}
+                  onValueChange={(value) => setChartDepth(Number(value))}
+                  aria-label={t("chart.depth")}
+                  options={[2, 3, 4, 5, 6, 7].map((depth) => ({
+                    value: String(depth),
+                    label: `${t("chart.depth")} ${depth}`,
+                  }))}
+                />
+              </>
+            ) : null}
             <Select
               className="compact"
               value={chartMetric}
@@ -1699,6 +1712,44 @@ export default function ScanPage() {
                           ? (data.error ?? undefined)
                           : undefined
                       }
+                      action={
+                        outcome === "failed" &&
+                        data.error_code === "permission_denied" &&
+                        platform === "macos" &&
+                        !remote
+                          ? {
+                              label: t("access.openSettings"),
+                              primary: true,
+                              onClick: () =>
+                                void api.openPrivacySettings().catch((error) =>
+                                  feedback.notify({
+                                    tone: "error",
+                                    title: t("access.openError"),
+                                    message: errorMessage(error),
+                                  }),
+                                ),
+                            }
+                          : {
+                              label: remote
+                                ? t("connections.reconnectTitle")
+                                : t("scan.rescan"),
+                              primary: true,
+                              loading: rescan.isPending,
+                              onClick: rescanAction,
+                            }
+                      }
+                      secondaryAction={
+                        outcome === "failed" &&
+                        data.error_code === "permission_denied" &&
+                        platform === "macos" &&
+                        !remote
+                          ? {
+                              label: t("scan.rescan"),
+                              disabled: rescan.isPending,
+                              onClick: rescanAction,
+                            }
+                          : undefined
+                      }
                     />
                   ) : (
                     <EmptyState
@@ -1819,7 +1870,7 @@ export default function ScanPage() {
                   />
                 )
               ) : null}
-              {legendItems.length > 0 ? (
+              {!listView && legendItems.length > 0 ? (
                 <div
                   className="chart-lens-legend"
                   role="list"

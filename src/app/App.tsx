@@ -242,6 +242,7 @@ export default function App() {
       scan: () => navigate("/"),
       cleanup: () => navigate("/cleanup"),
       apps: () => navigate("/apps"),
+      runtimes: () => navigate("/runtimes"),
       debloat: () => navigate("/debloat"),
     });
   }, [choose, navigate, t]);
@@ -484,6 +485,9 @@ export default function App() {
             ? [
                 ["layout", scan_id],
                 ["children", scan_id],
+                ["extensions", scan_id],
+                ["extensionFiles", scan_id],
+                ["cleanupScan", scan_id],
                 ["coverage", scan_id],
               ]
             : [["coverage", scan_id]],

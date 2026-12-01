@@ -179,4 +179,55 @@ describe("ReclaimDialog", () => {
     );
     expect(onCompleted).toHaveBeenCalledTimes(1);
   });
+
+  it("resets archive destination when reopened for different items and shows overflow count", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const rowsTen: ReclaimTargetRow[] = Array.from({ length: 10 }, (_, i) => ({
+      id: 100 + i,
+      name: `File-${i + 1}.bin`,
+      path: `/Users/me/File-${i + 1}.bin`,
+      size: GB,
+      allocated: GB,
+    }));
+    feed.pickSaveFile.mockResolvedValue("/Users/me/first.tar.zst");
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ReclaimDialog
+          open
+          onOpenChange={vi.fn()}
+          mode="archive"
+          scanId="scan-1"
+          rows={[sampleRow]}
+        />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Choose file…" }));
+    expect(await screen.findByText("/Users/me/first.tar.zst")).toBeVisible();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <ReclaimDialog
+          open
+          onOpenChange={vi.fn()}
+          mode="archive"
+          scanId="scan-1"
+          rows={rowsTen}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText("/Users/me/first.tar.zst")).toBeNull();
+    expect(
+      screen.getByText((content) =>
+        content.replace(/[\u2066\u2069]/g, "").includes("+ 2 more items"),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create archive" }),
+    ).toBeDisabled();
+  });
 });

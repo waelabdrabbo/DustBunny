@@ -314,7 +314,9 @@ function ExtensionTable({
     if (kit.readOnly) return;
     if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
       event.preventDefault();
-      void kit.actions.preview([focused.row]);
+      void kit.actions.preview(
+        actedRows.length > 0 ? actedRows : [focused.row],
+      );
       return;
     }
     if (event.key === "Delete" && actedRows.length > 0) {
@@ -522,8 +524,9 @@ function ExtensionTable({
                   onDoubleClick={() => kit.actions.activate(row)}
                   onContextMenu={() => {
                     if (!isSelected) select(row.id, "replace");
-                    kit.menuFor(row);
+                    kit.menuFor(row, isSelected ? actedRows : [row]);
                   }}
+                  onDragStart={(event) => event.preventDefault()}
                   {...itemProps}
                 >
                   <div
@@ -707,10 +710,11 @@ function ExtensionColumns({
 
   const chooseContext = (item: ColumnItem) => {
     if (item.kind !== "file" || !item.row) return;
-    if (!(selectionColumn === 1 && selected.has(item.id))) {
+    const inSelection = selectionColumn === 1 && selected.has(item.id);
+    if (!inSelection) {
       choose(1, item, "replace");
     }
-    kit.menuFor(item.row);
+    kit.menuFor(item.row, inSelection ? actedRows : [item.row]);
   };
 
   const handleKey = (
@@ -753,7 +757,7 @@ function ExtensionColumns({
     if (!item.row || kit.readOnly) return;
     if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
       event.preventDefault();
-      void kit.actions.preview([item.row]);
+      void kit.actions.preview(actedRows.length > 0 ? actedRows : [item.row]);
       return;
     }
     if (event.key === "Delete" && actedRows.length > 0) {
@@ -961,7 +965,10 @@ function ExtensionColumn({
                         : [row],
                     );
                   }}
-                  onClick={(event) => onChoose(item, selectModeFor(event))}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    onChoose(item, selectModeFor(event));
+                  }}
                   onDoubleClick={() => onActivate(item)}
                   onContextMenu={() => {
                     if (isFile) onContextRow(item);

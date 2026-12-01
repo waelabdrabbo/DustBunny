@@ -117,7 +117,11 @@ export default function RemoteDirDialog({
               {t("common.cancel")}
             </Button>
           </Dialog.Close>
-          <Button type="button" onClick={() => onPick(path)} variant="primary">
+          <Button
+            type="button"
+            onClick={() => onPick(manual.trim() || path)}
+            variant="primary"
+          >
             {t("connections.useFolder")}
           </Button>
         </DialogActions>

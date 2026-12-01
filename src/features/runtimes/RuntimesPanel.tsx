@@ -54,6 +54,7 @@ import Select from "@/components/Select";
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
+import Tooltip from "@/components/Tooltip";
 import Toolbar from "@/components/Toolbar";
 import RowFeedback from "@/components/RowFeedback";
 import SectionFeedback from "@/components/SectionFeedback";
@@ -704,6 +705,7 @@ function RuntimeReviewDialog({
         title={t("runtimes.reviewTitle")}
         description={t("runtimes.reviewExplanation")}
         className="cleanup-dialog runtimes-review-dialog"
+        busy={running}
         feedback={feedback}
       >
         {shownIds ? (
@@ -738,9 +740,11 @@ function RuntimeReviewDialog({
                           ? t("runtimes.summaryCommands")
                           : t("runtimes.summaryFiles");
                     const destination = hasFileSteps
-                      ? deleteMode === "permanent"
-                        ? t("cleanup.deletePermanently")
-                        : t("cleanup.moveToTrash")
+                      ? commandCount > 0 && deleteMode === "trash"
+                        ? t("runtimes.summaryMixedDestination")
+                        : deleteMode === "permanent"
+                          ? t("cleanup.deletePermanently")
+                          : t("cleanup.moveToTrash")
                       : t("runtimes.summaryToolManaged");
                     return (
                       <ReviewSummary
@@ -1451,17 +1455,23 @@ export default function RuntimesPanel() {
               >
                 {t("common.clear")}
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={selectedMeasuring}
-                onClick={(event) => {
-                  event.currentTarget.focus();
-                  setReview(selectedItems.map((item) => item.id));
-                }}
+              <Tooltip
+                hint={selectedMeasuring ? t("runtimes.measuring") : undefined}
               >
-                {t("runtimes.review")}
-              </Button>
+                <span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={selectedMeasuring}
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      setReview(selectedItems.map((item) => item.id));
+                    }}
+                  >
+                    {t("runtimes.review")}
+                  </Button>
+                </span>
+              </Tooltip>
             </>
           ) : null}
         </SelectionBar>

@@ -62,9 +62,10 @@ export default function ExportDialog({
 
   useEffect(() => {
     if (!open) return;
+    setScope(focusId !== null ? "focus" : "full");
     setExported(null);
     clearFeedback();
-  }, [clearFeedback, open]);
+  }, [clearFeedback, focusId, open]);
 
   const runExport = useMutation({
     mutationFn: async () => {
@@ -119,6 +120,7 @@ export default function ExportDialog({
     );
 
   const handleOpenChange = (next: boolean) => {
+    if (!next && runExport.isPending) return;
     if (!next) {
       setExported(null);
       feedback.clear();
@@ -145,6 +147,7 @@ export default function ExportDialog({
               : t("export.scanSubtitle")
         }
         className="export-dialog"
+        busy={runExport.isPending}
         feedback={feedback}
       >
         <div className="dialog-body export-dialog-body">
@@ -158,16 +161,6 @@ export default function ExportDialog({
                   <code dir="ltr">{exported.path}</code>
                   <p className="field-hint">{savedSummary}</p>
                 </div>
-              </div>
-              <div className="settings-action-row">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => revealExport(exported.path)}
-                >
-                  {revealLabel}
-                </Button>
               </div>
             </>
           ) : (
@@ -235,18 +228,28 @@ export default function ExportDialog({
         </div>
         <DialogActions>
           {exported ? (
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => handleOpenChange(false)}
-            >
-              {t("cleanup.done")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => revealExport(exported.path)}
+              >
+                {revealLabel}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => handleOpenChange(false)}
+              >
+                {t("cleanup.done")}
+              </Button>
+            </>
           ) : (
             <>
               <Button
                 type="button"
                 variant="ghost"
+                disabled={runExport.isPending}
                 onClick={() => handleOpenChange(false)}
               >
                 {t("common.cancel")}

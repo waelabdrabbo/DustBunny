@@ -32,3 +32,29 @@ describe("hydrateFromSettings", () => {
     expect(localStorage.getItem("dustbunny.chart")).toBe("treemap");
   });
 });
+
+describe("global modal exclusivity", () => {
+  it("closes other global modals when opening a new one", () => {
+    const store = useAppStore.getState();
+    store.setSearchOpen(true);
+    expect(useAppStore.getState().searchOpen).toBe(true);
+
+    store.openSettings("general");
+    expect(useAppStore.getState().settingsSection).toBe("general");
+    expect(useAppStore.getState().searchOpen).toBe(false);
+
+    store.openHelp();
+    expect(useAppStore.getState().helpOpen).toBe(true);
+    expect(useAppStore.getState().settingsSection).toBeNull();
+
+    store.setShortcutsOpen(true);
+    expect(useAppStore.getState().shortcutsOpen).toBe(true);
+    expect(useAppStore.getState().helpOpen).toBe(false);
+
+    store.setSearchOpen(true);
+    expect(useAppStore.getState().searchOpen).toBe(true);
+    expect(useAppStore.getState().shortcutsOpen).toBe(false);
+
+    store.setSearchOpen(false);
+  });
+});

@@ -10,8 +10,9 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
-import { useFeedback, useFeedbackState } from "@/lib/feedback";
+import { useFeedbackState } from "@/lib/feedback";
 import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -35,6 +36,7 @@ import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
+import RetryAction from "@/components/RetryAction";
 import { ReviewPath } from "@/components/Review";
 import SearchField from "@/components/SearchField";
 import SectionFeedback from "@/components/SectionFeedback";
@@ -47,7 +49,6 @@ import Toolbar from "@/components/Toolbar";
 export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
-  const feedback = useFeedback();
   const leftoversNotice = useAppStore((state) => state.appsLeftoversNotice);
   const clearLeftoversNotice = useAppStore(
     (state) => state.clearAppsLeftoversNotice,
@@ -95,12 +96,7 @@ export function OrphanedLeftoversView() {
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
-    onError: (err) =>
-      feedback.notifySection("apps.leftovers", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      }),
+    onError: () => {},
   });
 
   const q = search.trim().toLowerCase();
@@ -255,12 +251,37 @@ export function OrphanedLeftoversView() {
               rows={6}
               label={t("apps.measuring")}
             />
+          ) : query.isError ? (
+            <EmptyState
+              size="large"
+              icon={WarningIcon}
+              title={t("errors.generic")}
+              body={errorMessage(query.error)}
+              action={{
+                label: t("common.retry"),
+                primary: true,
+                onClick: () => void query.refetch(),
+              }}
+            />
           ) : visible.length === 0 ? (
             <EmptyState
               size="large"
               icon={PackageIcon}
-              title={t("apps.leftoversEmpty")}
-              body={t("apps.leftoversEmptyBody")}
+              title={
+                groups.length > 0 && q
+                  ? t("cleanup.historyNoMatches")
+                  : t("apps.leftoversEmpty")
+              }
+              body={
+                groups.length > 0 && q
+                  ? undefined
+                  : t("apps.leftoversEmptyBody")
+              }
+              action={
+                groups.length > 0 && q
+                  ? { label: t("common.clear"), onClick: () => setSearch("") }
+                  : undefined
+              }
             />
           ) : (
             <div className="apps-maint-list">
@@ -437,10 +458,14 @@ export function OrphanedLeftoversView() {
       </section>
       <DeleteReviewDialog
         open={reviewOpen}
-        onOpenChange={setReviewOpen}
+        onOpenChange={(next) => {
+          if (!next) cleanMutation.reset();
+          setReviewOpen(next);
+        }}
         items={reviewItems}
         groups={reviewGroups}
         totalBytes={selectedBytes}
+        error={cleanMutation.isError ? errorMessage(cleanMutation.error) : null}
         executing={cleanMutation.isPending}
         onExecute={(mode) =>
           cleanMutation.mutate({
@@ -551,6 +576,36 @@ export function AppSpaceToolsDialog({
   );
   const busy = thinMutation.isPending || stripMutation.isPending;
 
+  const requestStripLocalizations = async () => {
+    if (
+      !shownApp ||
+      !report ||
+      busy ||
+      shownApp.running ||
+      shownApp.protected
+    ) {
+      return;
+    }
+    const returnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const confirmed = await confirmDestructive({
+      title: t("apps.lprojConfirmTitle"),
+      message: t("apps.lprojConfirmBody", {
+        locale,
+        count: formatCount(removableLocs.length, locale),
+        size: formatBytes(report.localizations_reclaimable_bytes, locale),
+      }),
+      okLabel: t("apps.lprojAction"),
+      cancelLabel: t("common.cancel"),
+      tone: "danger",
+      returnFocus,
+    });
+    if (!confirmed) return;
+    stripMutation.mutate();
+  };
+
   return (
     <>
       <Dialog.Root
@@ -570,6 +625,7 @@ export function AppSpaceToolsDialog({
           }
           description={shownApp ? t("apps.spaceToolsBody") : undefined}
           className="apps-space-tools-dialog"
+          busy={busy}
           feedback={feedback}
         >
           {shownApp ? (
@@ -578,7 +634,17 @@ export function AppSpaceToolsDialog({
                 {reportQuery.isPending ? (
                   <InlineLoading label={t("apps.measuring")} />
                 ) : reportQuery.isError ? (
-                  <Notice variant="inline" tone="warning" icon={WarningIcon}>
+                  <Notice
+                    variant="inline"
+                    tone="warning"
+                    icon={WarningIcon}
+                    actions={
+                      <RetryAction
+                        label={t("common.retry")}
+                        onClick={() => void reportQuery.refetch()}
+                      />
+                    }
+                  >
                     {errorMessage(reportQuery.error)}
                   </Notice>
                 ) : report ? (
@@ -657,15 +723,22 @@ export function AppSpaceToolsDialog({
                               ),
                             })}
                           </p>
+                          <Notice
+                            variant="inline"
+                            tone="warning"
+                            icon={WarningIcon}
+                          >
+                            {report.code_signature_warning}
+                          </Notice>
                           <div>
                             <Button
                               type="button"
-                              variant="ghost"
+                              variant="danger"
                               disabled={
                                 busy || shownApp.running || shownApp.protected
                               }
                               loading={stripMutation.isPending}
-                              onClick={() => stripMutation.mutate()}
+                              onClick={() => void requestStripLocalizations()}
                             >
                               {t("apps.lprojAction")}
                             </Button>

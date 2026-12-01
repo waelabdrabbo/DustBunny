@@ -143,7 +143,7 @@ describe("ProjectArtifactsPanel", () => {
     await user.click(within(result).getByRole("button", { name: "Done" }));
   });
 
-  it("keeps a failed cleanup in the panel", async () => {
+  it("shows a failed cleanup error inside the open review dialog", async () => {
     const user = userEvent.setup();
     apiMock.runtimesSweepProjects.mockResolvedValue({
       roots: ["/Users/me/work"],
@@ -179,9 +179,7 @@ describe("ProjectArtifactsPanel", () => {
       within(review).getByRole("button", { name: /Move .* to Trash/ }),
     );
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Something went wrong.");
+    const alert = await within(review).findByRole("alert");
     expect(alert).toHaveTextContent("disk busy");
-    expect(alert.closest(".runtimes-panel")).not.toBeNull();
   });
 });
