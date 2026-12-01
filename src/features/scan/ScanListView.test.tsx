@@ -542,6 +542,14 @@ describe("ScanListView filter matches", () => {
       expect(
         screen.getByRole("columnheader", { name: "Location" }),
       ).toBeInTheDocument();
+      if (view === "table") {
+        expect(document.querySelector(".pro-table-twist-spacer")).toBeNull();
+        expect(
+          tableRow("deep.log").querySelector<HTMLElement>(
+            ".pro-table-cell.is-name",
+          )?.style.paddingInlineStart,
+        ).toBe("");
+      }
 
       await user.click(tableRow("deep.log"));
       tableRow("deep.log").focus();
@@ -699,5 +707,20 @@ describe("ScanListView types", () => {
       0,
       500,
     );
+  });
+
+  it("indents nested extension rows by one step without double-padding the top level", async () => {
+    const user = userEvent.setup();
+    renderList("table", { pane: "types" });
+    await expandDmg(user);
+
+    expect(
+      tableRow(".dmg").querySelector<HTMLElement>(".pro-table-cell.is-name")
+        ?.style.paddingInlineStart,
+    ).toBe("");
+    expect(
+      tableRow("tool.dmg").querySelector<HTMLElement>(".pro-table-cell.is-name")
+        ?.style.paddingInlineStart,
+    ).toBe("18px");
   });
 });

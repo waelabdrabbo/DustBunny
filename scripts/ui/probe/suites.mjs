@@ -1214,33 +1214,31 @@ export async function interactionsSuite(page) {
     const beforeChart = await page.evaluate(
       `(function(){ var b=document.querySelector('.segmented button.is-active'); return b?b.textContent.trim():null; })()`,
     );
-    await page.focus('.explorer-controls [role="combobox"]');
+    await page.click(".display-options-trigger");
+    await page.waitForSelector('.display-popover [role="combobox"]', 4000);
+    await page.focus('.display-popover [role="combobox"]');
     await page.keyboard.press("s");
     await sleep(250);
     const afterChart = await page.evaluate(
       `(function(){ var b=document.querySelector('.segmented button.is-active'); return b?b.textContent.trim():null; })()`,
     );
-    await page.keyboard.press("Escape");
-    await sleep(150);
     checks.push(
       check("shortcut.select-typing", beforeChart === afterChart, {
         phase: 2,
         expected: beforeChart,
         actual: afterChart,
-        selector: '.explorer-controls [role="combobox"]',
+        selector: '.display-popover [role="combobox"]',
         target: "src/features/scan/ScanPage.tsx",
       }),
     );
 
     // The depth control opens the app's listbox, sized to its trigger.
-    await page.click(
-      '.explorer-controls [role="combobox"][aria-label="Depth"]',
-    );
+    await page.click('.display-popover [role="combobox"][aria-label="Depth"]');
     await page.waitForSelector('[role="listbox"]', 4000);
     await sleep(200);
     const selectMenu = await page.evaluate(`(function(){
       var content = document.querySelector('.select-content');
-      var trigger = document.querySelector('.explorer-controls [role="combobox"][aria-label="Depth"]');
+      var trigger = document.querySelector('.display-popover [role="combobox"][aria-label="Depth"]');
       if (!content || !trigger) return null;
       var box = content.getBoundingClientRect();
       var triggerBox = trigger.getBoundingClientRect();
@@ -1252,6 +1250,8 @@ export async function interactionsSuite(page) {
         focusInside: content.contains(document.activeElement)
       };
     })()`);
+    await page.keyboard.press("Escape");
+    await sleep(150);
     await page.keyboard.press("Escape");
     await sleep(200);
     checks.push(
@@ -3661,7 +3661,7 @@ export async function densitySuite(page) {
           status.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 4,
         inspectorTitle: document.querySelector('.inspector h2') ? document.querySelector('.inspector h2').textContent : null,
         childDates: document.querySelectorAll('.child-sub').length,
-        upButton: !!document.querySelector('.explorer-controls .back-up-icon')
+        upButton: !!document.querySelector('.explorer-toolbar .back-up-icon')
       };
     })()`);
     checks.push(
@@ -4212,11 +4212,17 @@ export async function densitySuite(page) {
       chartStages.push({ label, metrics: await scanPaneMetrics(page) });
     }
     try {
-      await page.click(".explorer-controls .select-trigger");
+      await page.click(".display-options-trigger");
+      await page.waitForSelector(".display-popover .select-trigger", 4000);
+      await page.click(
+        '.display-popover [role="combobox"][aria-label="Depth"]',
+      );
       await page.waitForSelector('.select-content [role="option"]', 4000);
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
+      await sleep(150);
+      await page.keyboard.press("Escape");
       await sleep(900);
       chartStages.push({
         label: "depth-6",

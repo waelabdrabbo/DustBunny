@@ -436,10 +436,7 @@ function ExtensionTable({
                     onDoubleClick={() => setOpen(line.entry.ext, !isExpanded)}
                     {...itemProps}
                   >
-                    <div
-                      className="pro-table-cell is-name"
-                      style={{ paddingInlineStart: "12px" }}
-                    >
+                    <div className="pro-table-cell is-name">
                       <button
                         type="button"
                         className="pro-table-twist"
@@ -531,7 +528,7 @@ function ExtensionTable({
                 >
                   <div
                     className="pro-table-cell is-name"
-                    style={{ paddingInlineStart: "30px" }}
+                    style={{ paddingInlineStart: "18px" }}
                   >
                     <span
                       className="pro-table-twist-spacer"

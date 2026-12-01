@@ -132,6 +132,11 @@ export default function ScanTableView({
     return out;
   }, [matches, root, pages, metric, sort, filterActive, expanded]);
 
+  const hasExpandable = useMemo(
+    () => flat.some(({ item }) => item.kind === "row" && item.expandable),
+    [flat],
+  );
+
   const rowsById = useMemo(() => {
     const map = new Map<number, ListItem & { kind: "row" }>();
     for (const { item } of flat) {
@@ -319,7 +324,8 @@ export default function ScanTableView({
           {virtualizer.getVirtualItems().map((vRow) => {
             const { item, depth } = flat[vRow.index]!;
             const itemProps = getItemProps(vRow.index);
-            const indent = { paddingInlineStart: `${12 + depth * 18}px` };
+            const indent =
+              depth > 0 ? { paddingInlineStart: `${depth * 18}px` } : undefined;
             const position = { transform: `translateY(${vRow.start}px)` };
 
             if (item.kind !== "row") {
@@ -338,10 +344,12 @@ export default function ScanTableView({
                   {...itemProps}
                 >
                   <div className="pro-table-cell is-name" style={indent}>
-                    <span
-                      className="pro-table-twist-spacer"
-                      aria-hidden="true"
-                    />
+                    {hasExpandable ? (
+                      <span
+                        className="pro-table-twist-spacer"
+                        aria-hidden="true"
+                      />
+                    ) : null}
                     <WarningCircleIcon size={14} className="pro-table-icon" />
                     <span className="pro-table-name">{label}</span>
                   </div>
@@ -433,12 +441,12 @@ export default function ScanTableView({
                         size={12}
                       />
                     </button>
-                  ) : (
+                  ) : hasExpandable ? (
                     <span
                       className="pro-table-twist-spacer"
                       aria-hidden="true"
                     />
-                  )}
+                  ) : null}
                   <Icon size={14} className="pro-table-icon" />
                   <span className="pro-table-name" dir="auto">
                     {row.name}

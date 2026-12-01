@@ -42,7 +42,6 @@ import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
-import InlineLoading from "@/components/InlineLoading";
 import { DisclosureChevron } from "@/components/Disclosure";
 import SizeFigure from "@/components/SizeFigure";
 import StatList from "@/components/StatList";
@@ -759,9 +758,7 @@ export default function DuplicateGroupList({
           );
         })}
       </div>
-      {groups.length === 0 && loading ? (
-        <InlineLoading label={t("cleanup.duplicatesScanning")} />
-      ) : groups.length === 0 ? (
+      {groups.length === 0 && !loading ? (
         <EmptyState
           className="cleanup-empty-state"
           icon={MagnifyingGlassIcon}

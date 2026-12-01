@@ -225,7 +225,7 @@
 }
 
 .debloat-posture-item.is-active {
-  background: var(--control-bg);
+  background: var(--active);
 }
 
 .debloat-posture-item-head {
@@ -442,7 +442,7 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2-5) var(--space-4);
 }
 
 .debloat-search {
@@ -468,8 +468,9 @@
 .debloat-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   margin: 0;
-  padding: 0;
+  padding: 0 var(--space-1) var(--space-2);
   list-style: none;
 }
 
@@ -478,7 +479,8 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-4);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-sm);
   background: transparent;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
@@ -492,7 +494,7 @@
 }
 
 .debloat-tweak.is-expanded {
-  background: var(--surface-raised);
+  background: var(--surface-sunken);
 }
 
 .debloat-switch-slot {
@@ -1189,20 +1191,22 @@
 .startup-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   margin: 0;
-  padding: 0;
+  padding: 0 var(--space-1) var(--space-2);
   list-style: none;
 }
 
 .startup-item .row-feedback {
-  padding-inline: var(--space-4);
+  padding-inline: var(--space-3);
 }
 
 .startup-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-4);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-sm);
   background: transparent;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }

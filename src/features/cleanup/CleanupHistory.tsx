@@ -24,7 +24,7 @@ import Tag, { type TagTone } from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
-import InlineLoading from "@/components/InlineLoading";
+import LoadingState from "@/components/LoadingState";
 import { useToggleSet } from "@/lib/useToggleSet";
 import StatList from "@/components/StatList";
 
@@ -173,7 +173,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
           ) : null}
 
           {entries.length > 0 ? (
-            <Toolbar>
+            <Toolbar variant="inline">
               <SearchField
                 value={query}
                 onChange={setQuery}
@@ -218,7 +218,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
           ) : null}
 
           {journal.isLoading ? (
-            <InlineLoading label={t("common.loading")} />
+            <LoadingState rows={5} label={t("common.loading")} />
           ) : journal.isError ? (
             <EmptyState
               icon={ClockCounterClockwiseIcon}
@@ -287,7 +287,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
                           ))}
                         </ul>
                         {entry.items.length > 50 ? (
-                          <p className="field-hint">
+                          <p className="field-hint cleanup-history-more">
                             {t("reclaim.moreItems", {
                               count: entry.items.length - 50,
                               formatted: formatCount(

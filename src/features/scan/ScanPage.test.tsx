@@ -91,6 +91,8 @@ const childrenMock = vi.hoisted(() => ({
 
 const layoutGate = vi.hoisted(() => ({
   pending: new Map<number | null, Promise<LayoutResponse>>(),
+  summaryPending: null as Promise<ScanSummary> | null,
+  layoutCalls: 0,
 }));
 
 const feed = vi.hoisted(() => ({
@@ -110,12 +112,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
     isTauri: () => true,
     api: {
       ...actual.api,
-      scanGet: async () => feed.summary,
+      scanGet: async () => layoutGate.summaryPending ?? feed.summary,
       scanNode: nodeMock.scanNode,
       scanSetLive: nodeMock.scanSetLive,
       revealPath: nodeMock.revealPath,
-      scanLayout: async (_scanId: string, focusId: number | null) =>
-        layoutGate.pending.get(focusId) ?? feed.layout,
+      scanLayout: async (_scanId: string, focusId: number | null) => {
+        layoutGate.layoutCalls += 1;
+        return layoutGate.pending.get(focusId) ?? feed.layout;
+      },
       coverage: async () => feed.coverage,
       cleanupScan: async () => {
         feed.cleanupCalls += 1;
@@ -460,10 +464,57 @@ describe("ScanPage chart transitions", () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     layoutGate.pending.clear();
+    layoutGate.summaryPending = null;
+    layoutGate.layoutCalls = 0;
   });
 
   afterEach(() => {
     layoutGate.pending.clear();
+    layoutGate.summaryPending = null;
+    layoutGate.layoutCalls = 0;
+  });
+
+  it("keeps the chart stage quiet without a spinner while the first layout loads", async () => {
+    let release!: (layout: LayoutResponse) => void;
+    layoutGate.pending.set(
+      null,
+      new Promise<LayoutResponse>((resolve) => {
+        release = resolve;
+      }),
+    );
+
+    renderScanPage();
+
+    const status = await screen.findByText(/Building the chart/);
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toHaveClass("sr-only");
+    const stage = document.querySelector(".chart-stage-canvas");
+    expect(stage).toHaveAttribute("aria-busy", "true");
+    expect(stage?.querySelector(".inline-loading")).toBeNull();
+    expect(stage?.querySelector(".spinner")).toBeNull();
+
+    release(makeLayout("complete"));
+
+    expect(await screen.findByTestId("chart-children")).toHaveTextContent(
+      "bulk:2048",
+    );
+    expect(stage).not.toHaveAttribute("aria-busy");
+  });
+
+  it("fetches the initial layout in parallel with the scan summary", async () => {
+    let releaseSummary!: (summary: ScanSummary) => void;
+    layoutGate.summaryPending = new Promise<ScanSummary>((resolve) => {
+      releaseSummary = resolve;
+    });
+
+    renderScanPage();
+
+    await waitFor(() => expect(layoutGate.layoutCalls).toBe(1));
+
+    releaseSummary(makeSummary("complete"));
+    expect(await screen.findByTestId("chart-children")).toHaveTextContent(
+      "bulk:2048",
+    );
   });
 
   it("keeps the chart mounted while the next focus loads", async () => {
@@ -706,6 +757,138 @@ describe("ScanPage toolbar", () => {
     });
 
     expect(search.nextElementSibling).toBe(save);
+  });
+
+  it("places the up button beside the breadcrumb when drilled in", async () => {
+    feed.layout = {
+      ...makeLayout("complete"),
+      ancestors: [
+        {
+          id: 1,
+          parent_id: 0,
+          name: "fixture",
+          path: "/fixture",
+          kind: "dir",
+          size: 4096,
+          allocated: 4096,
+          mtime: 1_700_000_000,
+          file_count: 4,
+          dir_count: 2,
+          flags: 0,
+          is_dir: true,
+          is_root: true,
+        },
+      ],
+    };
+    renderScanPage();
+
+    const up = await screen.findByRole("button", { name: "Up one level" });
+    const nav = screen.getByRole("navigation", { name: "Scope" });
+
+    expect(up.closest(".explorer-path")).not.toBeNull();
+    expect(up.nextElementSibling).toBe(nav);
+  });
+
+  it("collapses middle breadcrumbs into an ellipsis menu when deep", async () => {
+    const ancestor = (id: number, name: string, parent_id: number) => ({
+      id,
+      parent_id,
+      name,
+      path: `/fixture/${name}`,
+      kind: "dir" as const,
+      size: 4096,
+      allocated: 4096,
+      mtime: 1_700_000_000,
+      file_count: 4,
+      dir_count: 2,
+      flags: 0,
+      is_dir: true,
+      is_root: parent_id === 0,
+    });
+    const base = makeLayout("complete");
+    feed.layout = {
+      ...base,
+      ancestors: [
+        ancestor(1, "fixture", 0),
+        ancestor(10, "projects", 1),
+        ancestor(11, "dustbunny", 10),
+      ],
+      focus: { ...base.focus, id: 12, name: "src" },
+    };
+    renderScanPage();
+
+    const nav = await screen.findByRole("navigation", { name: "Scope" });
+    const visibleCrumbs = Array.from(nav.querySelectorAll(".crumb")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(visibleCrumbs).toEqual(["fixture", "src"]);
+
+    const ellipsis = screen.getByRole("button", {
+      name: "Earlier path levels",
+    });
+    fireEvent.pointerDown(ellipsis, { button: 0, ctrlKey: false });
+    fireEvent.click(ellipsis);
+
+    expect(
+      await screen.findByRole("menuitem", { name: "projects" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "dustbunny" }),
+    ).toBeInTheDocument();
+  });
+
+  it("groups secondary chart settings in the display options popover", async () => {
+    useAppStore.setState({
+      chart: "sunburst",
+      chartLens: "structure",
+      chartDepth: 4,
+      chartMetric: "allocated",
+    });
+    renderScanPage();
+
+    const trigger = await screen.findByRole("button", {
+      name: "Display options",
+    });
+    expect(trigger).not.toHaveClass("has-custom");
+    expect(
+      screen.queryByRole("combobox", { name: "Depth" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+
+    expect(
+      await screen.findByRole("combobox", { name: "Color lens" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Depth" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Size metric" }),
+    ).toBeInTheDocument();
+
+    useAppStore.getState().setChartMetric("logical");
+    await waitFor(() => expect(trigger).toHaveClass("has-custom"));
+  });
+
+  it("anchors the chart switcher after conditional controls so view switches do not shift it", async () => {
+    renderScanPage();
+
+    const controls = await waitFor(() => {
+      const node = document.querySelector(".explorer-controls");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const displayTrigger = await screen.findByRole("button", {
+      name: "Display options",
+    });
+    const chartSwitcher = screen.getByRole("group", { name: "Chart type" });
+    const paneToggle = screen.getByRole("group", { name: "Inspector view" });
+
+    const trailingBefore = Array.from(controls.children).slice(-3);
+    expect(trailingBefore).toEqual([displayTrigger, chartSwitcher, paneToggle]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+
+    const trailingAfter = Array.from(controls.children).slice(-3);
+    expect(trailingAfter).toEqual([displayTrigger, chartSwitcher, paneToggle]);
   });
 });
 

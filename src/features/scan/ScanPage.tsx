@@ -45,6 +45,7 @@ import {
   FolderOpenIcon,
   MagnifyingGlassIcon,
   ShieldIcon,
+  SlidersHorizontalIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -82,6 +83,7 @@ import SectionFeedback from "@/components/SectionFeedback";
 import { usePresence } from "@/lib/usePresence";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import * as Popover from "@radix-ui/react-popover";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
 import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
@@ -104,7 +106,6 @@ import { isReadOnlyVolumeSummary, isRemoteSummary } from "@/lib/remote";
 import Page from "@/app/Page";
 import EmptyState from "@/components/EmptyState";
 import ExportDialog from "@/components/ExportDialog";
-import InlineLoading from "@/components/InlineLoading";
 import PageHeader from "@/components/PageHeader";
 import Tabs from "@/components/Tabs";
 import Toolbar from "@/components/Toolbar";
@@ -136,6 +137,9 @@ export default function ScanPage() {
   const setChartMetric = useAppStore((state) => state.setChartMetric);
   const feedback = useFeedbackState();
   const liveSwitchId = useId();
+  const lensId = useId();
+  const depthId = useId();
+  const metricId = useId();
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
   const [viewMode, setViewMode] = useState<
@@ -381,7 +385,7 @@ export default function ScanPage() {
         activeExt,
         layoutGroupBy,
       ),
-    enabled: Boolean(scanId) && summary.isSuccess,
+    enabled: Boolean(scanId),
     // A drill keeps the chart mounted on the layout it is leaving, so the new
     // focus morphs out of it instead of arriving as a fresh entrance.
     placeholderData: keepPreviousData,
@@ -1092,6 +1096,94 @@ export default function ScanPage() {
             : liveKey === "out_of_sync"
               ? t("scan.outOfSync")
               : null;
+
+  type BreadcrumbEntry = {
+    key: string;
+    label: string;
+    dir: "auto" | "ltr";
+    current?: boolean;
+    onClick?: () => void;
+  };
+  const crumbs: BreadcrumbEntry[] = hiddenFocus
+    ? [
+        {
+          key: "root",
+          label: rootLabel,
+          dir: "auto",
+          onClick: () => setHiddenFocus(false),
+        },
+        {
+          key: "hidden",
+          label: t("coverage.hiddenTitle"),
+          dir: "auto",
+          current: true,
+        },
+      ]
+    : [
+        ...ancestors.map((ancestor) => ({
+          key: `ancestor-${ancestor.id}`,
+          label:
+            volumeName(volumes.data, ancestor.path) ?? shortName(ancestor.name),
+          dir: "auto" as const,
+          onClick: () => setFocusId(ancestor.id),
+        })),
+        {
+          key: "focus",
+          label: focusLabel,
+          dir: "auto" as const,
+          current: groupStack.length === 0 && activeExt === null,
+          onClick: () => {
+            setGroupStack([]);
+            setActiveExt(null);
+            setFocusId(focus?.id ?? null);
+          },
+        },
+        ...(activeExtLabel !== null
+          ? [
+              {
+                key: "ext",
+                label: activeExtLabel,
+                dir: "ltr" as const,
+                current: groupStack.length === 0,
+                onClick: () => setGroupStack([]),
+              },
+            ]
+          : []),
+        ...groupStack.map((frame, index) => ({
+          key: `group-${frame.offset}`,
+          label: t("chart.otherShort", { count: frame.count }),
+          dir: "auto" as const,
+          current: index === groupStack.length - 1,
+          onClick: () => setGroupStack((stack) => stack.slice(0, index + 1)),
+        })),
+      ];
+  const collapsedCrumbs = crumbs.length > 3 ? crumbs.slice(1, -1) : [];
+  const headCrumb = crumbs[0];
+  const tailCrumb = crumbs[crumbs.length - 1];
+  const hasCustomDisplay =
+    chartMetric !== "allocated" ||
+    (!listView && (activeLens !== "structure" || chartDepth !== 4));
+  const renderCrumb = (entry: BreadcrumbEntry, trailingSep: boolean) => (
+    <span
+      className={cn("crumb-wrap", entry.current && "is-current")}
+      key={entry.key}
+    >
+      <Tooltip value={entry.label}>
+        <button
+          type="button"
+          className={cn("crumb", entry.current && "current")}
+          onClick={entry.onClick}
+          dir={entry.dir}
+        >
+          {entry.label}
+        </button>
+      </Tooltip>
+      {entry.current ? (
+        <SectionFeedback anchor="scan.copy-path" calloutPlacement="center" />
+      ) : null}
+      {trailingSep ? <span className="crumb-sep">/</span> : null}
+    </span>
+  );
   return (
     <Page
       feedback={feedback}
@@ -1267,103 +1359,62 @@ export default function ScanPage() {
         className="results-tab"
       >
         <div className="explorer-toolbar">
-          <nav className="breadcrumb" aria-label={t("scan.scope")}>
-            {hiddenFocus ? (
-              <>
-                <span className="crumb-wrap">
-                  <button
-                    type="button"
-                    className="crumb"
-                    onClick={() => setHiddenFocus(false)}
-                    dir="auto"
-                  >
-                    {rootLabel}
-                  </button>
-                  <span className="crumb-sep">/</span>
-                </span>
-                <button type="button" className="crumb current" dir="auto">
-                  {t("coverage.hiddenTitle")}
-                </button>
-              </>
+          <div className="explorer-path">
+            {canStepUp ? (
+              <IconButton
+                type="button"
+                onClick={stepUp}
+                label={t("chart.backToParent")}
+              >
+                <ArrowUpRightIcon className="back-up-icon" />
+              </IconButton>
             ) : null}
-            {hiddenFocus
-              ? null
-              : ancestors.map((ancestor) => (
-                  <span className="crumb-wrap" key={ancestor.id}>
-                    <button
-                      type="button"
-                      className="crumb"
-                      onClick={() => setFocusId(ancestor.id)}
-                      dir="auto"
-                    >
-                      {volumeName(volumes.data, ancestor.path) ??
-                        shortName(ancestor.name)}
-                    </button>
+            <nav className="breadcrumb" aria-label={t("scan.scope")}>
+              {collapsedCrumbs.length > 0 && headCrumb && tailCrumb ? (
+                <>
+                  {renderCrumb(headCrumb, true)}
+                  <span className="crumb-wrap is-ellipsis">
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <IconButton
+                          type="button"
+                          size="sm"
+                          className="crumb-ellipsis"
+                          label={t("chart.hiddenCrumbs")}
+                        >
+                          <DotsThreeIcon aria-hidden="true" />
+                        </IconButton>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal>
+                        <DropdownMenu.Content
+                          className="menu-content crumb-menu"
+                          align="start"
+                          sideOffset={6}
+                        >
+                          {collapsedCrumbs.map((entry) => (
+                            <DropdownMenu.Item
+                              key={entry.key}
+                              className="menu-item"
+                              onSelect={() => entry.onClick?.()}
+                              dir={entry.dir}
+                            >
+                              {entry.label}
+                            </DropdownMenu.Item>
+                          ))}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                     <span className="crumb-sep">/</span>
                   </span>
-                ))}
-            {hiddenFocus ? null : (
-              <span className="crumb-wrap">
-                <button
-                  type="button"
-                  className={cn(
-                    "crumb",
-                    groupStack.length === 0 && activeExt === null && "current",
-                  )}
-                  onClick={() => {
-                    setGroupStack([]);
-                    setActiveExt(null);
-                    setFocusId(focus?.id ?? null);
-                  }}
-                  dir="auto"
-                >
-                  {focusLabel}
-                </button>
-                <SectionFeedback
-                  anchor="scan.copy-path"
-                  calloutPlacement="center"
-                />
-                {groupStack.length > 0 || activeExt !== null ? (
-                  <span className="crumb-sep">/</span>
-                ) : null}
-              </span>
-            )}
-            {!hiddenFocus && activeExtLabel !== null ? (
-              <span className="crumb-wrap">
-                <button
-                  type="button"
-                  className={cn("crumb", groupStack.length === 0 && "current")}
-                  onClick={() => setGroupStack([])}
-                  dir="ltr"
-                >
-                  {activeExtLabel}
-                </button>
-                {groupStack.length > 0 ? (
-                  <span className="crumb-sep">/</span>
-                ) : null}
-              </span>
-            ) : null}
-            {hiddenFocus
-              ? null
-              : groupStack.map((frame, index) => {
-                  const isCurrent = index === groupStack.length - 1;
-                  return (
-                    <span className="crumb-wrap" key={frame.offset}>
-                      <button
-                        type="button"
-                        className={cn("crumb", isCurrent && "current")}
-                        onClick={() =>
-                          setGroupStack((stack) => stack.slice(0, index + 1))
-                        }
-                        dir="auto"
-                      >
-                        {t("chart.otherShort", { count: frame.count })}
-                      </button>
-                      {!isCurrent ? <span className="crumb-sep">/</span> : null}
-                    </span>
-                  );
-                })}
-          </nav>
+                  {renderCrumb(tailCrumb, false)}
+                </>
+              ) : (
+                crumbs.map((entry, index) =>
+                  renderCrumb(entry, index < crumbs.length - 1),
+                )
+              )}
+            </nav>
+          </div>
           <div className="explorer-controls">
             {focus && !hiddenFocus ? (
               <IconButton
@@ -1437,15 +1488,108 @@ export default function ScanPage() {
                 <CameraIcon size={15} />
               </IconButton>
             ) : null}
-            {canStepUp ? (
-              <IconButton
-                type="button"
-                onClick={stepUp}
-                label={t("chart.backToParent")}
-              >
-                <ArrowUpRightIcon className="back-up-icon" />
-              </IconButton>
-            ) : null}
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <IconButton
+                  type="button"
+                  label={t("chart.displayOptions")}
+                  className={cn(
+                    "display-options-trigger",
+                    hasCustomDisplay && "has-custom",
+                  )}
+                >
+                  <SlidersHorizontalIcon aria-hidden="true" />
+                </IconButton>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  className="display-popover"
+                  align="end"
+                  sideOffset={6}
+                  collisionPadding={8}
+                  aria-label={t("chart.displayOptions")}
+                >
+                  {!listView ? (
+                    <>
+                      <div className="display-popover-field">
+                        <label
+                          className="display-popover-label"
+                          htmlFor={lensId}
+                        >
+                          {t("chart.lens")}
+                        </label>
+                        <Select
+                          id={lensId}
+                          value={activeLens}
+                          onValueChange={(value) =>
+                            setChartLens(value as ChartLens)
+                          }
+                          aria-label={t("chart.lens")}
+                          options={[
+                            {
+                              value: "structure",
+                              label: t("chart.lensStructure"),
+                            },
+                            { value: "age", label: t("chart.lensAge") },
+                            { value: "type", label: t("chart.lensType") },
+                            ...(!remote && !readOnlyVolume
+                              ? [
+                                  {
+                                    value: "reclaimable",
+                                    label: t("chart.lensReclaimable"),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
+                      <div className="display-popover-field">
+                        <label
+                          className="display-popover-label"
+                          htmlFor={depthId}
+                        >
+                          {t("chart.depth")}
+                        </label>
+                        <Select
+                          id={depthId}
+                          value={String(chartDepth)}
+                          onValueChange={(value) =>
+                            setChartDepth(Number(value))
+                          }
+                          aria-label={t("chart.depth")}
+                          options={[2, 3, 4, 5, 6, 7].map((depth) => ({
+                            value: String(depth),
+                            label: `${t("chart.depth")} ${depth}`,
+                          }))}
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="display-popover-field">
+                    <label className="display-popover-label" htmlFor={metricId}>
+                      {t("chart.metric")}
+                    </label>
+                    <Select
+                      id={metricId}
+                      value={chartMetric}
+                      onValueChange={(value) =>
+                        setChartMetric(value as ChartMetric)
+                      }
+                      aria-label={t("chart.metric")}
+                      options={[
+                        {
+                          value: "allocated",
+                          label: remote
+                            ? t("chart.size")
+                            : t("chart.allocated"),
+                        },
+                        { value: "logical", label: t("chart.logical") },
+                      ]}
+                    />
+                  </div>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
             <SegmentedControl
               label={t("chart.chartType")}
               value={viewMode}
@@ -1462,52 +1606,6 @@ export default function ScanPage() {
                 { value: "treemap", label: t("chart.treemap") },
                 { value: "table", label: t("chart.tableView") },
                 { value: "columns", label: t("chart.columnsView") },
-              ]}
-            />
-            {!listView ? (
-              <>
-                <Select
-                  className="compact"
-                  value={activeLens}
-                  onValueChange={(value) => setChartLens(value as ChartLens)}
-                  aria-label={t("chart.lens")}
-                  options={[
-                    { value: "structure", label: t("chart.lensStructure") },
-                    { value: "age", label: t("chart.lensAge") },
-                    { value: "type", label: t("chart.lensType") },
-                    ...(!remote && !readOnlyVolume
-                      ? [
-                          {
-                            value: "reclaimable",
-                            label: t("chart.lensReclaimable"),
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-                <Select
-                  className="compact"
-                  value={String(chartDepth)}
-                  onValueChange={(value) => setChartDepth(Number(value))}
-                  aria-label={t("chart.depth")}
-                  options={[2, 3, 4, 5, 6, 7].map((depth) => ({
-                    value: String(depth),
-                    label: `${t("chart.depth")} ${depth}`,
-                  }))}
-                />
-              </>
-            ) : null}
-            <Select
-              className="compact"
-              value={chartMetric}
-              onValueChange={(value) => setChartMetric(value as ChartMetric)}
-              aria-label={t("chart.metric")}
-              options={[
-                {
-                  value: "allocated",
-                  label: remote ? t("chart.size") : t("chart.allocated"),
-                },
-                { value: "logical", label: t("chart.logical") },
               ]}
             />
             <SegmentedControl
@@ -1648,7 +1746,10 @@ export default function ScanPage() {
                 />
               </div>
             ) : null}
-            <div className="chart-stage-canvas">
+            <div
+              className="chart-stage-canvas"
+              aria-busy={layout.isLoading || undefined}
+            >
               {hint.present ? (
                 <p className={cn("chart-hint", hint.leaving && "is-leaving")}>
                   <span>{t("chart.hint")}</span>
@@ -1667,10 +1768,9 @@ export default function ScanPage() {
                 </p>
               ) : null}
               {layout.isLoading ? (
-                <InlineLoading
-                  className="chart-loading"
-                  label={t("chart.loading")}
-                />
+                <span className="sr-only" role="status">
+                  {t("chart.loading")}
+                </span>
               ) : null}
               {layout.isError ? (
                 <EmptyState

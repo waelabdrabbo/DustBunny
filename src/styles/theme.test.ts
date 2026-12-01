@@ -113,6 +113,7 @@ describe("theme palette", () => {
       "--radix-select-trigger-width",
       "--radix-select-content-available-height",
       "--radix-select-content-transform-origin",
+      "--radix-popover-content-transform-origin",
       "--radix-tooltip-content-transform-origin",
     ]);
     for (const file of stylesheets) {

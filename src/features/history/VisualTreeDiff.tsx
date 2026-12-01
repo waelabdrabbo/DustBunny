@@ -147,6 +147,10 @@ export default function VisualTreeDiff({
     walk(roots, 0);
     return out;
   }, [roots, collapsed]);
+  const hasExpandable = useMemo(
+    () => flatRows.some(({ node }) => node.children.length > 0),
+    [flatRows],
+  );
 
   return (
     <section
@@ -188,7 +192,11 @@ export default function VisualTreeDiff({
             <li className={cn("tree-diff-row", toneClass)} key={node.key}>
               <div
                 className="tree-diff-cell is-path"
-                style={{ paddingInlineStart: `${8 + depth * 16}px` }}
+                style={
+                  depth > 0
+                    ? { paddingInlineStart: `${depth * 16}px` }
+                    : undefined
+                }
               >
                 {hasChildren ? (
                   <button
@@ -206,9 +214,9 @@ export default function VisualTreeDiff({
                       size={12}
                     />
                   </button>
-                ) : (
+                ) : hasExpandable ? (
                   <span className="tree-diff-twist-spacer" aria-hidden="true" />
-                )}
+                ) : null}
                 {node.isDir ? (
                   <FolderIcon size={13} className="tree-diff-icon" />
                 ) : (

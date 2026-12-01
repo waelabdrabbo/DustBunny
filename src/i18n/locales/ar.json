@@ -363,6 +363,8 @@
     "filterEmpty": "لا توجد عناصر تطابق هذه التصفية",
     "filterLargest": "أكبر {{shown}} من {{total}} تطابق",
     "location": "الموقع",
+    "displayOptions": "خيارات العرض",
+    "hiddenCrumbs": "مستويات المسار السابقة",
     "filterMatches_zero": "لا توجد تطابقات",
     "filterMatches_two": "تطابقان ({{formatted}})",
     "filterMatches_few": "{{formatted}} تطابقات",

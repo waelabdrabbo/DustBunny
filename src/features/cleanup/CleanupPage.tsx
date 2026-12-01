@@ -112,18 +112,6 @@ export default function CleanupPage() {
           subtitle={t("cleanup.subtitle")}
           actions={
             <>
-              {phase !== "unavailable" ? (
-                <SegmentedControl
-                  label={t("cleanup.viewSwitcherLabel")}
-                  value={tab}
-                  onChange={setTab}
-                  options={[
-                    { value: "smart", label: t("cleanup.tabSmart") },
-                    { value: "domains", label: t("cleanup.tabDomains") },
-                    { value: "automation", label: t("cleanup.tabAutomation") },
-                  ]}
-                />
-              ) : null}
               {tab === "smart" && results && scanId ? (
                 <>
                   <Button
@@ -143,6 +131,18 @@ export default function CleanupPage() {
                     <FolderOpenIcon />
                   </IconButton>
                 </>
+              ) : null}
+              {phase !== "unavailable" ? (
+                <SegmentedControl
+                  label={t("cleanup.viewSwitcherLabel")}
+                  value={tab}
+                  onChange={setTab}
+                  options={[
+                    { value: "smart", label: t("cleanup.tabSmart") },
+                    { value: "domains", label: t("cleanup.tabDomains") },
+                    { value: "automation", label: t("cleanup.tabAutomation") },
+                  ]}
+                />
               ) : null}
             </>
           }

@@ -97,25 +97,33 @@
 /* ---------- Menus, selects, tooltips ---------- */
 
 .menu-content[data-state="open"],
-.select-content[data-state="open"] {
+.select-content[data-state="open"],
+.display-popover[data-state="open"] {
   animation: motion-pop-in var(--motion-fast) var(--ease-out) both;
   transform-origin: var(
     --radix-dropdown-menu-content-transform-origin,
     var(
       --radix-context-menu-content-transform-origin,
-      var(--radix-select-content-transform-origin, center)
+      var(
+        --radix-select-content-transform-origin,
+        var(--radix-popover-content-transform-origin, center)
+      )
     )
   );
 }
 
 .menu-content[data-state="closed"],
-.select-content[data-state="closed"] {
+.select-content[data-state="closed"],
+.display-popover[data-state="closed"] {
   animation: motion-pop-out var(--motion-instant) var(--ease-in) both;
   transform-origin: var(
     --radix-dropdown-menu-content-transform-origin,
     var(
       --radix-context-menu-content-transform-origin,
-      var(--radix-select-content-transform-origin, center)
+      var(
+        --radix-select-content-transform-origin,
+        var(--radix-popover-content-transform-origin, center)
+      )
     )
   );
 }

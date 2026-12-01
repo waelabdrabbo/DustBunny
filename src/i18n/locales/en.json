@@ -346,7 +346,9 @@
     "filterMatches_other": "{{formatted}} matches",
     "filterEmpty": "No items match this filter",
     "filterLargest": "Largest {{shown}} of {{total}} matches",
-    "location": "Location"
+    "location": "Location",
+    "displayOptions": "Display options",
+    "hiddenCrumbs": "Earlier path levels"
   },
   "inspector": {
     "resize": "Resize details panel",

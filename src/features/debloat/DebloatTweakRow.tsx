@@ -154,7 +154,7 @@ const DebloatTweakRow = memo(function DebloatTweakRow({
                 }
                 onClick={onExpand}
               >
-                <DisclosureChevron open={expanded} placement="leading" />
+                <DisclosureChevron open={expanded} placement="trailing" />
               </IconButton>
             </div>
           </div>

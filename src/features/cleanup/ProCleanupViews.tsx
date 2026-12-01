@@ -59,7 +59,6 @@ import { DisclosureChevron } from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import FormField from "@/components/FormField";
 import IconButton from "@/components/IconButton";
-import InlineLoading from "@/components/InlineLoading";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
 import RowFeedback from "@/components/RowFeedback";
@@ -1238,7 +1237,11 @@ export function AutomationView() {
   };
 
   if (settingsQuery.isLoading) {
-    return <InlineLoading label={t("common.loading")} />;
+    return (
+      <span className="sr-only" role="status">
+        {t("common.loading")}
+      </span>
+    );
   }
 
   return (
