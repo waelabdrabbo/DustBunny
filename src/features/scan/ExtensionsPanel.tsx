@@ -819,13 +819,14 @@ function ExtensionsList({
     const measure = () => {
       const style = window.getComputedStyle(list);
       const padBottom = Number.parseFloat(style.paddingBottom) || 0;
+      const gap = Number.parseFloat(style.rowGap) || 0;
       const available = list.clientHeight - padBottom;
       const sample = list.querySelector<HTMLElement>(".child-row");
       const rowHeight =
         sample && sample.offsetHeight >= 28
           ? sample.offsetHeight
           : DEFAULT_INSPECTOR_ROW_HEIGHT;
-      const fit = fitItemCount(available, rowHeight, 0);
+      const fit = fitItemCount(available, rowHeight, 0, gap);
       if (fit !== null && fit !== lastReported) {
         lastReported = fit;
         onFitCountChange(fit);

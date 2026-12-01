@@ -128,6 +128,8 @@ describe("fitItemCount and groupPageLimit", () => {
     expect(fitItemCount(440, 48, 1)).toBe(8);
     expect(fitItemCount(120, 48)).toBe(4);
     expect(fitItemCount(4000, 48)).toBe(48);
+    expect(fitItemCount(478, 46, 0, 2)).toBe(10);
+    expect(fitItemCount(477, 46, 0, 2)).toBe(9);
   });
 
   it("reserves one slot for a nested remainder only when more items remain", () => {

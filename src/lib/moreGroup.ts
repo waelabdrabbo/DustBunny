@@ -35,10 +35,13 @@ export function fitItemCount(
   listHeight: number,
   rowHeight = DEFAULT_INSPECTOR_ROW_HEIGHT,
   reservedRows = 0,
+  gap = 0,
 ): number | null {
   if (!Number.isFinite(listHeight) || listHeight <= 0) return null;
-  const step = Math.max(28, rowHeight);
-  const available = Math.floor(listHeight / step) - Math.max(0, reservedRows);
+  const spacing = Math.max(0, gap);
+  const step = Math.max(28, rowHeight) + spacing;
+  const available =
+    Math.floor((listHeight + spacing) / step) - Math.max(0, reservedRows);
   return Math.max(MIN_ADAPTIVE_ITEMS, Math.min(MAX_ADAPTIVE_ITEMS, available));
 }
 

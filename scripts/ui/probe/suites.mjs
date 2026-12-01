@@ -3722,8 +3722,9 @@ export async function densitySuite(page) {
       var aside = document.querySelector('.inspector');
       var list = document.querySelector('.child-list');
       var bar = document.querySelector('.child-bar');
-      var barRow = bar ? bar.closest('.child-row') : null;
+      var barRow = bar ? bar.closest('.child-main') : null;
       var rowBox = barRow ? barRow.getBoundingClientRect() : null;
+      var rowPad = barRow ? parseFloat(getComputedStyle(barRow).paddingInlineStart) : 0;
       var barBox = bar ? bar.getBoundingClientRect() : null;
       var tray = document.querySelector('.inspector-tray');
       return {
@@ -3737,7 +3738,10 @@ export async function densitySuite(page) {
         trayInChart: !!tray && !!tray.closest('.chart-stage'),
         trayHint: !!document.querySelector('.inspector-tray-hint'),
         barStartsRow: !!rowBox && !!barBox &&
-          (Math.abs(barBox.left - rowBox.left) <= 1 || Math.abs(barBox.right - rowBox.right) <= 1)
+          barBox.left >= rowBox.left && barBox.right <= rowBox.right &&
+          barBox.bottom < rowBox.bottom && barBox.top > rowBox.top &&
+          (Math.abs(barBox.left - rowBox.left - rowPad) <= 1 ||
+            Math.abs(rowBox.right - barBox.right - rowPad) <= 1)
       };
     })()`);
     checks.push(
@@ -3777,7 +3781,8 @@ export async function densitySuite(page) {
       ),
       check("density.scan-inspector-bar", scanInspector.barStartsRow, {
         phase: 5,
-        expected: "a row's share bar starts at the row's leading edge",
+        expected:
+          "a row's share bar sits inside the row's hover surface, aligned to its leading padding",
         actual: scanInspector,
         selector: ".child-bar",
         target: "src/styles/app.css",

@@ -1022,6 +1022,15 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
   color: var(--text);
 }
 
+.icon-button.rail-toggle[aria-expanded="true"] {
+  background: transparent;
+  color: var(--muted);
+}
+
+.icon-button.rail-toggle[aria-expanded="true"]:hover:not(:disabled) {
+  background: var(--hover-overlay);
+}
+
 .recent-row:hover,
 .child-main:hover,
 .history-table-row:hover,
@@ -3321,6 +3330,7 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .chart-stage-totals {
+  container: chart-totals / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3437,6 +3447,7 @@ input[type="radio"]:active:not(:disabled) {
 
 .child-row {
   position: relative;
+  flex-shrink: 0;
   overflow: hidden;
   border: 0;
 }
@@ -3659,8 +3670,9 @@ input[type="radio"]:active:not(:disabled) {
 
 .child-bar {
   position: absolute;
-  inset-block-end: 0;
-  inset-inline-start: 0;
+  inset-block-end: 3px;
+  inset-inline-start: var(--space-2);
+  max-inline-size: calc(100% - 2 * var(--space-2));
   display: block;
   block-size: 2px;
   background: var(--row-swatch, var(--accent));
@@ -5483,29 +5495,6 @@ button.chip:hover svg {
 
 /* ---------- Responsive ---------- */
 
-/* Short windows: keep the fixed scan header from crowding the explorer. */
-@media (max-height: 720px) {
-  .scan-head {
-    padding-block: var(--space-3) var(--space-2-5);
-  }
-
-  .scan-head-top {
-    min-height: 28px;
-  }
-
-  .scan-head-title {
-    font-size: clamp(24px, 2.2vw, var(--fs-title));
-  }
-
-  .scan-tabs {
-    margin-block-end: var(--space-2-5);
-  }
-
-  .explorer-toolbar {
-    margin-block-end: var(--space-2);
-  }
-}
-
 @media (max-width: 760px) {
   .settings-row {
     flex-direction: column;
@@ -5557,12 +5546,6 @@ button.chip:hover svg {
   .home-head .head-actions {
     flex: 0 0 auto;
     inline-size: auto;
-  }
-
-  .scan-head-heading {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
   }
 }
 
@@ -8257,6 +8240,34 @@ button.chip:hover svg {
 
 .chart-tray-slot .inspector-tray.is-floating.is-over {
   background: color-mix(in srgb, var(--negative-soft) 84%, var(--surface));
+}
+
+@container chart-totals (max-width: 640px) {
+  .chart-stage-footer-end {
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+  }
+
+  .chart-tray-slot {
+    flex: 1 1 auto;
+  }
+
+  .chart-tray-slot .inspector-tray.is-floating {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+@container chart-totals (max-width: 800px) {
+  .chart-stage-footer-end:has(.inspector-tray.is-filled) {
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+  }
+
+  .chart-tray-slot:has(.inspector-tray.is-filled),
+  .chart-tray-slot .inspector-tray.is-floating.is-filled {
+    flex: 1 1 auto;
+  }
 }
 
 .chart-lens-pill {
