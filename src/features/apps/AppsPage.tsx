@@ -26,6 +26,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
+import { orphanedLeftoversQuery } from "./orphanedLeftoversQuery";
 import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
@@ -1919,6 +1920,16 @@ export default function AppsPage() {
   const desktop = isTauri();
   const platform = useAppStore((state) => state.platform);
   const [view, setView] = useState<AppsViewMode>(readInitialAppsView);
+  const queryClient = useQueryClient();
+  const leftoversAvailable = desktop && platform === "macos";
+
+  // Have the Leftovers view ready before it is opened; it shares the app
+  // inventory the Apps list loads anyway.
+  useEffect(() => {
+    if (leftoversAvailable) {
+      void queryClient.prefetchQuery(orphanedLeftoversQuery());
+    }
+  }, [leftoversAvailable, queryClient]);
 
   useEffect(() => {
     const onHash = () => setView(readInitialAppsView());

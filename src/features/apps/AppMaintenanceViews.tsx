@@ -9,6 +9,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { orphanedLeftoversQuery } from "./orphanedLeftoversQuery";
 import { api } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
@@ -63,11 +64,7 @@ export function OrphanedLeftoversView() {
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
 
-  const query = useQuery({
-    queryKey: ["appsOrphanedLeftovers"],
-    queryFn: api.appsOrphanedLeftovers,
-    staleTime: 60_000,
-  });
+  const query = useQuery(orphanedLeftoversQuery());
 
   const groups = useMemo(() => query.data ?? [], [query.data]);
   const totalLeftoverBytes = useMemo(

@@ -3494,39 +3494,44 @@ struct AppsSizeJob {
 
 #[tauri::command]
 pub async fn apps_list(app: AppHandle, force: Option<bool>) -> ApiResult<Vec<InstalledAppRecord>> {
-    let app_for_sizes = app.clone();
     off_thread("apps list", move || {
-        let state = app.state::<AppState>();
-        let forced = force.unwrap_or(false);
-        let _building = APPS_LIST_GATE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !forced && let Some(apps) = state.cached_apps() {
-            return Ok(apps);
-        }
-        let generation = state.next_apps_generation();
-        let size_cache = if forced {
-            AppSizeCache::default()
-        } else {
-            state.load_apps_size_cache()
-        };
-        let fast = discover_apps_fast(&size_cache);
-        let records = fast.records;
-        state.store_apps(records.clone());
-        if !fast.pending_paths.is_empty() {
-            if let Ok(mut job) = APPS_SIZE_JOB.lock() {
-                *job = Some(AppsSizeJob {
-                    generation,
-                    records: records.clone(),
-                    pending: fast.pending_paths,
-                    cache: size_cache,
-                });
-            }
-            start_apps_sizing(app_for_sizes);
-        }
-        Ok(records)
+        Ok(apps_inventory(&app, force.unwrap_or(false)))
     })
     .await
+}
+
+/// The installed-apps inventory every feature shares: the cached one while it
+/// is fresh, otherwise a fast build whose missing sizes a background pass
+/// fills in (`apps-updated`). Blocking; call it off the main thread.
+fn apps_inventory(app: &AppHandle, forced: bool) -> Vec<InstalledAppRecord> {
+    let state = app.state::<AppState>();
+    let _building = APPS_LIST_GATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !forced && let Some(apps) = state.cached_apps() {
+        return apps;
+    }
+    let generation = state.next_apps_generation();
+    let size_cache = if forced {
+        AppSizeCache::default()
+    } else {
+        state.load_apps_size_cache()
+    };
+    let fast = discover_apps_fast(&size_cache);
+    let records = fast.records;
+    state.store_apps(records.clone());
+    if !fast.pending_paths.is_empty() {
+        if let Ok(mut job) = APPS_SIZE_JOB.lock() {
+            *job = Some(AppsSizeJob {
+                generation,
+                records: records.clone(),
+                pending: fast.pending_paths,
+                cache: size_cache,
+            });
+        }
+        start_apps_sizing(app.clone());
+    }
+    records
 }
 
 /// Run the queued size pass on one background thread. A list built while a
@@ -3714,11 +3719,15 @@ pub async fn apps_uninstall_cask(app: AppHandle, app_id: String) -> ApiResult<St
 }
 
 #[tauri::command]
-pub async fn apps_orphaned_leftovers()
--> ApiResult<Vec<dustbunny_core::macos_extensions::OrphanedLeftoverGroup>> {
-    off_thread("apps orphaned leftovers", || {
+pub async fn apps_orphaned_leftovers(
+    app: AppHandle,
+) -> ApiResult<Vec<dustbunny_core::macos_extensions::OrphanedLeftoverGroup>> {
+    off_thread("apps orphaned leftovers", move || {
+        // Owned paths come from the shared inventory the Apps list already
+        // built, instead of discovering every app a second time.
+        let apps = apps_inventory(&app, false);
         let env = dustbunny_core::apps::AppEnvironment::discover();
-        Ok(dustbunny_core::macos_extensions::discover_orphaned_leftovers(&env))
+        Ok(dustbunny_core::macos_extensions::discover_orphaned_leftovers_for(&env, &apps))
     })
     .await
 }

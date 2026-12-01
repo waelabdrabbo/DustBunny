@@ -1,7 +1,9 @@
 //! macOS orphaned application leftover discovery plus Login Items, third-party
 //! LaunchAgents/LaunchDaemons, and App Extensions management.
 
-use crate::apps::{AppEnvironment, discover_apps_fast_with, read_bundle_identity};
+use crate::apps::{
+    AppEnvironment, InstalledAppRecord, discover_apps_fast_with, read_bundle_identity,
+};
 use crate::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
     delete_paths_permanently, trash_paths, validate_app_uninstall_path,
@@ -162,9 +164,18 @@ fn allocated_size(path: &Path) -> u64 {
 pub fn discover_orphaned_leftovers(environment: &AppEnvironment) -> Vec<OrphanedLeftoverGroup> {
     let cache = crate::apps::AppSizeCache::default();
     let fast = discover_apps_fast_with(environment, &cache, false);
+    discover_orphaned_leftovers_for(environment, &fast.records)
+}
+
+/// [`discover_orphaned_leftovers`] against an inventory the caller already
+/// has, so a cached app list skips discovering every app again.
+pub fn discover_orphaned_leftovers_for(
+    environment: &AppEnvironment,
+    apps: &[InstalledAppRecord],
+) -> Vec<OrphanedLeftoverGroup> {
     let mut owned_paths: HashSet<String> = HashSet::new();
     let mut installed_tokens: HashSet<String> = HashSet::new();
-    for app in &fast.records {
+    for app in apps {
         installed_tokens.insert(app.id.to_ascii_lowercase());
         installed_tokens.insert(app.name.to_ascii_lowercase());
         let compact: String = app

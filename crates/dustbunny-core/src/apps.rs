@@ -4932,6 +4932,50 @@ mod tests {
     }
 
     #[test]
+    fn leftovers_from_a_shared_inventory_match_a_fresh_discovery() {
+        let dir = TempDir::new("mac-leftovers");
+        let applications = dir.join(&["Applications"]);
+        write_app(&applications, "MailMate", "com.acme.mailmate");
+        let library = dir.join(&["Library"]);
+        write_file(
+            &library
+                .join("Caches")
+                .join("com.acme.mailmate")
+                .join("c.bin"),
+            8192,
+        );
+        write_file(
+            &library.join("Caches").join("com.gone.widget").join("c.bin"),
+            8192,
+        );
+        let environment = mac_environment(dir.path());
+        let inventory = discover_apps_fast_with(&environment, &AppSizeCache::default(), true);
+
+        let shared = crate::macos_extensions::discover_orphaned_leftovers_for(
+            &environment,
+            &inventory.records,
+        );
+        let fresh = crate::macos_extensions::discover_orphaned_leftovers(&environment);
+        let paths = |groups: &[crate::macos_extensions::OrphanedLeftoverGroup]| {
+            groups
+                .iter()
+                .flat_map(|group| group.items.iter().map(|item| item.path.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(paths(&shared), paths(&fresh));
+        assert!(
+            paths(&shared)
+                .iter()
+                .any(|path| path.ends_with("com.gone.widget"))
+        );
+        assert!(
+            !paths(&shared)
+                .iter()
+                .any(|path| path.ends_with("com.acme.mailmate"))
+        );
+    }
+
+    #[test]
     fn refreshing_one_app_drops_what_is_gone_and_removes_an_uninstalled_app() {
         let dir = TempDir::new("mac-refresh");
         let applications = dir.join(&["Applications"]);
