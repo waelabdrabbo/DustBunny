@@ -209,13 +209,99 @@
   pointer-events: none;
 }
 
-@keyframes motion-radar {
-  0% {
-    transform: scale(0.75);
-    opacity: 0.85;
+/* ---------- Cleanup sweep illustration ---------- */
+
+@keyframes brand-sweep-spin {
+  from {
+    transform: rotate(0deg);
   }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes brand-sweep-blip {
+  0%,
   100% {
-    transform: scale(2.1);
-    opacity: 0;
+    opacity: 0.52;
+    transform: scale(0.92);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  38% {
+    opacity: 0.76;
+    transform: scale(1);
+  }
+}
+
+@keyframes brand-sweep-streak {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes brand-sweep-star {
+  0%,
+  100% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-illustration.is-sweep.is-animated .brand-sweep-rotor {
+    transform-box: view-box;
+    transform-origin: 118px 74px;
+    animation: brand-sweep-spin 2.8s linear infinite;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-blip {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-sweep-blip 2.8s ease-out infinite;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-blip.is-a {
+    animation-delay: 0s;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-blip.is-c {
+    animation-delay: -2.22s;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-blip.is-b {
+    animation-delay: -1.42s;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-streaks rect {
+    animation: brand-sweep-streak 1.8s ease-in-out infinite;
+  }
+
+  .brand-illustration.is-sweep.is-animated
+    .brand-sweep-streaks
+    rect:nth-child(2) {
+    animation-delay: -0.45s;
+  }
+
+  .brand-illustration.is-sweep.is-animated
+    .brand-sweep-streaks
+    rect:nth-child(3) {
+    animation-delay: -0.9s;
+  }
+
+  .brand-illustration.is-sweep.is-animated .brand-sweep-star {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-sweep-star 2.8s ease-in-out infinite;
   }
 }

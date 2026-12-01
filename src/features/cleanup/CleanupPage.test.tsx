@@ -307,7 +307,10 @@ describe("CleanupPage", () => {
 
     await userEvent.click(await startButton());
 
-    await screen.findByRole("heading", { name: "Scanning Home folder" });
+    await screen.findByRole("region", { name: "Scanning Home folder" });
+    expect(
+      screen.queryByRole("heading", { name: "Scanning Home folder" }),
+    ).toBeNull();
     expect(
       document.querySelector(".cleanup-workspace .cleanup-layout"),
     ).toBeNull();
@@ -324,6 +327,10 @@ describe("CleanupPage", () => {
   it("starts a session-only home scan and shows its progress", async () => {
     renderPage();
 
+    const sweep = document.querySelector(".brand-illustration.is-sweep");
+    expect(sweep).not.toBeNull();
+    expect(sweep).not.toHaveClass("is-animated");
+
     await userEvent.click(await startButton());
 
     await waitFor(() =>
@@ -337,10 +344,44 @@ describe("CleanupPage", () => {
       ),
     );
     expect(
-      await screen.findByRole("heading", { name: "Scanning Home folder" }),
+      await screen.findByRole("region", { name: "Scanning Home folder" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Scanning Home folder" }),
+    ).toBeNull();
+    expect(document.querySelector(".brand-illustration.is-sweep")).toBe(sweep);
+    expect(sweep).toHaveClass("is-animated");
     expect(screen.getByText(/12.*files/)).toBeInTheDocument();
     expect(screen.getByText("/Users/me/Library/Caches")).toBeInTheDocument();
+  });
+
+  it("keeps the sweep illustration mounted and animated into analyzing", async () => {
+    feed.cleanupScan.mockImplementation(() => new Promise(() => {}));
+    const client = renderPage();
+
+    const sweep = document.querySelector(".brand-illustration.is-sweep");
+    expect(sweep).not.toBeNull();
+    expect(sweep).not.toHaveClass("is-animated");
+
+    await userEvent.click(await startButton());
+    await screen.findByRole("region", { name: "Scanning Home folder" });
+    expect(document.querySelector(".brand-illustration.is-sweep")).toBe(sweep);
+    expect(sweep).toHaveClass("is-animated");
+
+    feed.scanGet.mockResolvedValue(summary("complete"));
+    await client.invalidateQueries({ queryKey: ["scan", "smart-1"] });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: i18n.t("cleanup.analyzingTitle"),
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      i18n.t("cleanup.analyzingBody"),
+    );
+    expect(document.querySelector(".brand-illustration.is-sweep")).toBe(sweep);
+    expect(sweep).toHaveClass("is-animated");
+    expect(document.querySelector(".empty-state")).toBeNull();
   });
 
   it("stops the scan and explains that a new one can be started", async () => {

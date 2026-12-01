@@ -2685,23 +2685,13 @@ input[type="radio"]:active:not(:disabled) {
   color: var(--muted);
 }
 
-.scan-progress-top > span:nth-child(2) {
+.scan-progress-top > span:first-child {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   unicode-bidi: plaintext;
-}
-
-.progress-pulse {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 13%, transparent);
-  animation: pulse 1.4s ease-in-out infinite;
-  flex: 0 0 auto;
 }
 
 .progress-meta {
@@ -5267,13 +5257,30 @@ button.chip:hover svg {
   flex: 1 1 auto;
 }
 
+.cleanup-stage-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2-5);
+  inline-size: 100%;
+  min-block-size: 180px;
+}
+
 .cleanup-scan-stage {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   inline-size: min(100%, 640px);
   margin-inline: auto;
-  padding: var(--space-5) var(--space-6) 0;
+  padding: var(--space-2) var(--space-6) 0;
+  text-align: start;
+}
+
+.cleanup-analyzing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2-5);
 }
 
 .cleanup-scan-actions {
@@ -8167,24 +8174,6 @@ button.chip:hover svg {
     transparent 2px,
     transparent 4px
   );
-}
-
-.scan-radar {
-  position: relative;
-  inline-size: 12px;
-  block-size: 12px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: 0 0 auto;
-}
-
-.scan-radar::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border: 1.5px solid var(--accent);
-  border-radius: 50%;
-  animation: motion-radar 1.5s var(--ease-out) infinite;
 }
 
 .scan-speed-accent {

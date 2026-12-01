@@ -1643,7 +1643,6 @@ export default function ScanPage() {
             {scanning && progress ? (
               <div className="chart-scan-overlay">
                 <div className="scan-progress-top">
-                  <span className="scan-radar" aria-hidden="true" />
                   <span>
                     {t("scan.currentPath", {
                       path: progress.current_path || "…",

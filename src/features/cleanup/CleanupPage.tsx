@@ -79,6 +79,9 @@ export default function CleanupPage() {
         : t("cleanup.homeFolder");
   const results = phase === "results";
   const smart = tab === "smart" && phase !== "unavailable";
+  const sweepStage =
+    phase === "idle" || phase === "scanning" || phase === "analyzing";
+  const sweepAnimated = phase === "scanning" || phase === "analyzing";
   const hasItems = (cleanup.data?.items.length ?? 0) > 0;
   const startLabel = infoLoading
     ? t("common.loading")
@@ -153,127 +156,147 @@ export default function CleanupPage() {
 
       {smart ? <AccessNotice variant="inline" /> : null}
 
-      {smart && phase === "idle" ? (
+      {smart && sweepStage ? (
         <CleanupFrame>
           <section
-            className="cleanup-start"
-            aria-labelledby="cleanup-start-title"
+            className={phase === "idle" ? "cleanup-start" : "cleanup-progress"}
+            aria-labelledby={
+              phase === "idle"
+                ? "cleanup-start-title"
+                : phase === "analyzing"
+                  ? "cleanup-analyzing-title"
+                  : undefined
+            }
+            aria-label={
+              phase === "scanning"
+                ? t("cleanup.scanningTitle", { scope })
+                : undefined
+            }
           >
             <span className="cleanup-start-visual" aria-hidden="true">
-              <BrandIllustration kind="sweep" />
+              <BrandIllustration kind="sweep" animated={sweepAnimated} />
             </span>
-            <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
-            <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>
-            {homeDir ? (
-              <Chip className="cleanup-start-scope">
-                <span className="cleanup-start-scope-label">
-                  {t("cleanup.scopeLabel")}
-                </span>
-                <Tooltip value={homeDir}>
-                  <span
-                    className="cleanup-start-scope-path"
-                    dir="ltr"
-                    tabIndex={0}
-                  >
-                    {compactPath(homeDir, 48)}
-                  </span>
-                </Tooltip>
-              </Chip>
-            ) : null}
-            <div className="cleanup-start-actions">
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy || infoLoading}
-                loading={busy}
-                onClick={startHome}
-              >
-                {startLabel}
-              </Button>
-              {homeDir ? (
-                <TextButton
-                  type="button"
-                  disabled={busy}
-                  onClick={pickAndStart}
+
+            <div className="cleanup-stage-body">
+              {phase === "idle" ? (
+                <>
+                  <h2 id="cleanup-start-title">{t("cleanup.startTitle")}</h2>
+                  <p className="cleanup-start-lede">{t("cleanup.startBody")}</p>
+                  {homeDir ? (
+                    <Chip className="cleanup-start-scope">
+                      <span className="cleanup-start-scope-label">
+                        {t("cleanup.scopeLabel")}
+                      </span>
+                      <Tooltip value={homeDir}>
+                        <span
+                          className="cleanup-start-scope-path"
+                          dir="ltr"
+                          tabIndex={0}
+                        >
+                          {compactPath(homeDir, 48)}
+                        </span>
+                      </Tooltip>
+                    </Chip>
+                  ) : null}
+                  <div className="cleanup-start-actions">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={busy || infoLoading}
+                      loading={busy}
+                      onClick={startHome}
+                    >
+                      {startLabel}
+                    </Button>
+                    {homeDir ? (
+                      <TextButton
+                        type="button"
+                        disabled={busy}
+                        onClick={pickAndStart}
+                      >
+                        {t("common.chooseFolder")}
+                      </TextButton>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+
+              {phase === "scanning" ? (
+                <div className="cleanup-scan-stage" aria-busy="true">
+                  <div className="scan-progress-top">
+                    <span dir="auto">
+                      {progress?.current_path || t("cleanup.preparing")}
+                    </span>
+                    <span className="progress-meta">
+                      {progress
+                        ? `${formatDuration(progress.elapsed_ms)} · ${formatSpeed(progress.files_per_sec, locale)}`
+                        : ""}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    className="scan-progress-bar"
+                    value={share ?? 0}
+                    label={t("scan.progress")}
+                  />
+                  <div className="scan-progress-figures">
+                    {progress ? (
+                      <>
+                        <span>
+                          {t("scan.filesScanned", {
+                            count: progress.total_files,
+                            formatted: formatCount(
+                              progress.total_files,
+                              locale,
+                            ),
+                          })}
+                        </span>
+                        <span>{formatBytes(progress.allocated, locale)}</span>
+                        <span>
+                          {t("scan.dirsScanned", {
+                            count: progress.dirs_visited,
+                            formatted: formatCount(
+                              progress.dirs_visited,
+                              locale,
+                            ),
+                          })}
+                        </span>
+                        {progress.errors > 0 ? (
+                          <span className="warn">
+                            {t("scan.errors", { count: progress.errors })}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="cleanup-scan-actions">
+                    <Button
+                      type="button"
+                      onClick={stop}
+                      loading={stopping}
+                      variant="danger-ghost"
+                    >
+                      {t("scan.stop")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {phase === "analyzing" ? (
+                <div
+                  className="cleanup-analyzing"
+                  role="status"
+                  aria-busy="true"
                 >
-                  {t("common.chooseFolder")}
-                </TextButton>
+                  <h2 id="cleanup-analyzing-title">
+                    {t("cleanup.analyzingTitle")}
+                  </h2>
+                  <p className="cleanup-progress-hint">
+                    {t("cleanup.analyzingBody")}
+                  </p>
+                </div>
               ) : null}
             </div>
           </section>
-        </CleanupFrame>
-      ) : null}
-
-      {smart && phase === "scanning" ? (
-        <CleanupFrame>
-          <div className="cleanup-progress">
-            <h2>{t("cleanup.scanningTitle", { scope })}</h2>
-            <p className="cleanup-progress-hint">{t("cleanup.scanningHint")}</p>
-            <div className="cleanup-scan-stage" aria-busy="true">
-              <div className="scan-progress-top">
-                <span className="progress-pulse" aria-hidden="true" />
-                <span dir="auto">
-                  {progress?.current_path || t("cleanup.preparing")}
-                </span>
-                <span className="progress-meta">
-                  {progress
-                    ? `${formatDuration(progress.elapsed_ms)} · ${formatSpeed(progress.files_per_sec, locale)}`
-                    : ""}
-                </span>
-              </div>
-              <ProgressBar
-                className="scan-progress-bar"
-                value={share ?? 0}
-                label={t("scan.progress")}
-              />
-              <div className="scan-progress-figures">
-                {progress ? (
-                  <>
-                    <span>
-                      {t("scan.filesScanned", {
-                        count: progress.total_files,
-                        formatted: formatCount(progress.total_files, locale),
-                      })}
-                    </span>
-                    <span>{formatBytes(progress.allocated, locale)}</span>
-                    <span>
-                      {t("scan.dirsScanned", {
-                        count: progress.dirs_visited,
-                        formatted: formatCount(progress.dirs_visited, locale),
-                      })}
-                    </span>
-                    {progress.errors > 0 ? (
-                      <span className="warn">
-                        {t("scan.errors", { count: progress.errors })}
-                      </span>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
-              <div className="cleanup-scan-actions">
-                <Button
-                  type="button"
-                  onClick={stop}
-                  loading={stopping}
-                  variant="danger-ghost"
-                >
-                  {t("scan.stop")}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </CleanupFrame>
-      ) : null}
-
-      {smart && phase === "analyzing" ? (
-        <CleanupFrame>
-          <EmptyState
-            busy
-            size="large"
-            className="cleanup-stage"
-            title={t("cleanup.analyzingTitle")}
-            body={t("cleanup.analyzingBody")}
-          />
         </CleanupFrame>
       ) : null}
 

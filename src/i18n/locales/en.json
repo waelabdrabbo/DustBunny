@@ -566,7 +566,6 @@
     "scopeLabel": "Scope",
     "privacyLabel": "Privacy",
     "scanningTitle": "Scanning {{scope}}",
-    "scanningHint": "Scanning hidden folders and app caches. This can take a few minutes.",
     "preparing": "Preparing the scan…",
     "analyzingTitle": "Finding reclaimable space",
     "analyzingBody": "Comparing caches, logs, developer and AI artifacts, app leftovers, system data, and duplicate files. This can take a moment.",

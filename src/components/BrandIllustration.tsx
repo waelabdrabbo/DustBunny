@@ -4,14 +4,23 @@ export type BrandIllustrationKind = "drop" | "clean" | "history" | "sweep";
 
 interface Props {
   kind: BrandIllustrationKind;
+  animated?: boolean;
   className?: string;
 }
 
-export default function BrandIllustration({ kind, className }: Props) {
+export default function BrandIllustration({
+  kind,
+  animated = false,
+  className,
+}: Props) {
   if (kind === "sweep") {
     return (
       <svg
-        className={cn("brand-illustration is-sweep", className)}
+        className={cn(
+          "brand-illustration is-sweep",
+          animated && "is-animated",
+          className,
+        )}
         viewBox="0 0 220 148"
         fill="none"
         aria-hidden="true"
@@ -96,6 +105,7 @@ export default function BrandIllustration({ kind, className }: Props) {
           strokeWidth="1.8"
         />
         <path
+          className="brand-sweep-star"
           d="M118 68 L119.6 72.4 L124 74 L119.6 75.6 L118 80 L116.4 75.6 L112 74 L116.4 72.4 Z"
           fill="var(--accent)"
         />
