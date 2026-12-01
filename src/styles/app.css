@@ -1297,7 +1297,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 .search-field.is-bar {
   flex: 1;
   max-inline-size: none;
-  min-block-size: 0;
+  min-block-size: var(--control-icon-sm);
   padding-inline: 0;
   border: 0;
   background: transparent;
