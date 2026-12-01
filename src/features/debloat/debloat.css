@@ -8,12 +8,8 @@
   --debloat-gap: var(--space-3);
 }
 
-.debloat-page .page-body > :not(.page-footer) + :not(.page-footer) {
+.debloat-page .page-body > * + * {
   margin-block-start: var(--debloat-gap);
-}
-
-.debloat-page .page-subtitle {
-  max-inline-size: none;
 }
 
 .debloat-meta-bar {
@@ -50,38 +46,68 @@
   font-variant-numeric: tabular-nums;
 }
 
-.debloat-capabilities {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin-inline-start: auto;
-}
-
-.debloat-capability {
+.debloat-meta-guard {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--text-soft);
-  font-size: var(--fs-micro);
   white-space: nowrap;
+}
+
+.debloat-meta-guard svg {
+  flex: 0 0 auto;
+}
+
+.debloat-capabilities-trigger {
+  margin-inline-start: auto;
+}
+
+.debloat-capabilities-popover {
+  inline-size: 320px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
+  z-index: var(--z-popover);
+}
+
+.debloat-capabilities {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debloat-capability {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text);
+  font-size: var(--fs-meta);
 }
 
 .debloat-capability svg {
   flex: 0 0 auto;
-  color: var(--muted);
-}
-
-.debloat-capability.is-protected {
-  color: var(--text-soft);
-}
-
-.debloat-capability.is-off {
+  margin-block-start: 2px;
   color: var(--muted);
 }
 
 .debloat-capability.is-off svg {
   color: var(--warning);
+}
+
+.debloat-capability-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.debloat-capability-detail {
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  line-height: var(--lh-body);
 }
 
 .debloat-os {
@@ -1074,10 +1100,6 @@
   .debloat-posture-item {
     inline-size: auto;
     min-inline-size: 148px;
-  }
-
-  .debloat-capabilities {
-    margin-inline-start: 0;
   }
 }
 

@@ -32,7 +32,6 @@ import ProgressBar from "@/components/ProgressBar";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
-import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -110,15 +109,9 @@ export default function CleanupPage() {
           ? "fill"
           : "scroll"
       }
-      footer={
-        phase !== "unavailable" ? (
-          <PageFooter note={t("cleanup.safetyShort")} />
-        ) : undefined
-      }
       header={
         <PageHeader
           title={t("cleanup.title")}
-          subtitle={t("cleanup.subtitle")}
           actions={
             <>
               {tab === "smart" && results && scanId ? (

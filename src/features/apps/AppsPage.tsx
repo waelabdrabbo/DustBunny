@@ -65,7 +65,6 @@ import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
 import LoadingState from "@/components/LoadingState";
 import Notice from "@/components/Notice";
-import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import RetryAction from "@/components/RetryAction";
 import RowFeedback from "@/components/RowFeedback";
@@ -2072,7 +2071,6 @@ export default function AppsPage() {
       header={
         <PageHeader
           title={t("apps.title")}
-          subtitle={t("apps.subtitle")}
           actions={
             desktop && platform === "macos" ? (
               <SegmentedControl
@@ -2088,7 +2086,6 @@ export default function AppsPage() {
           }
         />
       }
-      footer={desktop ? <PageFooter note={t("apps.safetyShort")} /> : undefined}
     >
       {desktop ? (
         view === "leftovers" ? (

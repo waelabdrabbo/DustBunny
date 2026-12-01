@@ -21,7 +21,6 @@ const scrollPositions = new Map<string, number>();
 interface Props {
   className?: string;
   header?: ReactNode;
-  footer?: ReactNode;
   /**
    * `scroll` gives the page one body scroller under a fixed header. `fill`
    * removes the body scroller so the page's own panes own the scrollbars.
@@ -35,10 +34,7 @@ interface Props {
   children: ReactNode;
 }
 
-/**
- * Desktop page frame: a fixed header over a body that ends in the optional
- * footer, which sits at the bottom of the window when the content is short.
- */
+/** Desktop page frame: a fixed header over the page body. */
 export default function Page({ feedback, ...props }: Props) {
   return (
     <FeedbackProvider value={feedback}>
@@ -47,13 +43,7 @@ export default function Page({ feedback, ...props }: Props) {
   );
 }
 
-function PageFrame({
-  className,
-  header,
-  footer,
-  mode = "scroll",
-  children,
-}: Props) {
+function PageFrame({ className, header, mode = "scroll", children }: Props) {
   const appFeedback = useAppFeedback();
   const pageFeedback = useFeedback();
   const location = useLocation();
@@ -106,12 +96,7 @@ function PageFrame({
 
   return (
     <div
-      className={cn(
-        "page",
-        `page-mode-${mode}`,
-        footer ? "page-has-footer" : null,
-        className,
-      )}
+      className={cn("page", `page-mode-${mode}`, className)}
       data-scrolled={scrolled}
       data-has-more={hasMore}
     >
@@ -145,7 +130,6 @@ function PageFrame({
         >
           <div className="page-body" ref={bodyRef}>
             {children}
-            {footer}
           </div>
         </div>
       </div>

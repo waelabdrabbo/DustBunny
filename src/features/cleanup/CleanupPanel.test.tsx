@@ -456,6 +456,24 @@ describe("CleanupPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows no selection bar before duplicates have been searched", async () => {
+    renderPanel();
+    await screen.findByRole("button", { name: /Old files/ });
+    expect(
+      screen.getByText("Select at least one item to review."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Duplicate files.*Not checked yet/,
+      }),
+    );
+    await screen.findByRole("button", { name: "Find duplicates" });
+    expect(
+      screen.queryByText("Select at least one item to review."),
+    ).not.toBeInTheDocument();
+  });
+
   it("waits for the user to start the duplicate search", async () => {
     renderPanel();
     const rail = await screen.findByRole("button", {

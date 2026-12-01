@@ -283,9 +283,7 @@ describe("CleanupPage", () => {
     ).toBeInTheDocument();
     const definitions = screen.getByRole("list");
     expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);
-    expect(
-      screen.getByText(/Every smart scan ends with a review step/),
-    ).toBeInTheDocument();
+    expect(document.querySelector("footer")).toBeNull();
     expect(feed.historyList).not.toHaveBeenCalled();
     expect(feed.startScan).not.toHaveBeenCalled();
     expect(await startButton()).toBeInTheDocument();

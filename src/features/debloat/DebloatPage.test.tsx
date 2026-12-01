@@ -322,6 +322,32 @@ describe("DebloatPage", () => {
     expect(screen.getByText("Nothing is off")).toBeInTheDocument();
   });
 
+  it("states what stays on beside the detected system", async () => {
+    renderPage();
+    const bar = await screen.findByLabelText("Detected system");
+    expect(bar).toHaveTextContent("Security, updates, and networking stay on");
+  });
+
+  it("keeps system capabilities behind one info button", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const bar = await screen.findByLabelText("Detected system");
+    expect(bar).not.toHaveTextContent("System Integrity Protection");
+
+    await user.click(
+      within(bar).getByRole("button", { name: "System capabilities" }),
+    );
+    const popover = await screen.findByRole("dialog", {
+      name: "System capabilities",
+    });
+    expect(
+      within(popover).getByText("System Integrity Protection"),
+    ).toBeInTheDocument();
+    expect(
+      within(popover).getByText("Background service control"),
+    ).toBeInTheDocument();
+  });
+
   it("switches categories, searches across all categories, and collapses unavailable items", async () => {
     const user = userEvent.setup();
     renderPage();

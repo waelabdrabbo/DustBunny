@@ -2150,61 +2150,66 @@ export default function CleanupPanel({ scanId }: Props) {
             className="cleanup-scan-note"
           />
 
-          <SelectionBar
-            label={
-              selectedItems.length > 0
-                ? t("cleanup.selectedCount", { count: selectedItems.length })
-                : undefined
-            }
-            value={
-              selectedItems.length > 0
-                ? formatBytes(selectedBytes, locale)
-                : undefined
-            }
-            hint={
-              selectedItems.length === 0 ? (
-                t("cleanup.selectHint")
-              ) : category === "cloud_local_copies" ? (
-                <Tag tone="quiet">{t("reclaim.keepsCloudCopy")}</Tag>
-              ) : undefined
-            }
-          >
-            {selectedItems.length > 0 ? (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={preview.isPending || evictingCloud}
-                  onClick={() => setSelected(new Set())}
-                >
-                  {t("common.clear")}
-                </Button>
-                {category === "cloud_local_copies" ? (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={evictingCloud}
-                    loading={evictingCloud}
-                    onClick={() => void evictSelectedCloud()}
-                  >
-                    {t("reclaim.evictAction")}
-                  </Button>
-                ) : (
+          {selectedItems.length > 0 ||
+          (hasCategoryItems &&
+            !hideGenericListForTrash &&
+            (category !== "duplicates" || duplicateData)) ? (
+            <SelectionBar
+              label={
+                selectedItems.length > 0
+                  ? t("cleanup.selectedCount", { count: selectedItems.length })
+                  : undefined
+              }
+              value={
+                selectedItems.length > 0
+                  ? formatBytes(selectedBytes, locale)
+                  : undefined
+              }
+              hint={
+                selectedItems.length === 0 ? (
+                  t("cleanup.selectHint")
+                ) : category === "cloud_local_copies" ? (
+                  <Tag tone="quiet">{t("reclaim.keepsCloudCopy")}</Tag>
+                ) : undefined
+              }
+            >
+              {selectedItems.length > 0 ? (
+                <>
                   <Button
                     type="button"
                     size="sm"
-                    variant="primary"
-                    disabled={preview.isPending}
-                    loading={preview.isPending}
-                    onClick={() => preview.mutate()}
+                    variant="ghost"
+                    disabled={preview.isPending || evictingCloud}
+                    onClick={() => setSelected(new Set())}
                   >
-                    {t("cleanup.review")}
+                    {t("common.clear")}
                   </Button>
-                )}
-              </>
-            ) : null}
-          </SelectionBar>
+                  {category === "cloud_local_copies" ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={evictingCloud}
+                      loading={evictingCloud}
+                      onClick={() => void evictSelectedCloud()}
+                    >
+                      {t("reclaim.evictAction")}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      disabled={preview.isPending}
+                      loading={preview.isPending}
+                      onClick={() => preview.mutate()}
+                    >
+                      {t("cleanup.review")}
+                    </Button>
+                  )}
+                </>
+              ) : null}
+            </SelectionBar>
+          ) : null}
         </section>
       </div>
 

@@ -6,6 +6,7 @@ import {
   CheckIcon,
   ClockCounterClockwiseIcon,
   DownloadSimpleIcon,
+  InfoIcon,
   LaptopIcon,
   LockKeyIcon,
   MagnifyingGlassIcon,
@@ -14,6 +15,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import * as Popover from "@radix-ui/react-popover";
 import Page from "@/app/Page";
 import SearchField from "@/components/SearchField";
 import SelectionBar from "@/components/SelectionBar";
@@ -56,7 +58,6 @@ import Collapse from "@/components/Collapse";
 import { DisclosureChevron } from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
-import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import SectionFeedback from "@/components/SectionFeedback";
 import { useRowFeedback } from "@/lib/useRowFeedback";
@@ -921,21 +922,7 @@ export default function DebloatPage() {
       className="debloat-page"
       feedback={feedback}
       mode={fillMode ? "fill" : "scroll"}
-      header={
-        <PageHeader
-          title={t("debloat.title")}
-          subtitle={t("debloat.subtitle")}
-          actions={headerActions}
-        />
-      }
-      footer={
-        desktop ? (
-          <PageFooter
-            note={t("debloat.footer")}
-            trust={t("debloat.footerTrust")}
-          />
-        ) : undefined
-      }
+      header={<PageHeader title={t("debloat.title")} actions={headerActions} />}
     >
       {!desktop ? (
         <EmptyState
@@ -988,35 +975,72 @@ export default function DebloatPage() {
                   arch: data.os.arch || "—",
                 })}
               </span>
-              <div className="debloat-capabilities">
-                {data.os.capabilities.map((capability) => {
-                  const Icon =
-                    capability.id === "admin"
-                      ? LockKeyIcon
-                      : capabilityIcon(
-                          capability.available,
-                          capability.protected,
+              <span className="debloat-meta-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="debloat-meta-guard">
+                <ShieldCheckIcon size={13} aria-hidden="true" />
+                {t("debloat.guarded")}
+              </span>
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    label={t("debloat.capabilities")}
+                    className="debloat-capabilities-trigger"
+                  >
+                    <InfoIcon aria-hidden="true" />
+                  </IconButton>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    className="debloat-capabilities-popover"
+                    align="end"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    aria-label={t("debloat.capabilities")}
+                  >
+                    <ul className="debloat-capabilities">
+                      {data.os.capabilities.map((capability) => {
+                        const Icon =
+                          capability.id === "admin"
+                            ? LockKeyIcon
+                            : capabilityIcon(
+                                capability.available,
+                                capability.protected,
+                              );
+                        const capabilityKey = capabilityLabelKey[capability.id];
+                        return (
+                          <li
+                            key={capability.id}
+                            className={cn(
+                              "debloat-capability",
+                              !capability.available &&
+                                capability.id !== "admin" &&
+                                "is-off",
+                            )}
+                          >
+                            <Icon size={14} aria-hidden="true" />
+                            <span className="debloat-capability-copy">
+                              <span className="debloat-capability-name">
+                                {capabilityKey
+                                  ? t(capabilityKey)
+                                  : capability.label}
+                              </span>
+                              {capability.detail ? (
+                                <span className="debloat-capability-detail">
+                                  {capability.detail}
+                                </span>
+                              ) : null}
+                            </span>
+                          </li>
                         );
-                  const capabilityKey = capabilityLabelKey[capability.id];
-                  return (
-                    <Tooltip key={capability.id} hint={capability.detail}>
-                      <span
-                        tabIndex={0}
-                        className={cn(
-                          "debloat-capability",
-                          !capability.available &&
-                            capability.id !== "admin" &&
-                            "is-off",
-                          capability.protected && "is-protected",
-                        )}
-                      >
-                        <Icon size={12} aria-hidden="true" />
-                        {capabilityKey ? t(capabilityKey) : capability.label}
-                      </span>
-                    </Tooltip>
-                  );
-                })}
-              </div>
+                      })}
+                    </ul>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             </div>
           ) : (
             <section

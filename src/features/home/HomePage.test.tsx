@@ -841,21 +841,21 @@ describe("HomePage recent scans", () => {
     feed.isTauri = true;
   });
 
-  it("titles the page Scan and describes it instead of counting runs", async () => {
+  it("titles the page Scan with no subtitle and keeps the drop hint once scans exist", async () => {
     feed.volumes = [volume("disk", "Macintosh HD", "/", 494 * GB, 403 * GB)];
     feed.history = [
       scan("downloads", "2026-10-29T12:00:00+00:00", "/Users/me/Downloads", GB),
     ];
-    renderHome();
+    const section = renderHome();
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Scan" }),
     ).toBeInTheDocument();
-    const subtitle = await screen.findByText(i18n.t("home.subtitle"), {
-      selector: ".page-subtitle",
-    });
-    expect(plain(subtitle)).toContain("storage");
-    expect(plain(subtitle)).not.toMatch(/\d+ (volumes?|scans?)/);
+    expect(section.querySelector(".page-head p")).toBeNull();
+    expect(section.querySelector("footer")).toBeNull();
+    expect(
+      await screen.findByText(i18n.t("home.dropHint")),
+    ).toBeInTheDocument();
   });
 
   it("names a volume inside a wider run by its volume instead of the mount path", async () => {
@@ -1125,7 +1125,7 @@ describe("HomePage start panel", () => {
       await screen.findByRole("heading", { name: /Recent scans/i }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByText(i18n.t("home.noScansBody")),
+      await screen.findByText(i18n.t("home.noScansBody"), { exact: false }),
     ).toBeInTheDocument();
     expect(document.querySelectorAll(".button.primary")).toHaveLength(0);
   });

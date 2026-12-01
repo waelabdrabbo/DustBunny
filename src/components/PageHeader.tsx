@@ -3,7 +3,6 @@ import { cn } from "@/lib/format";
 
 interface Props {
   title: ReactNode;
-  subtitle?: ReactNode;
   eyebrow?: string;
   /** Trailing controls, wrapped in the shared action group. */
   actions?: ReactNode;
@@ -14,10 +13,9 @@ interface Props {
   children?: ReactNode;
 }
 
-/** The one page title block: heading, supporting line, and trailing actions. */
+/** The one page title block: heading and trailing actions. */
 export default function PageHeader({
   title,
-  subtitle,
   eyebrow,
   actions,
   meta,
@@ -31,7 +29,6 @@ export default function PageHeader({
       <div>
         {eyebrow ? <p className="micro-label">{eyebrow}</p> : null}
         <h1 className="display-title">{title}</h1>
-        {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
       </div>
       {meta || controls ? (
         <div className="head-side">

@@ -171,7 +171,6 @@
     "cmdToggleTheme": "Switch light and dark theme"
   },
   "home": {
-    "subtitle": "Find what is using your storage, then reclaim it safely.",
     "scanFolder": "Scan a folder",
     "scanHistory": "Scan history",
     "scanSettings": "Scan settings",
@@ -228,7 +227,6 @@
     "startDesktopMeta": "Screenshots, drafts, and loose items",
     "startVolumeMeta": "{{used}} used of {{total}}",
     "diskPressure": "Only {{free}} free",
-    "localOnly": "Local scans stay on this computer. Remote scans only read names and sizes from the source you choose.",
     "startRemote": "Remote location",
     "startRemoteMeta": "SSH server or cloud drive"
   },
@@ -560,7 +558,6 @@
   },
   "cleanup": {
     "title": "Cleanup",
-    "subtitle": "Reclaim space on this computer without risking what matters.",
     "startTitle": "Find what is safe to remove",
     "startBody": "One pass over your home folder, including hidden folders and app caches.",
     "startScan": "Start a smart scan",
@@ -634,7 +631,6 @@
     "defStructural": "Empty folders and broken symbolic links whose target no longer exists.",
     "defCloudLocalCopies": "Downloaded iCloud Drive and OneDrive copies that can be evicted locally while staying safely stored in the cloud.",
     "defManual": "Items removed directly from the scan explorer.",
-    "safetyShort": "Every smart scan ends with a review step. Trash is the default; protected system paths are refused.",
     "catLargeFiles": "Large files",
     "catTrash": "Trash",
     "catInstallers": "Installers & disk images",
@@ -894,8 +890,6 @@
   },
   "apps": {
     "title": "Applications",
-    "subtitle": "Inspect installed apps, their related data, and uninstall or reset them cleanly.",
-    "safetyShort": "Every uninstall or reset ends with a review step. Trash is the default; running and system apps are protected.",
     "summary": "{{count}} apps · {{size}}",
     "measuring": "Calculating data sizes…",
     "searchLabel": "Search applications",
@@ -1045,8 +1039,6 @@
   },
   "runtimes": {
     "title": "Dev & AI Runtimes",
-    "subtitle": "Local models, container engines, Xcode, and package caches that grow quietly.",
-    "safetyShort": "Every action is reviewed first. Files go to the Trash; tools clean their own stores with the command shown.",
     "probing": "Looking for developer and AI tools…",
     "refresh": "Refresh",
     "errorTitle": "Runtimes could not be read.",
@@ -1535,7 +1527,8 @@
   },
   "debloat": {
     "title": "System Optimization",
-    "subtitle": "Turn off optional system features. Security, updates, and networking stay on.",
+    "guarded": "Security, updates, and networking stay on",
+    "capabilities": "System capabilities",
     "loading": "Reading the system…",
     "errorTitle": "System settings could not be read",
     "errorBody": "Nothing was changed. Try again in a moment.",
@@ -1613,8 +1606,6 @@
     "refresh": "Refresh",
     "unsupportedTitle": "This system is not supported",
     "unsupportedBody": "System optimization is available on macOS 13 or later and Windows 11. No changes are offered on this system.",
-    "footer": "Every change is saved before it runs and can be restored.",
-    "footerTrust": "Saved on this computer",
     "toggleLabel": "Toggle {{name}}",
     "unavailable": "Unavailable",
     "enableBlocked": "No original state saved",

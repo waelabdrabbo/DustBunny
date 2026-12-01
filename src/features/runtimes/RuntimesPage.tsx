@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import { isTauri } from "@/lib/api";
 import EmptyState from "@/components/EmptyState";
-import PageFooter from "@/components/PageFooter";
 import PageHeader from "@/components/PageHeader";
 import SegmentedControl from "@/components/SegmentedControl";
 import RuntimesPanel from "./RuntimesPanel";
@@ -23,7 +22,6 @@ export default function RuntimesPage() {
       header={
         <PageHeader
           title={t("runtimes.title")}
-          subtitle={t("runtimes.subtitle")}
           actions={
             desktop ? (
               <SegmentedControl
@@ -38,9 +36,6 @@ export default function RuntimesPage() {
             ) : null
           }
         />
-      }
-      footer={
-        desktop ? <PageFooter note={t("runtimes.safetyShort")} /> : undefined
       }
     >
       {desktop ? (

@@ -4,6 +4,7 @@ import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
   FolderOpenIcon,
+  HandGrabbingIcon,
   HardDriveIcon,
   LaptopIcon,
   ScanIcon,
@@ -57,7 +58,6 @@ import HistoryDialog from "@/features/history/HistoryDialog";
 import Page from "@/app/Page";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
-import PageFooter from "@/components/PageFooter";
 import { LiveMark } from "@/components/LiveMark";
 import { StartPanel } from "./HomeHero";
 import "./home.css";
@@ -236,8 +236,6 @@ export default function HomePage() {
     rescan({ roots: [volume.mount] });
   };
 
-  const subtitle = t("home.subtitle");
-
   const disksSection = isTauri() ? (
     <section
       className="home-disks"
@@ -369,16 +367,10 @@ export default function HomePage() {
   return (
     <Page
       className="home-page"
-      footer={
-        isTauri() ? (
-          <PageFooter note={t("home.dropHint")} trust={t("home.localOnly")} />
-        ) : undefined
-      }
       header={
         <PageHeader
           className="home-head"
           title={t("nav.scan")}
-          subtitle={subtitle}
           actions={
             <>
               <ScanSettingsDialog
@@ -437,6 +429,15 @@ export default function HomePage() {
 
       {disksSection}
       {recentSection}
+
+      {isTauri() ? (
+        <div className="home-drop">
+          <p className="home-drop-hint">
+            <HandGrabbingIcon size={16} aria-hidden="true" />
+            {t("home.dropHint")}
+          </p>
+        </div>
+      ) : null}
 
       <HistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
