@@ -597,7 +597,6 @@
     "scopeCount": "المجلدات: {{count}}",
     "scopeLabel": "النطاق",
     "privacyLabel": "الخصوصية",
-    "catalogueTitle": "ما يغطيه الفحص الذكي",
     "scanningTitle": "جارٍ فحص {{scope}}",
     "scanningHint": "يجري فحص المجلدات المخفية والذاكرات المؤقتة للتطبيقات. قد يستغرق هذا بضع دقائق.",
     "preparing": "جارٍ التحضير للفحص…",

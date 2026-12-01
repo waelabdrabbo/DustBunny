@@ -62,6 +62,7 @@ import CleanupResultDialog, {
 } from "@/components/CleanupResultDialog";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
+import CleanupFrame from "./CleanupFrame";
 import DuplicateGroupList, {
   applyKeptChoice,
   groupSimilarity,
@@ -1537,35 +1538,45 @@ export default function CleanupPanel({ scanId }: Props) {
   };
 
   if (cleanup.isLoading) {
-    return <InlineLoading label={t("common.loading")} />;
+    return (
+      <CleanupFrame>
+        <InlineLoading className="cleanup-stage" label={t("common.loading")} />
+      </CleanupFrame>
+    );
   }
 
   if (cleanup.isError) {
     return (
-      <EmptyState
-        size="large"
-        icon={WarningIcon}
-        level={2}
-        title={t("errors.generic")}
-        body={errorMessage(cleanup.error)}
-        action={{
-          label: t("common.retry"),
-          primary: true,
-          onClick: () => cleanup.refetch(),
-        }}
-      />
+      <CleanupFrame>
+        <EmptyState
+          size="large"
+          icon={WarningIcon}
+          className="cleanup-stage"
+          level={2}
+          title={t("errors.generic")}
+          body={errorMessage(cleanup.error)}
+          action={{
+            label: t("common.retry"),
+            primary: true,
+            onClick: () => cleanup.refetch(),
+          }}
+        />
+      </CleanupFrame>
     );
   }
 
   if (items.length === 0) {
     return (
-      <EmptyState
-        size="large"
-        illustration={<BrandIllustration kind="clean" />}
-        level={2}
-        title={t("cleanup.emptyTitle")}
-        body={t("cleanup.emptyBody")}
-      />
+      <CleanupFrame>
+        <EmptyState
+          size="large"
+          className="cleanup-stage"
+          illustration={<BrandIllustration kind="clean" />}
+          level={2}
+          title={t("cleanup.emptyTitle")}
+          body={t("cleanup.emptyBody")}
+        />
+      </CleanupFrame>
     );
   }
 

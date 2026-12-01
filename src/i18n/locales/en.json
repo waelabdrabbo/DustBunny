@@ -565,7 +565,6 @@
     "scopeCount": "{{count}} folders",
     "scopeLabel": "Scope",
     "privacyLabel": "Privacy",
-    "catalogueTitle": "What a smart scan covers",
     "scanningTitle": "Scanning {{scope}}",
     "scanningHint": "Scanning hidden folders and app caches. This can take a few minutes.",
     "preparing": "Preparing the scan…",

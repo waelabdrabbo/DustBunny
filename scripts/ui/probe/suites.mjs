@@ -784,11 +784,16 @@ export async function interactionsSuite(page) {
       var body = middle(note && note.querySelector('.notice-body'));
       var icon = middle(note && note.querySelector('.notice-icon svg'));
       var action = middle(note && note.querySelector('.notice-actions button'));
+      var frame = note ? note.nextElementSibling : null;
+      var frameGap = note && frame && frame.classList.contains('cleanup-workspace')
+        ? Math.round(frame.getBoundingClientRect().top - note.getBoundingClientRect().bottom)
+        : null;
       return {
         note: note ? note.textContent.trim() : null,
         settings: note ? /system settings/i.test(note.textContent) : false,
         bodyToAction: body != null && action != null ? Math.round(Math.abs(body - action)) : null,
-        iconToAction: icon != null && action != null ? Math.round(Math.abs(icon - action)) : null
+        iconToAction: icon != null && action != null ? Math.round(Math.abs(icon - action)) : null,
+        frameGap: frameGap
       };
     })()`);
 
@@ -831,11 +836,13 @@ export async function interactionsSuite(page) {
           Boolean(accessCleanup.note) &&
             accessCleanup.settings &&
             accessCleanup.bodyToAction <= 1 &&
-            accessCleanup.iconToAction <= 1,
+            accessCleanup.iconToAction <= 1 &&
+            accessCleanup.frameGap !== null &&
+            accessCleanup.frameGap >= 8,
           {
             phase: 1,
             expected:
-              "the Cleanup idle card warns that macOS hides app caches and offers System Settings, its mark, text and action on one vertical center",
+              "the Cleanup idle card warns that macOS hides app caches and offers System Settings, its mark, text and action on one vertical center, with a step between it and the frame below",
             actual: accessCleanup,
             selector: ".access-inline",
             target: "src/features/cleanup/CleanupPage.tsx",
@@ -4083,7 +4090,7 @@ export async function densitySuite(page) {
     );
 
     await page.click("#scan-tab-cleanup");
-    await page.waitForSelector(".cleanup-layout", 8000);
+    await page.waitForSelector(".cleanup-layout button.cleanup-cat", 8000);
     await sleep(900);
     embeddedCleanupFill = await cleanupFillMetrics(page, "#scan-panel-cleanup");
     await page.click("#scan-tab-results");
@@ -4589,41 +4596,64 @@ export async function densitySuite(page) {
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(300);
   const cleanupStart = await page.evaluate(`(function(){
-    var page = document.querySelector('.cleanup-page .page-scroll');
+    var pageEl = document.querySelector('.cleanup-page');
+    var scroller = document.querySelector('.cleanup-page .page-scroll');
     var body = document.querySelector('.cleanup-page .page-body');
-    var start = document.querySelector('.cleanup-page .cleanup-start');
-    var catalogue = document.querySelector('.cleanup-page .cleanup-catalogue');
-    if (!start || !body) return { start: false };
-    var startBox = start.getBoundingClientRect();
+    var workspace = document.querySelector('.cleanup-page .cleanup-workspace');
+    var ledger = workspace && workspace.querySelector('.cleanup-ledger');
+    var start = ledger && ledger.querySelector('.cleanup-start');
+    if (!workspace || !ledger || !start || !body) return { frame: false };
     var bodyBox = body.getBoundingClientRect();
-    var catalogueBox = catalogue ? catalogue.getBoundingClientRect() : null;
+    var ledgerBox = ledger.getBoundingClientRect();
+    var startBox = start.getBoundingClientRect();
+    var kids = Array.prototype.slice.call(start.children).map(function (kid) {
+      return kid.getBoundingClientRect();
+    });
+    var top = Math.min.apply(null, kids.map(function (box) { return box.top; }));
+    var bottom = Math.max.apply(null, kids.map(function (box) { return box.bottom; }));
     return {
-      start: true,
+      frame: true,
+      fill: pageEl.classList.contains('page-mode-fill'),
       overflowX: document.documentElement.scrollWidth - innerWidth,
-      pageOverflow: page ? getComputedStyle(page).overflowY : null,
-      catalogueBelow: !!catalogueBox && catalogueBox.top >= startBox.bottom - 1,
-      footer: !!document.querySelector('.cleanup-page .page-footer'),
-      startInside:
-        startBox.left >= bodyBox.left - 1 &&
-        startBox.right <= bodyBox.right + 1
+      scrollerOverflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
+      rail: !!workspace.querySelector('.cleanup-rail'),
+      split: !!workspace.querySelector('.cleanup-layout'),
+      ledgerFoot: Math.round(bodyBox.bottom - ledgerBox.bottom),
+      ledgerShare: Math.round((ledgerBox.width / bodyBox.width) * 100),
+      contentCentre: Math.round((top + bottom) / 2 - (ledgerBox.top + ledgerBox.bottom) / 2),
+      startInLedger:
+        startBox.left >= ledgerBox.left - 1 &&
+        startBox.right <= ledgerBox.right + 1 &&
+        startBox.bottom <= ledgerBox.bottom + 1,
+      primaryInStart: !!start.querySelector('.button.primary'),
+      catalogue: !!document.querySelector('.cleanup-page .cleanup-catalogue, .cleanup-page .cleanup-definitions'),
+      footer: !!document.querySelector('.cleanup-page .page-footer')
     };
   })()`);
   checks.push(
     check(
-      "density.cleanup-start-fit",
-      cleanupStart.start &&
+      "density.cleanup-start-frame",
+      cleanupStart.frame &&
+        cleanupStart.fill &&
         cleanupStart.overflowX <= 0 &&
-        cleanupStart.pageOverflow === "auto" &&
-        cleanupStart.catalogueBelow &&
-        !cleanupStart.footer &&
-        cleanupStart.startInside,
+        cleanupStart.scrollerOverflow <= 1 &&
+        !cleanupStart.rail &&
+        !cleanupStart.split &&
+        cleanupStart.ledgerFoot >= 0 &&
+        cleanupStart.ledgerFoot <= 16 &&
+        cleanupStart.ledgerShare >= 90 &&
+        Math.abs(cleanupStart.contentCentre) <= 2 &&
+        cleanupStart.startInLedger &&
+        cleanupStart.primaryInStart &&
+        !cleanupStart.catalogue &&
+        !cleanupStart.footer,
       {
         phase: 5,
         expected:
-          "the smart-scan start card fits 980, followed by the category catalogue in the page scroller, with no closing footer line",
+          "before a scan the Cleanup page is one panel spanning the pane to within 16px of its foot, with the start content centred in it and one primary action, and no category rail, split layout or page scroller overflow",
         actual: cleanupStart,
-        selector: ".cleanup-page .cleanup-start",
-        target: "src/features/cleanup/CleanupPage.tsx",
+        selector: ".cleanup-page .cleanup-workspace",
+        target: "src/features/cleanup/CleanupFrame.tsx",
       },
     ),
   );
@@ -5002,34 +5032,40 @@ export async function densitySuite(page) {
   await goRoute(page, "#/cleanup", ".cleanup-page");
   await sleep(700);
   const cleanupState = await page.evaluate(`(function(){
+    var start = document.querySelector('.cleanup-page .cleanup-start');
+    var scope = start && start.querySelector('.cleanup-start-scope');
+    var path = scope && scope.querySelector('.cleanup-start-scope-path');
     var primaries = Array.prototype.slice.call(document.querySelectorAll('.cleanup-page .button.primary'));
-    var scope = document.querySelector('.cleanup-page .cleanup-scope-chip');
     return {
+      start: !!start,
+      rail: !!document.querySelector('.cleanup-page .cleanup-rail'),
+      rows: document.querySelectorAll('.cleanup-page .cleanup-cat').length,
       primaries: primaries.length,
+      primaryInStart: !!start && primaries.every(function (b) { return start.contains(b); }),
       rescan: primaries.filter(function (b) { return /scan again/i.test(b.textContent); }).length,
-      start: !!document.querySelector('.cleanup-page .cleanup-start'),
       overview: !!document.querySelector('.cleanup-page .cleanup-overview'),
-      definitions: document.querySelectorAll('.cleanup-page .cleanup-definitions li').length,
-      definitionIcons: document.querySelectorAll('.cleanup-page .cleanup-definitions svg').length,
+      align: start ? getComputedStyle(start).textAlign : null,
       scope: scope ? scope.textContent.replace(/\\s+/g, ' ').trim() : null,
-      scopeIcons: scope ? scope.querySelectorAll('svg').length : null
+      pathDir: path ? path.getAttribute('dir') : null
     };
   })()`);
   checks.push(
     check(
       "density.cleanup-start",
       cleanupState.start &&
+        !cleanupState.rail &&
+        cleanupState.rows === 0 &&
         !cleanupState.overview &&
-        cleanupState.definitions === 8 &&
-        cleanupState.definitionIcons === 0 &&
+        cleanupState.align === "center" &&
         cleanupState.primaries === 1 &&
+        cleanupState.primaryInStart &&
         cleanupState.rescan === 0 &&
         cleanupState.scope != null &&
-        cleanupState.scopeIcons === 0,
+        cleanupState.pathDir === "ltr",
       {
         phase: 5,
         expected:
-          "the page starts from its own smart-scan card: one primary, eight category chips without icons, each with its definition on hover, a scope chip with no icon, and no history-derived overview",
+          "the page starts from one centred panel: the headline, the lede, a scope pill holding the isolated path and one primary start action, with no category rail, no category rows and no history-derived overview",
         actual: cleanupState,
         selector: ".cleanup-page .cleanup-start",
         target: "src/features/cleanup/CleanupPage.tsx",
@@ -5064,7 +5100,7 @@ export async function densitySuite(page) {
     return true;
   }(${JSON.stringify(started.id)}))`);
   await page
-    .waitForSelector(".cleanup-page .cleanup-layout", 15000)
+    .waitForSelector(".cleanup-page .cleanup-layout button.cleanup-cat", 15000)
     .catch(() => {});
   await sleep(300);
 
@@ -5816,7 +5852,6 @@ export async function densitySuite(page) {
     return {
       overflowX: document.documentElement.scrollWidth - innerWidth,
       primaries: document.querySelectorAll('.cleanup-page .button.primary').length,
-      definitions: document.querySelectorAll('.cleanup-definitions li').length,
       viewport: innerWidth
     };
   })()`);
@@ -6732,17 +6767,20 @@ export async function rtlSuite(page) {
     await sleep(400);
     const cleanupRtl = await page.evaluate(`(function(){
       var start = document.querySelector('.cleanup-page .cleanup-start');
-      var primary = document.querySelector('.cleanup-page .button.primary');
-      var secondary = document.querySelector('.cleanup-page .cleanup-start-actions .text-button');
-      var path = document.querySelector('.cleanup-page .cleanup-scope-path');
-      if (!start || !primary) return { start: false };
+      var ledger = document.querySelector('.cleanup-page .cleanup-ledger');
+      var primary = start && start.querySelector('.button.primary');
+      var secondary = start && start.querySelector('.cleanup-start-actions .text-button');
+      var path = start && start.querySelector('.cleanup-start-scope-path');
+      var title = start && start.querySelector('h2');
+      if (!start || !ledger || !primary) return { frame: false };
       var startBox = start.getBoundingClientRect();
       var primaryBox = primary.getBoundingClientRect();
       var secondaryBox = secondary ? secondary.getBoundingClientRect() : null;
       return {
+        frame: true,
         dir: document.documentElement.dir,
         overflowX: document.documentElement.scrollWidth - innerWidth,
-        start: true,
+        rail: !!document.querySelector('.cleanup-page .cleanup-rail'),
         primaryInside:
           primaryBox.left >= startBox.left - 1 &&
           primaryBox.right <= startBox.right + 1,
@@ -6751,15 +6789,16 @@ export async function rtlSuite(page) {
             secondaryBox.right <= startBox.right + 1
           : true,
         pathDir: path ? path.getAttribute('dir') : null,
-        title: start.querySelector('h2') ? start.querySelector('h2').textContent.trim() : null
+        title: title ? title.textContent.trim() : null
       };
     })()`);
     checks.push(
       check(
         "rtl.cleanup-smart",
-        cleanupRtl.start &&
+        cleanupRtl.frame &&
           cleanupRtl.dir === "rtl" &&
           cleanupRtl.overflowX <= 0 &&
+          !cleanupRtl.rail &&
           cleanupRtl.primaryInside &&
           cleanupRtl.secondaryInside &&
           cleanupRtl.pathDir === "ltr" &&
@@ -6767,7 +6806,7 @@ export async function rtlSuite(page) {
         {
           phase: 5,
           expected:
-            "the smart-scan start card is Arabic, fits RTL without overflow, keeps its actions inside the card, and isolates the home path",
+            "the Cleanup start panel is Arabic, one centred panel with no category rail, fits RTL without overflow, keeps its actions inside the panel, and runs the home path left to right",
           actual: cleanupRtl,
           selector: ".cleanup-page .cleanup-start",
           target: "src/features/cleanup/CleanupPage.tsx",

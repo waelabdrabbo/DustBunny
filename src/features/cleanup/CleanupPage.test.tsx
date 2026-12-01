@@ -1,11 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -287,19 +281,44 @@ describe("CleanupPage", () => {
         name: i18n.t("cleanup.startTitle"),
       }),
     ).toBeInTheDocument();
-    const definitions = screen.getByRole("list");
-    expect(within(definitions).getAllByRole("listitem")).toHaveLength(8);
+    const pane = document.querySelector(".cleanup-workspace")!;
+    expect(pane.querySelectorAll("li")).toHaveLength(0);
     expect(
-      screen.queryByText(/Per-app caches that rebuild themselves/),
-    ).not.toBeInTheDocument();
-    fireEvent.focus(within(definitions).getByText("Application caches"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Per-app caches that rebuild themselves/,
-    );
+      await screen.findByText(i18n.t("cleanup.scopeLabel")),
+    ).toBeInTheDocument();
+    expect(screen.getByText("/Users/me")).toHaveAttribute("dir", "ltr");
     expect(document.querySelector("footer")).toBeNull();
     expect(feed.historyList).not.toHaveBeenCalled();
     expect(feed.startScan).not.toHaveBeenCalled();
     expect(await startButton()).toBeInTheDocument();
+  });
+
+  it("draws the pane as one card until a scan has measured something", async () => {
+    renderPage();
+
+    await screen.findByRole("heading", { name: i18n.t("cleanup.startTitle") });
+    const pane = document.querySelector(".cleanup-workspace")!;
+    expect(pane.querySelector(".cleanup-layout")).toBeNull();
+    expect(
+      screen.queryByRole("complementary", {
+        name: i18n.t("cleanup.categories"),
+      }),
+    ).toBeNull();
+
+    await userEvent.click(await startButton());
+
+    await screen.findByRole("heading", { name: "Scanning Home folder" });
+    expect(
+      document.querySelector(".cleanup-workspace .cleanup-layout"),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("complementary", {
+        name: i18n.t("cleanup.categories"),
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: i18n.t("scan.stop") }),
+    ).toBeInTheDocument();
   });
 
   it("starts a session-only home scan and shows its progress", async () => {
