@@ -1,8 +1,10 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,7 +32,7 @@ import { orphanedLeftoversQuery } from "./orphanedLeftoversQuery";
 import { api, isTauri } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
-import { useFeedback } from "@/lib/feedback";
+import { useFeedback, type FeedbackItem } from "@/lib/feedback";
 import {
   cn,
   compactPath,
@@ -107,7 +109,8 @@ interface AppReviewRequest {
 
 const EMPTY_SELECTION: ReadonlySet<string> = new Set<string>();
 const EMPTY_ARTIFACTS: AppArtifact[] = [];
-const ROW_HEIGHT = 78;
+/** A collapsed row as laid out; rows are still measured, this only seeds them. */
+const ROW_HEIGHT = 60;
 const LARGE_APP_BYTES = 500 * 1024 * 1024;
 const UNUSED_SECONDS = 90 * 24 * 60 * 60;
 
@@ -989,6 +992,426 @@ function AppBatchReviewDialog({
   );
 }
 
+function filterAndSortApps(
+  apps: InstalledAppRecord[],
+  normalizedQuery: string,
+  filter: AppFilter,
+  sort: AppSort,
+  locale: string,
+): InstalledAppRecord[] {
+  const now = Date.now() / 1000;
+  const filtered = apps.filter((app) => {
+    if (
+      normalizedQuery &&
+      !`${app.name} ${app.publisher ?? ""} ${app.id}`
+        .toLowerCase()
+        .includes(normalizedQuery)
+    ) {
+      return false;
+    }
+    if (filter === "large" && app.total_bytes <= LARGE_APP_BYTES) {
+      return false;
+    }
+    if (
+      filter === "unused" &&
+      (!app.last_used ||
+        app.last_used <= 0 ||
+        now - app.last_used <= UNUSED_SECONDS)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const lastUsed = (app: InstalledAppRecord) =>
+    app.last_used && app.last_used > 0
+      ? app.last_used
+      : Number.POSITIVE_INFINITY;
+  return filtered.sort((left, right) => {
+    if (sort === "name") return left.name.localeCompare(right.name, locale);
+    if (sort === "data") return right.data_bytes - left.data_bytes;
+    if (sort === "recent") return lastUsed(left) - lastUsed(right);
+    return right.total_bytes - left.total_bytes;
+  });
+}
+
+const EMPTY_ARTIFACT_REPORTS: ReadonlyMap<string, FeedbackItem> = new Map();
+
+interface AppRowProps {
+  app: InstalledAppRecord;
+  expanded: boolean;
+  selection: ReadonlySet<string>;
+  batchChecked: boolean;
+  feedback: FeedbackItem | null;
+  artifactReports: ReadonlyMap<string, FeedbackItem>;
+  quitDisabled: boolean;
+  quitting: boolean;
+  locale: string;
+  revealLabel: string;
+  quickLookVisible: boolean;
+  spaceToolsAvailable: boolean;
+  onToggleExpanded: (appId: string) => void;
+  onToggleBatch: (appId: string) => void;
+  onQuit: (app: InstalledAppRecord) => void;
+  onOpenReview: (app: InstalledAppRecord, mode: AppActionMode) => void;
+  onDismissFeedback: (appId: string) => void;
+  onToggleArtifact: (appId: string, pathB64: string) => void;
+  onRevealArtifact: (path: string, pathB64: string) => void;
+  onQuickLookArtifact: (path: string, pathB64: string) => void;
+  onDismissArtifactFeedback: (pathB64: string) => void;
+  onSpaceTools: (app: InstalledAppRecord) => void;
+}
+
+/**
+ * One app in the virtual list. Memoized so a scroll, which re-renders the
+ * list on every frame, only renders the rows that newly come into view.
+ */
+const AppRow = memo(function AppRow({
+  app,
+  expanded,
+  selection,
+  batchChecked,
+  feedback,
+  artifactReports,
+  quitDisabled,
+  quitting,
+  locale,
+  revealLabel,
+  quickLookVisible,
+  spaceToolsAvailable,
+  onToggleExpanded,
+  onToggleBatch,
+  onQuit,
+  onOpenReview,
+  onDismissFeedback,
+  onToggleArtifact,
+  onRevealArtifact,
+  onQuickLookArtifact,
+  onDismissArtifactFeedback,
+  onSpaceTools,
+}: AppRowProps) {
+  const { t } = useTranslation();
+  const lastUsed = lastUsedIso(app.last_used);
+  const sourceLabel =
+    app.source !== "app_bundle"
+      ? t(sourceKey[app.source] ?? "apps.sourceOther")
+      : null;
+  const blockedReasons: string[] = [];
+  if (app.running)
+    blockedReasons.push(t("apps.runningBlocked", { name: app.name }));
+  if (app.protected) blockedReasons.push(t("apps.protectedBlocked"));
+  const blocked = blockedReasons.length > 0;
+  const blockedId = `apps-blocked-${app.id}`;
+  const sizePendingOnly = Boolean(app.sizes_pending) && app.total_bytes === 0;
+  // The drawer stays mounted once opened (Collapse), so only build it then.
+  const [drawerWanted, setDrawerWanted] = useState(expanded);
+  if (expanded && !drawerWanted) setDrawerWanted(true);
+  const groups = drawerWanted ? artifactGroups(app.artifacts) : [];
+  const toggleArtifact = (pathB64: string) => onToggleArtifact(app.id, pathB64);
+
+  return (
+    <div className={cn("apps-item", expanded && "is-open")}>
+      <div className="apps-row">
+        <label className="apps-row-check">
+          <Checkbox
+            checked={batchChecked}
+            disabled={blocked}
+            aria-label={t("apps.selectForBatch", { name: app.name })}
+            onChange={() => onToggleBatch(app.id)}
+          />
+        </label>
+        <button
+          type="button"
+          className="apps-row-main"
+          aria-expanded={expanded}
+          aria-controls={`apps-files-${app.id}`}
+          aria-describedby={blocked ? blockedId : undefined}
+          aria-label={t(expanded ? "apps.collapseRow" : "apps.expandRow", {
+            name: app.name,
+          })}
+          onClick={() => onToggleExpanded(app.id)}
+        >
+          <AppIcon appId={app.id} />
+          <span className="apps-row-identity">
+            <span className="apps-row-title">
+              <span className="apps-row-name" dir="auto">
+                {app.name}
+              </span>
+              {app.version ? (
+                <span className="apps-row-version">{app.version}</span>
+              ) : null}
+              {sourceLabel ? <Tag tone="quiet">{sourceLabel}</Tag> : null}
+              {app.running ? (
+                <Tooltip hint={t("apps.runningBlocked", { name: app.name })}>
+                  <Tag tone="warning">{t("apps.running")}</Tag>
+                </Tooltip>
+              ) : null}
+              {app.protected ? (
+                <Tooltip hint={t("apps.protectedBlocked")}>
+                  <Tag tone="danger">{t("apps.protected")}</Tag>
+                </Tooltip>
+              ) : null}
+            </span>
+            <span className="apps-row-meta">
+              {app.publisher ? (
+                <span className="apps-row-publisher" dir="auto">
+                  {app.publisher}
+                </span>
+              ) : null}
+              <span className="apps-row-id" dir="ltr">
+                {app.id}
+              </span>
+              <span>
+                {lastUsed
+                  ? t("apps.lastUsed", {
+                      when: formatRelative(lastUsed, locale),
+                    })
+                  : t("apps.neverUsed")}
+              </span>
+              {blocked ? (
+                <span className="sr-only" id={blockedId}>
+                  {blockedReasons.join(" ")}
+                </span>
+              ) : null}
+            </span>
+          </span>
+          <span className="apps-row-footprint">
+            <span className="apps-row-total">
+              {sizePendingOnly ? "—" : formatBytes(app.total_bytes, locale)}
+            </span>
+            <span className="apps-row-split">
+              {sizePendingOnly
+                ? t("apps.measuring")
+                : t(
+                    app.review_bytes > 0
+                      ? "apps.footprintSplitReview"
+                      : "apps.footprintSplit",
+                    {
+                      app: formatBytes(app.bundle_bytes, locale),
+                      data: formatBytes(app.data_bytes, locale),
+                      review: formatBytes(app.review_bytes, locale),
+                    },
+                  )}
+            </span>
+          </span>
+          <DisclosureChevron className="apps-row-chevron" open={expanded} />
+        </button>
+        <div className="apps-row-actions">
+          {app.running ? (
+            <IconButton
+              size="sm"
+              disabled={quitDisabled}
+              onClick={() => onQuit(app)}
+              label={t("apps.quit")}
+            >
+              {quitting ? <Spinner size={12} /> : <PowerIcon />}
+            </IconButton>
+          ) : null}
+          <IconButton
+            size="sm"
+            disabled={blocked}
+            aria-describedby={blocked ? blockedId : undefined}
+            onClick={() => onOpenReview(app, "reset")}
+            label={t("apps.reset")}
+          >
+            <ArrowCounterClockwiseIcon />
+          </IconButton>
+          <IconButton
+            size="sm"
+            tone="danger"
+            disabled={blocked}
+            aria-describedby={blocked ? blockedId : undefined}
+            onClick={() => onOpenReview(app, "uninstall")}
+            label={t("apps.uninstall")}
+          >
+            <TrashIcon />
+          </IconButton>
+        </div>
+      </div>
+      <RowFeedback
+        feedback={feedback}
+        onDismiss={() => onDismissFeedback(app.id)}
+      />
+      <Collapse open={expanded}>
+        <div className="apps-drawer" id={`apps-files-${app.id}`}>
+          {groups.length === 0 ? (
+            <p className="apps-drawer-note">{t("apps.noArtifacts")}</p>
+          ) : (
+            groups.map((group) => (
+              <section
+                className="apps-artifact-group"
+                key={group.kind}
+                aria-label={t(artifactKindKey[group.kind])}
+              >
+                <header className="apps-artifact-group-head">
+                  <span className="micro-label">
+                    {t(artifactKindKey[group.kind])}
+                  </span>
+                  <span className="apps-artifact-group-size">
+                    {formatBytes(
+                      group.artifacts.reduce(
+                        (sum, artifact) => sum + artifact.allocated,
+                        0,
+                      ),
+                      locale,
+                    )}
+                  </span>
+                </header>
+                {group.artifacts.map((artifact) => (
+                  <Fragment key={`${artifact.kind}-${artifact.path_b64}`}>
+                    <ArtifactRow
+                      artifact={artifact}
+                      checked={selection.has(artifact.path_b64)}
+                      locked={artifact.kind === "bundle"}
+                      locale={locale}
+                      revealLabel={revealLabel}
+                      showQuickLook={quickLookVisible}
+                      onToggle={toggleArtifact}
+                      onReveal={onRevealArtifact}
+                      onQuickLook={onQuickLookArtifact}
+                    />
+                    <RowFeedback
+                      feedback={artifactReports.get(artifact.path_b64) ?? null}
+                      onDismiss={() =>
+                        onDismissArtifactFeedback(artifact.path_b64)
+                      }
+                    />
+                  </Fragment>
+                ))}
+              </section>
+            ))
+          )}
+          {app.artifacts.some((artifact) => artifact.kind === "bundle") ? (
+            <div className="apps-drawer-footer">
+              <p className="apps-drawer-note">
+                <InfoIcon size={12} aria-hidden="true" />{" "}
+                {t("apps.bundleLocked")}
+              </p>
+              {spaceToolsAvailable && !app.protected && !app.running ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onSpaceTools(app)}
+                >
+                  {t("apps.spaceTools")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </Collapse>
+    </div>
+  );
+});
+
+type AppsListProps = Omit<
+  AppRowProps,
+  | "app"
+  | "expanded"
+  | "selection"
+  | "batchChecked"
+  | "feedback"
+  | "artifactReports"
+  | "quitting"
+> & {
+  apps: InstalledAppRecord[];
+  /** Scrolls back to the top whenever it changes (new search, filter, sort). */
+  resetKey: string;
+  label: string;
+  expandedId: string | null;
+  selectedByApp: Record<string, Set<string>>;
+  batchIds: ReadonlySet<string>;
+  rowFeedback: ReadonlyMap<string, FeedbackItem>;
+  artifactReports: ReadonlyMap<string, FeedbackItem>;
+  quittingId: string | null;
+};
+
+/**
+ * The scrolling list. Kept apart from the page so the virtualizer's
+ * per-frame scroll updates re-render only the list, not the toolbar, footer
+ * and dialogs around it.
+ */
+const AppsList = memo(function AppsList({
+  apps,
+  resetKey,
+  label,
+  expandedId,
+  selectedByApp,
+  batchIds,
+  rowFeedback,
+  artifactReports,
+  quittingId,
+  ...rowProps
+}: AppsListProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // TanStack Virtual owns its subscriptions; the compiler cannot memoize its
+  // return value, and this component does not rely on that.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: apps.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 6,
+    getItemKey: (index) => apps[index]?.id ?? index,
+    // Prefer the ResizeObserver's own box size: reading layout for every row
+    // that scrolls into view forces a synchronous reflow each time.
+    measureElement: (element, entry) => {
+      const box = entry?.borderBoxSize?.[0];
+      const size = box ? box.blockSize : element.getBoundingClientRect().height;
+      return size || ROW_HEIGHT;
+    },
+  });
+
+  const prevResetKey = useRef(resetKey);
+  useLayoutEffect(() => {
+    if (prevResetKey.current === resetKey) return;
+    prevResetKey.current = resetKey;
+    virtualizer.scrollToOffset(0);
+  }, [resetKey, virtualizer]);
+
+  return (
+    <div className="apps-list" role="list" aria-label={label} ref={listRef}>
+      <div
+        className="apps-list-inner"
+        style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
+      >
+        {virtualizer.getVirtualItems().map((row) => {
+          const app = apps[row.index];
+          if (!app) return null;
+          const expanded = app.id === expandedId;
+          return (
+            <div
+              key={row.key}
+              className="apps-row-slot"
+              role="listitem"
+              data-app-id={app.id}
+              aria-posinset={row.index + 1}
+              aria-setsize={apps.length}
+              ref={virtualizer.measureElement}
+              data-index={row.index}
+              style={{ transform: `translateY(${row.start}px)` }}
+            >
+              <AppRow
+                app={app}
+                expanded={expanded}
+                selection={selectedByApp[app.id] ?? EMPTY_SELECTION}
+                batchChecked={batchIds.has(app.id)}
+                feedback={rowFeedback.get(app.id) ?? null}
+                artifactReports={
+                  expanded ? artifactReports : EMPTY_ARTIFACT_REPORTS
+                }
+                quitting={quittingId === app.id}
+                {...rowProps}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 function AppsContent() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -1018,7 +1441,6 @@ function AppsContent() {
     null,
   );
   const platform = useAppStore((state) => state.platform);
-  const listRef = useRef<HTMLDivElement>(null);
   const revealLabel = useRevealLabel();
   const quickLookVisible = canQuickLook();
 
@@ -1046,6 +1468,11 @@ function AppsContent() {
   });
 
   const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+  const totalBytes = useMemo(
+    () => apps.reduce((sum, app) => sum + app.total_bytes, 0),
+    [apps],
+  );
+
   const hasLastUsedData = useMemo(
     () => apps.some((app) => Boolean(app.last_used && app.last_used > 0)),
     [apps],
@@ -1168,68 +1595,15 @@ function AppsContent() {
   }, [appsQuery.data]);
 
   const normalizedQuery = deferredSearch.trim().toLowerCase();
-  const visibleApps = useMemo(() => {
-    const now = Date.now() / 1000;
-    const filtered = apps.filter((app) => {
-      if (
-        normalizedQuery &&
-        !`${app.name} ${app.publisher ?? ""} ${app.id}`
-          .toLowerCase()
-          .includes(normalizedQuery)
-      ) {
-        return false;
-      }
-      if (filter === "large" && app.total_bytes <= LARGE_APP_BYTES) {
-        return false;
-      }
-      if (
-        filter === "unused" &&
-        (!app.last_used ||
-          app.last_used <= 0 ||
-          now - app.last_used <= UNUSED_SECONDS)
-      ) {
-        return false;
-      }
-      return true;
-    });
-    const lastUsed = (app: InstalledAppRecord) =>
-      app.last_used && app.last_used > 0
-        ? app.last_used
-        : Number.POSITIVE_INFINITY;
-    return filtered.sort((left, right) => {
-      if (sort === "name") return left.name.localeCompare(right.name, locale);
-      if (sort === "data") return right.data_bytes - left.data_bytes;
-      if (sort === "recent") return lastUsed(left) - lastUsed(right);
-      return right.total_bytes - left.total_bytes;
-    });
-  }, [apps, filter, locale, normalizedQuery, sort]);
-
-  // TanStack Virtual owns its subscriptions; the compiler cannot memoize its
-  // return value, and this component does not rely on that.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: visibleApps.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 8,
-    getItemKey: (index) => visibleApps[index]?.id ?? index,
-    measureElement: (element) =>
-      element.getBoundingClientRect().height || ROW_HEIGHT,
-  });
-
-  useEffect(() => {
-    virtualizer.scrollToOffset(0);
-  }, [filter, normalizedQuery, sort, virtualizer]);
+  const visibleApps = useMemo(
+    () => filterAndSortApps(apps, normalizedQuery, filter, sort, locale),
+    [apps, filter, locale, normalizedQuery, sort],
+  );
 
   useEffect(() => {
     if (!expandedId) return;
     if (!visibleApps.some((app) => app.id === expandedId)) setExpandedId(null);
   }, [expandedId, visibleApps]);
-
-  const totalBytes = useMemo(
-    () => apps.reduce((sum, app) => sum + app.total_bytes, 0),
-    [apps],
-  );
 
   const expandedApp = useMemo(
     () => apps.find((app) => app.id === expandedId) ?? null,
@@ -1286,18 +1660,39 @@ function AppsContent() {
     [reportArtifactRow, t],
   );
 
+  // Read through a ref so the callback stays stable and selecting a file in
+  // one drawer does not re-render every visible row.
+  const selectedByAppRef = useRef(selectedByApp);
+  useLayoutEffect(() => {
+    selectedByAppRef.current = selectedByApp;
+  }, [selectedByApp]);
+
   const openReview = useCallback(
     (app: InstalledAppRecord, mode: AppActionMode) => {
       if (app.running || app.protected) return;
-      const selection = selectedByApp[app.id] ?? EMPTY_SELECTION;
+      const selection = selectedByAppRef.current[app.id] ?? EMPTY_SELECTION;
       setReview({
         app,
         mode,
         selectedPathsB64: pathsForMode(app, selection, mode),
       });
     },
-    [selectedByApp],
+    [],
   );
+
+  const toggleBatch = useCallback((appId: string) => {
+    setBatchIds((current) => {
+      const next = new Set(current);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  }, []);
+
+  const quitApp = quitMutation.mutate;
+  const quittingId = quitMutation.isPending
+    ? (quitMutation.variables?.id ?? null)
+    : null;
 
   const openBatchReview = () => {
     if (batchApps.length === 0 || batchMutation.isPending) return;
@@ -1491,299 +1886,32 @@ function AppsContent() {
             />
           </div>
         ) : (
-          <div
-            className="apps-list"
-            role="list"
-            aria-label={t("apps.title")}
-            ref={listRef}
-          >
-            <div
-              className="apps-list-inner"
-              style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
-            >
-              {virtualizer.getVirtualItems().map((row) => {
-                const app = visibleApps[row.index];
-                if (!app) return null;
-                const expanded = app.id === expandedId;
-                const selection = selectedByApp[app.id] ?? EMPTY_SELECTION;
-                const lastUsed = lastUsedIso(app.last_used);
-                const sourceLabel =
-                  app.source !== "app_bundle"
-                    ? t(sourceKey[app.source] ?? "apps.sourceOther")
-                    : null;
-                const blockedReasons: string[] = [];
-                if (app.running)
-                  blockedReasons.push(
-                    t("apps.runningBlocked", { name: app.name }),
-                  );
-                if (app.protected)
-                  blockedReasons.push(t("apps.protectedBlocked"));
-                const blocked = blockedReasons.length > 0;
-                const blockedId = `apps-blocked-${app.id}`;
-                const sizePendingOnly =
-                  Boolean(app.sizes_pending) && app.total_bytes === 0;
-                const groups = artifactGroups(app.artifacts);
-                return (
-                  <div
-                    key={row.key}
-                    className="apps-row-slot"
-                    role="listitem"
-                    data-app-id={app.id}
-                    aria-posinset={row.index + 1}
-                    aria-setsize={visibleApps.length}
-                    ref={virtualizer.measureElement}
-                    data-index={row.index}
-                    style={{ transform: `translateY(${row.start}px)` }}
-                  >
-                    <div className={cn("apps-item", expanded && "is-open")}>
-                      <div className="apps-row">
-                        <label className="apps-row-check">
-                          <Checkbox
-                            checked={batchIds.has(app.id)}
-                            disabled={blocked}
-                            aria-label={t("apps.selectForBatch", {
-                              name: app.name,
-                            })}
-                            onChange={() =>
-                              setBatchIds((current) => {
-                                const next = new Set(current);
-                                if (next.has(app.id)) next.delete(app.id);
-                                else next.add(app.id);
-                                return next;
-                              })
-                            }
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="apps-row-main"
-                          aria-expanded={expanded}
-                          aria-controls={`apps-files-${app.id}`}
-                          aria-describedby={blocked ? blockedId : undefined}
-                          aria-label={t(
-                            expanded ? "apps.collapseRow" : "apps.expandRow",
-                            { name: app.name },
-                          )}
-                          onClick={() => toggleExpanded(app.id)}
-                        >
-                          <AppIcon appId={app.id} />
-                          <span className="apps-row-identity">
-                            <span className="apps-row-title">
-                              <span className="apps-row-name" dir="auto">
-                                {app.name}
-                              </span>
-                              {app.version ? (
-                                <span className="apps-row-version">
-                                  {app.version}
-                                </span>
-                              ) : null}
-                              {sourceLabel ? (
-                                <Tag tone="quiet">{sourceLabel}</Tag>
-                              ) : null}
-                              {app.running ? (
-                                <Tooltip
-                                  hint={t("apps.runningBlocked", {
-                                    name: app.name,
-                                  })}
-                                >
-                                  <Tag tone="warning">{t("apps.running")}</Tag>
-                                </Tooltip>
-                              ) : null}
-                              {app.protected ? (
-                                <Tooltip hint={t("apps.protectedBlocked")}>
-                                  <Tag tone="danger">{t("apps.protected")}</Tag>
-                                </Tooltip>
-                              ) : null}
-                            </span>
-                            <span className="apps-row-meta">
-                              {app.publisher ? (
-                                <span className="apps-row-publisher" dir="auto">
-                                  {app.publisher}
-                                </span>
-                              ) : null}
-                              <span className="apps-row-id" dir="ltr">
-                                {app.id}
-                              </span>
-                              <span>
-                                {lastUsed
-                                  ? t("apps.lastUsed", {
-                                      when: formatRelative(lastUsed, locale),
-                                    })
-                                  : t("apps.neverUsed")}
-                              </span>
-                              {blocked ? (
-                                <span className="sr-only" id={blockedId}>
-                                  {blockedReasons.join(" ")}
-                                </span>
-                              ) : null}
-                            </span>
-                          </span>
-                          <span className="apps-row-footprint">
-                            <span className="apps-row-total">
-                              {sizePendingOnly
-                                ? "—"
-                                : formatBytes(app.total_bytes, locale)}
-                            </span>
-                            <span className="apps-row-split">
-                              {sizePendingOnly
-                                ? t("apps.measuring")
-                                : t(
-                                    app.review_bytes > 0
-                                      ? "apps.footprintSplitReview"
-                                      : "apps.footprintSplit",
-                                    {
-                                      app: formatBytes(
-                                        app.bundle_bytes,
-                                        locale,
-                                      ),
-                                      data: formatBytes(app.data_bytes, locale),
-                                      review: formatBytes(
-                                        app.review_bytes,
-                                        locale,
-                                      ),
-                                    },
-                                  )}
-                            </span>
-                          </span>
-                          <DisclosureChevron
-                            className="apps-row-chevron"
-                            open={expanded}
-                          />
-                        </button>
-                        <div className="apps-row-actions">
-                          {app.running ? (
-                            <IconButton
-                              size="sm"
-                              disabled={quitMutation.isPending}
-                              onClick={() => quitMutation.mutate(app)}
-                              label={t("apps.quit")}
-                            >
-                              {quitMutation.isPending &&
-                              quitMutation.variables?.id === app.id ? (
-                                <Spinner size={12} />
-                              ) : (
-                                <PowerIcon />
-                              )}
-                            </IconButton>
-                          ) : null}
-                          <IconButton
-                            size="sm"
-                            disabled={blocked}
-                            aria-describedby={blocked ? blockedId : undefined}
-                            onClick={() => openReview(app, "reset")}
-                            label={t("apps.reset")}
-                          >
-                            <ArrowCounterClockwiseIcon />
-                          </IconButton>
-                          <IconButton
-                            size="sm"
-                            tone="danger"
-                            disabled={blocked}
-                            aria-describedby={blocked ? blockedId : undefined}
-                            onClick={() => openReview(app, "uninstall")}
-                            label={t("apps.uninstall")}
-                          >
-                            <TrashIcon />
-                          </IconButton>
-                        </div>
-                      </div>
-                      <RowFeedback
-                        feedback={appRows.items.get(app.id) ?? null}
-                        onDismiss={() => appRows.clear(app.id)}
-                      />
-                      <Collapse open={expanded}>
-                        <div
-                          className="apps-drawer"
-                          id={`apps-files-${app.id}`}
-                        >
-                          {groups.length === 0 ? (
-                            <p className="apps-drawer-note">
-                              {t("apps.noArtifacts")}
-                            </p>
-                          ) : (
-                            groups.map((group) => (
-                              <section
-                                className="apps-artifact-group"
-                                key={group.kind}
-                                aria-label={t(artifactKindKey[group.kind])}
-                              >
-                                <header className="apps-artifact-group-head">
-                                  <span className="micro-label">
-                                    {t(artifactKindKey[group.kind])}
-                                  </span>
-                                  <span className="apps-artifact-group-size">
-                                    {formatBytes(
-                                      group.artifacts.reduce(
-                                        (sum, artifact) =>
-                                          sum + artifact.allocated,
-                                        0,
-                                      ),
-                                      locale,
-                                    )}
-                                  </span>
-                                </header>
-                                {group.artifacts.map((artifact) => (
-                                  <Fragment
-                                    key={`${artifact.kind}-${artifact.path_b64}`}
-                                  >
-                                    <ArtifactRow
-                                      artifact={artifact}
-                                      checked={selection.has(artifact.path_b64)}
-                                      locked={artifact.kind === "bundle"}
-                                      locale={locale}
-                                      revealLabel={revealLabel}
-                                      showQuickLook={quickLookVisible}
-                                      onToggle={(pathB64) =>
-                                        toggleArtifact(app.id, pathB64)
-                                      }
-                                      onReveal={revealArtifact}
-                                      onQuickLook={quickLookArtifact}
-                                    />
-                                    <RowFeedback
-                                      feedback={
-                                        artifactReports.get(
-                                          artifact.path_b64,
-                                        ) ?? null
-                                      }
-                                      onDismiss={() =>
-                                        clearArtifactRow(artifact.path_b64)
-                                      }
-                                    />
-                                  </Fragment>
-                                ))}
-                              </section>
-                            ))
-                          )}
-                          {app.artifacts.some(
-                            (artifact) => artifact.kind === "bundle",
-                          ) ? (
-                            <div className="apps-drawer-footer">
-                              <p className="apps-drawer-note">
-                                <InfoIcon size={12} aria-hidden="true" />{" "}
-                                {t("apps.bundleLocked")}
-                              </p>
-                              {platform === "macos" &&
-                              !app.protected &&
-                              !app.running ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setSpaceToolsApp(app)}
-                                >
-                                  {t("apps.spaceTools")}
-                                </Button>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </div>
-                      </Collapse>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <AppsList
+            apps={visibleApps}
+            resetKey={`${filter}\u0000${sort}\u0000${normalizedQuery}`}
+            label={t("apps.title")}
+            expandedId={expandedId}
+            selectedByApp={selectedByApp}
+            batchIds={batchIds}
+            rowFeedback={appRows.items}
+            artifactReports={artifactReports}
+            quittingId={quittingId}
+            quitDisabled={quitMutation.isPending}
+            locale={locale}
+            revealLabel={revealLabel}
+            quickLookVisible={quickLookVisible}
+            spaceToolsAvailable={platform === "macos"}
+            onToggleExpanded={toggleExpanded}
+            onToggleBatch={toggleBatch}
+            onQuit={quitApp}
+            onOpenReview={openReview}
+            onDismissFeedback={appRows.clear}
+            onToggleArtifact={toggleArtifact}
+            onRevealArtifact={revealArtifact}
+            onQuickLookArtifact={quickLookArtifact}
+            onDismissArtifactFeedback={clearArtifactRow}
+            onSpaceTools={setSpaceToolsApp}
+          />
         )}
 
         <SectionFeedback className="apps-stale" anchor="apps.batch" />
