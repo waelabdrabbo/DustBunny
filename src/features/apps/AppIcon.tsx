@@ -41,7 +41,9 @@ export default function AppIcon({
           draggable={false}
         />
       ) : (
-        (fallback ?? <PackageIcon size={size === "lg" ? 20 : 18} />)
+        (fallback ?? (
+          <PackageIcon size={size === "lg" ? 20 : size === "sm" ? 14 : 16} />
+        ))
       )}
     </span>
   );

@@ -322,10 +322,23 @@ describe("DebloatPage", () => {
     expect(screen.getByText("Nothing is off")).toBeInTheDocument();
   });
 
-  it("states what stays on beside the detected system", async () => {
+  it("states what stays on inside the detected system popover", async () => {
+    const user = userEvent.setup();
     renderPage();
     const bar = await screen.findByLabelText("Detected system");
-    expect(bar).toHaveTextContent("Security, updates, and networking stay on");
+    expect(bar).not.toHaveTextContent(
+      "Security, updates, and networking stay on",
+    );
+
+    await user.click(
+      within(bar).getByRole("button", { name: "System capabilities" }),
+    );
+    const popover = await screen.findByRole("dialog", {
+      name: "System capabilities",
+    });
+    expect(popover).toHaveTextContent(
+      "Security, updates, and networking stay on",
+    );
   });
 
   it("keeps system capabilities behind one info button", async () => {

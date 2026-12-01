@@ -58,7 +58,7 @@ import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, { SelectionSummary } from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
@@ -73,7 +73,6 @@ import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Skeleton from "@/components/Skeleton";
 import DialogShell from "@/components/DialogShell";
 import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -184,6 +183,18 @@ function bundlePaths(app: InstalledAppRecord): Set<string> {
   );
 }
 
+function effectiveSelection(
+  app: InstalledAppRecord,
+  selection: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (selection.size > 0) return selection;
+  return new Set(
+    app.artifacts
+      .filter((artifact) => artifact.default_selected)
+      .map((artifact) => artifact.path_b64),
+  );
+}
+
 /**
  * Selected paths for one app action. Uninstall always carries the bundle so a
  * row can never be removed without the app itself; Reset never carries it.
@@ -194,7 +205,8 @@ function pathsForMode(
   mode: AppActionMode,
 ): string[] {
   const bundles = bundlePaths(app);
-  const paths = [...selection].filter(
+  const active = effectiveSelection(app, selection);
+  const paths = [...active].filter(
     (pathB64) => mode === "uninstall" || !bundles.has(pathB64),
   );
   if (mode === "uninstall") {
@@ -203,6 +215,25 @@ function pathsForMode(
     }
   }
   return paths;
+}
+
+function SelectedAppsSummary({
+  apps,
+  locale,
+}: {
+  apps: InstalledAppRecord[];
+  locale: string;
+}) {
+  return (
+    <SelectionSummary
+      locale={locale}
+      items={apps.map((app) => ({
+        id: app.id,
+        name: app.name,
+        icon: <AppIcon appId={app.id} size="sm" />,
+      }))}
+    />
+  );
 }
 
 interface BatchReviewEntry {
@@ -294,7 +325,7 @@ function ArtifactRow({
     >
       <label className="apps-artifact-check">
         <Checkbox
-          checked={locked || checked}
+          checked={checked}
           disabled={locked}
           onChange={() => onToggle(artifact.path_b64)}
           aria-label={t("apps.selectArtifact", { name })}
@@ -1113,6 +1144,7 @@ const AppRow = memo(function AppRow({
         <label className="apps-row-check">
           <Checkbox
             checked={batchChecked}
+            indeterminate={!batchChecked && selection.size > 0}
             disabled={blocked}
             aria-label={t("apps.selectForBatch", { name: app.name })}
             onChange={() => onToggleBatch(app.id)}
@@ -1351,6 +1383,8 @@ const AppsList = memo(function AppsList({
     count: apps.length,
     getScrollElement: () => listRef.current,
     estimateSize: () => ROW_HEIGHT,
+    gap: 2,
+    paddingEnd: 8,
     overscan: 6,
     getItemKey: (index) => apps[index]?.id ?? index,
     // Prefer the ResizeObserver's own box size: reading layout for every row
@@ -1358,7 +1392,7 @@ const AppsList = memo(function AppsList({
     measureElement: (element, entry) => {
       const box = entry?.borderBoxSize?.[0];
       const size = box ? box.blockSize : element.getBoundingClientRect().height;
-      return size || ROW_HEIGHT;
+      return size ? Math.round(size) : ROW_HEIGHT;
     },
   });
 
@@ -1552,9 +1586,14 @@ function AppsContent() {
     onSettled: () => {
       void api.setBusy?.(false)?.catch(() => {});
     },
-    onSuccess: (summary) => {
+    onSuccess: (summary, { targets }) => {
       setBatchReviewOpen(false);
       setBatchIds(new Set());
+      setSelectedByApp((current) => {
+        const next = { ...current };
+        for (const target of targets) delete next[target.id];
+        return next;
+      });
       setResultSummary({
         title: t("apps.batchDoneTitle", {
           count: summary.count,
@@ -1574,24 +1613,6 @@ function AppsContent() {
     },
     onError: () => {},
   });
-
-  useEffect(() => {
-    if (!appsQuery.data) return;
-    setSelectedByApp((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const entry of appsQuery.data) {
-        if (next[entry.id]) continue;
-        next[entry.id] = new Set(
-          entry.artifacts
-            .filter((artifact) => artifact.default_selected)
-            .map((artifact) => artifact.path_b64),
-        );
-        changed = true;
-      }
-      return changed ? next : current;
-    });
-  }, [appsQuery.data]);
 
   const normalizedQuery = deferredSearch.trim().toLowerCase();
   const visibleApps = useMemo(
@@ -1659,12 +1680,16 @@ function AppsContent() {
     [reportArtifactRow, t],
   );
 
-  // Read through a ref so the callback stays stable and selecting a file in
-  // one drawer does not re-render every visible row.
+  // Read through refs so callbacks stay stable and selecting a file or app
+  // does not re-render every visible row.
   const selectedByAppRef = useRef(selectedByApp);
+  const appsRef = useRef(apps);
+  const batchIdsRef = useRef(batchIds);
   useLayoutEffect(() => {
     selectedByAppRef.current = selectedByApp;
-  }, [selectedByApp]);
+    appsRef.current = apps;
+    batchIdsRef.current = batchIds;
+  }, [apps, batchIds, selectedByApp]);
 
   const openReview = useCallback(
     (app: InstalledAppRecord, mode: AppActionMode) => {
@@ -1680,10 +1705,21 @@ function AppsContent() {
   );
 
   const toggleBatch = useCallback((appId: string) => {
+    const selecting = !batchIdsRef.current.has(appId);
     setBatchIds((current) => {
       const next = new Set(current);
-      if (next.has(appId)) next.delete(appId);
-      else next.add(appId);
+      if (selecting) next.add(appId);
+      else next.delete(appId);
+      return next;
+    });
+    const app = appsRef.current.find((entry) => entry.id === appId);
+    setSelectedByApp((current) => {
+      const next = { ...current };
+      if (selecting && app) {
+        next[appId] = new Set(pathsForMode(app, EMPTY_SELECTION, "uninstall"));
+      } else {
+        delete next[appId];
+      }
       return next;
     });
   }, []);
@@ -1770,9 +1806,6 @@ function AppsContent() {
           aria-busy="true"
         >
           {toolbar}
-          <p className="apps-summary" aria-hidden="true">
-            <Skeleton width={168} height={10} />
-          </p>
           <div className="apps-list">
             <LoadingState
               className="apps-skeleton"
@@ -1832,20 +1865,6 @@ function AppsContent() {
     <div className="apps-view">
       <section className="apps-panel" aria-label={t("apps.title")}>
         {toolbar}
-        <p className="apps-summary">
-          <span>
-            {t("apps.summary", {
-              count: formatCount(apps.length, locale),
-              size: formatBytes(totalBytes, locale),
-            })}
-          </span>
-          {anySizing ? (
-            <span className="apps-summary-measuring">
-              <Spinner size={12} />
-              <span>{t("apps.measuring")}</span>
-            </span>
-          ) : null}
-        </p>
 
         {appsQuery.isRefetchError ? (
           <Notice
@@ -1919,31 +1938,35 @@ function AppsContent() {
           className="apps-footer"
           density="compact"
           label={
-            batchApps.length > 0
-              ? t("apps.batchSelected", {
-                  count: batchApps.length,
-                  formatted: formatCount(batchApps.length, locale),
+            batchApps.length > 0 ||
+            (expandedApp && selectedArtifacts.length > 0)
+              ? undefined
+              : t("apps.appCount", {
+                  count: apps.length,
+                  formatted: formatCount(apps.length, locale),
                 })
-              : expandedApp
-                ? t("apps.footerSelected", {
-                    count: formatCount(selectedArtifacts.length, locale),
-                  })
-                : undefined
           }
           value={
             batchApps.length > 0
               ? formatBytes(batchTotalBytes, locale)
-              : expandedApp
+              : expandedApp && selectedArtifacts.length > 0
                 ? formatBytes(selectedBytes, locale)
-                : undefined
+                : formatBytes(totalBytes, locale)
           }
           hint={
-            batchApps.length > 0 ? undefined : !expandedApp ? (
-              t("apps.footerIdle")
-            ) : selectedArtifacts.length === 0 ? (
+            batchApps.length > 0 ? (
+              <SelectedAppsSummary apps={batchApps} locale={locale} />
+            ) : expandedApp && selectedArtifacts.length > 0 ? (
+              <SelectedAppsSummary apps={[expandedApp]} locale={locale} />
+            ) : expandedApp ? (
               t("apps.footerHint")
+            ) : anySizing ? (
+              <span className="apps-summary-measuring">
+                <Spinner size={12} />
+                <span>{t("apps.measuring")}</span>
+              </span>
             ) : (
-              <span dir="auto">{expandedApp.name}</span>
+              t("apps.footerIdle")
             )
           }
         >
@@ -1954,7 +1977,15 @@ function AppsContent() {
                 size="sm"
                 variant="ghost"
                 disabled={batchMutation.isPending}
-                onClick={() => setBatchIds(new Set())}
+                onClick={() => {
+                  const cleared = batchIdsRef.current;
+                  setBatchIds(new Set());
+                  setSelectedByApp((current) => {
+                    const next = { ...current };
+                    for (const id of cleared) delete next[id];
+                    return next;
+                  });
+                }}
               >
                 {t("common.clear")}
               </Button>
@@ -1968,8 +1999,23 @@ function AppsContent() {
                 {t("apps.batchUninstall")}
               </Button>
             </>
-          ) : expandedApp ? (
+          ) : expandedApp && selectedArtifacts.length > 0 ? (
             <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setSelectedByApp((current) => {
+                    if (!(expandedApp.id in current)) return current;
+                    const next = { ...current };
+                    delete next[expandedApp.id];
+                    return next;
+                  })
+                }
+              >
+                {t("common.clear")}
+              </Button>
               <Button
                 type="button"
                 size="sm"

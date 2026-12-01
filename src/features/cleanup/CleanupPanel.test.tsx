@@ -1573,12 +1573,14 @@ describe("CleanupPanel result", () => {
     await user.click(selectAll);
     expect(selectAll).toBeDisabled();
     expect(deselectAll).toBeEnabled();
-    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    const bar = document.querySelector(".selection-bar") as HTMLElement;
+    expect(within(bar).getByText("archive-a.mov")).toBeInTheDocument();
+    expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
 
     await user.click(deselectAll);
     expect(selectAll).toBeEnabled();
     expect(deselectAll).toBeDisabled();
-    expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
+    expect(within(bar).queryByText("archive-a.mov")).not.toBeInTheDocument();
     expect(
       screen.getByText("Select at least one item to review."),
     ).toBeInTheDocument();

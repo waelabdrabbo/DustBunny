@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  FolderOpenIcon,
   HardDriveIcon,
   LaptopIcon,
   StopIcon,
@@ -15,7 +14,6 @@ import {
   formatBytes,
   formatCount,
   formatDuration,
-  formatRelative,
   formatSpeed,
 } from "@/lib/format";
 import Page from "@/app/Page";
@@ -29,7 +27,6 @@ import BrandIllustration from "@/components/BrandIllustration";
 import ProgressBar from "@/components/ProgressBar";
 import Button from "@/components/Button";
 import Chip from "@/components/Chip";
-import IconButton from "@/components/IconButton";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -82,7 +79,6 @@ export default function CleanupPage() {
   const sweepStage =
     phase === "idle" || phase === "scanning" || phase === "analyzing";
   const sweepAnimated = phase === "scanning" || phase === "analyzing";
-  const hasItems = (cleanup.data?.items.length ?? 0) > 0;
   const startLabel = infoLoading
     ? t("common.loading")
     : busy
@@ -99,40 +95,18 @@ export default function CleanupPage() {
         <PageHeader
           title={t("cleanup.title")}
           actions={
-            <>
-              {tab === "smart" && results && scanId ? (
-                <>
-                  <Button
-                    variant={hasItems ? "ghost" : "primary"}
-                    disabled={busy}
-                    loading={busy}
-                    onClick={rescan}
-                  >
-                    {t("scan.rescan")}
-                  </Button>
-                  <IconButton
-                    type="button"
-                    disabled={busy}
-                    onClick={pickAndStart}
-                    label={t("common.chooseFolder")}
-                  >
-                    <FolderOpenIcon />
-                  </IconButton>
-                </>
-              ) : null}
-              {phase !== "unavailable" ? (
-                <SegmentedControl
-                  label={t("cleanup.viewSwitcherLabel")}
-                  value={tab}
-                  onChange={setTab}
-                  options={[
-                    { value: "smart", label: t("cleanup.tabSmart") },
-                    { value: "domains", label: t("cleanup.tabDomains") },
-                    { value: "automation", label: t("cleanup.tabAutomation") },
-                  ]}
-                />
-              ) : null}
-            </>
+            phase !== "unavailable" ? (
+              <SegmentedControl
+                label={t("cleanup.viewSwitcherLabel")}
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: "smart", label: t("cleanup.tabSmart") },
+                  { value: "domains", label: t("cleanup.tabDomains") },
+                  { value: "automation", label: t("cleanup.tabAutomation") },
+                ]}
+              />
+            ) : null
           }
         />
       }
@@ -413,37 +387,21 @@ export default function CleanupPage() {
       ) : null}
 
       {smart && results && scanId && summary ? (
-        <>
-          <p className="cleanup-result-meta">
-            <Tooltip value={rootPath}>
-              <span
-                tabIndex={0}
-                className="cleanup-result-scope"
-                dir={
-                  singleRoot && !(homeDir && singleRoot === homeDir)
-                    ? "ltr"
-                    : undefined
-                }
-              >
-                {scope}
-              </span>
-            </Tooltip>
-            <span aria-hidden="true">·</span>
-            <span>
-              {t("cleanup.scannedWhen", {
-                when: formatRelative(summary.created_at, locale),
-              })}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {t("cleanup.scannedFiles", {
-                count: summary.totals.files,
-                formatted: formatCount(summary.totals.files, locale),
-              })}
-            </span>
-          </p>
-          <CleanupPanel scanId={scanId} />
-        </>
+        <CleanupPanel
+          scanId={scanId}
+          scanContext={{
+            scope,
+            rootPath,
+            customRoot: Boolean(
+              singleRoot && !(homeDir && singleRoot === homeDir),
+            ),
+            scannedAt: summary.created_at,
+            totalFiles: summary.totals.files,
+            busy,
+            onRescan: rescan,
+            onChooseFolder: pickAndStart,
+          }}
+        />
       ) : null}
     </Page>
   );

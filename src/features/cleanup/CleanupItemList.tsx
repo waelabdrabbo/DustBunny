@@ -85,6 +85,8 @@ export default function CleanupItemList({
     count: rows.length,
     getScrollElement: () => containerRef.current,
     estimateSize: () => ROW_HEIGHT,
+    gap: 2,
+    paddingEnd: 8,
     overscan: 10,
     getItemKey: (index) => {
       const row = rows[index];

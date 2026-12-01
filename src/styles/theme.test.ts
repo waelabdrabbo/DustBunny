@@ -74,6 +74,7 @@ const required = [
   "--negative-ink",
   "--negative-soft",
   "--row-hover",
+  "--row-expanded",
   "--hover-overlay",
   "--press-overlay",
   "--warning",

@@ -6892,7 +6892,6 @@ export async function rtlSuite(page) {
     const appsRtl = await page.evaluate(`(function(){
       var drawer = document.querySelector('.motion-collapse[data-state="open"] .apps-drawer');
       var row = document.querySelector('.apps-row');
-      var summary = document.querySelector('.apps-summary');
       var title = document.querySelector('.apps-page .page-head h1');
       var paths = Array.prototype.slice.call(document.querySelectorAll('.apps-artifact-path'));
       var footer = document.querySelector('.apps-footer');
@@ -6902,7 +6901,7 @@ export async function rtlSuite(page) {
       return {
         dir: document.documentElement.dir,
         overflowX: document.documentElement.scrollWidth - innerWidth,
-        summary: summary ? summary.textContent.trim() : null,
+        summary: footer ? footer.textContent.trim() : null,
         title: title ? title.textContent.trim() : null,
         pathDirs: paths.map(function(path){ return path.getAttribute('dir'); }),
         insideRow:
@@ -9390,30 +9389,22 @@ export async function debloatSuite(page) {
   const restore = await page.evaluate(
     `({ w: window.outerWidth, h: window.outerHeight })`,
   );
-  const metaBar = {};
+  const railFoot = {};
   for (const width of [1440, 1024]) {
     await setWindowSize(page, width, 900);
     await goRoute(page, "#/debloat", ".debloat-page");
-    await page.waitForSelector(".debloat-meta-bar", 6000).catch(() => {});
+    await page.waitForSelector(".debloat-rail-foot", 6000).catch(() => {});
     await sleep(250);
-    metaBar[width] = await page.evaluate(`(function(){
-      var bar = document.querySelector('.debloat-meta-bar');
-      var version = bar && bar.querySelector('.debloat-meta-version');
-      var guard = bar && bar.querySelector('.debloat-meta-guard');
-      var trigger = bar && bar.querySelector('.debloat-capabilities-trigger');
-      if (!bar || !version || !guard || !trigger) return null;
-      var mid = function (r) { return r.top + r.height / 2; };
-      var b = bar.getBoundingClientRect();
-      var v = version.getBoundingClientRect();
-      var g = guard.getBoundingClientRect();
-      var t = trigger.getBoundingClientRect();
+    railFoot[width] = await page.evaluate(`(function(){
+      var rail = document.querySelector('.debloat-rail');
+      var foot = rail && rail.querySelector('.debloat-rail-foot');
+      var trigger = foot && foot.querySelector('.debloat-capabilities-trigger');
+      if (!rail || !foot || !trigger) return null;
       return {
-        barHeight: Math.round(b.height),
-        guardBesideVersion: Math.abs(mid(g) - mid(v)) <= 2 && g.left >= v.right,
-        triggerOnRow: Math.abs(mid(t) - mid(v)) <= 2,
-        triggerEnd: Math.round(b.right - t.right),
+        floatingBar: !!document.querySelector('.debloat-meta-bar'),
+        inRail: rail.contains(foot),
         triggerName: trigger.getAttribute('aria-label'),
-        inlineCapabilities: bar.querySelectorAll('.debloat-capability').length
+        inlineCapabilities: foot.querySelectorAll('.debloat-capability').length
       };
     })()`);
   }
@@ -9425,6 +9416,8 @@ export async function debloatSuite(page) {
     var pop = document.querySelector('.debloat-capabilities-popover');
     if (!pop) return null;
     return {
+      hasVersion: !!pop.querySelector('.debloat-meta-version'),
+      hasGuard: !!pop.querySelector('.debloat-meta-guard'),
       items: pop.querySelectorAll('.debloat-capability').length,
       details: pop.querySelectorAll('.debloat-capability-detail').length
     };
@@ -9435,24 +9428,25 @@ export async function debloatSuite(page) {
     check(
       "debloat.meta-bar",
       [1440, 1024].every((width) => {
-        const m = metaBar[width];
+        const m = railFoot[width];
         return (
           m != null &&
-          m.guardBesideVersion &&
-          m.triggerOnRow &&
-          Math.abs(m.triggerEnd) <= 1 &&
+          !m.floatingBar &&
+          m.inRail &&
           Boolean(m.triggerName) &&
           m.inlineCapabilities === 0
         );
       }) &&
         capabilityPopover != null &&
+        capabilityPopover.hasVersion &&
+        capabilityPopover.hasGuard &&
         capabilityPopover.items >= 2,
       {
         phase: 5,
         expected:
-          "one row at 1440 and 1024: the safety line beside the OS version and a single named info button at the end, whose popover lists the capabilities",
-        actual: { metaBar, capabilityPopover },
-        selector: ".debloat-meta-bar",
+          "no floating meta bar above the panes; OS identity and info button live in the rail footer at 1440 and 1024, and the popover lists version, safety line and capabilities",
+        actual: { railFoot, capabilityPopover },
+        selector: ".debloat-rail-foot",
         target: "src/features/debloat/DebloatPage.tsx",
       },
     ),
@@ -9704,7 +9698,7 @@ export async function appsSuite(page) {
     const list = await page.evaluate(`(function(){
       var panel = document.querySelector('.apps-view');
       var rows = document.querySelectorAll('.apps-row');
-      var summary = document.querySelector('.apps-summary');
+      var summary = document.querySelector('.apps-footer .selection-bar-figure');
       var heading = document.querySelector('.apps-page .page-head h1');
       var railActive = document.querySelector('.rail-link.is-active[href="#/apps"]');
       var search = document.querySelector('.cleanup-search input');
@@ -9824,7 +9818,7 @@ export async function appsSuite(page) {
         "apps.drawer",
         drawer.open &&
           drawer.checks > 0 &&
-          drawer.selected > 0 &&
+          drawer.selected === 0 &&
           drawer.paths > 0 &&
           drawer.pathDirs.every((dir) => dir === "ltr") &&
           drawer.insideRow &&
@@ -9833,7 +9827,7 @@ export async function appsSuite(page) {
         {
           phase: 5,
           expected:
-            "expanded drawer lists selectable artifacts with ltr paths, fits its row, and keeps the footer pinned",
+            "expanded drawer lists selectable artifacts starting unchecked with ltr paths, fits its row, and keeps the footer pinned",
           actual: drawer,
           selector: ".apps-drawer",
           target: "src/features/apps/AppsPage.tsx",

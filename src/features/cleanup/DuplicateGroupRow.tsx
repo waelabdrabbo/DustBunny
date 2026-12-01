@@ -656,6 +656,8 @@ export default function DuplicateGroupList({
     count: groups.length,
     getScrollElement: () => containerRef.current,
     estimateSize: () => GROUP_ROW_HEIGHT,
+    gap: 2,
+    paddingEnd: 8,
     overscan: 6,
     getItemKey: (index) => groups[index]?.group_id ?? index,
   });

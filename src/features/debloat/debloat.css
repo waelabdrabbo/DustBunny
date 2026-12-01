@@ -12,14 +12,20 @@
   margin-block-start: var(--debloat-gap);
 }
 
-.debloat-meta-bar {
+.debloat-capabilities-popover {
+  inline-size: 320px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
+  z-index: var(--z-popover);
+}
+
+.debloat-capabilities-head {
   display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5) var(--space-2-5);
-  color: var(--muted);
-  font-size: var(--fs-meta);
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-block-end: var(--space-3);
 }
 
 .debloat-meta-os {
@@ -27,6 +33,7 @@
   align-items: center;
   gap: var(--space-1-5);
   color: var(--text);
+  font-size: var(--fs-meta);
 }
 
 .debloat-meta-os svg {
@@ -38,36 +45,28 @@
   font-weight: var(--fw-semibold);
 }
 
-.debloat-meta-sep {
-  color: var(--border-strong);
-}
-
 .debloat-meta-version {
+  color: var(--muted);
+  font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
 }
 
 .debloat-meta-guard {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text-soft);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
 }
 
 .debloat-meta-guard svg {
   flex: 0 0 auto;
-}
-
-.debloat-capabilities-trigger {
-  margin-inline-start: auto;
-}
-
-.debloat-capabilities-popover {
-  inline-size: 320px;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-soft);
-  z-index: var(--z-popover);
+  color: var(--positive);
 }
 
 .debloat-capabilities {
@@ -165,7 +164,7 @@
 
 .debloat-layout {
   display: grid;
-  grid-template-columns: clamp(256px, 22vw, 288px) minmax(0, 1fr);
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--pane-gap);
   align-items: stretch;
@@ -520,7 +519,7 @@
 }
 
 .debloat-tweak.is-expanded {
-  background: var(--surface-sunken);
+  background: var(--row-expanded);
 }
 
 .debloat-switch-slot {

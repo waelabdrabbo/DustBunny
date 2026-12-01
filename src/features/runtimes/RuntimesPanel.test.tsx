@@ -354,7 +354,7 @@ describe("RuntimesPanel", () => {
     ).toBe(false);
   });
 
-  it("flags Docker volumes as risky and leaves them unselected", async () => {
+  it("flags Docker volumes as risky and starts with nothing selected", async () => {
     const user = userEvent.setup();
     renderPanel();
     await expandGroup(user, /Docker/);
@@ -365,7 +365,7 @@ describe("RuntimesPanel", () => {
     const row = volumes.closest("li")!;
     expect(within(row).getByText("Risky")).toBeTruthy();
     const cache = screen.getByRole("checkbox", { name: "Select Build cache" });
-    expect((cache as HTMLInputElement).checked).toBe(true);
+    expect((cache as HTMLInputElement).checked).toBe(false);
     expect(
       screen.getByText(
         "Podman is not running. Start it to see what can be reclaimed.",
@@ -412,6 +412,10 @@ describe("RuntimesPanel", () => {
     apiMock.runtimesPlan.mockResolvedValue(plan);
     apiMock.runtimesExecute.mockResolvedValue(result);
     renderPanel();
+    await expandGroup(user, /Docker/);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Build cache" }),
+    );
     const review = await screen.findByRole("button", {
       name: "Review cleanup",
     });
@@ -455,6 +459,9 @@ describe("RuntimesPanel", () => {
     renderPanel();
     await screen.findByRole("region", { name: "Local AI models" });
     await expandGroup(user, /Docker/);
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select Build cache" }),
+    );
     expect(screen.getByText("Measuring store sizes…")).toBeTruthy();
     const review = screen.getByRole("button", { name: "Review cleanup" });
     expect((review as HTMLButtonElement).disabled).toBe(true);

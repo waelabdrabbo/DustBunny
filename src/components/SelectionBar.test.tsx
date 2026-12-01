@@ -1,7 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import "@/i18n";
 import Button from "./Button";
-import SelectionBar from "./SelectionBar";
+import SelectionBar, {
+  SelectionSummary,
+  SelectionSummaryMark,
+} from "./SelectionBar";
 
 describe("SelectionBar", () => {
   it("shows a live count, figure and actions", () => {
@@ -78,5 +82,41 @@ describe("SelectionBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Restoring… 2 of 4");
     expect(screen.queryByText("2 pending changes")).toBeNull();
     expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  });
+
+  it("summarizes selected items with all icons and the first two names", () => {
+    render(
+      <SelectionBar
+        value="4.2 GB"
+        hint={
+          <SelectionSummary
+            locale="en"
+            items={[
+              {
+                id: "a",
+                name: "Alpha",
+                icon: <SelectionSummaryMark>A</SelectionSummaryMark>,
+              },
+              {
+                id: "b",
+                name: "Beta",
+                icon: <SelectionSummaryMark>B</SelectionSummaryMark>,
+              },
+              {
+                id: "c",
+                name: "Gamma",
+                icon: <SelectionSummaryMark>G</SelectionSummaryMark>,
+              },
+            ]}
+          />
+        }
+      />,
+    );
+
+    expect(screen.getByText("Alpha, Beta")).toBeInTheDocument();
+    expect(screen.getByText(/\+.*1.*more/)).toBeInTheDocument();
+    expect(
+      document.querySelectorAll(".selection-bar-summary-mark"),
+    ).toHaveLength(3);
   });
 });

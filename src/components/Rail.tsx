@@ -70,3 +70,29 @@ export function RailHead({
     </div>
   );
 }
+
+interface RailFooterProps {
+  /** Scope, freshness, or environment context pinned to the start side. */
+  children: ReactNode;
+  /** Quiet rail-scoped controls pinned to the end side. */
+  actions?: ReactNode;
+  className?: string;
+  "aria-label"?: string;
+}
+
+/** A quiet pinned footer at the base of a rail for scope or environment context. */
+export function RailFooter({
+  children,
+  actions,
+  className,
+  "aria-label": ariaLabel,
+}: RailFooterProps) {
+  return (
+    <div className={cn("rail-panel-foot", className)} aria-label={ariaLabel}>
+      <div className="rail-panel-foot-copy">{children}</div>
+      {actions ? (
+        <div className="rail-panel-foot-actions">{actions}</div>
+      ) : null}
+    </div>
+  );
+}

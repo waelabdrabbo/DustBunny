@@ -37,6 +37,7 @@ import {
   compactPath,
   formatBytes,
   formatCount,
+  formatRelative,
   ltr,
   pluralize,
 } from "@/lib/format";
@@ -50,7 +51,10 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import EmptyState from "@/components/EmptyState";
 import SectionFeedback from "@/components/SectionFeedback";
 import SearchField from "@/components/SearchField";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, {
+  SelectionSummary,
+  SelectionSummaryMark,
+} from "@/components/SelectionBar";
 import Notice from "@/components/Notice";
 import Tag from "@/components/Tag";
 import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
@@ -97,7 +101,7 @@ import DialogActions from "@/components/DialogActions";
 import SegmentedControl from "@/components/SegmentedControl";
 import InlineLoading from "@/components/InlineLoading";
 import ProgressBar from "@/components/ProgressBar";
-import Rail, { RailHead } from "@/components/Rail";
+import Rail, { RailFooter, RailHead } from "@/components/Rail";
 import {
   DeleteModeField,
   ReviewItemsSummary,
@@ -109,8 +113,20 @@ import {
 } from "@/components/Review";
 import RowMark from "@/components/RowMark";
 import Toolbar from "@/components/Toolbar";
+export interface CleanupScanContext {
+  scope: string;
+  rootPath: string;
+  customRoot: boolean;
+  scannedAt: string | null;
+  totalFiles: number;
+  busy: boolean;
+  onRescan: () => void;
+  onChooseFolder: () => void;
+}
+
 interface Props {
   scanId: string;
+  scanContext?: CleanupScanContext;
 }
 
 const categoryOrder: CleanupCategory[] = [
@@ -271,7 +287,7 @@ function pickDefaultCategory(
   );
 }
 
-export default function CleanupPanel({ scanId }: Props) {
+export default function CleanupPanel({ scanId, scanContext }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const revealLabel = useRevealLabel();
@@ -1575,10 +1591,35 @@ export default function CleanupPanel({ scanId }: Props) {
           level={2}
           title={t("cleanup.emptyTitle")}
           body={t("cleanup.emptyBody")}
+          action={
+            scanContext
+              ? {
+                  label: t("scan.rescan"),
+                  primary: true,
+                  disabled: scanContext.busy,
+                  loading: scanContext.busy,
+                  onClick: scanContext.onRescan,
+                }
+              : undefined
+          }
+          secondaryAction={
+            scanContext
+              ? {
+                  label: t("common.chooseFolder"),
+                  disabled: scanContext.busy,
+                  onClick: scanContext.onChooseFolder,
+                }
+              : undefined
+          }
         />
       </CleanupFrame>
     );
   }
+
+  const itemsCaption = t(
+    pluralize(items.length, "cleanup.itemCountOne", "cleanup.itemCountMany"),
+    { count: formatCount(items.length, locale) },
+  );
 
   return (
     <div className="cleanup-workspace">
@@ -1631,14 +1672,20 @@ export default function CleanupPanel({ scanId }: Props) {
               </>
             }
             value={formatBytes(totalBytes, locale)}
-            caption={t(
-              pluralize(
-                items.length,
-                "cleanup.itemCountOne",
-                "cleanup.itemCountMany",
-              ),
-              { count: formatCount(items.length, locale) },
-            )}
+            caption={
+              scanContext ? (
+                <>
+                  {itemsCaption}
+                  {" · "}
+                  {t("cleanup.scannedFiles", {
+                    count: scanContext.totalFiles,
+                    formatted: formatCount(scanContext.totalFiles, locale),
+                  })}
+                </>
+              ) : (
+                itemsCaption
+              )
+            }
           />
           <div className="cleanup-rail-list">
             {categoryOrder
@@ -1689,6 +1736,47 @@ export default function CleanupPanel({ scanId }: Props) {
                 );
               })}
           </div>
+          {scanContext ? (
+            <RailFooter
+              actions={
+                <>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    disabled={scanContext.busy}
+                    onClick={scanContext.onChooseFolder}
+                    label={t("common.chooseFolder")}
+                  >
+                    <FolderOpenIcon />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    disabled={scanContext.busy}
+                    onClick={scanContext.onRescan}
+                    label={t("scan.rescan")}
+                  >
+                    <ArrowClockwiseIcon
+                      className={scanContext.busy ? "spin" : undefined}
+                    />
+                  </IconButton>
+                </>
+              }
+            >
+              <Tooltip value={scanContext.rootPath}>
+                <span className="rail-panel-foot-title" tabIndex={0}>
+                  <span dir={scanContext.customRoot ? "ltr" : undefined}>
+                    {scanContext.scope}
+                  </span>
+                </span>
+              </Tooltip>
+              <span className="rail-panel-foot-meta">
+                {t("cleanup.scannedWhen", {
+                  when: formatRelative(scanContext.scannedAt, locale),
+                })}
+              </span>
+            </RailFooter>
+          ) : null}
         </Rail>
 
         <section className="cleanup-ledger">
@@ -2192,11 +2280,6 @@ export default function CleanupPanel({ scanId }: Props) {
             !hideGenericListForTrash &&
             (category !== "duplicates" || duplicateData)) ? (
             <SelectionBar
-              label={
-                selectedItems.length > 0
-                  ? t("cleanup.selectedCount", { count: selectedItems.length })
-                  : undefined
-              }
               value={
                 selectedItems.length > 0
                   ? formatBytes(selectedBytes, locale)
@@ -2205,9 +2288,28 @@ export default function CleanupPanel({ scanId }: Props) {
               hint={
                 selectedItems.length === 0 ? (
                   t("cleanup.selectHint")
-                ) : category === "cloud_local_copies" ? (
-                  <Tag tone="quiet">{t("reclaim.keepsCloudCopy")}</Tag>
-                ) : undefined
+                ) : (
+                  <span className="selection-bar-hint-row">
+                    <SelectionSummary
+                      locale={locale}
+                      items={selectedItems.map((item) => {
+                        const Icon = categoryIcon[item.category];
+                        return {
+                          id: String(item.node_id),
+                          name: item.name,
+                          icon: (
+                            <SelectionSummaryMark>
+                              <Icon size={12} />
+                            </SelectionSummaryMark>
+                          ),
+                        };
+                      })}
+                    />
+                    {category === "cloud_local_copies" ? (
+                      <Tag tone="quiet">{t("reclaim.keepsCloudCopy")}</Tag>
+                    ) : null}
+                  </span>
+                )
               }
             >
               {selectedItems.length > 0 ? (

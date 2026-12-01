@@ -32,6 +32,7 @@ import {
   formatBytes,
   formatCount,
   formatRelative,
+  pluralize,
 } from "@/lib/format";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { domainCleanersQuery } from "./domainCleanersQuery";
@@ -68,7 +69,10 @@ import SectionFeedback from "@/components/SectionFeedback";
 import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, {
+  SelectionSummary,
+  SelectionSummaryMark,
+} from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
 import Skeleton from "@/components/Skeleton";
 import Spinner from "@/components/Spinner";
@@ -179,6 +183,14 @@ export function DomainCleanersView() {
     [selectedItems],
   );
 
+  const selectedGroups = useMemo(() => {
+    const seen = new Map<string, DomainCleanerItem>();
+    for (const item of selectedItems) {
+      if (!seen.has(item.group)) seen.set(item.group, item);
+    }
+    return Array.from(seen.entries());
+  }, [selectedItems]);
+
   const toggleItem = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -235,6 +247,7 @@ export function DomainCleanersView() {
 
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
+  const allDomainItems = scan.data?.items ?? [];
   const totalDomainBytes = useMemo(
     () => (scan.data?.items ?? []).reduce((sum, item) => sum + item.bytes, 0),
     [scan.data?.items],
@@ -590,14 +603,14 @@ export function DomainCleanersView() {
                           <AppIcon
                             appId={browserApp?.id ?? null}
                             size="md"
-                            fallback={<GroupIcon size={18} />}
+                            fallback={<GroupIcon size={16} />}
                           />
                         ) : (
                           <span
                             className="pro-cleanup-group-mark"
                             aria-hidden="true"
                           >
-                            <GroupIcon size={18} />
+                            <GroupIcon size={16} />
                           </span>
                         )}
                         <span className="pro-cleanup-group-copy">
@@ -792,16 +805,58 @@ export function DomainCleanersView() {
           className="pro-cleanup-footer"
           label={
             selectedItems.length > 0
-              ? t("cleanup.selectedCount", { count: selectedItems.length })
-              : undefined
+              ? undefined
+              : allDomainItems.length > 0
+                ? t(
+                    pluralize(
+                      allDomainItems.length,
+                      "cleanup.itemCountOne",
+                      "cleanup.itemCountMany",
+                    ),
+                    { count: formatCount(allDomainItems.length, locale) },
+                  )
+                : undefined
           }
           value={
             selectedItems.length > 0
               ? formatBytes(selectedBytes, locale)
-              : undefined
+              : allDomainItems.length > 0 && !(sizing && totalDomainBytes === 0)
+                ? formatBytes(totalDomainBytes, locale)
+                : undefined
           }
           hint={
-            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+            selectedItems.length > 0 ? (
+              <SelectionSummary
+                locale={locale}
+                items={selectedGroups.map(([groupName, firstItem]) => {
+                  const GroupIcon = domainIcon(firstItem.domain);
+                  const browserName =
+                    firstItem.domain === "browser"
+                      ? (firstItem.metadata?.browser_name ?? null)
+                      : null;
+                  const browserApp = browserName
+                    ? findInstalledApp(appsQuery.data ?? [], browserName)
+                    : undefined;
+                  return {
+                    id: groupName,
+                    name: groupName,
+                    icon: browserName ? (
+                      <AppIcon
+                        appId={browserApp?.id ?? null}
+                        size="sm"
+                        fallback={<GroupIcon size={12} />}
+                      />
+                    ) : (
+                      <SelectionSummaryMark>
+                        <GroupIcon size={12} />
+                      </SelectionSummaryMark>
+                    ),
+                  };
+                })}
+              />
+            ) : (
+              t("cleanup.selectHint")
+            )
           }
         >
           {selectedItems.length > 0 ? (

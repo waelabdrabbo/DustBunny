@@ -25,7 +25,13 @@ import {
 } from "@/lib/feedback";
 import { signalIfInBackground } from "@/lib/window";
 import { useRowFeedback } from "@/lib/useRowFeedback";
-import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import {
+  cn,
+  formatBytes,
+  formatCount,
+  formatRelative,
+  pluralize,
+} from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
@@ -42,7 +48,7 @@ import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, { SelectionSummary } from "@/components/SelectionBar";
 import Checkbox from "@/components/Checkbox";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
@@ -949,15 +955,7 @@ export default function RuntimesPanel() {
       setAwaitingRefresh(false);
     }
   }, [awaitingRefresh, query.data]);
-  const [selected, setSelected] = useState<Set<string>>(() => {
-    const initial = new Set<string>();
-    for (const group of query.data ?? []) {
-      for (const item of group.items) {
-        if (item.default_selected) initial.add(item.id);
-      }
-    }
-    return initial;
-  });
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [sort, setSort] = useState<ModelSort>("size");
   const [search, setSearch] = useState("");
@@ -969,11 +967,6 @@ export default function RuntimesPanel() {
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
-  const seen = useRef<Set<string>>(
-    new Set(
-      (query.data ?? []).flatMap((group) => group.items.map((i) => i.id)),
-    ),
-  );
   const revealLabel = useRevealLabel();
 
   const revealLocation = (path: string, rowId: string) => {
@@ -991,13 +984,8 @@ export default function RuntimesPanel() {
 
   useEffect(() => {
     const available = new Set(items.map((item) => item.id));
-    const fresh = items.filter((item) => !seen.current.has(item.id));
-    seen.current = available;
     setSelected((current) => {
       const next = new Set([...current].filter((id) => available.has(id)));
-      for (const item of fresh) {
-        if (item.default_selected) next.add(item.id);
-      }
       const unchanged =
         next.size === current.size && [...next].every((id) => current.has(id));
       return unchanged ? current : next;
@@ -1099,6 +1087,17 @@ export default function RuntimesPanel() {
     categoryFilter === "all" || categoryFilter === "sdks"
       ? inGroups(sdkRuntimes)
       : [];
+  const selectedGroups = useMemo(
+    () =>
+      groups.filter((group) =>
+        group.items.some((item) => selected.has(item.id)),
+      ),
+    [groups, selected],
+  );
+  const totalInventoryBytes = useMemo(
+    () => items.reduce((sum, item) => sum + item.bytes, 0),
+    [items],
+  );
   const measuring = items.some((item) => item.measuring);
   const selectedMeasuring = selectedItems.some((item) => item.measuring);
   const refreshing = refresh.isPending || awaitingRefresh;
@@ -1430,19 +1429,38 @@ export default function RuntimesPanel() {
           className="runtimes-footer"
           label={
             selectedItems.length > 0
-              ? t("runtimes.footerSelected", {
-                  count: selectedItems.length,
-                  formatted: formatCount(selectedItems.length, locale),
-                })
-              : undefined
+              ? undefined
+              : items.length > 0
+                ? t(
+                    pluralize(
+                      items.length,
+                      "cleanup.itemCountOne",
+                      "cleanup.itemCountMany",
+                    ),
+                    { count: formatCount(items.length, locale) },
+                  )
+                : undefined
           }
           value={
             selectedItems.length > 0
               ? formatBytes(selectedBytes, locale)
-              : undefined
+              : items.length > 0 && !(measuring && totalInventoryBytes === 0)
+                ? formatBytes(totalInventoryBytes, locale)
+                : undefined
           }
           hint={
-            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+            selectedItems.length > 0 ? (
+              <SelectionSummary
+                locale={locale}
+                items={selectedGroups.map((group) => ({
+                  id: groupKey(group),
+                  name: t(`runtimes.runtime.${group.runtime}`),
+                  icon: <RuntimeMark runtime={group.runtime} />,
+                }))}
+              />
+            ) : (
+              t("cleanup.selectHint")
+            )
           }
         >
           {selectedItems.length > 0 ? (
@@ -1479,7 +1497,7 @@ export default function RuntimesPanel() {
 
       <RuntimeReviewDialog
         itemIds={review}
-        totalInventoryBytes={items.reduce((sum, item) => sum + item.bytes, 0)}
+        totalInventoryBytes={totalInventoryBytes}
         onClose={() => setReview(null)}
         onResult={(summary) => {
           setResultSummary(summary);

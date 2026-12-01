@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import Rail, { RailHead } from "./Rail";
+import Rail, { RailFooter, RailHead } from "./Rail";
 import SectionHeading from "./SectionHeading";
 
 describe("SectionHeading", () => {
@@ -52,5 +52,28 @@ describe("Rail", () => {
       row!.compareDocumentPosition(screen.getByText("12 GB")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("renders a pinned footer for rail scope and actions", () => {
+    render(
+      <Rail label="Categories">
+        <RailHead eyebrow="Reclaimable" value="12 GB" />
+        <RailFooter
+          aria-label="Scan scope"
+          actions={<button type="button">Scan again</button>}
+        >
+          <span>Home folder</span>
+        </RailFooter>
+      </Rail>,
+    );
+
+    const footer = screen.getByLabelText("Scan scope");
+    expect(footer).toHaveClass("rail-panel-foot");
+    expect(footer).toHaveTextContent("Home folder");
+    expect(
+      screen
+        .getByRole("button", { name: "Scan again" })
+        .closest(".rail-panel-foot-actions"),
+    ).not.toBeNull();
   });
 });

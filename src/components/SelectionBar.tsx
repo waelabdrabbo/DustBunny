@@ -1,5 +1,62 @@
-import type { ReactNode } from "react";
-import { cn } from "@/lib/format";
+import { Fragment, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { cn, formatCount } from "@/lib/format";
+
+export interface SelectionSummaryItem {
+  id: string;
+  name: string;
+  icon?: ReactNode;
+}
+
+export function SelectionSummaryMark({ children }: { children: ReactNode }) {
+  return (
+    <span className="selection-bar-summary-mark" aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
+export function SelectionSummary({
+  items,
+  locale,
+  maxIcons = 10,
+}: {
+  items: SelectionSummaryItem[];
+  locale: string;
+  maxIcons?: number;
+}) {
+  const { t } = useTranslation();
+  if (items.length === 0) return null;
+  const shown = items.slice(0, 2);
+  const extra = items.length - shown.length;
+  const names =
+    shown.length === 2
+      ? t("common.selectionPair", {
+          first: shown[0]!.name,
+          second: shown[1]!.name,
+        })
+      : shown[0]!.name;
+  const icons = items.filter((item) => item.icon != null).slice(0, maxIcons);
+  return (
+    <span className="selection-bar-summary">
+      {icons.length > 0 ? (
+        <span className="selection-bar-summary-icons" aria-hidden="true">
+          {icons.map((item) => (
+            <Fragment key={item.id}>{item.icon}</Fragment>
+          ))}
+        </span>
+      ) : null}
+      <span className="selection-bar-summary-names" dir="auto">
+        {names}
+      </span>
+      {extra > 0 ? (
+        <span className="selection-bar-summary-more">
+          {t("common.selectionMore", { count: formatCount(extra, locale) })}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 interface Props {
   /** The quiet count beside the figure, e.g. "3 selected". Omit for a hint-only bar. */

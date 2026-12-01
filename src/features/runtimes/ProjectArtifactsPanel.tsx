@@ -18,6 +18,7 @@ import {
   formatBytes,
   formatCount,
   formatRelative,
+  pluralize,
 } from "@/lib/format";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
@@ -37,7 +38,10 @@ import LoadingState from "@/components/LoadingState";
 import SearchField from "@/components/SearchField";
 import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, {
+  SelectionSummary,
+  SelectionSummaryMark,
+} from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
@@ -457,19 +461,42 @@ export default function ProjectArtifactsPanel() {
           className="runtimes-footer"
           label={
             selectedItems.length > 0
-              ? t("runtimes.footerSelected", {
-                  count: selectedItems.length,
-                  formatted: formatCount(selectedItems.length, locale),
-                })
-              : undefined
+              ? undefined
+              : allArtifacts.length > 0
+                ? t(
+                    pluralize(
+                      allArtifacts.length,
+                      "cleanup.itemCountOne",
+                      "cleanup.itemCountMany",
+                    ),
+                    { count: formatCount(allArtifacts.length, locale) },
+                  )
+                : undefined
           }
           value={
             selectedItems.length > 0
               ? formatBytes(selectedBytes, locale)
-              : undefined
+              : allArtifacts.length > 0
+                ? formatBytes(totalArtifactBytes, locale)
+                : undefined
           }
           hint={
-            selectedItems.length === 0 ? t("cleanup.selectHint") : undefined
+            selectedItems.length > 0 ? (
+              <SelectionSummary
+                locale={locale}
+                items={selectedItems.map((item) => ({
+                  id: item.id,
+                  name: item.project_name,
+                  icon: (
+                    <SelectionSummaryMark>
+                      <PackageIcon size={12} />
+                    </SelectionSummaryMark>
+                  ),
+                }))}
+              />
+            ) : (
+              t("cleanup.selectHint")
+            )
           }
         >
           {selectedItems.length > 0 ? (

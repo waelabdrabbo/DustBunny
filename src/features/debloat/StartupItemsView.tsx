@@ -15,7 +15,7 @@ import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { outcomeTone, useFeedback } from "@/lib/feedback";
 import { signalIfInBackground } from "@/lib/window";
-import { cn, compactPath, formatCount } from "@/lib/format";
+import { cn, compactPath, formatCount, pluralize } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRowFeedback } from "@/lib/useRowFeedback";
@@ -54,7 +54,7 @@ import SectionFeedback from "@/components/SectionFeedback";
 import SegmentedControl, {
   type SegmentedOption,
 } from "@/components/SegmentedControl";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, { SelectionSummary } from "@/components/SelectionBar";
 import Switch from "@/components/Switch";
 import Tag from "@/components/Tag";
 import Toolbar from "@/components/Toolbar";
@@ -350,6 +350,32 @@ export default function StartupItemsView({
     () => Object.entries(pending).map(([id, enabled]) => ({ id, enabled })),
     [pending],
   );
+
+  const pendingSummaryItems = useMemo(() => {
+    const byId = new Map(startupItems.map((item) => [item.id, item]));
+    return pendingEntries.map((entry) => {
+      const item = byId.get(entry.id);
+      const ownerId = item
+        ? resolveOwnerAppId(
+            [item.executable_path, item.definition_path],
+            item.label,
+            item.app_name,
+            installedApps,
+          )
+        : null;
+      return {
+        id: entry.id,
+        name: item ? item.app_name || item.label : entry.id,
+        icon: (
+          <AppIcon
+            appId={ownerId}
+            size="sm"
+            fallback={<PuzzlePieceIcon size={12} />}
+          />
+        ),
+      };
+    });
+  }, [installedApps, pendingEntries, startupItems]);
 
   const toggleStartupItem = (item: StartupItem, nextEnabled: boolean) => {
     setPending((current) => {
@@ -796,10 +822,9 @@ export default function StartupItemsView({
       {pendingEntries.length > 0 ? (
         <SelectionBar
           className="debloat-selection-bar"
-          label={t("debloat.startup.pendingCount", {
-            count: pendingEntries.length,
-            formatted: formatCount(pendingEntries.length, locale),
-          })}
+          hint={
+            <SelectionSummary locale={locale} items={pendingSummaryItems} />
+          }
         >
           <Button
             type="button"
@@ -820,6 +845,18 @@ export default function StartupItemsView({
             {t("debloat.review")}
           </Button>
         </SelectionBar>
+      ) : !isLoading && !startupQuery.isError && unifiedRows.length > 0 ? (
+        <SelectionBar
+          className="debloat-selection-bar"
+          label={t(
+            pluralize(
+              unifiedRows.length,
+              "cleanup.itemCountOne",
+              "cleanup.itemCountMany",
+            ),
+            { count: formatCount(unifiedRows.length, locale) },
+          )}
+        />
       ) : null}
 
       <Dialog.Root

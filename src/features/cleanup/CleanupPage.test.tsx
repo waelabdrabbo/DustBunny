@@ -411,10 +411,26 @@ describe("CleanupPage", () => {
     expect(
       await screen.findByRole("button", { name: /Developer artifacts/ }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Home folder")).toBeInTheDocument();
-    expect(screen.getByText(/Scanned/)).toBeInTheDocument();
+    const header = document.querySelector(".page-head") as HTMLElement;
     expect(
-      screen.getByRole("button", { name: "Scan again" }),
+      within(header).queryByRole("button", { name: "Scan again" }),
+    ).toBeNull();
+    expect(
+      within(header).queryByRole("button", { name: "Choose a folder" }),
+    ).toBeNull();
+    expect(document.querySelector(".cleanup-result-meta")).toBeNull();
+
+    const rail = screen.getByRole("complementary", {
+      name: i18n.t("cleanup.categories"),
+    });
+    expect(within(rail).getByText(/12.*files/)).toBeInTheDocument();
+    expect(within(rail).getByText("Home folder")).toBeInTheDocument();
+    expect(within(rail).getByText(/Scanned/)).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("button", { name: "Scan again" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("button", { name: "Choose a folder" }),
     ).toBeInTheDocument();
     expect(feed.cleanupScan).toHaveBeenCalledWith("smart-1");
   });

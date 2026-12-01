@@ -557,7 +557,7 @@ describe("AppsPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Loading…");
   });
 
-  it("starts shared artifacts unchecked and marks them with their neighbours", async () => {
+  it("starts expanded artifacts unchecked and marks shared ones with their neighbours", async () => {
     const user = userEvent.setup();
     renderApps();
     await screen.findByText("Photo Pro");
@@ -568,8 +568,13 @@ describe("AppsPage", () => {
     const bundle = within(photo).getByRole("checkbox", {
       name: "Select Photo Pro.app",
     });
-    expect(bundle).toBeChecked();
+    expect(bundle).not.toBeChecked();
     expect(bundle).toBeDisabled();
+
+    const cache = within(photo).getByRole("checkbox", {
+      name: "Select com.acme.photo",
+    });
+    expect(cache).not.toBeChecked();
 
     const shared = within(photo).getByRole("checkbox", {
       name: "Select acme.shared",
@@ -583,6 +588,22 @@ describe("AppsPage", () => {
     await user.click(shared);
     expect(shared).toBeChecked();
     expect(within(photo).queryByText("Possible match")).not.toBeInTheDocument();
+
+    const appCheck = within(photo).getByRole("checkbox", {
+      name: "Select Photo Pro for batch uninstall",
+    }) as HTMLInputElement;
+    expect(appCheck.indeterminate).toBe(true);
+
+    await user.click(appCheck);
+    expect(appCheck).toBeChecked();
+    expect(bundle).toBeChecked();
+    expect(cache).toBeChecked();
+    expect(shared).not.toBeChecked();
+
+    await user.click(appCheck);
+    expect(appCheck).not.toBeChecked();
+    expect(bundle).not.toBeChecked();
+    expect(cache).not.toBeChecked();
   });
 
   it("marks a loosely matched artifact as a possible match", async () => {
@@ -619,7 +640,7 @@ describe("AppsPage", () => {
     const crashes = within(row(MAILMATE_ID)).getByRole("checkbox", {
       name: "Select MailMate-*",
     });
-    expect(crashes).toBeChecked();
+    expect(crashes).not.toBeChecked();
     const crashRow = crashes.closest(".apps-artifact-row") as HTMLElement;
     expect(within(crashRow).getByText("3 files")).toBeInTheDocument();
     const locked = within(row(MAILMATE_ID))
@@ -658,6 +679,9 @@ describe("AppsPage", () => {
 
     await user.click(path);
     expect(shared).toBeChecked();
+    const footer = document.querySelector(".apps-footer") as HTMLElement;
+    expect(within(footer).getByText("Photo Pro")).toBeInTheDocument();
+    expect(within(footer).queryByText(/selected/)).toBeNull();
 
     const [reveal] = within(artifactRow).getAllByRole("button", {
       name: /acme\.shared/,
@@ -673,7 +697,7 @@ describe("AppsPage", () => {
       name: "Select Photo Pro.app",
     });
     await user.click(bundle.closest(".apps-artifact-row") as HTMLElement);
-    expect(bundle).toBeChecked();
+    expect(bundle).not.toBeChecked();
   });
 
   it("opens with the keyboard and closes on the next activation", async () => {
@@ -836,9 +860,37 @@ describe("AppsPage", () => {
         name: /Select Photo Pro/,
       }),
     );
+    const footer = document.querySelector(".apps-footer") as HTMLElement;
+    expect(within(footer).getByText("Photo Pro")).toBeInTheDocument();
+    expect(
+      footer.querySelectorAll(".selection-bar-summary-icons .apps-row-icon"),
+    ).toHaveLength(1);
+
     await user.click(
       within(row(MAILMATE_ID)).getByRole("checkbox", {
         name: /Select MailMate/,
+      }),
+    );
+    expect(within(footer).getByText("Photo Pro, MailMate")).toBeInTheDocument();
+    expect(
+      footer.querySelectorAll(".selection-bar-summary-icons .apps-row-icon"),
+    ).toHaveLength(2);
+
+    await user.click(
+      within(row(TINY_ID)).getByRole("checkbox", {
+        name: /Select Tiny Tool/,
+      }),
+    );
+    expect(within(footer).getByText("Photo Pro, MailMate")).toBeInTheDocument();
+    expect(within(footer).getByText(/\+.*1.*more/)).toBeInTheDocument();
+    expect(within(footer).queryByText(/apps selected/)).toBeNull();
+    expect(
+      footer.querySelectorAll(".selection-bar-summary-icons .apps-row-icon"),
+    ).toHaveLength(3);
+
+    await user.click(
+      within(row(TINY_ID)).getByRole("checkbox", {
+        name: /Select Tiny Tool/,
       }),
     );
 
@@ -895,11 +947,12 @@ describe("AppsPage", () => {
         name: /Select Photo Pro/,
       }),
     );
+    const footer = document.querySelector(".apps-footer") as HTMLElement;
+    expect(within(footer).getByText("Photo Pro")).toBeInTheDocument();
+    expect(within(footer).queryByText(/app selected/)).toBeNull();
     expect(
-      screen
-        .getByText(/app selected/)
-        .textContent?.replace(/[\u2066\u2069]/g, ""),
-    ).toBe("1 app selected");
+      footer.querySelectorAll(".selection-bar-summary-icons .apps-row-icon"),
+    ).toHaveLength(1);
 
     await user.click(
       screen.getByRole("button", { name: "Uninstall selected" }),

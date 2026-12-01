@@ -14,7 +14,13 @@ import { api } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
 import { useFeedbackState } from "@/lib/feedback";
-import { cn, compactPath, formatBytes, formatCount } from "@/lib/format";
+import {
+  cn,
+  compactPath,
+  formatBytes,
+  formatCount,
+  pluralize,
+} from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
@@ -41,7 +47,10 @@ import RetryAction from "@/components/RetryAction";
 import { ReviewPath } from "@/components/Review";
 import SearchField from "@/components/SearchField";
 import SectionFeedback from "@/components/SectionFeedback";
-import SelectionBar from "@/components/SelectionBar";
+import SelectionBar, {
+  SelectionSummary,
+  SelectionSummaryMark,
+} from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
@@ -110,11 +119,19 @@ export function OrphanedLeftoversView() {
     [groups, q],
   );
 
+  const allLeftoverItems = useMemo(
+    () => groups.flatMap((group) => group.items),
+    [groups],
+  );
   const selectedItems = useMemo(
+    () => allLeftoverItems.filter((item) => selected.has(item.path)),
+    [allLeftoverItems, selected],
+  );
+  const selectedGroups = useMemo(
     () =>
-      groups
-        .flatMap((group) => group.items)
-        .filter((item) => selected.has(item.path)),
+      groups.filter((group) =>
+        group.items.some((item) => selected.has(item.path)),
+      ),
     [groups, selected],
   );
   const selectedBytes = selectedItems.reduce((s, i) => s + i.allocated, 0);
@@ -323,7 +340,7 @@ export function OrphanedLeftoversView() {
                           className="apps-maint-group-mark"
                           aria-hidden="true"
                         >
-                          <PackageIcon size={18} />
+                          <PackageIcon size={16} />
                         </span>
                         <span className="apps-maint-group-copy">
                           <span className="apps-maint-group-title">
@@ -417,17 +434,43 @@ export function OrphanedLeftoversView() {
           density="compact"
           label={
             selectedItems.length > 0
-              ? t("apps.footerSelected", {
-                  count: formatCount(selectedItems.length, locale),
-                })
-              : undefined
+              ? undefined
+              : allLeftoverItems.length > 0
+                ? t(
+                    pluralize(
+                      allLeftoverItems.length,
+                      "cleanup.itemCountOne",
+                      "cleanup.itemCountMany",
+                    ),
+                    { count: formatCount(allLeftoverItems.length, locale) },
+                  )
+                : undefined
           }
           value={
             selectedItems.length > 0
               ? formatBytes(selectedBytes, locale)
-              : undefined
+              : allLeftoverItems.length > 0
+                ? formatBytes(totalLeftoverBytes, locale)
+                : undefined
           }
-          hint={selectedItems.length === 0 ? t("apps.footerHint") : undefined}
+          hint={
+            selectedItems.length > 0 ? (
+              <SelectionSummary
+                locale={locale}
+                items={selectedGroups.map((group) => ({
+                  id: group.id,
+                  name: group.name,
+                  icon: (
+                    <SelectionSummaryMark>
+                      <PackageIcon size={12} />
+                    </SelectionSummaryMark>
+                  ),
+                }))}
+              />
+            ) : (
+              t("apps.footerHint")
+            )
+          }
         >
           {selectedItems.length > 0 ? (
             <>

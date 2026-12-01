@@ -5,13 +5,20 @@ import {
   ArrowsClockwiseIcon,
   CheckIcon,
   ClockCounterClockwiseIcon,
+  DesktopIcon,
   DownloadSimpleIcon,
+  GearSixIcon,
   InfoIcon,
+  KeyIcon,
   LaptopIcon,
-  LockKeyIcon,
+  LockSimpleIcon,
   MagnifyingGlassIcon,
+  PackageIcon,
   ShieldCheckIcon,
+  ShieldIcon,
+  TerminalIcon,
   UploadSimpleIcon,
+  UserCheckIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -73,15 +80,44 @@ import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
 import StartupItemsView from "./StartupItemsView";
 import "./debloat.css";
-import Rail, { RailHead } from "@/components/Rail";
+import Rail, { RailFooter, RailHead } from "@/components/Rail";
 import SegmentedControl from "@/components/SegmentedControl";
 import Toolbar from "@/components/Toolbar";
 
 const ALL_CATEGORIES = "__all__";
 
-function capabilityIcon(available: boolean, protectedState: boolean) {
-  if (protectedState) return ShieldCheckIcon;
-  return available ? CheckIcon : WarningIcon;
+function capabilityIcon(
+  id: string,
+  available: boolean,
+  protectedState: boolean,
+) {
+  if (!available && id !== "admin") return WarningIcon;
+  switch (id) {
+    case "launchd":
+    case "systemd":
+      return GearSixIcon;
+    case "spotlight":
+      return MagnifyingGlassIcon;
+    case "sip":
+      return LockSimpleIcon;
+    case "admin":
+      return KeyIcon;
+    case "powershell":
+      return TerminalIcon;
+    case "winget":
+    case "package_manager":
+    case "flatpak":
+      return PackageIcon;
+    case "defender":
+    case "firewall":
+      return ShieldIcon;
+    case "uac":
+      return UserCheckIcon;
+    case "desktop":
+      return DesktopIcon;
+    default:
+      return protectedState ? ShieldIcon : CheckIcon;
+  }
 }
 
 function recordCounts(record: DebloatHistoryRecord) {
@@ -956,93 +992,7 @@ export default function DebloatPage() {
 
       {desktop && data ? (
         <>
-          {data.os.supported ? (
-            <div
-              className="debloat-meta-bar"
-              aria-label={t("debloat.detected")}
-            >
-              <span className="debloat-meta-os">
-                <PlatformMark platform={data.os.platform} size={15} />
-                <strong>{data.os.name}</strong>
-              </span>
-              <span className="debloat-meta-sep" aria-hidden="true">
-                ·
-              </span>
-              <span className="debloat-meta-version">
-                {t("debloat.osMeta", {
-                  version: data.os.version || "—",
-                  build: data.os.build || "—",
-                  arch: data.os.arch || "—",
-                })}
-              </span>
-              <span className="debloat-meta-sep" aria-hidden="true">
-                ·
-              </span>
-              <span className="debloat-meta-guard">
-                <ShieldCheckIcon size={13} aria-hidden="true" />
-                {t("debloat.guarded")}
-              </span>
-              <Popover.Root>
-                <Popover.Trigger asChild>
-                  <IconButton
-                    type="button"
-                    size="sm"
-                    label={t("debloat.capabilities")}
-                    className="debloat-capabilities-trigger"
-                  >
-                    <InfoIcon aria-hidden="true" />
-                  </IconButton>
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content
-                    className="debloat-capabilities-popover"
-                    align="end"
-                    sideOffset={6}
-                    collisionPadding={8}
-                    aria-label={t("debloat.capabilities")}
-                  >
-                    <ul className="debloat-capabilities">
-                      {data.os.capabilities.map((capability) => {
-                        const Icon =
-                          capability.id === "admin"
-                            ? LockKeyIcon
-                            : capabilityIcon(
-                                capability.available,
-                                capability.protected,
-                              );
-                        const capabilityKey = capabilityLabelKey[capability.id];
-                        return (
-                          <li
-                            key={capability.id}
-                            className={cn(
-                              "debloat-capability",
-                              !capability.available &&
-                                capability.id !== "admin" &&
-                                "is-off",
-                            )}
-                          >
-                            <Icon size={14} aria-hidden="true" />
-                            <span className="debloat-capability-copy">
-                              <span className="debloat-capability-name">
-                                {capabilityKey
-                                  ? t(capabilityKey)
-                                  : capability.label}
-                              </span>
-                              {capability.detail ? (
-                                <span className="debloat-capability-detail">
-                                  {capability.detail}
-                                </span>
-                              ) : null}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            </div>
-          ) : (
+          {!data.os.supported ? (
             <section
               className="debloat-os is-unsupported"
               aria-labelledby="debloat-os-title"
@@ -1064,7 +1014,7 @@ export default function DebloatPage() {
                 <Tag tone="danger">{t("debloat.unsupported")}</Tag>
               </div>
             </section>
-          )}
+          ) : null}
 
           {data.os.supported && data.os.note ? (
             <Notice tone="neutral" icon={WarningIcon}>
@@ -1316,6 +1266,102 @@ export default function DebloatPage() {
                       })}
                     </div>
                   </div>
+
+                  <RailFooter
+                    className="debloat-rail-foot"
+                    aria-label={t("debloat.detected")}
+                    actions={
+                      <Popover.Root>
+                        <Popover.Trigger asChild>
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            label={t("debloat.capabilities")}
+                            className="debloat-capabilities-trigger"
+                          >
+                            <InfoIcon aria-hidden="true" />
+                          </IconButton>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content
+                            className="debloat-capabilities-popover"
+                            align="start"
+                            side="top"
+                            sideOffset={8}
+                            collisionPadding={8}
+                            aria-label={t("debloat.capabilities")}
+                          >
+                            <div className="debloat-capabilities-head">
+                              <span className="debloat-meta-os">
+                                <PlatformMark
+                                  platform={data.os.platform}
+                                  size={15}
+                                />
+                                <strong>{data.os.name}</strong>
+                              </span>
+                              <span className="debloat-meta-version">
+                                {t("debloat.osMeta", {
+                                  version: data.os.version || "—",
+                                  build: data.os.build || "—",
+                                  arch: data.os.arch || "—",
+                                })}
+                              </span>
+                            </div>
+                            <ul className="debloat-capabilities">
+                              {data.os.capabilities.map((capability) => {
+                                const Icon = capabilityIcon(
+                                  capability.id,
+                                  capability.available,
+                                  capability.protected,
+                                );
+                                const capabilityKey =
+                                  capabilityLabelKey[capability.id];
+                                return (
+                                  <li
+                                    key={capability.id}
+                                    className={cn(
+                                      "debloat-capability",
+                                      !capability.available &&
+                                        capability.id !== "admin" &&
+                                        "is-off",
+                                    )}
+                                  >
+                                    <Icon size={14} aria-hidden="true" />
+                                    <span className="debloat-capability-copy">
+                                      <span className="debloat-capability-name">
+                                        {capabilityKey
+                                          ? t(capabilityKey)
+                                          : capability.label}
+                                      </span>
+                                      {capability.detail ? (
+                                        <span className="debloat-capability-detail">
+                                          {capability.detail}
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                            <p className="debloat-meta-guard">
+                              <ShieldCheckIcon size={14} aria-hidden="true" />
+                              <span>{t("debloat.guarded")}</span>
+                            </p>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    }
+                  >
+                    <span className="rail-panel-foot-title">
+                      <PlatformMark platform={data.os.platform} size={13} />
+                      <span>{data.os.name}</span>
+                    </span>
+                    <span className="rail-panel-foot-meta">
+                      {[data.os.build, data.os.arch]
+                        .filter(Boolean)
+                        .join(" · ") || data.os.version}
+                    </span>
+                  </RailFooter>
                 </Rail>
 
                 <section className="debloat-ledger">
