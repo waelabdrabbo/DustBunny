@@ -1742,8 +1742,8 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       <img
                         src={
                           resolvedTheme === "light"
-                            ? "/app-mark-light.svg"
-                            : "/app-mark-dark.svg"
+                            ? "/app-mark-light.png"
+                            : "/app-mark-dark.png"
                         }
                         alt=""
                         className="about-mark"

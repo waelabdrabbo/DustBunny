@@ -821,7 +821,7 @@ describe("DebloatPage", () => {
     useConfirmStore.getState().settle(true);
 
     const callout = await waitFor(() => {
-      const node = history.querySelector<HTMLElement>(".floating-callout");
+      const node = document.querySelector<HTMLElement>(".floating-callout");
       expect(node).not.toBeNull();
       return node!;
     });

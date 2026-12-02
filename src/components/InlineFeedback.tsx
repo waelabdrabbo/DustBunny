@@ -35,11 +35,11 @@ export default function InlineFeedback({
   className,
 }: Props) {
   const { t } = useTranslation();
-  if (!feedback) return null;
-  if (feedback.tone === "success") {
+  const success = feedback?.tone === "success" ? feedback : null;
+  if (!feedback || success) {
     return (
       <FloatingCallout
-        feedback={feedback}
+        feedback={success}
         anchor={anchor}
         placement={placement}
         onDismiss={onDismiss}

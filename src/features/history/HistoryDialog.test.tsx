@@ -360,7 +360,6 @@ describe("HistoryDialog", () => {
     });
     const feedback = title.closest(".floating-callout");
     expect(feedback).not.toBeNull();
-    expect(rows[1]!.nextElementSibling).toHaveClass("floating-callout-mark");
     expect(plain(feedback as HTMLElement)).toContain("5 GB");
   });
 

@@ -45,7 +45,7 @@ import SelectionBar, {
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 
 type SortMode = "stale" | "size";
 type KindFilter = "all" | ProjectArtifactKind;
@@ -248,79 +248,101 @@ export default function ProjectArtifactsPanel() {
         aria-label={t("runtimes.tabProjects")}
         aria-busy={sweep.isLoading || undefined}
       >
-        <Toolbar className="runtimes-panel-head">
-          <SearchField
-            containerClassName="cleanup-search"
-            value={search}
-            onChange={setSearch}
-            placeholder={t("runtimes.projectsSearchPlaceholder")}
-            label={t("runtimes.projectsSearchPlaceholder")}
-            clearLabel={t("common.clear")}
+        {sweep.isLoading ? (
+          <ToolbarSkeleton
+            className="runtimes-panel-head runtimes-skeleton-head"
+            start={[{ flex: true, height: 32 }]}
+            end={[
+              { width: 112, height: 28 },
+              { width: 124, height: 28 },
+              { width: 28, height: 28, round: true },
+              { width: 28, height: 28, round: true },
+            ]}
           />
-          <div className="runtimes-panel-controls">
-            <Select
-              className="compact"
-              aria-label={t("runtimes.projectsFilterKind")}
-              value={kindFilter}
-              onValueChange={(v) => setKindFilter(v as KindFilter)}
-              options={[
-                { value: "all", label: t("runtimes.categoryAll") },
-                { value: "node_modules", label: "node_modules" },
-                { value: "rust_target", label: "Rust target/" },
-                { value: "python_venv", label: "Python .venv" },
-                { value: "next_build", label: "Next.js .next" },
-                { value: "gradle_build", label: "Gradle build/" },
-              ]}
+        ) : (
+          <Toolbar className="runtimes-panel-head">
+            <SearchField
+              containerClassName="cleanup-search"
+              value={search}
+              onChange={setSearch}
+              placeholder={t("runtimes.projectsSearchPlaceholder")}
+              label={t("runtimes.projectsSearchPlaceholder")}
+              clearLabel={t("common.clear")}
             />
-            <Select
-              className="compact"
-              icon={SortAscendingIcon}
-              aria-label={t("runtimes.projectsSortLabel")}
-              value={sortMode}
-              onValueChange={(v) => setSortMode(v as SortMode)}
-              options={[
-                { value: "stale", label: t("runtimes.projectsSortStale") },
-                { value: "size", label: t("runtimes.sortSize") },
-              ]}
-            />
-            {customRoots && customRoots.length > 0 ? (
-              <ChipButton
+            <div className="runtimes-panel-controls">
+              <Select
+                className="compact"
+                aria-label={t("runtimes.projectsFilterKind")}
+                value={kindFilter}
+                onValueChange={(v) => setKindFilter(v as KindFilter)}
+                options={[
+                  { value: "all", label: t("runtimes.categoryAll") },
+                  { value: "node_modules", label: "node_modules" },
+                  { value: "rust_target", label: "Rust target/" },
+                  { value: "python_venv", label: "Python .venv" },
+                  { value: "next_build", label: "Next.js .next" },
+                  { value: "gradle_build", label: "Gradle build/" },
+                ]}
+              />
+              <Select
+                className="compact"
+                icon={SortAscendingIcon}
+                aria-label={t("runtimes.projectsSortLabel")}
+                value={sortMode}
+                onValueChange={(v) => setSortMode(v as SortMode)}
+                options={[
+                  { value: "stale", label: t("runtimes.projectsSortStale") },
+                  { value: "size", label: t("runtimes.sortSize") },
+                ]}
+              />
+              {customRoots && customRoots.length > 0 ? (
+                <ChipButton
+                  type="button"
+                  aria-label={t("common.clear")}
+                  onClick={() => {
+                    setCustomRoots(null);
+                    setSelected(new Set());
+                  }}
+                >
+                  <span dir="ltr">{compactPath(customRoots[0]!, 28)}</span>
+                  <XIcon size={12} aria-hidden="true" />
+                </ChipButton>
+              ) : null}
+              <IconButton
                 type="button"
-                aria-label={t("common.clear")}
+                size="sm"
+                label={t("common.chooseFolder")}
+                onClick={() => void chooseFolder()}
+              >
+                <FolderOpenIcon />
+              </IconButton>
+              <IconButton
+                type="button"
+                size="sm"
+                label={t("runtimes.refresh")}
+                disabled={sweep.isFetching}
                 onClick={() => {
-                  setCustomRoots(null);
-                  setSelected(new Set());
+                  void sweep.refetch().then((result) => {
+                    if (!result.error) {
+                      notifySection("project-artifacts-refresh", {
+                        tone: "success",
+                        message: t("runtimes.projectsRefreshed"),
+                      });
+                    }
+                  });
                 }}
               >
-                <span dir="ltr">{compactPath(customRoots[0]!, 28)}</span>
-                <XIcon size={12} aria-hidden="true" />
-              </ChipButton>
-            ) : null}
-            <IconButton
-              type="button"
-              size="sm"
-              label={t("common.chooseFolder")}
-              onClick={() => void chooseFolder()}
-            >
-              <FolderOpenIcon />
-            </IconButton>
-            <IconButton
-              type="button"
-              size="sm"
-              label={t("runtimes.refresh")}
-              disabled={sweep.isFetching}
-              onClick={() => void sweep.refetch()}
-            >
-              {sweep.isFetching ? (
-                <Spinner size={12} />
-              ) : (
-                <ArrowsClockwiseIcon />
-              )}
-            </IconButton>
-          </div>
-        </Toolbar>
+                {sweep.isFetching ? (
+                  <Spinner size={12} />
+                ) : (
+                  <ArrowsClockwiseIcon />
+                )}
+              </IconButton>
+            </div>
+          </Toolbar>
+        )}
 
-        {sweep.isLoading || hasMatches ? (
+        {!sweep.isLoading && hasMatches ? (
           <header className="runtimes-section-head runtimes-panel-title">
             <h2 id="runtimes-projects-heading">{t("runtimes.tabProjects")}</h2>
             <div className="runtimes-section-actions">
@@ -456,6 +478,7 @@ export default function ProjectArtifactsPanel() {
         </div>
 
         <SectionFeedback anchor="project-artifacts-clean" />
+        <SectionFeedback anchor="project-artifacts-refresh" />
 
         <SelectionBar
           className="runtimes-footer"

@@ -542,15 +542,18 @@ describe("AppsPage", () => {
     );
   });
 
-  it("keeps the toolbar while the inventory loads and fills it with rows", () => {
+  it("renders a skeleton toolbar and rows while the inventory loads", () => {
     apiMock.appsList.mockImplementation(() => new Promise(() => {}));
     renderApps();
 
     const panel = screen.getByRole("region", { name: "Applications" });
     expect(panel).toHaveAttribute("aria-busy", "true");
+    const head = panel.querySelector(".toolbar-skeleton")!;
+    expect(head).toHaveAttribute("aria-hidden", "true");
+    expect(head.querySelectorAll(".skeleton")).toHaveLength(4);
     expect(
-      within(panel).getByRole("textbox", { name: "Search applications" }),
-    ).toBeInTheDocument();
+      within(panel).queryByRole("textbox", { name: "Search applications" }),
+    ).toBeNull();
     expect(panel.querySelectorAll(".apps-skeleton .skeleton-row")).toHaveLength(
       8,
     );

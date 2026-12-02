@@ -93,7 +93,7 @@ import {
   ReviewWarning,
 } from "@/components/Review";
 import { DisclosureChevron } from "@/components/Disclosure";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 
 type AppSort = "total" | "data" | "recent" | "name";
@@ -1805,7 +1805,15 @@ function AppsContent() {
           aria-label={t("apps.title")}
           aria-busy="true"
         >
-          {toolbar}
+          <ToolbarSkeleton
+            className="apps-toolbar"
+            start={[{ flex: true, height: 32 }]}
+            end={[
+              { width: 248, height: 32 },
+              { width: 112, height: 28 },
+              { width: 28, height: 28, round: true },
+            ]}
+          />
           <div className="apps-list">
             <LoadingState
               className="apps-skeleton"

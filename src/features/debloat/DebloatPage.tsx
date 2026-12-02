@@ -922,7 +922,16 @@ export default function DebloatPage() {
         size="sm"
         label={t("debloat.refresh")}
         disabled={busy || overviewQuery.isFetching}
-        onClick={() => void overviewQuery.refetch()}
+        onClick={() => {
+          void overviewQuery.refetch().then((result) => {
+            if (!result.error) {
+              feedback.notifySection("debloat.refresh", {
+                tone: "success",
+                message: t("debloat.refreshed"),
+              });
+            }
+          });
+        }}
       >
         <ArrowsClockwiseIcon
           size={15}
@@ -1034,7 +1043,7 @@ export default function DebloatPage() {
             <div className="debloat-workspace">
               <div className="debloat-layout">
                 <Rail
-                  className={cn("debloat-rail", hoveredPreset && "is-hovering")}
+                  className="debloat-rail"
                   label={t("debloat.postureTitle")}
                 >
                   <RailHead
@@ -1432,6 +1441,7 @@ export default function DebloatPage() {
                     <SectionFeedback anchor="debloat.export" />
                     <SectionFeedback anchor="debloat.import" />
                     <SectionFeedback anchor="debloat.restore" />
+                    <SectionFeedback anchor="debloat.refresh" />
                   </div>
 
                   <div className="debloat-ledger-scroll" ref={ledgerScrollRef}>

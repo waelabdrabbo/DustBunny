@@ -55,6 +55,22 @@ describe("ProjectArtifactsPanel", () => {
     vi.clearAllMocks();
   });
 
+  it("renders a skeleton toolbar and rows while sweeping projects", () => {
+    apiMock.runtimesSweepProjects.mockImplementation(
+      () => new Promise(() => {}),
+    );
+    const { container } = renderPanel();
+    const panel = screen.getByRole("region", {
+      name: i18n.t("runtimes.tabProjects"),
+    });
+    expect(panel).toHaveAttribute("aria-busy", "true");
+    const head = panel.querySelector(".toolbar-skeleton")!;
+    expect(head).toHaveAttribute("aria-hidden", "true");
+    expect(head.querySelectorAll(".skeleton")).toHaveLength(5);
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(container.querySelectorAll(".skeleton-row")).toHaveLength(4);
+  });
+
   it("renders a compact toolbar, non-card empty state, and compact footer", async () => {
     const { container } = renderPanel();
     expect(

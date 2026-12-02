@@ -57,7 +57,7 @@ import SegmentedControl, {
 import SelectionBar, { SelectionSummary } from "@/components/SelectionBar";
 import Switch from "@/components/Switch";
 import Tag from "@/components/Tag";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 
 type StartupFilter = "all" | "enabled" | "extensions" | "orphaned" | "admin";
@@ -492,10 +492,18 @@ export default function StartupItemsView({
   };
 
   const refreshAll = () => {
-    void startupQuery.refetch();
+    const tasks: Promise<{ error: unknown }>[] = [startupQuery.refetch()];
     if (platform === "macos") {
-      void extensionsQuery.refetch();
+      tasks.push(extensionsQuery.refetch());
     }
+    void Promise.all(tasks).then((results) => {
+      if (results.every((result) => !result.error)) {
+        feedback.notifySection("debloat.startup.refresh", {
+          tone: "success",
+          message: t("debloat.startupRefreshed"),
+        });
+      }
+    });
   };
 
   const filterOptions = useMemo<SegmentedOption<StartupFilter>[]>(() => {
@@ -527,63 +535,75 @@ export default function StartupItemsView({
       aria-label={t("debloat.startup.tabStartup")}
       aria-busy={isLoading || undefined}
     >
-      <Toolbar className="startup-toolbar">
-        <SearchField
-          containerClassName="debloat-search"
-          value={search}
-          onChange={setSearch}
-          placeholder={t("debloat.startup.searchPlaceholder")}
-          label={t("debloat.startup.searchPlaceholder")}
-          clearLabel={t("common.clear")}
+      {isLoading ? (
+        <ToolbarSkeleton
+          className="startup-toolbar"
+          start={[{ flex: true, height: 32 }]}
+          end={[
+            { width: 220, height: 32 },
+            ...(onOpenHistory ? [{ width: 28, height: 28, round: true }] : []),
+            { width: 28, height: 28, round: true },
+          ]}
         />
-        <SegmentedControl
-          label={t("debloat.startup.filterLabel")}
-          value={effectiveFilter}
-          options={filterOptions}
-          onChange={setFilter}
-        />
-        <div className="startup-toolbar-actions">
-          {userOrphans.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setTrashOpen(true)}
-              disabled={trashBusy}
-            >
-              {t("debloat.startup.cleanOrphans", {
-                count: userOrphans.length,
-                formatted: formatCount(userOrphans.length, locale),
-              })}
-            </Button>
-          ) : null}
-          {onOpenHistory ? (
+      ) : (
+        <Toolbar className="startup-toolbar">
+          <SearchField
+            containerClassName="debloat-search"
+            value={search}
+            onChange={setSearch}
+            placeholder={t("debloat.startup.searchPlaceholder")}
+            label={t("debloat.startup.searchPlaceholder")}
+            clearLabel={t("common.clear")}
+          />
+          <SegmentedControl
+            label={t("debloat.startup.filterLabel")}
+            value={effectiveFilter}
+            options={filterOptions}
+            onChange={setFilter}
+          />
+          <div className="startup-toolbar-actions">
+            {userOrphans.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setTrashOpen(true)}
+                disabled={trashBusy}
+              >
+                {t("debloat.startup.cleanOrphans", {
+                  count: userOrphans.length,
+                  formatted: formatCount(userOrphans.length, locale),
+                })}
+              </Button>
+            ) : null}
+            {onOpenHistory ? (
+              <IconButton
+                type="button"
+                size="sm"
+                label={
+                  historyCount > 0
+                    ? t("debloat.historyActionCount", { count: historyCount })
+                    : t("debloat.historyAction")
+                }
+                onClick={onOpenHistory}
+              >
+                <ClockCounterClockwiseIcon size={15} />
+              </IconButton>
+            ) : null}
             <IconButton
               type="button"
               size="sm"
-              label={
-                historyCount > 0
-                  ? t("debloat.historyActionCount", { count: historyCount })
-                  : t("debloat.historyAction")
-              }
-              onClick={onOpenHistory}
+              label={t("debloat.refresh")}
+              onClick={refreshAll}
+              disabled={isFetching}
             >
-              <ClockCounterClockwiseIcon size={15} />
+              <ArrowsClockwiseIcon
+                size={15}
+                className={cn(isFetching && "is-spinning")}
+              />
             </IconButton>
-          ) : null}
-          <IconButton
-            type="button"
-            size="sm"
-            label={t("debloat.refresh")}
-            onClick={refreshAll}
-            disabled={isFetching}
-          >
-            <ArrowsClockwiseIcon
-              size={15}
-              className={cn(isFetching && "is-spinning")}
-            />
-          </IconButton>
-        </div>
-      </Toolbar>
+          </div>
+        </Toolbar>
+      )}
 
       <SectionFeedback
         className="debloat-inline-feedback"
@@ -600,6 +620,10 @@ export default function StartupItemsView({
       <SectionFeedback
         className="debloat-inline-feedback"
         anchor="debloat.startup.orphans"
+      />
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.refresh"
       />
 
       <div className="startup-scroll">

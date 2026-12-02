@@ -74,11 +74,10 @@ import SelectionBar, {
   SelectionSummaryMark,
 } from "@/components/SelectionBar";
 import SizeFigure from "@/components/SizeFigure";
-import Skeleton from "@/components/Skeleton";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import TextField from "@/components/TextField";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 import AppIcon from "@/features/apps/AppIcon";
 
@@ -126,6 +125,7 @@ export function DomainCleanersView() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const rows = useRowFeedback<string>();
+  const feedback = useFeedback();
   const queryClient = useQueryClient();
   const revealLabel = useRevealLabel();
   const [filter, setFilter] = useState<DomainFilter>("all");
@@ -141,8 +141,13 @@ export function DomainCleanersView() {
   const sizing = Boolean(scan.data?.sizes_pending);
   const refreshing = useMutation({
     mutationFn: () => api.domainCleanersScan(includeSystemWide, true),
-    onSuccess: (next) =>
-      queryClient.setQueryData(["domainCleaners", includeSystemWide], next),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["domainCleaners", includeSystemWide], next);
+      feedback.notifySection("domain-cleaners", {
+        tone: "success",
+        message: t("cleanup.domainRefreshed"),
+      });
+    },
   });
 
   // Browser groups carry the app's identity and quit control, so the installed
@@ -391,17 +396,15 @@ export function DomainCleanersView() {
         aria-busy={scan.isLoading || undefined}
       >
         {scan.isLoading ? (
-          <header
+          <ToolbarSkeleton
             className="pro-cleanup-panel-head pro-cleanup-skeleton-head"
-            aria-hidden="true"
-          >
-            <Skeleton width={415} height={35} />
-            <span className="pro-cleanup-skeleton-end">
-              <Skeleton width={199} height={17} />
-              <Skeleton width={121} height={28} />
-              <Skeleton width={28} height={28} />
-            </span>
-          </header>
+            start={[{ width: 415, height: 32 }]}
+            end={[
+              { width: 199, height: 17 },
+              { width: 121, height: 28 },
+              { width: 28, height: 28, round: true },
+            ]}
+          />
         ) : (
           <Toolbar className="pro-cleanup-panel-head">
             <SegmentedControl

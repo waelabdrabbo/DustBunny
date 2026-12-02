@@ -218,6 +218,9 @@ describe("RuntimesPanel", () => {
       i18n.t("runtimes.probing"),
     );
     expect(container.querySelectorAll(".skeleton-row")).toHaveLength(4);
+    const head = panel.querySelector(".toolbar-skeleton")!;
+    expect(head).toHaveAttribute("aria-hidden", "true");
+    expect(head.querySelectorAll(".skeleton")).toHaveLength(5);
     expect(container.querySelector(".runtimes-scroll")).not.toBeNull();
     expect(container.querySelector(".runtimes-footer")).not.toBeNull();
   });

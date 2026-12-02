@@ -97,8 +97,9 @@ drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and s
 
 ## What the system bans
 
-- Floating messages. An action's outcome is inline: on the control, in the row, in the section
-  that owns it, in the dialog, or at the page head — never in a corner of the window.
+- Corner toasts or floating error/warning banners. Warnings and errors stay inline (on the
+  control, in the row, in the section that owns it, in the dialog, or at the page head) until
+  dismissed; transient success confirmations appear in the single bottom-center dark pill.
 - Borders, hairlines, rules and dashed boxes.
 - A shadow outside the scale, a coloured glow, or a shadow on a control that is not the
   primary pill, a switch thumb or a floating layer.

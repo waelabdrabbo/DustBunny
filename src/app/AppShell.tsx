@@ -104,7 +104,7 @@ export default function AppShell({ version }: Props) {
         <div className="rail-brand">
           <img
             src={
-              theme === "light" ? "/app-mark-light.svg" : "/app-mark-dark.svg"
+              theme === "light" ? "/app-mark-light.png" : "/app-mark-dark.png"
             }
             alt=""
             className="rail-mark"

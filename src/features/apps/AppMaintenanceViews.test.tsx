@@ -53,6 +53,10 @@ describe("AppMaintenanceViews", () => {
       name: i18n.t("apps.viewLeftovers"),
     });
     expect(panel).toHaveAttribute("aria-busy", "true");
+    const head = panel.querySelector(".toolbar-skeleton")!;
+    expect(head).toHaveAttribute("aria-hidden", "true");
+    expect(head.querySelectorAll(".skeleton")).toHaveLength(2);
+    expect(within(panel).queryByRole("textbox")).toBeNull();
     expect(within(panel).getByRole("status")).toHaveTextContent(
       i18n.t("apps.measuring"),
     );

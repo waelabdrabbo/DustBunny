@@ -13,7 +13,7 @@ import { orphanedLeftoversQuery } from "./orphanedLeftoversQuery";
 import { api } from "@/lib/api";
 import { confirmDestructive } from "@/lib/confirm";
 import { errorMessage } from "@/lib/errors";
-import { useFeedbackState } from "@/lib/feedback";
+import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import {
   cn,
   compactPath,
@@ -54,7 +54,7 @@ import SelectionBar, {
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 
 export function OrphanedLeftoversView() {
   const { t, i18n } = useTranslation();
@@ -64,6 +64,7 @@ export function OrphanedLeftoversView() {
     (state) => state.clearAppsLeftoversNotice,
   );
   const queryClient = useQueryClient();
+  const feedback = useFeedback();
   const revealLabel = useRevealLabel();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -218,24 +219,45 @@ export function OrphanedLeftoversView() {
         aria-label={t("apps.viewLeftovers")}
         aria-busy={query.isPending || undefined}
       >
-        <Toolbar className="apps-toolbar">
-          <SearchField
-            containerClassName="cleanup-search"
-            value={search}
-            onChange={setSearch}
-            placeholder={t("apps.searchPlaceholder")}
-            label={t("apps.searchLabel")}
-            clearLabel={t("common.clear")}
+        {query.isPending ? (
+          <ToolbarSkeleton
+            className="apps-toolbar"
+            start={[{ flex: true, height: 32 }]}
+            end={[{ width: 28, height: 28, round: true }]}
           />
-          <IconButton
-            size="sm"
-            label={t("apps.refresh")}
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            {query.isFetching ? <Spinner size={12} /> : <ArrowsClockwiseIcon />}
-          </IconButton>
-        </Toolbar>
+        ) : (
+          <Toolbar className="apps-toolbar">
+            <SearchField
+              containerClassName="cleanup-search"
+              value={search}
+              onChange={setSearch}
+              placeholder={t("apps.searchPlaceholder")}
+              label={t("apps.searchLabel")}
+              clearLabel={t("common.clear")}
+            />
+            <IconButton
+              size="sm"
+              label={t("apps.refresh")}
+              disabled={query.isFetching}
+              onClick={() => {
+                void query.refetch().then((result) => {
+                  if (!result.error) {
+                    feedback.notifySection("apps.leftovers", {
+                      tone: "success",
+                      message: t("apps.leftoversRefreshed"),
+                    });
+                  }
+                });
+              }}
+            >
+              {query.isFetching ? (
+                <Spinner size={12} />
+              ) : (
+                <ArrowsClockwiseIcon />
+              )}
+            </IconButton>
+          </Toolbar>
+        )}
         <SectionFeedback className="apps-stale" anchor="apps.leftovers" />
         {leftoversNotice ? (
           <Notice

@@ -6,7 +6,7 @@ import Kbd from "./Kbd";
 import RowMark from "./RowMark";
 import { SettingsGroup, SettingsRow } from "./Settings";
 import SizeFigure from "./SizeFigure";
-import Toolbar from "./Toolbar";
+import Toolbar, { ToolbarSkeleton } from "./Toolbar";
 
 describe("row parts", () => {
   it("closes a row with its figure over an optional caption", () => {
@@ -60,6 +60,24 @@ describe("row parts", () => {
     expect(screen.getByText("tools")).toHaveClass("toolbar", "is-band");
     rerender(<Toolbar variant="inline">tools</Toolbar>);
     expect(screen.getByText("tools")).not.toHaveClass("is-band");
+  });
+
+  it("draws a hidden skeleton toolbar matching the banded toolbar geometry", () => {
+    const { container } = render(
+      <ToolbarSkeleton
+        start={[{ flex: true, height: 32 }]}
+        end={[
+          { width: 120, height: 28 },
+          { width: 28, height: 28, round: true },
+        ]}
+      />,
+    );
+    const bar = container.querySelector(".toolbar-skeleton")!;
+    expect(bar).toHaveClass("toolbar", "is-band");
+    expect(bar).toHaveAttribute("aria-hidden", "true");
+    expect(bar.querySelectorAll(".skeleton")).toHaveLength(3);
+    expect(bar.querySelector(".toolbar-skeleton-search")).not.toBeNull();
+    expect(bar.querySelector(".toolbar-skeleton-icon")).not.toBeNull();
   });
 
   it("titles a settings card and names each preference", () => {

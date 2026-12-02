@@ -83,7 +83,7 @@
 }
 
 .dialog-overlay[data-state="closed"] {
-  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-fade-out var(--motion-fast) var(--ease-standard) both;
 }
 
 .dialog-content[data-state="open"] {
@@ -91,7 +91,7 @@
 }
 
 .dialog-content[data-state="closed"] {
-  animation: motion-dialog-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-dialog-out var(--motion-fast) var(--ease-standard) both;
 }
 
 /* ---------- Menus, selects, tooltips ---------- */
@@ -99,7 +99,7 @@
 .menu-content[data-state="open"],
 .select-content[data-state="open"],
 .display-popover[data-state="open"] {
-  animation: motion-pop-in var(--motion-fast) var(--ease-out) both;
+  animation: motion-pop-in var(--motion-fast) var(--ease-standard) both;
   transform-origin: var(
     --radix-dropdown-menu-content-transform-origin,
     var(
@@ -115,7 +115,7 @@
 .menu-content[data-state="closed"],
 .select-content[data-state="closed"],
 .display-popover[data-state="closed"] {
-  animation: motion-pop-out var(--motion-instant) var(--ease-in) both;
+  animation: motion-pop-out var(--motion-instant) var(--ease-standard) both;
   transform-origin: var(
     --radix-dropdown-menu-content-transform-origin,
     var(
@@ -133,7 +133,7 @@
 }
 
 .select-item-indicator {
-  animation: motion-pop-in var(--motion-instant) var(--ease-out);
+  animation: motion-pop-in var(--motion-instant) var(--ease-standard);
 }
 
 .menu-item {
@@ -142,12 +142,12 @@
 
 .tooltip[data-state="delayed-open"],
 .tooltip[data-state="instant-open"] {
-  animation: motion-tooltip-in var(--motion-fast) var(--ease-out) both;
+  animation: motion-tooltip-in var(--motion-fast) var(--ease-standard) both;
   transform-origin: var(--radix-tooltip-content-transform-origin, center);
 }
 
 .tooltip[data-state="closed"] {
-  animation: motion-tooltip-out var(--motion-instant) var(--ease-in) both;
+  animation: motion-tooltip-out var(--motion-instant) var(--ease-standard) both;
   transform-origin: var(--radix-tooltip-content-transform-origin, center);
 }
 
@@ -156,7 +156,7 @@
 .motion-collapse {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-layout) var(--ease-out);
+  transition: grid-template-rows var(--motion-layout) var(--ease-standard);
 }
 
 .motion-collapse[data-state="open"] {
@@ -177,7 +177,7 @@
 
 .debloat-collapse {
   margin-block-start: 0;
-  transition: grid-template-rows var(--motion-layout) var(--ease-out);
+  transition: grid-template-rows var(--motion-layout) var(--ease-standard);
 }
 
 .debloat-collapse[data-state="open"] {
@@ -187,25 +187,50 @@
 /* ---------- Drag-and-drop overlay ---------- */
 
 .drop-overlay {
-  animation: motion-fade-in var(--motion-base) var(--ease-out) both;
+  animation: motion-fade-in var(--motion-base) var(--ease-standard) both;
 }
 
 .drop-card {
-  animation: motion-drop-card-in var(--motion-overlay) var(--ease-out) both;
+  animation: motion-drop-card-in var(--motion-base) var(--ease-standard) both;
 }
 
 .drop-overlay.is-leaving {
-  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-fade-out var(--motion-fast) var(--ease-standard) both;
 }
 
 .drop-overlay.is-leaving .drop-card {
-  animation: motion-drop-card-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-drop-card-out var(--motion-fast) var(--ease-standard) both;
+}
+
+@keyframes motion-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+}
+
+@keyframes motion-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
 }
 
 /* ---------- Dismissible hints ---------- */
 
 .chart-hint.is-leaving {
-  animation: motion-fade-out var(--motion-fast) var(--ease-in) both;
+  animation: motion-fade-out var(--motion-fast) var(--ease-standard) both;
+  pointer-events: none;
+}
+
+/* ---------- Global notification pill ---------- */
+
+.floating-callout {
+  animation: motion-toast-in var(--motion-base) var(--ease-standard) both;
+}
+
+.floating-callout.is-leaving {
+  animation: motion-toast-out var(--motion-base) var(--ease-standard) both;
   pointer-events: none;
 }
 

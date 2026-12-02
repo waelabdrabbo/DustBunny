@@ -53,7 +53,6 @@ function ratio(tokens: Tokens, foreground: string, background: string): number {
 
 const required = [
   "--bg",
-  "--bg-elevated",
   "--surface",
   "--surface-raised",
   "--surface-hover",
@@ -87,10 +86,10 @@ const required = [
 
 describe("theme palette", () => {
   it("keeps the four brand colours canonical", () => {
-    expect(dark["--brand-ink"]).toBe("#241b15");
-    expect(dark["--brand-primary"]).toBe("#e57d4c");
-    expect(dark["--brand-secondary"]).toBe("#e5963e");
-    expect(dark["--brand-soft"]).toBe("#d3d0c9");
+    expect(dark["--brand-ink"]).toBe("#0b2149");
+    expect(dark["--brand-primary"]).toBe("#007aff");
+    expect(dark["--brand-secondary"]).toBe("#ff9500");
+    expect(dark["--brand-soft"]).toBe("#c6d6f0");
   });
 
   it("never uses the warning fill as text", () => {

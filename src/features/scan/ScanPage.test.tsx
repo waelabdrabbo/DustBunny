@@ -933,7 +933,6 @@ describe("ScanPage header", () => {
     useAppStore.setState({ platform: "macos" });
     renderScanPage();
     await screen.findByRole("button", { name: "Search here" });
-    const crumbs = screen.getByRole("navigation", { name: "Scope" });
 
     fireEvent.keyDown(window, {
       key: "c",
@@ -950,7 +949,6 @@ describe("ScanPage header", () => {
       return node!;
     });
     expect(callout).toHaveTextContent("Path copied");
-    expect(crumbs.querySelector(".floating-callout-mark")).not.toBeNull();
     expect(document.querySelector(".page-feedback")).toBeNull();
   });
 

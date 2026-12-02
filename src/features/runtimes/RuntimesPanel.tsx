@@ -7,6 +7,7 @@ import {
   CircleIcon,
   CubeIcon,
   FolderOpenIcon,
+  ShieldCheckIcon,
   SortAscendingIcon,
   TerminalIcon,
   WarningIcon,
@@ -61,7 +62,7 @@ import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 import RowFeedback from "@/components/RowFeedback";
 import SectionFeedback from "@/components/SectionFeedback";
 import RuntimeMark from "./RuntimeMark";
@@ -940,6 +941,10 @@ export default function RuntimesPanel() {
       refreshSnapshotRef.current = groups;
       queryClient.setQueryData(runtimesQueryKey, groups);
       setAwaitingRefresh(groups.length > 0);
+      notifySection("runtimes-refresh", {
+        tone: "success",
+        message: t("runtimes.refreshed"),
+      });
     },
     onError: (error) => {
       setAwaitingRefresh(false);
@@ -1110,9 +1115,16 @@ export default function RuntimesPanel() {
           aria-label={t("runtimes.title")}
           aria-busy="true"
         >
-          <header className="runtimes-panel-head runtimes-skeleton-head">
-            <Skeleton width="24%" height={12} />
-          </header>
+          <ToolbarSkeleton
+            className="runtimes-panel-head runtimes-skeleton-head"
+            start={[{ flex: true, height: 32 }]}
+            end={[
+              { width: 220, height: 32 },
+              { width: 136, height: 28 },
+              { width: 96, height: 28 },
+              { width: 28, height: 28, round: true },
+            ]}
+          />
           <div className="runtimes-scroll">
             <LoadingState
               className="runtimes-skeleton"
@@ -1365,6 +1377,7 @@ export default function RuntimesPanel() {
           <div className="runtimes-panel-controls">
             <Select
               className="compact"
+              icon={ShieldCheckIcon}
               aria-label={t("runtimes.safetyFilterLabel")}
               value={safetyFilter}
               onValueChange={(value) =>
