@@ -74,7 +74,7 @@ export default function BrandIllustration({
             width="28"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.9"
           />
           <rect
@@ -83,7 +83,7 @@ export default function BrandIllustration({
             width="34"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.62"
           />
           <rect
@@ -92,7 +92,7 @@ export default function BrandIllustration({
             width="20"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.38"
           />
         </g>
@@ -114,10 +114,10 @@ export default function BrandIllustration({
             cx="155"
             cy="48"
             r="8"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.18"
           />
-          <circle cx="155" cy="48" r="3.6" fill="var(--brand-orange)" />
+          <circle cx="155" cy="48" r="3.6" fill="var(--brand-secondary)" />
         </g>
         <g className="brand-sweep-blip is-b">
           <circle cx="88" cy="102" r="7" fill="var(--accent)" opacity="0.18" />
@@ -135,7 +135,7 @@ export default function BrandIllustration({
         </g>
         <path
           d="M188 26 L189.6 29.8 L193.4 31.4 L189.6 33 L188 36.8 L186.4 33 L182.6 31.4 L186.4 29.8 Z"
-          fill="var(--brand-orange)"
+          fill="var(--brand-secondary)"
           opacity="0.85"
         />
         <circle cx="66" cy="36" r="2.2" fill="var(--accent)" opacity="0.6" />
@@ -158,7 +158,7 @@ export default function BrandIllustration({
             width="18"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
           />
           <rect
             x="14"
@@ -166,7 +166,7 @@ export default function BrandIllustration({
             width="22"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.72"
           />
           <rect
@@ -175,7 +175,7 @@ export default function BrandIllustration({
             width="14"
             height="4"
             rx="2"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
             opacity="0.45"
           />
         </g>
@@ -230,7 +230,7 @@ export default function BrandIllustration({
           />
           <path
             d="M27 52L28.3 55L31.3 56.3L28.3 57.6L27 60.6L25.7 57.6L22.7 56.3L25.7 55L27 52Z"
-            fill="var(--brand-orange)"
+            fill="var(--brand-secondary)"
           />
           <circle
             cx="88"
@@ -275,7 +275,7 @@ export default function BrandIllustration({
         stroke="var(--accent)"
         strokeWidth="2"
       />
-      <circle cx="102" cy="22" r="4" fill="var(--brand-orange)" />
+      <circle cx="102" cy="22" r="4" fill="var(--brand-secondary)" />
       <line
         x1="20"
         y1="62"

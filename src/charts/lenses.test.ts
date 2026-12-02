@@ -136,11 +136,11 @@ describe("chart lenses", () => {
         "reclaimable",
         0,
         0,
-        ["#0bb8cd"],
+        ["#e57d4c"],
         "dark",
         reclaimable,
         now,
       ),
-    ).toBe("#fe8343");
+    ).toBe("#e57d4c");
   });
 });

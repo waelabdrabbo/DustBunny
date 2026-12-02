@@ -53,13 +53,13 @@ describe("chart gradient", () => {
     }
   });
 
-  it("starts at brand cyan and ends at blue-lavender", () => {
+  it("starts at terracotta and ends at slate denim", () => {
     for (const theme of ["light", "dark"] as const) {
       const palette = paletteFor(theme, 12);
-      expect(hue(palette[0]!)).toBeGreaterThan(170);
-      expect(hue(palette[0]!)).toBeLessThan(205);
-      expect(hue(palette[11]!)).toBeGreaterThan(225);
-      expect(hue(palette[11]!)).toBeLessThan(275);
+      expect(hue(palette[0]!)).toBeGreaterThan(5);
+      expect(hue(palette[0]!)).toBeLessThan(35);
+      expect(hue(palette[11]!)).toBeGreaterThan(195);
+      expect(hue(palette[11]!)).toBeLessThan(235);
     }
   });
 
@@ -224,13 +224,13 @@ describe("chart fill source", () => {
 
 describe("chart neutrals", () => {
   it.each(["light", "dark"] as const)(
-    "keep the %s neutrals cool and readable",
+    "keep the %s neutrals warm and readable",
     (theme) => {
       for (const slot of ["other", "hidden"] as const) {
         const fill = neutralFill(theme, slot);
         expect(chroma(fill)).toBeLessThan(40);
-        expect(hue(fill)).toBeGreaterThan(180);
-        expect(hue(fill)).toBeLessThan(260);
+        expect(hue(fill)).toBeGreaterThanOrEqual(25);
+        expect(hue(fill)).toBeLessThanOrEqual(65);
         expect(contrastRatio(fill, chartSurface(theme))).toBeGreaterThanOrEqual(
           3,
         );

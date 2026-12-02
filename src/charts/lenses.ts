@@ -7,18 +7,18 @@ const DAY_SECONDS = 86_400;
 
 const AGE_PALETTE: Record<"dark" | "light", Record<AgeBucket, string>> = {
   dark: {
-    fresh: "#1bc8dc",
-    recent: "#4ba6d6",
-    aging: "#8a99b4",
-    dusty: "#e39b56",
-    ancient: "#fe8343",
+    fresh: "#84bd7c",
+    recent: "#68b5a0",
+    aging: "#9a958a",
+    dusty: "#e5a654",
+    ancient: "#e57d4c",
   },
   light: {
-    fresh: "#087d8f",
-    recent: "#2a699e",
-    aging: "#5d6a7e",
-    dusty: "#b35b20",
-    ancient: "#c94b12",
+    fresh: "#3d6b42",
+    recent: "#2a6e63",
+    aging: "#6b675f",
+    dusty: "#a66018",
+    ancient: "#bf5228",
   },
 };
 
@@ -27,39 +27,39 @@ const FILE_TYPE_PALETTE: Record<
   Record<FileType | "dir", string>
 > = {
   dark: {
-    video: "#9a7cf0",
-    image: "#24c1d4",
-    audio: "#5fd3ae",
-    code: "#66a6f5",
-    document: "#5bb5a2",
-    archive: "#e89c52",
-    binary: "#e07b89",
-    other: "#8492a6",
-    dir: "#4d89bd",
+    video: "#b08cc9",
+    image: "#e57d4c",
+    audio: "#84bd7c",
+    code: "#87acd0",
+    document: "#68b5a0",
+    archive: "#e5a654",
+    binary: "#e07b78",
+    other: "#9a958a",
+    dir: "#7a98b8",
   },
   light: {
-    video: "#6247b8",
-    image: "#087d8f",
-    audio: "#0e7a5a",
-    code: "#285fa8",
-    document: "#197367",
-    archive: "#b35c16",
-    binary: "#a83d4f",
-    other: "#5a6678",
-    dir: "#2b6494",
+    video: "#73538c",
+    image: "#bf5228",
+    audio: "#3d6b42",
+    code: "#385b7d",
+    document: "#2a6e63",
+    archive: "#9e5814",
+    binary: "#a83d3b",
+    other: "#6b675f",
+    dir: "#476685",
   },
 };
 
 const RECLAIMABLE_PALETTE = {
   dark: {
-    direct: "#fe8343",
-    contains: "#1bc8dc",
-    clean: "#36404e",
+    direct: "#e57d4c",
+    contains: "#e5a654",
+    clean: "#3d3d3c",
   },
   light: {
-    direct: "#c94b12",
-    contains: "#087d8f",
-    clean: "#9aa5b5",
+    direct: "#bf5228",
+    contains: "#a66018",
+    clean: "#b4b0a7",
   },
 } as const;
 

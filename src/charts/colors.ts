@@ -1,32 +1,32 @@
 /**
- * The chart's colour is a position, not a category: a cool gradient sampled
- * across the visible branches. It starts at the brand cyan, runs through
- * azure, indigo and violet, and ends at lavender, so a scan with many folders
- * never repeats a colour and the largest branch still reads as DustBunny.
+ * The chart's colour is a position, not a category: a warm-to-mineral gradient
+ * sampled across the visible branches. It starts at terracotta, runs through
+ * ochre, olive moss and sage, and ends at slate denim, so a scan with many
+ * folders never repeats a colour and the largest branch anchors the palette.
  */
 const gradientStops = [
-  { hue: 209, chroma: 0.118 },
-  { hue: 224, chroma: 0.118 },
-  { hue: 239, chroma: 0.12 },
-  { hue: 253, chroma: 0.12 },
-  { hue: 266, chroma: 0.115 },
-  { hue: 278, chroma: 0.1 },
-  { hue: 288, chroma: 0.09 },
+  { hue: 38, chroma: 0.135 },
+  { hue: 60, chroma: 0.115 },
+  { hue: 92, chroma: 0.095 },
+  { hue: 140, chroma: 0.095 },
+  { hue: 178, chroma: 0.088 },
+  { hue: 220, chroma: 0.085 },
+  { hue: 256, chroma: 0.08 },
 ] as const;
 
 /** Contrast against the card, brightest allowed per stop (light) or minimum (dark). */
 const lightTargets = [5.15, 5.05, 5.0, 4.95, 4.95, 4.95, 4.95] as const;
-const darkTargets = [6.6, 7.0, 7.4, 7.8, 8.0, 7.8, 7.4] as const;
+const darkTargets = [6.4, 6.8, 7.2, 7.2, 7.0, 6.8, 6.6] as const;
 
-/** Two cool neutrals: a folded remainder and space no file accounts for. */
+/** Two warm stone neutrals: a folded remainder and space no file accounts for. */
 export const chartNeutrals = {
-  dark: { other: "#8a97a8", hidden: "#758397" },
-  light: { other: "#5b6a80", hidden: "#69717e" },
+  dark: { other: "#9a958a", hidden: "#868178" },
+  light: { other: "#6b675f", hidden: "#5c5b56" },
 } as const;
 
 /** The card the chart is painted on; seams close against it, never darken it. */
 export const chartSurfaces = {
-  dark: "#181b20",
+  dark: "#1e2022",
   light: "#ffffff",
 } as const;
 
@@ -79,7 +79,7 @@ export function chartBase(
 ): string {
   if (node.id < 0 && !node.is_other) return hiddenFill(theme);
   if (node.is_other || branch < 0) return neutralFill(theme, "other");
-  return palette[branch] ?? palette[palette.length - 1] ?? "#0BB8CD";
+  return palette[branch] ?? palette[palette.length - 1] ?? "#E57D4C";
 }
 
 const gradientCache = new Map<string, readonly string[]>();
@@ -274,16 +274,16 @@ export function inkFor(hex: string): string {
 /** Canvas cannot read CSS custom properties; these mirror the theme tokens. */
 export const chartCenterInks = {
   dark: {
-    disc: "#111316",
-    title: "#f0f2f5",
-    meta: "#98a0ad",
-    ring: "rgba(240, 242, 245, 0.14)",
+    disc: "#121314",
+    title: "#f8f7f4",
+    meta: "#9a958a",
+    ring: "rgba(248, 247, 244, 0.14)",
   },
   light: {
-    disc: "#f6f7f9",
-    title: "#0d203a",
-    meta: "#525d6d",
-    ring: "rgba(13, 32, 58, 0.12)",
+    disc: "#f2f0eb",
+    title: "#241b15",
+    meta: "#5c5b56",
+    ring: "rgba(36, 27, 21, 0.12)",
   },
 } as const;
 

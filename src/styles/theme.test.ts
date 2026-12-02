@@ -87,10 +87,10 @@ const required = [
 
 describe("theme palette", () => {
   it("keeps the four brand colours canonical", () => {
-    expect(dark["--brand-navy"]).toBe("#0d203a");
-    expect(dark["--brand-cyan"]).toBe("#0bb8cd");
-    expect(dark["--brand-orange"]).toBe("#fe8343");
-    expect(dark["--brand-mist"]).toBe("#ccd6e8");
+    expect(dark["--brand-ink"]).toBe("#241b15");
+    expect(dark["--brand-primary"]).toBe("#e57d4c");
+    expect(dark["--brand-secondary"]).toBe("#e5963e");
+    expect(dark["--brand-soft"]).toBe("#d3d0c9");
   });
 
   it("never uses the warning fill as text", () => {
