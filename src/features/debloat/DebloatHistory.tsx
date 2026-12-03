@@ -1,9 +1,6 @@
 import { useMemo } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  ArrowCounterClockwiseIcon,
-  ClockCounterClockwiseIcon,
-} from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { formatCount, formatRelative } from "@/lib/format";
 import {
@@ -19,6 +16,7 @@ import type {
   DebloatHistoryRecord,
   DebloatProgressEvent,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import DialogCloseButton from "@/components/DialogCloseButton";
@@ -129,7 +127,7 @@ export default function DebloatHistory({
         <div className="dialog-body debloat-history-body">
           {records.length === 0 ? (
             <EmptyState
-              icon={ClockCounterClockwiseIcon}
+              illustration={<BrandIllustration kind="history" />}
               title={t("debloat.historyEmpty")}
             />
           ) : (

@@ -1,14 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  CopyIcon,
-  FileXIcon,
-  FolderIcon,
-  MagnifyingGlassIcon,
-} from "@phosphor-icons/react";
+import { CopyIcon, FileXIcon, FolderIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn, formatBytes, formatDate } from "@/lib/format";
 import { useListNavigation } from "@/hooks/useListNavigation";
+import BrandIllustration from "@/components/BrandIllustration";
 import Checkbox from "@/components/Checkbox";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import ContextMenu from "@/components/ContextMenu";
@@ -159,7 +155,7 @@ export default function CleanupItemList({
       {rows.length === 0 ? (
         <EmptyState
           className="cleanup-empty-state"
-          icon={MagnifyingGlassIcon}
+          illustration={<BrandIllustration kind="search-empty" />}
           title={emptyLabel ?? t("cleanup.noItems")}
           action={emptyAction}
         />

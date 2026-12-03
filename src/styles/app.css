@@ -5232,12 +5232,8 @@ button.chip:hover:not(:disabled) svg {
 }
 
 .brand-illustration.is-sweep {
-  inline-size: 224px;
-  block-size: 150px;
-}
-
-.brand-sweep-core {
-  fill: var(--surface);
+  inline-size: 220px;
+  block-size: 152px;
 }
 
 .cleanup-stage {
@@ -8593,13 +8589,18 @@ button.chip:hover:not(:disabled) svg {
 }
 
 .brand-illustration {
-  inline-size: 112px;
-  block-size: 80px;
+  inline-size: 136px;
+  block-size: 112px;
+}
+
+.empty-state.is-large .brand-illustration {
+  inline-size: 156px;
+  block-size: 128px;
 }
 
 .brand-illustration.is-drop {
-  inline-size: 104px;
-  block-size: 56px;
+  inline-size: 162px;
+  block-size: 134px;
 }
 
 .brand-ill-fill {

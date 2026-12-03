@@ -36,6 +36,7 @@ import type {
   VolumeSpaceDetails,
 } from "@/lib/types";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
@@ -190,7 +191,7 @@ export default function CoveragePanel({
     return (
       <EmptyState
         className="tab-placeholder danger"
-        icon={ShieldWarningIcon}
+        illustration={<BrandIllustration kind="error" />}
         title={t("errors.coverage")}
         action={{
           label: t("common.retry"),

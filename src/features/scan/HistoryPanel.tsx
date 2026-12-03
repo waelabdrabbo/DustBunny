@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ClockIcon, ExportIcon, GitDiffIcon } from "@phosphor-icons/react";
+import { ExportIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -9,6 +9,7 @@ import { locationKey } from "@/lib/history";
 import CompareDetail from "@/features/history/CompareDetail";
 import type { HistoryEntry, RootCoverage } from "@/lib/types";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import EmptyState from "@/components/EmptyState";
 import ExportDialog from "@/components/ExportDialog";
 import IconButton from "@/components/IconButton";
@@ -104,7 +105,7 @@ export default function HistoryPanel({
             ) : null}
             {!history.isLoading && !history.isError && runs.length === 0 ? (
               <EmptyState
-                icon={ClockIcon}
+                illustration={<BrandIllustration kind="history" />}
                 title={t("history.empty")}
                 body={t("history.emptyBody")}
               />
@@ -123,13 +124,13 @@ export default function HistoryPanel({
           ) : !currentRun ? (
             <EmptyState
               className="pane-empty"
-              icon={GitDiffIcon}
+              illustration={<BrandIllustration kind="compare" />}
               title={t("history.currentNotRecorded")}
             />
           ) : others.length === 0 ? (
             <EmptyState
               className="pane-empty"
-              icon={GitDiffIcon}
+              illustration={<BrandIllustration kind="compare" />}
               title={t("history.noOtherRuns")}
             />
           ) : selectedRun && ordered ? (

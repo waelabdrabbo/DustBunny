@@ -25,6 +25,7 @@ import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, InstalledAppRecord } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import CleanupResultDialog, {
@@ -290,7 +291,7 @@ export function OrphanedLeftoversView() {
           ) : query.isError ? (
             <EmptyState
               size="large"
-              icon={WarningIcon}
+              illustration={<BrandIllustration kind="error" />}
               title={t("errors.generic")}
               body={errorMessage(query.error)}
               action={{
@@ -302,7 +303,11 @@ export function OrphanedLeftoversView() {
           ) : visible.length === 0 ? (
             <EmptyState
               size="large"
-              icon={PackageIcon}
+              illustration={
+                <BrandIllustration
+                  kind={groups.length > 0 && q ? "search-empty" : "clean"}
+                />
+              }
               title={
                 groups.length > 0 && q
                   ? t("cleanup.historyNoMatches")

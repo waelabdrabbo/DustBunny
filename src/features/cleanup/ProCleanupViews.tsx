@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowCounterClockwiseIcon,
   ArrowsClockwiseIcon,
-  BroomIcon,
   CalendarBlankIcon,
   ChatCircleDotsIcon,
   DeviceMobileIcon,
@@ -14,11 +13,9 @@ import {
   GlobeIcon,
   HardDrivesIcon,
   PlayIcon,
-  PlusIcon,
   PowerIcon,
   ShieldWarningIcon,
   TrashIcon,
-  WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
@@ -47,6 +44,7 @@ import type {
   ScheduledScanConfig,
   Settings,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import CleanupResultDialog, {
@@ -480,7 +478,7 @@ export function DomainCleanersView() {
           ) : scan.isError ? (
             <EmptyState
               size="large"
-              icon={WarningIcon}
+              illustration={<BrandIllustration kind="error" />}
               title={t("errors.generic")}
               body={errorMessage(scan.error)}
               action={{
@@ -493,7 +491,7 @@ export function DomainCleanersView() {
             filter === "system_wide" && !includeSystemWide ? (
               <EmptyState
                 size="large"
-                icon={HardDrivesIcon}
+                illustration={<BrandIllustration kind="rules" />}
                 title={t("cleanup.domainSystemWideDisabledTitle")}
                 body={t("cleanup.domainSystemWideDisabledBody")}
                 action={{
@@ -505,7 +503,7 @@ export function DomainCleanersView() {
             ) : filter !== "all" && (scan.data?.items.length ?? 0) > 0 ? (
               <EmptyState
                 size="large"
-                icon={BroomIcon}
+                illustration={<BrandIllustration kind="search-empty" />}
                 title={t("cleanup.domainFilterEmptyTitle")}
                 action={{
                   label: t("cleanup.filterAll"),
@@ -515,7 +513,7 @@ export function DomainCleanersView() {
             ) : (
               <EmptyState
                 size="large"
-                icon={BroomIcon}
+                illustration={<BrandIllustration kind="clean" />}
                 title={t("cleanup.domainEmptyTitle")}
                 body={t("cleanup.domainEmptyBody")}
               />
@@ -1111,7 +1109,7 @@ export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
         </div>
       ) : data.restricted ? null : (
         <EmptyState
-          icon={TrashIcon}
+          illustration={<BrandIllustration kind="clean" />}
           size="large"
           level={3}
           title={t("cleanup.trashEmptyTitle")}
@@ -1498,7 +1496,7 @@ export function AutomationView() {
         {rules.length === 0 ? (
           <EmptyState
             className="pro-rule-empty"
-            icon={PlusIcon}
+            illustration={<BrandIllustration kind="rules" />}
             title={t("cleanup.hygieneRulesEmptyTitle")}
             body={t("cleanup.hygieneRulesEmptyBody")}
           />

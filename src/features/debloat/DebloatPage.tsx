@@ -10,7 +10,6 @@ import {
   GearSixIcon,
   InfoIcon,
   KeyIcon,
-  LaptopIcon,
   LockSimpleIcon,
   MagnifyingGlassIcon,
   PackageIcon,
@@ -59,6 +58,7 @@ import type {
   DebloatProgressEvent,
   DebloatTweak,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import { ChipButton } from "@/components/Chip";
 import Collapse from "@/components/Collapse";
@@ -971,7 +971,7 @@ export default function DebloatPage() {
     >
       {!desktop ? (
         <EmptyState
-          icon={LaptopIcon}
+          illustration={<BrandIllustration kind="desktop-only" />}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
@@ -987,7 +987,7 @@ export default function DebloatPage() {
       {desktop && overviewQuery.isError ? (
         <EmptyState
           size="large"
-          icon={WarningIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("debloat.errorTitle")}
           body={t("debloat.errorBody")}
           detail={errorMessage(overviewQuery.error)}
@@ -1447,7 +1447,7 @@ export default function DebloatPage() {
                   <div className="debloat-ledger-scroll" ref={ledgerScrollRef}>
                     {visible.length === 0 ? (
                       <EmptyState
-                        icon={MagnifyingGlassIcon}
+                        illustration={<BrandIllustration kind="search-empty" />}
                         title={t("debloat.noMatchesTitle")}
                         body={t("debloat.noMatchesBody")}
                         action={

@@ -5,7 +5,6 @@ import {
   FolderOpenIcon,
   PackageIcon,
   SortAscendingIcon,
-  WarningIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +21,7 @@ import {
 } from "@/lib/format";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import { ChipButton } from "@/components/Chip";
@@ -372,7 +372,7 @@ export default function ProjectArtifactsPanel() {
           ) : sweep.isError ? (
             <EmptyState
               size="large"
-              icon={WarningIcon}
+              illustration={<BrandIllustration kind="error" />}
               title={t("errors.generic")}
               body={errorMessage(sweep.error)}
               action={{
@@ -385,7 +385,7 @@ export default function ProjectArtifactsPanel() {
             filtered && allArtifacts.length > 0 ? (
               <EmptyState
                 size="large"
-                icon={PackageIcon}
+                illustration={<BrandIllustration kind="search-empty" />}
                 title={t("runtimes.noMatches")}
                 action={{
                   label: t("apps.clearFilters"),
@@ -398,7 +398,7 @@ export default function ProjectArtifactsPanel() {
             ) : (
               <EmptyState
                 size="large"
-                icon={PackageIcon}
+                illustration={<BrandIllustration kind="dev-runtimes" />}
                 title={t("runtimes.projectsEmptyTitle")}
                 body={t("runtimes.projectsEmptyBody")}
                 action={{

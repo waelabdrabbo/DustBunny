@@ -1,4 +1,4 @@
-import { CheckCircleIcon, ShieldWarningIcon } from "@phosphor-icons/react";
+import { ShieldWarningIcon } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@/lib/format";
 import type { CatalogChange, HistoryComparison, TypeChange } from "@/lib/types";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import EmptyState from "@/components/EmptyState";
 import TextButton from "@/components/TextButton";
 import SectionHeading from "@/components/SectionHeading";
@@ -77,7 +78,7 @@ export default function CompareDetail({
     return (
       <EmptyState
         className="pane-empty"
-        icon={CheckCircleIcon}
+        illustration={<BrandIllustration kind="no-changes" />}
         title={t("history.noChanges")}
       />
     );

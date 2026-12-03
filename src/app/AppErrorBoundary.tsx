@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { WarningCircleIcon } from "@phosphor-icons/react";
 import i18n from "@/i18n";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import WindowDragStrip from "@/components/WindowDragStrip";
 
@@ -33,8 +33,8 @@ export default class AppErrorBoundary extends Component<Props, State> {
       <div className="crash-page">
         <WindowDragStrip />
         <div className="crash-panel" role="alert">
-          <span className="crash-mark" aria-hidden="true">
-            <WarningCircleIcon size={22} />
+          <span className="empty-state-illustration" aria-hidden="true">
+            <BrandIllustration kind="error" />
           </span>
           <h1 className="crash-title">{i18n.t("errors.crashTitle")}</h1>
           <p className="crash-body">{i18n.t("errors.crashBody")}</p>

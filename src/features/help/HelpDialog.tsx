@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { BookOpenTextIcon, CheckIcon, CopyIcon } from "@phosphor-icons/react";
+import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -13,6 +13,7 @@ import { useModifierLabel } from "@/lib/useNativeLabels";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useTransientFlag } from "@/lib/useTransientFlag";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
@@ -403,7 +404,7 @@ function HelpBody() {
           >
             {!hasResults ? (
               <EmptyState
-                icon={BookOpenTextIcon}
+                illustration={<BrandIllustration kind="search-empty" />}
                 title={t("help.noMatchesTitle")}
                 body={t("help.noMatchesBody", { query: query.trim() })}
                 action={{

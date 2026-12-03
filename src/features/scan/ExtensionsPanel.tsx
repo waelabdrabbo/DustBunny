@@ -19,7 +19,6 @@ import {
   EyeIcon,
   FileIcon,
   FolderIcon,
-  MagnifyingGlassIcon,
   SortAscendingIcon,
   StackIcon,
   TrashIcon,
@@ -70,6 +69,7 @@ import type {
   NodeRow,
 } from "@/lib/types";
 import { useQueuedRows, useTrashQueue } from "./trashQueue";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
@@ -891,7 +891,7 @@ function ExtensionsList({
         </div>
       ) : visibleRows.length === 0 ? (
         <EmptyState
-          icon={MagnifyingGlassIcon}
+          illustration={<BrandIllustration kind="search-empty" />}
           title={t("extensions.empty")}
           action={
             filter
@@ -1493,7 +1493,7 @@ function ExtensionFilesInspector({
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={FileIcon}
+          illustration={<BrandIllustration kind="search-empty" />}
           title={t("extensions.emptyFiles")}
           action={
             filter

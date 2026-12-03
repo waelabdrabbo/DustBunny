@@ -2,12 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import {
-  ClockIcon,
-  DotsThreeIcon,
-  PushPinIcon,
-  TrashIcon,
-} from "@phosphor-icons/react";
+import { DotsThreeIcon, PushPinIcon, TrashIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -215,7 +210,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
           <EmptyState
             size="large"
             level={2}
-            icon={ClockIcon}
+            illustration={<BrandIllustration kind="error" />}
             title={t("errors.history")}
             body={errorMessage(history.error)}
             action={{

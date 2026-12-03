@@ -6,7 +6,6 @@ import {
   FolderOpenIcon,
   HandGrabbingIcon,
   HardDriveIcon,
-  LaptopIcon,
   ScanIcon,
   SlidersHorizontalIcon,
 } from "@phosphor-icons/react";
@@ -56,6 +55,7 @@ import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
 import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
 import HistoryDialog from "@/features/history/HistoryDialog";
 import Page from "@/app/Page";
+import BrandIllustration from "@/components/BrandIllustration";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
 import { LiveMark } from "@/components/LiveMark";
@@ -255,7 +255,7 @@ export default function HomePage() {
 
       {!volumes.isLoading && allVolumes.length === 0 ? (
         <EmptyState
-          icon={HardDriveIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("home.noDisks")}
           body={t("home.noDisksBody")}
           action={{
@@ -400,7 +400,7 @@ export default function HomePage() {
 
       {!isTauri() ? (
         <EmptyState
-          icon={LaptopIcon}
+          illustration={<BrandIllustration kind="desktop-only" />}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}

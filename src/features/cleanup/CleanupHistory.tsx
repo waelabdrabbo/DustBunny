@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -14,6 +13,7 @@ import type {
   CleanupJournalEntry,
   ExportFormat,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import DisclosureItem from "@/components/Disclosure";
 import EmptyState from "@/components/EmptyState";
@@ -220,7 +220,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
             <LoadingState rows={5} label={t("common.loading")} />
           ) : journal.isError ? (
             <EmptyState
-              icon={ClockCounterClockwiseIcon}
+              illustration={<BrandIllustration kind="error" />}
               title={t("errors.generic")}
               body={errorMessage(journal.error)}
               action={{
@@ -231,13 +231,13 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
             />
           ) : entries.length === 0 ? (
             <EmptyState
-              icon={ClockCounterClockwiseIcon}
+              illustration={<BrandIllustration kind="history" />}
               title={t("cleanup.historyEmptyTitle")}
               body={t("cleanup.historyEmptyBody")}
             />
           ) : filtered.length === 0 ? (
             <EmptyState
-              icon={ClockCounterClockwiseIcon}
+              illustration={<BrandIllustration kind="search-empty" />}
               title={t("cleanup.historyNoMatches")}
             />
           ) : (

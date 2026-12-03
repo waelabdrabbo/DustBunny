@@ -1,11 +1,5 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  HardDriveIcon,
-  LaptopIcon,
-  StopIcon,
-  WarningIcon,
-} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "@/lib/errors";
 import { scanShare, useSteadyShare } from "@/lib/progress";
@@ -113,7 +107,7 @@ export default function CleanupPage() {
     >
       {phase === "unavailable" ? (
         <EmptyState
-          icon={LaptopIcon}
+          illustration={<BrandIllustration kind="desktop-only" />}
           size="large"
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
@@ -277,7 +271,7 @@ export default function CleanupPage() {
       {smart && phase === "failed" ? (
         <CleanupFrame>
           <EmptyState
-            icon={WarningIcon}
+            illustration={<BrandIllustration kind="error" />}
             size="large"
             className="cleanup-stage"
             title={t("scan.failed")}
@@ -301,7 +295,7 @@ export default function CleanupPage() {
       {smart && phase === "canceled" ? (
         <CleanupFrame>
           <EmptyState
-            icon={StopIcon}
+            illustration={<BrandIllustration kind="error" />}
             size="large"
             className="cleanup-stage"
             title={t("scan.canceled")}
@@ -324,7 +318,7 @@ export default function CleanupPage() {
       {smart && phase === "missing" ? (
         <CleanupFrame>
           <EmptyState
-            icon={HardDriveIcon}
+            illustration={<BrandIllustration kind="error" />}
             size="large"
             className="cleanup-stage"
             title={t("cleanup.missingTitle")}
@@ -347,7 +341,7 @@ export default function CleanupPage() {
       {smart && phase === "read-only" ? (
         <CleanupFrame>
           <EmptyState
-            icon={HardDriveIcon}
+            illustration={<BrandIllustration kind="error" />}
             size="large"
             className="cleanup-stage"
             title={t("cleanup.readOnlyTitle")}
@@ -365,7 +359,7 @@ export default function CleanupPage() {
       {smart && phase === "error" ? (
         <CleanupFrame>
           <EmptyState
-            icon={WarningIcon}
+            illustration={<BrandIllustration kind="error" />}
             size="large"
             className="cleanup-stage"
             title={t("cleanup.errorTitle")}

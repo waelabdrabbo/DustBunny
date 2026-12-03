@@ -22,7 +22,6 @@ import {
   InfoIcon,
   ScanIcon,
   ShieldIcon,
-  WarningCircleIcon,
   WarningIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -42,7 +41,6 @@ import {
 import { useAppStore, type SettingsSection } from "@/lib/store";
 import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useTransientFlag } from "@/lib/useTransientFlag";
 import TextField from "@/components/TextField";
@@ -54,6 +52,7 @@ import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { LiveMark } from "@/components/LiveMark";
 import type { ChartKind, IndexStatus, Settings, Theme } from "@/lib/types";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
@@ -193,7 +192,6 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const setLocale = useAppStore((state) => state.setLocale);
   const setChart = useAppStore((state) => state.setChart);
   const platform = useAppStore((state) => state.platform);
-  const resolvedTheme = useResolvedTheme();
   const revealLabel = useRevealLabel();
   const accessStatus = useAccessStatus();
   const activeTab = section;
@@ -690,7 +688,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
         <EmptyState
           size="large"
           level={2}
-          icon={WarningCircleIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("errors.settings")}
           body={query.error ? errorMessage(query.error) : undefined}
           action={{
@@ -1740,11 +1738,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                   <div className="settings-row-head">
                     <div className="about-identity">
                       <img
-                        src={
-                          resolvedTheme === "light"
-                            ? "/app-mark-light.png"
-                            : "/app-mark-dark.png"
-                        }
+                        src="/app-mark-circle.png"
                         alt=""
                         className="about-mark"
                       />

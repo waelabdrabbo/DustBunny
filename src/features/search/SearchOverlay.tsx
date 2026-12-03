@@ -11,7 +11,6 @@ import {
   FolderIcon,
   GearSixIcon,
   LinkIcon,
-  MagnifyingGlassIcon,
   PackageIcon,
   ScanIcon,
   SlidersHorizontalIcon,
@@ -68,6 +67,7 @@ import type {
   SearchSource,
 } from "@/lib/types";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import SegmentedControl from "@/components/SegmentedControl";
 import IconButton from "@/components/IconButton";
@@ -762,7 +762,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           <EmptyState
             className="search-no-scan"
             size="large"
-            icon={MagnifyingGlassIcon}
+            illustration={<BrandIllustration kind="search-empty" />}
             title={t("search.noScanTitle")}
             body={t("search.noScanBody")}
             action={{
@@ -817,6 +817,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             ) : (
               <EmptyState
                 className="search-empty compact"
+                illustration={<BrandIllustration kind="search-empty" />}
                 title={t("search.noResults")}
               />
             )}
@@ -925,7 +926,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           <EmptyState
             className="search-empty compact"
             role="alert"
-            icon={WarningIcon}
+            illustration={<BrandIllustration kind="error" />}
             title={errorMessage(search.error)}
             action={{
               label: t("common.retry"),
@@ -1026,6 +1027,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             {hits.length === 0 && !search.isLoading ? (
               <EmptyState
                 className="search-empty compact"
+                illustration={<BrandIllustration kind="search-empty" />}
                 title={t("search.noResults")}
                 body={t("search.noResultsBody")}
                 secondaryAction={

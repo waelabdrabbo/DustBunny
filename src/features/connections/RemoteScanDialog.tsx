@@ -5,7 +5,6 @@ import {
   ArrowsClockwiseIcon,
   CheckIcon,
   CloudIcon,
-  CloudSlashIcon,
   CopyIcon,
   FolderOpenIcon,
   HardDriveIcon,
@@ -32,6 +31,7 @@ import CloudConnectDialog from "./CloudConnectDialog";
 import RemoteDirDialog from "./RemoteDirDialog";
 import "./connections.css";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import TextField from "@/components/TextField";
@@ -550,7 +550,10 @@ export default function RemoteScanDialog({
               ) : cloud.data && !cloud.data.installed ? (
                 <>
                   <div className="cloud-missing">
-                    <CloudSlashIcon size={22} aria-hidden="true" />
+                    <BrandIllustration
+                      kind="cloud-missing"
+                      className="cloud-missing-illustration"
+                    />
                     <div className="cloud-missing-copy">
                       <p className="cloud-missing-title">
                         {t("connections.rcloneMissing")}

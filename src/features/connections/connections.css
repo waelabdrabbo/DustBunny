@@ -94,6 +94,11 @@
   color: var(--muted);
 }
 
+.cloud-missing-illustration {
+  inline-size: 92px;
+  block-size: 76px;
+}
+
 .cloud-missing-copy {
   display: flex;
   flex: 1 1 auto;

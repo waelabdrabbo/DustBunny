@@ -27,7 +27,6 @@ import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
-import { useResolvedTheme } from "@/lib/useResolvedTheme";
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   "/cleanup": () => import("@/features/cleanup/CleanupPage"),
@@ -64,7 +63,6 @@ export default function AppShell({ version }: Props) {
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const { scan } = useStartScan();
   const dragging = useDragDrop(scan);
-  const theme = useResolvedTheme();
   const railLabel = t(collapsed ? "nav.expandRail" : "nav.collapseRail");
   const settingsOpen = useAppStore((state) => state.settingsSection !== null);
   const openSettings = useAppStore((state) => state.openSettings);
@@ -102,13 +100,7 @@ export default function AppShell({ version }: Props) {
       </IconButton>
       <aside className={cn("rail", collapsed && "is-collapsed")} id="app-rail">
         <div className="rail-brand">
-          <img
-            src={
-              theme === "light" ? "/app-mark-light.png" : "/app-mark-dark.png"
-            }
-            alt=""
-            className="rail-mark"
-          />
+          <img src="/app-mark-circle.png" alt="" className="rail-mark" />
           <div className="rail-wordmark">
             <span className="rail-name">{t("app.name")}</span>
           </div>

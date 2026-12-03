@@ -5,7 +5,6 @@ import {
   ArrowsClockwiseIcon,
   CheckCircleIcon,
   CircleIcon,
-  CubeIcon,
   FolderOpenIcon,
   ShieldCheckIcon,
   SortAscendingIcon,
@@ -45,6 +44,7 @@ import type {
   RuntimePlanStep,
   SafetyLevel,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
@@ -1145,7 +1145,7 @@ export default function RuntimesPanel() {
       <div className="runtimes-view">
         <EmptyState
           size="large"
-          icon={WarningIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("runtimes.errorTitle")}
           detail={errorMessage(query.error)}
           action={{
@@ -1163,7 +1163,7 @@ export default function RuntimesPanel() {
       <div className="runtimes-view">
         <EmptyState
           size="large"
-          icon={CubeIcon}
+          illustration={<BrandIllustration kind="dev-runtimes" />}
           title={t("runtimes.emptyTitle")}
           body={t("runtimes.emptyBody")}
           action={{
@@ -1424,7 +1424,7 @@ export default function RuntimesPanel() {
             ))
           ) : (
             <EmptyState
-              icon={CubeIcon}
+              illustration={<BrandIllustration kind="search-empty" />}
               title={t("runtimes.noMatches")}
               action={{
                 label: t("apps.clearFilters"),

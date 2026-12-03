@@ -32,11 +32,9 @@ import {
   type MoreGroupFrame,
 } from "@/lib/moreGroup";
 import {
-  StopCircleIcon,
   ArrowLeftIcon,
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
-  BroomIcon,
   CameraIcon,
   DotsThreeIcon,
   DownloadSimpleIcon,
@@ -46,7 +44,6 @@ import {
   MagnifyingGlassIcon,
   ShieldIcon,
   SlidersHorizontalIcon,
-  WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { api, isTauri } from "@/lib/api";
@@ -111,6 +108,7 @@ import Tabs from "@/components/Tabs";
 import Toolbar from "@/components/Toolbar";
 import "./scan.css";
 
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
@@ -891,7 +889,7 @@ export default function ScanPage() {
         <EmptyState
           size="large"
           level={2}
-          icon={WarningCircleIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("scan.notFound")}
           body={errorMessage(summary.error)}
           action={{
@@ -1774,7 +1772,7 @@ export default function ScanPage() {
               {layout.isError ? (
                 <EmptyState
                   className="chart-loading error"
-                  icon={WarningCircleIcon}
+                  illustration={<BrandIllustration kind="error" />}
                   title={t("errors.layout")}
                   action={{
                     label: t("common.retry"),
@@ -1791,11 +1789,7 @@ export default function ScanPage() {
                   outcomeEmpty ? (
                     <EmptyState
                       className="chart-empty chart-outcome"
-                      icon={
-                        outcome === "failed"
-                          ? WarningCircleIcon
-                          : StopCircleIcon
-                      }
+                      illustration={<BrandIllustration kind="error" />}
                       title={
                         outcome === "failed"
                           ? t("scan.failed")
@@ -1853,7 +1847,13 @@ export default function ScanPage() {
                   ) : (
                     <EmptyState
                       className="chart-empty"
-                      icon={BroomIcon}
+                      illustration={
+                        <BrandIllustration
+                          kind={
+                            filteredChart?.active ? "search-empty" : "clean"
+                          }
+                        />
+                      }
                       title={
                         filteredChart?.active
                           ? t("chart.filterEmpty")

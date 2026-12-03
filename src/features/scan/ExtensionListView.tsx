@@ -9,12 +9,9 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import RowFeedback from "@/components/RowFeedback";
 import { useTranslation } from "react-i18next";
-import {
-  CaretRightIcon,
-  FileIcon,
-  WarningCircleIcon,
-} from "@phosphor-icons/react";
+import { CaretRightIcon, FileIcon } from "@phosphor-icons/react";
 import { DisclosureChevron } from "@/components/Disclosure";
+import BrandIllustration from "@/components/BrandIllustration";
 import EmptyState from "@/components/EmptyState";
 import LoadingState from "@/components/LoadingState";
 import { useListNavigation } from "@/hooks/useListNavigation";
@@ -98,7 +95,7 @@ function tableState(
     return (
       <EmptyState
         className="scan-ext-state"
-        icon={WarningCircleIcon}
+        illustration={<BrandIllustration kind="error" />}
         title={t("errors.generic")}
         body={errorMessage(error)}
       />
@@ -115,7 +112,7 @@ function tableState(
     return (
       <EmptyState
         className="scan-ext-state"
-        icon={FileIcon}
+        illustration={<BrandIllustration kind="search-empty" />}
         title={t("extensions.empty")}
       />
     );

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { LaptopIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import Page from "@/app/Page";
 import { isTauri } from "@/lib/api";
+import BrandIllustration from "@/components/BrandIllustration";
 import EmptyState from "@/components/EmptyState";
 import PageHeader from "@/components/PageHeader";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -47,7 +47,7 @@ export default function RuntimesPage() {
       ) : (
         <EmptyState
           size="large"
-          icon={LaptopIcon}
+          illustration={<BrandIllustration kind="desktop-only" />}
           title={t("errors.notTauri")}
           body={t("errors.notTauriBody")}
         />

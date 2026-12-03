@@ -1566,7 +1566,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
       <CleanupFrame>
         <EmptyState
           size="large"
-          icon={WarningIcon}
+          illustration={<BrandIllustration kind="error" />}
           className="cleanup-stage"
           level={2}
           title={t("errors.generic")}
@@ -2056,7 +2056,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
               ) : null}
               {!duplicateData && duplicateBusy !== "scan" ? (
                 <EmptyState
-                  icon={categoryIcon.duplicates}
+                  illustration={<BrandIllustration kind="duplicates" />}
                   size="large"
                   level={3}
                   className="duplicate-start"

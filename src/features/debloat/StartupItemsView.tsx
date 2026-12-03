@@ -8,7 +8,6 @@ import {
   LockKeyIcon,
   PuzzlePieceIcon,
   TrashIcon,
-  WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
@@ -30,6 +29,7 @@ import type {
   SystemExtensionKind,
 } from "@/lib/types";
 import AppIcon from "@/features/apps/AppIcon";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
@@ -629,7 +629,7 @@ export default function StartupItemsView({
       <div className="startup-scroll">
         {startupQuery.isError ? (
           <EmptyState
-            icon={WarningIcon}
+            illustration={<BrandIllustration kind="error" />}
             title={t("debloat.startup.errorTitle")}
             body={errorMessage(startupQuery.error)}
             action={{
@@ -646,7 +646,7 @@ export default function StartupItemsView({
         ) : visible.length === 0 ? (
           <EmptyState
             size="large"
-            icon={PuzzlePieceIcon}
+            illustration={<BrandIllustration kind="search-empty" />}
             title={t("debloat.startup.emptyTitle")}
             body={t("debloat.startup.emptyBody")}
           />

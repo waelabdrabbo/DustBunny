@@ -18,9 +18,6 @@ import {
   EyeIcon,
   FolderOpenIcon,
   InfoIcon,
-  LaptopIcon,
-  MagnifyingGlassIcon,
-  PackageIcon,
   PowerIcon,
   SortAscendingIcon,
   TrashIcon,
@@ -54,6 +51,7 @@ import type {
   InstalledAppRecord,
 } from "@/lib/types";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import CleanupResultDialog, {
   type CleanupResultSummary,
@@ -1836,7 +1834,7 @@ function AppsContent() {
       <div className="apps-view">
         <EmptyState
           size="large"
-          icon={WarningIcon}
+          illustration={<BrandIllustration kind="error" />}
           title={t("apps.errorTitle")}
           body={t("apps.errorBody")}
           detail={errorMessage(appsQuery.error)}
@@ -1856,7 +1854,7 @@ function AppsContent() {
         <SectionFeedback className="apps-stale" anchor="apps.refresh" />
         <EmptyState
           size="large"
-          icon={PackageIcon}
+          illustration={<BrandIllustration kind="dev-runtimes" />}
           title={t("apps.emptyTitle")}
           body={t("apps.emptyBody")}
           action={{
@@ -1896,7 +1894,7 @@ function AppsContent() {
         {visibleApps.length === 0 ? (
           <div className="apps-list-empty">
             <EmptyState
-              icon={MagnifyingGlassIcon}
+              illustration={<BrandIllustration kind="search-empty" />}
               title={
                 filter === "unused" && !hasLastUsedData && !normalizedQuery
                   ? t("apps.unusedUnavailable")
@@ -2151,7 +2149,7 @@ export default function AppsPage() {
         <div className="apps-view">
           <EmptyState
             size="large"
-            icon={LaptopIcon}
+            illustration={<BrandIllustration kind="desktop-only" />}
             title={t("errors.notTauri")}
             body={t("errors.notTauriBody")}
           />

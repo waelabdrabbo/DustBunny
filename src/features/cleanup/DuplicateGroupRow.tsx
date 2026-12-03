@@ -8,7 +8,6 @@ import {
   FileXIcon,
   FolderOpenIcon,
   ImagesIcon,
-  MagnifyingGlassIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -32,6 +31,7 @@ import type {
   DuplicateMember,
   DuplicateScanResult,
 } from "@/lib/types";
+import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
@@ -763,7 +763,7 @@ export default function DuplicateGroupList({
       {groups.length === 0 && !loading ? (
         <EmptyState
           className="cleanup-empty-state"
-          icon={MagnifyingGlassIcon}
+          illustration={<BrandIllustration kind="search-empty" />}
           title={emptyLabel ?? t("cleanup.noItems")}
           action={emptyAction}
         />
