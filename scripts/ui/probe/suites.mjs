@@ -2593,14 +2593,27 @@ export async function densitySuite(page) {
 
   const startRows = async () =>
     page.evaluate(`(function(){
+      var pageEl = document.querySelector('.home-page');
+      var scrollEl = document.querySelector('.home-page .page-scroll');
       var cards = Array.from(document.querySelectorAll('.home-start .start-card'));
       var rows = [];
+      var heights = [];
       cards.forEach(function(card){
-        var top = Math.round(card.getBoundingClientRect().top);
+        var rect = card.getBoundingClientRect();
+        var top = Math.round(rect.top);
+        heights.push(Math.round(rect.height));
         var row = rows.find(function(r){ return Math.abs(r.top - top) < 2; });
         if (row) row.count += 1; else rows.push({ top: top, count: 1 });
       });
-      return { cards: cards.length, perRow: rows.map(function(r){ return r.count; }) };
+      var maxH = heights.length ? Math.max.apply(null, heights) : 0;
+      var minH = heights.length ? Math.min.apply(null, heights) : 0;
+      return {
+        fillMode: !!pageEl && pageEl.classList.contains('page-mode-fill'),
+        pageScrollOverflow: scrollEl ? scrollEl.scrollHeight > scrollEl.clientHeight + 2 : null,
+        cards: cards.length,
+        perRow: rows.map(function(r){ return r.count; }),
+        evenHeight: maxH - minH <= 2
+      };
     })()`);
   const startSize = await page.evaluate(
     "({ width: window.outerWidth || window.innerWidth || 1440, height: window.outerHeight || window.innerHeight || 900 })",
@@ -2613,13 +2626,16 @@ export async function densitySuite(page) {
   checks.push(
     check(
       "density.home-start-columns",
-      startWide.cards === 4 &&
+      startWide.fillMode &&
+        startWide.pageScrollOverflow === false &&
+        startWide.cards === 4 &&
         startWide.perRow.join() === "4" &&
+        startWide.evenHeight &&
         startSmall.perRow.join() === "2,2",
       {
         phase: 5,
         expected:
-          "four quick starts in one row when wide, two by two when small",
+          "fill mode with four even-height quick starts in one row when wide, two by two when small",
         actual: { wide: startWide, small: startSmall },
         selector: ".start-cards",
         target: "src/features/home/home.css",
@@ -4093,6 +4109,7 @@ export async function densitySuite(page) {
           }
         }
       );
+      var panel = document.querySelector('#scan-panel-coverage');
       return {
         gauge: gauge ? Math.round(gauge.getBoundingClientRect().width) : null,
         panelTitle: document.querySelector('.coverage-panel h2') ? document.querySelector('.coverage-panel h2').textContent : null,
@@ -4101,7 +4118,8 @@ export async function densitySuite(page) {
         missingText: missing ? missing.textContent.trim() : null,
         missingSize: missing ? parseFloat(getComputedStyle(missing).fontSize) : null,
         missingMuted: missing ? missing.classList.contains('is-muted') : null,
-        duplicateCount: document.querySelectorAll('.coverage-panel .section-count').length
+        duplicateCount: document.querySelectorAll('.coverage-panel .section-count').length,
+        panelOverflow: panel ? panel.scrollHeight > panel.clientHeight + 2 : null
       };
     })()`);
     checks.push(
@@ -4113,11 +4131,12 @@ export async function densitySuite(page) {
           coverageLayout.cardCount === 1 &&
           Boolean(coverageLayout.ok) &&
           coverageLayout.missingText === null &&
-          coverageLayout.duplicateCount === 0,
+          coverageLayout.duplicateCount === 0 &&
+          coverageLayout.panelOverflow === false,
         {
           phase: 5,
           expected:
-            "compact lead, one read card, one empty statement, no volume row on a folder scan",
+            "compact lead, fill-mode tab without outer scroll, one read card, one empty statement, no volume row on a folder scan",
           actual: coverageLayout,
           selector: ".coverage-panel",
           target: "src/features/scan/CoveragePanel.tsx",

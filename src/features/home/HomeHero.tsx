@@ -1,18 +1,32 @@
+import {
+  ArrowUpRightIcon,
+  DesktopIcon,
+  DownloadSimpleIcon,
+  GlobeSimpleIcon,
+  HardDriveIcon,
+  HouseIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { formatBytes } from "@/lib/format";
-import type { CommonDir, VolumeInfo } from "@/lib/types";
+import { formatBytes, formatRelative } from "@/lib/format";
+import { runsForPath } from "@/lib/history";
+import SectionHeading from "@/components/SectionHeading";
+import type { CommonDir, HistoryEntry, VolumeInfo } from "@/lib/types";
 
-/** The folders the first screen offers beside the home folder. */
 type OfferedDir = Extract<CommonDir["kind"], "downloads" | "desktop">;
 
-const commonDirCopy: Record<OfferedDir, { title: string; meta: string }> = {
+const commonDirCopy: Record<
+  OfferedDir,
+  { title: string; meta: string; icon: typeof DownloadSimpleIcon }
+> = {
   downloads: {
     title: "home.startDownloads",
     meta: "home.startDownloadsMeta",
+    icon: DownloadSimpleIcon,
   },
   desktop: {
     title: "home.startDesktop",
     meta: "home.startDesktopMeta",
+    icon: DesktopIcon,
   },
 };
 
@@ -20,11 +34,21 @@ interface StartCardProps {
   start: string;
   title: string;
   meta: string;
+  size?: string | null;
+  icon: typeof HouseIcon;
   disabled: boolean;
   onClick: () => void;
 }
 
-function StartCard({ start, title, meta, disabled, onClick }: StartCardProps) {
+function StartCard({
+  start,
+  title,
+  meta,
+  size,
+  icon: Icon,
+  disabled,
+  onClick,
+}: StartCardProps) {
   return (
     <li>
       <button
@@ -34,10 +58,25 @@ function StartCard({ start, title, meta, disabled, onClick }: StartCardProps) {
         disabled={disabled}
         onClick={onClick}
       >
-        <span className="start-card-copy">
+        <span className="start-card-top">
+          <Icon
+            size={16}
+            weight="duotone"
+            className="start-card-mark"
+            aria-hidden="true"
+          />
           <span className="start-card-title">{title}</span>
-          <span className="start-card-meta">{meta}</span>
+          {size ? (
+            <span className="start-card-size">{size}</span>
+          ) : (
+            <ArrowUpRightIcon
+              size={14}
+              className="start-card-arrow rtl-flip"
+              aria-hidden="true"
+            />
+          )}
         </span>
+        <span className="start-card-meta">{meta}</span>
       </button>
     </li>
   );
@@ -47,6 +86,7 @@ interface StartPanelProps {
   homeDir: string | null;
   commonDirs: CommonDir[];
   volume: VolumeInfo | null;
+  runs?: Map<string, HistoryEntry[]>;
   locale: string;
   choosing: boolean;
   onScan: (path: string) => void;
@@ -58,23 +98,40 @@ export function StartPanel({
   homeDir,
   commonDirs,
   volume,
+  runs,
   locale,
   choosing,
   onScan,
   onRemote,
 }: StartPanelProps) {
   const { t } = useTranslation();
+
+  const lastRunFor = (path: string) => runs && runsForPath(runs, path)?.[0];
+
   const cards = [
-    homeDir ? (
-      <StartCard
-        key="home"
-        start="home"
-        title={t("home.startHome")}
-        meta={t("home.startHomeMeta")}
-        disabled={choosing}
-        onClick={() => onScan(homeDir)}
-      />
-    ) : null,
+    homeDir
+      ? (() => {
+          const last = lastRunFor(homeDir);
+          return (
+            <StartCard
+              key="home"
+              start="home"
+              icon={HouseIcon}
+              title={t("home.startHome")}
+              meta={
+                last
+                  ? t("home.scannedWhen", {
+                      when: formatRelative(last.created_at, locale),
+                    })
+                  : t("home.startHomeMeta")
+              }
+              size={last ? formatBytes(last.totals.allocated, locale) : null}
+              disabled={choosing}
+              onClick={() => onScan(homeDir)}
+            />
+          );
+        })()
+      : null,
     ...commonDirs
       .filter(
         (dir): dir is CommonDir & { kind: OfferedDir } =>
@@ -82,12 +139,21 @@ export function StartPanel({
       )
       .map((dir) => {
         const copy = commonDirCopy[dir.kind];
+        const last = lastRunFor(dir.path);
         return (
           <StartCard
             key={dir.kind}
             start={dir.kind}
+            icon={copy.icon}
             title={t(copy.title)}
-            meta={t(copy.meta)}
+            meta={
+              last
+                ? t("home.scannedWhen", {
+                    when: formatRelative(last.created_at, locale),
+                  })
+                : t(copy.meta)
+            }
+            size={last ? formatBytes(last.totals.allocated, locale) : null}
             disabled={choosing}
             onClick={() => onScan(dir.path)}
           />
@@ -97,6 +163,7 @@ export function StartPanel({
       <StartCard
         key="remote"
         start="remote"
+        icon={GlobeSimpleIcon}
         title={t("home.startRemote")}
         meta={t("home.startRemoteMeta")}
         disabled={choosing}
@@ -109,6 +176,7 @@ export function StartPanel({
     <StartCard
       key="volume"
       start="volume"
+      icon={HardDriveIcon}
       title={volume.name || volume.mount}
       meta={t("home.startVolumeMeta", {
         used: formatBytes(volume.used_bytes, locale),
@@ -121,9 +189,7 @@ export function StartPanel({
 
   return (
     <section className="home-start" aria-labelledby="home-start-title">
-      <h2 id="home-start-title" className="sr-only">
-        {t("home.startTitle")}
-      </h2>
+      <SectionHeading title={t("home.startTitle")} id="home-start-title" />
       <ul className="start-cards">{cards.length > 0 ? cards : fallback}</ul>
     </section>
   );

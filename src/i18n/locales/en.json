@@ -229,7 +229,10 @@
     "startVolumeMeta": "{{used}} used of {{total}}",
     "diskPressure": "Only {{free}} free",
     "startRemote": "Remote location",
-    "startRemoteMeta": "SSH server or cloud drive"
+    "startRemoteMeta": "SSH server or cloud drive",
+    "purgeableShort": "{{size}} purgeable",
+    "typeBreakdown": "Storage by file type",
+    "scanForBreakdown": "Scan to see breakdown by file type"
   },
   "volumes": {},
   "scan": {
@@ -481,9 +484,16 @@
     "liveNet": "Net change",
     "liveHint": "Live changes are measured after the scan finished and do not change the original coverage quality.",
     "advice": "Improve coverage",
+    "aboutHidden": "About hidden space",
+    "adviceFdaShort": "Grant Full Disk Access on macOS",
     "adviceFda": "On macOS, grant DustBunny Full Disk Access in System Settings → Privacy & Security, then rescan.",
+    "adviceFdaGrantedShort": "Full Disk Access is on · system-protected",
+    "adviceFdaGranted": "Full Disk Access is on. Remaining denied folders are protected by macOS or require administrator privileges.",
+    "advicePermissionsShort": "Some folders are protected by the OS",
     "advicePermissions": "Some folders are protected by the operating system. Rescan after granting access or add them to your exclude list.",
+    "adviceMountsShort": "Cross-filesystem scanning is off",
     "adviceMounts": "Cross-filesystem scanning is off. Enable it in scan options to include other mounts.",
+    "adviceCanceledShort": "Scan was canceled partway through",
     "adviceCanceled": "This scan was canceled, so only a partial view was saved.",
     "confidenceHighShort": "Nearly complete",
     "confidenceMediumShort": "Partial",

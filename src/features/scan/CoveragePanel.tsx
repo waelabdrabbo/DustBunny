@@ -5,6 +5,7 @@ import {
   CloudIcon,
   FileDashedIcon,
   HardDriveIcon,
+  InfoIcon,
   LockIcon,
   ProhibitIcon,
   ShieldWarningIcon,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/format";
 import { hiddenKindLabelKey } from "@/lib/hidden";
 import { useAppStore } from "@/lib/store";
+import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { useFeedback } from "@/lib/feedback";
 import { useRowFeedback } from "@/lib/useRowFeedback";
 import type {
@@ -41,6 +43,7 @@ import Button from "@/components/Button";
 import Collapse from "@/components/Collapse";
 import EmptyState from "@/components/EmptyState";
 import FormField from "@/components/FormField";
+import IconButton from "@/components/IconButton";
 import InlineLoading from "@/components/InlineLoading";
 import Notice from "@/components/Notice";
 import RowFeedback from "@/components/RowFeedback";
@@ -51,6 +54,7 @@ import DialogActions from "@/components/DialogActions";
 import SectionHeading from "@/components/SectionHeading";
 import { DisclosureChevron } from "@/components/Disclosure";
 import StatList from "@/components/StatList";
+import Tooltip from "@/components/Tooltip";
 
 const THIN_SIZES_GB = [1, 2, 5, 10] as const;
 const BYTES_PER_GB = 1000 ** 3;
@@ -117,6 +121,7 @@ function groupIssues(issues: CoverageIssue[]): IssueGroup[] {
 
 interface AdviceItem {
   text: string;
+  hint: string;
   icon: PhosphorIcon;
   action?: ReactNode;
 }
@@ -142,6 +147,7 @@ export default function CoveragePanel({
 }) {
   const { t } = useTranslation();
   const platform = useAppStore((state) => state.platform);
+  const access = useAccessStatus();
   const feedback = useFeedback();
   const snapshotFeedback = useRowFeedback<string>();
   const queryClient = useQueryClient();
@@ -209,6 +215,7 @@ export default function CoveragePanel({
   const volumeAtRoot = report.scope.roots.some((root) => root.is_volume_root);
   const volumeApplies = showVolume || remote || volumeAtRoot;
   const macos = platform === "macos";
+  const fdaGranted = access.data?.full_disk_access === true;
   const denied = report.counts.dirs_denied > 0;
   const hiddenTotal = report.hidden.reduce(
     (total, row) => total + row.bytes,
@@ -229,27 +236,52 @@ export default function CoveragePanel({
     );
   const advice: AdviceItem[] = [];
   if (denied) {
-    advice.push(
-      macos && !remote
-        ? {
-            text: t("coverage.adviceFda"),
-            icon: ShieldWarningIcon,
-            action: (
-              <Button size="sm" onClick={openPrivacy}>
-                {t("access.openSettings")}
-              </Button>
-            ),
-          }
-        : { text: t("coverage.advicePermissions"), icon: LockIcon },
-    );
+    if (macos && !remote) {
+      if (fdaGranted) {
+        advice.push({
+          text: t("coverage.adviceFdaGrantedShort"),
+          hint: t("coverage.adviceFdaGranted"),
+          icon: LockIcon,
+        });
+      } else if (!access.isLoading) {
+        advice.push({
+          text: t("coverage.adviceFdaShort"),
+          hint: t("coverage.adviceFda"),
+          icon: ShieldWarningIcon,
+          action: (
+            <Button size="sm" onClick={openPrivacy}>
+              {t("access.openSettings")}
+            </Button>
+          ),
+        });
+      }
+    } else {
+      advice.push({
+        text: t("coverage.advicePermissionsShort"),
+        hint: t("coverage.advicePermissions"),
+        icon: LockIcon,
+      });
+    }
   } else if (report.counts.errors > 0) {
-    advice.push({ text: t("coverage.advicePermissions"), icon: LockIcon });
+    advice.push({
+      text: t("coverage.advicePermissionsShort"),
+      hint: t("coverage.advicePermissions"),
+      icon: LockIcon,
+    });
   }
   if (report.counts.skipped_mounts > 0) {
-    advice.push({ text: t("coverage.adviceMounts"), icon: HardDriveIcon });
+    advice.push({
+      text: t("coverage.adviceMountsShort"),
+      hint: t("coverage.adviceMounts"),
+      icon: HardDriveIcon,
+    });
   }
   if (report.canceled) {
-    advice.push({ text: t("coverage.adviceCanceled"), icon: WarningIcon });
+    advice.push({
+      text: t("coverage.adviceCanceledShort"),
+      hint: t("coverage.adviceCanceled"),
+      icon: WarningIcon,
+    });
   }
   const issueGroups = groupIssues(issues);
   const shownIssues = issueGroups.reduce(
@@ -258,13 +290,20 @@ export default function CoveragePanel({
   );
   const adviceList = advice.length ? (
     <ul className="coverage-advice">
-      {advice.map(({ text, icon: Icon, action }) => (
+      {advice.map(({ text, hint, icon: Icon, action }) => (
         <li key={text} className="coverage-advice-item">
           <Icon size={15} className="coverage-advice-icon" aria-hidden />
           <span className="coverage-advice-text">{text}</span>
-          {action ? (
-            <span className="coverage-advice-action">{action}</span>
-          ) : null}
+          <span className="coverage-advice-end">
+            {action ? (
+              <span className="coverage-advice-action">{action}</span>
+            ) : null}
+            <Tooltip hint={hint}>
+              <IconButton type="button" size="sm" tooltip={false} label={text}>
+                <InfoIcon aria-hidden="true" />
+              </IconButton>
+            </Tooltip>
+          </span>
         </li>
       ))}
     </ul>
@@ -334,11 +373,308 @@ export default function CoveragePanel({
     }
   };
 
+  const hasHidden = report.hidden.length > 0 || showSnapshots;
+  const hasIssuesOrAdvice = hasIssues || advice.length > 0;
+  const singlePane = !hasHidden && !hasIssuesOrAdvice;
+
+  const hiddenCard = hasHidden ? (
+    <section className="coverage-card hidden-card">
+      <div className="coverage-card-head">
+        <div className="section-heading compact coverage-hidden-head">
+          <div className="coverage-heading-title">
+            <h3>{t("coverage.hiddenTitle")}</h3>
+            <Tooltip hint={t("coverage.hiddenHint")}>
+              <IconButton
+                type="button"
+                size="sm"
+                tooltip={false}
+                label={t("coverage.aboutHidden")}
+              >
+                <InfoIcon aria-hidden="true" />
+              </IconButton>
+            </Tooltip>
+          </div>
+          <span className="section-count">
+            {formatBytes(hiddenTotal, locale)}
+          </span>
+        </div>
+        {report.hidden.length > 0 ? (
+          <div className="hidden-bar" aria-hidden="true">
+            {report.hidden.map((row) => (
+              <span
+                key={`${row.kind}-${row.name}-${row.mount ?? ""}`}
+                className={`hidden-bar-segment hidden-tone-${row.kind}`}
+                style={{ flexGrow: Math.max(0, row.bytes) }}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="coverage-card-scroll">
+        {report.hidden.length > 0 ? (
+          <dl className="hidden-legend">
+            {report.hidden.map((row) => (
+              <div key={`${row.kind}-${row.name}-${row.mount ?? ""}`}>
+                <dt>
+                  <span
+                    className={`hidden-swatch hidden-tone-${row.kind}`}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden-legend-label">
+                    {hiddenLabel(row.kind, row.name)}
+                  </span>
+                  <span className="hidden-legend-hint">
+                    {t(HIDDEN_HINTS[row.kind])}
+                  </span>
+                </dt>
+                <dd>{formatBytes(row.bytes, locale)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+
+        {showSnapshots ? (
+          <div className="snapshot-section">
+            <button
+              type="button"
+              className="snapshot-toggle"
+              aria-expanded={snapshotsOpen}
+              aria-controls={snapshotsPanelId}
+              onClick={() => setSnapshotsOpen((open) => !open)}
+            >
+              <DisclosureChevron open={snapshotsOpen} placement="leading" />
+              <span>{t("coverage.snapshotsTitle")}</span>
+              {space?.snapshots_bytes != null ? (
+                <span className="section-count">
+                  {formatBytes(space.snapshots_bytes, locale)}
+                </span>
+              ) : null}
+            </button>
+            <Collapse open={snapshotsOpen}>
+              <div id={snapshotsPanelId} className="snapshot-body">
+                <p className="coverage-copy">{t("coverage.snapshotsHint")}</p>
+                <SectionFeedback anchor="coverage-snapshots" />
+                {snapshotsQuery.isError ? (
+                  <p className="form-error" role="alert">
+                    {t("coverage.snapshotsListError")}
+                  </p>
+                ) : snapshotsQuery.isLoading ? (
+                  <InlineLoading layout="row" label={t("common.loading")} />
+                ) : snapshotRows.length === 0 ? (
+                  <p className="coverage-copy">
+                    {t("coverage.snapshotsEmpty")}
+                  </p>
+                ) : (
+                  <ul className="snapshot-list">
+                    {snapshotRows.map((snapshot) => (
+                      <li key={snapshot.id} className="snapshot-row">
+                        <div className="snapshot-main">
+                          <span className="snapshot-name" dir="ltr">
+                            {snapshot.name || snapshot.id}
+                          </span>
+                          <span className="snapshot-meta">
+                            <span>
+                              {snapshot.created_at
+                                ? formatDate(snapshot.created_at, locale)
+                                : t("coverage.snapshotUnknownDate")}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {snapshot.bytes !== null
+                                ? formatBytes(snapshot.bytes, locale)
+                                : t("coverage.snapshotSizeUnknown")}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="snapshot-state">
+                              {snapshot.deletable
+                                ? t("coverage.snapshotDeletable")
+                                : t("coverage.snapshotKept")}
+                            </span>
+                          </span>
+                        </div>
+                        {snapshot.deletable && !remote ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="danger-ghost"
+                            loading={busySnapshotId === snapshot.id}
+                            disabled={busySnapshotId !== null}
+                            onClick={() => void deleteSnapshot(snapshot)}
+                          >
+                            {t("coverage.snapshotDelete")}
+                          </Button>
+                        ) : null}
+                        <RowFeedback
+                          feedback={
+                            snapshotFeedback.items.get(snapshot.id) ?? null
+                          }
+                          onDismiss={() => snapshotFeedback.clear(snapshot.id)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {macos && !remote ? (
+                  <div className="snapshot-actions">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="subtle"
+                      onClick={() => {
+                        setThinBytes(THIN_DEFAULT_BYTES);
+                        setThinOpen(true);
+                      }}
+                    >
+                      {t("coverage.thinSnapshots")}
+                    </Button>
+                  </div>
+                ) : null}
+                {mutated ? (
+                  <p className="coverage-copy snapshot-note">
+                    {t("coverage.snapshotsRescanNote")}
+                  </p>
+                ) : null}
+              </div>
+            </Collapse>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  ) : null;
+
+  const countsCard = (
+    <section className="coverage-card counts-card">
+      <SectionHeading title={t("coverage.counts")} level={3} compact />
+      <StatList
+        className="coverage-counts"
+        items={[
+          {
+            label: t("coverage.dirsVisited"),
+            value: formatCount(report.counts.dirs_visited, locale),
+          },
+          {
+            label: t("coverage.files"),
+            value: formatCount(report.counts.files, locale),
+          },
+          {
+            label: t("coverage.denied"),
+            value: formatCount(report.counts.dirs_denied, locale),
+          },
+          {
+            label: t("coverage.errors"),
+            value: formatCount(report.counts.errors, locale),
+          },
+          {
+            label: t("coverage.symlinks"),
+            value: formatCount(report.counts.symlinks, locale),
+          },
+          {
+            label: t("coverage.hardlinks"),
+            value: formatCount(report.counts.hardlinks, locale),
+          },
+          {
+            label: t("coverage.placeholders"),
+            value: formatCount(report.counts.placeholders, locale),
+          },
+          {
+            label: t("coverage.excluded"),
+            value: formatCount(report.counts.excluded_entries, locale),
+          },
+          {
+            label: t("coverage.mounts"),
+            value: formatCount(report.counts.skipped_mounts, locale),
+          },
+          {
+            label: t("coverage.mountAliases"),
+            value: formatCount(report.counts.mount_aliases ?? 0, locale),
+          },
+        ]}
+      />
+      <div className="volume-note">
+        <HardDriveIcon size={14} />
+        <span>
+          {report.volumes
+            .map(
+              (volume) =>
+                `${volume.name || volume.mount} · ${formatBytes(volume.used_bytes, locale)} / ${formatBytes(volume.total_bytes, locale)}`,
+            )
+            .join(" · ") || "—"}
+        </span>
+      </div>
+      {!hasIssues ? (
+        <p className="coverage-ok">
+          <CheckCircleIcon size={15} /> {t("coverage.noIssues")}
+        </p>
+      ) : null}
+    </section>
+  );
+
+  const issuesCard = hasIssues ? (
+    <section className="coverage-card issues-card">
+      <div className="coverage-card-head">
+        <SectionHeading
+          title={t("coverage.issues")}
+          level={3}
+          compact
+          count={t("coverage.showingIssues", {
+            shown: shownIssues,
+            total: report.issue_count,
+          })}
+        />
+      </div>
+      <div className="issue-groups">
+        {issueGroups.map((group) => {
+          const Icon = ISSUE_ICONS[group.kind];
+          const headingId = `${issueListId}-${group.kind}`;
+          return (
+            <section
+              key={group.kind}
+              className="issue-group"
+              data-kind={group.kind}
+            >
+              <h4 id={headingId} className="issue-group-head">
+                <Icon size={14} className="issue-group-icon" aria-hidden />
+                <span>{t(`coverage.issueKind.${group.kind}`)}</span>
+                <span className="issue-group-count">
+                  {formatCount(group.total, locale)}
+                </span>
+              </h4>
+              <ul className="issue-list" aria-labelledby={headingId}>
+                {group.rows.map((issue) => (
+                  <li
+                    className="issue-row"
+                    key={`${issue.path_b64}-${issue.kind}`}
+                  >
+                    <span className="issue-path" dir="ltr">
+                      {issue.display_path}
+                    </span>
+                    {issue.message && issue.message !== group.common ? (
+                      <span className="issue-message">{issue.message}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+      {adviceList ? (
+        <div className="coverage-card-foot">{adviceList}</div>
+      ) : null}
+    </section>
+  ) : advice.length ? (
+    <section className="coverage-card issues-card is-advice-only">
+      <SectionHeading title={t("coverage.advice")} level={3} compact />
+      {adviceList}
+    </section>
+  ) : null;
+
   return (
     <div className="coverage-panel">
       <div className="coverage-top">
         {(() => {
-          const radius = 60;
+          const radius = 46;
           const circumference = 2 * Math.PI * radius;
           const fraction = Math.max(
             0.02,
@@ -351,19 +687,19 @@ export default function CoveragePanel({
             >
               <svg
                 className="coverage-gauge-svg"
-                viewBox="0 0 132 132"
+                viewBox="0 0 104 104"
                 aria-hidden="true"
               >
                 <circle
                   className="coverage-gauge-track"
-                  cx="66"
-                  cy="66"
+                  cx="52"
+                  cy="52"
                   r={radius}
                 />
                 <circle
                   className="coverage-gauge-arc"
-                  cx="66"
-                  cy="66"
+                  cx="52"
+                  cy="52"
                   r={radius}
                   strokeDasharray={circumference}
                   strokeDashoffset={circumference * (1 - fraction)}
@@ -416,278 +752,37 @@ export default function CoveragePanel({
         </Notice>
       ) : null}
 
-      {report.hidden.length > 0 || showSnapshots ? (
-        <section className="coverage-card">
-          <SectionHeading
-            title={t("coverage.hiddenTitle")}
-            level={3}
-            compact
-            count={formatBytes(hiddenTotal, locale)}
-          />
-          <p className="coverage-copy">{t("coverage.hiddenHint")}</p>
-          {report.hidden.length > 0 ? (
-            <>
-              <div className="hidden-bar" aria-hidden="true">
-                {report.hidden.map((row) => (
-                  <span
-                    key={`${row.kind}-${row.name}-${row.mount ?? ""}`}
-                    className={`hidden-bar-segment hidden-tone-${row.kind}`}
-                    style={{ flexGrow: Math.max(0, row.bytes) }}
-                  />
-                ))}
-              </div>
-              <dl className="hidden-legend">
-                {report.hidden.map((row) => (
-                  <div key={`${row.kind}-${row.name}-${row.mount ?? ""}`}>
-                    <dt>
-                      <span
-                        className={`hidden-swatch hidden-tone-${row.kind}`}
-                        aria-hidden="true"
-                      />
-                      <span className="hidden-legend-label">
-                        {hiddenLabel(row.kind, row.name)}
-                      </span>
-                      <span className="hidden-legend-hint">
-                        {t(HIDDEN_HINTS[row.kind])}
-                      </span>
-                    </dt>
-                    <dd>{formatBytes(row.bytes, locale)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          ) : null}
-
-          {showSnapshots ? (
-            <div className="snapshot-section">
-              <button
-                type="button"
-                className="snapshot-toggle"
-                aria-expanded={snapshotsOpen}
-                aria-controls={snapshotsPanelId}
-                onClick={() => setSnapshotsOpen((open) => !open)}
-              >
-                <DisclosureChevron open={snapshotsOpen} placement="leading" />
-                <span>{t("coverage.snapshotsTitle")}</span>
-                {space?.snapshots_bytes != null ? (
-                  <span className="section-count">
-                    {formatBytes(space.snapshots_bytes, locale)}
-                  </span>
-                ) : null}
-              </button>
-              <Collapse open={snapshotsOpen}>
-                <div id={snapshotsPanelId} className="snapshot-body">
-                  <p className="coverage-copy">{t("coverage.snapshotsHint")}</p>
-                  <SectionFeedback anchor="coverage-snapshots" />
-                  {snapshotsQuery.isError ? (
-                    <p className="form-error" role="alert">
-                      {t("coverage.snapshotsListError")}
-                    </p>
-                  ) : snapshotsQuery.isLoading ? (
-                    <InlineLoading layout="row" label={t("common.loading")} />
-                  ) : snapshotRows.length === 0 ? (
-                    <p className="coverage-copy">
-                      {t("coverage.snapshotsEmpty")}
-                    </p>
-                  ) : (
-                    <ul className="snapshot-list">
-                      {snapshotRows.map((snapshot) => (
-                        <li key={snapshot.id} className="snapshot-row">
-                          <div className="snapshot-main">
-                            <span className="snapshot-name" dir="ltr">
-                              {snapshot.name || snapshot.id}
-                            </span>
-                            <span className="snapshot-meta">
-                              <span>
-                                {snapshot.created_at
-                                  ? formatDate(snapshot.created_at, locale)
-                                  : t("coverage.snapshotUnknownDate")}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {snapshot.bytes !== null
-                                  ? formatBytes(snapshot.bytes, locale)
-                                  : t("coverage.snapshotSizeUnknown")}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="snapshot-state">
-                                {snapshot.deletable
-                                  ? t("coverage.snapshotDeletable")
-                                  : t("coverage.snapshotKept")}
-                              </span>
-                            </span>
-                          </div>
-                          {snapshot.deletable && !remote ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="danger-ghost"
-                              loading={busySnapshotId === snapshot.id}
-                              disabled={busySnapshotId !== null}
-                              onClick={() => void deleteSnapshot(snapshot)}
-                            >
-                              {t("coverage.snapshotDelete")}
-                            </Button>
-                          ) : null}
-                          <RowFeedback
-                            feedback={
-                              snapshotFeedback.items.get(snapshot.id) ?? null
-                            }
-                            onDismiss={() =>
-                              snapshotFeedback.clear(snapshot.id)
-                            }
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {macos && !remote ? (
-                    <div className="snapshot-actions">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="subtle"
-                        onClick={() => {
-                          setThinBytes(THIN_DEFAULT_BYTES);
-                          setThinOpen(true);
-                        }}
-                      >
-                        {t("coverage.thinSnapshots")}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {mutated ? (
-                    <p className="coverage-copy snapshot-note">
-                      {t("coverage.snapshotsRescanNote")}
-                    </p>
-                  ) : null}
-                </div>
-              </Collapse>
+      <div
+        className={
+          singlePane
+            ? "coverage-body is-single"
+            : hasIssuesOrAdvice && hasHidden
+              ? "coverage-body is-full"
+              : "coverage-body is-split"
+        }
+      >
+        {singlePane ? (
+          countsCard
+        ) : hasIssuesOrAdvice && hasHidden ? (
+          <>
+            <div className="coverage-col is-primary">{issuesCard}</div>
+            <div className="coverage-col is-secondary">
+              {hiddenCard}
+              {countsCard}
             </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      <section className="coverage-card">
-        <SectionHeading title={t("coverage.counts")} level={3} compact />
-        <StatList
-          className="coverage-counts"
-          items={[
-            {
-              label: t("coverage.dirsVisited"),
-              value: formatCount(report.counts.dirs_visited, locale),
-            },
-            {
-              label: t("coverage.files"),
-              value: formatCount(report.counts.files, locale),
-            },
-            {
-              label: t("coverage.denied"),
-              value: formatCount(report.counts.dirs_denied, locale),
-            },
-            {
-              label: t("coverage.errors"),
-              value: formatCount(report.counts.errors, locale),
-            },
-            {
-              label: t("coverage.symlinks"),
-              value: formatCount(report.counts.symlinks, locale),
-            },
-            {
-              label: t("coverage.hardlinks"),
-              value: formatCount(report.counts.hardlinks, locale),
-            },
-            {
-              label: t("coverage.placeholders"),
-              value: formatCount(report.counts.placeholders, locale),
-            },
-            {
-              label: t("coverage.excluded"),
-              value: formatCount(report.counts.excluded_entries, locale),
-            },
-            {
-              label: t("coverage.mounts"),
-              value: formatCount(report.counts.skipped_mounts, locale),
-            },
-            {
-              label: t("coverage.mountAliases"),
-              value: formatCount(report.counts.mount_aliases ?? 0, locale),
-            },
-          ]}
-        />
-        <div className="volume-note">
-          <HardDriveIcon size={14} />
-          <span>
-            {report.volumes
-              .map(
-                (volume) =>
-                  `${volume.name || volume.mount} · ${formatBytes(volume.used_bytes, locale)} / ${formatBytes(volume.total_bytes, locale)}`,
-              )
-              .join(" · ") || "—"}
-          </span>
-        </div>
-        {!hasIssues ? (
-          <p className="coverage-ok">
-            <CheckCircleIcon size={15} /> {t("coverage.noIssues")}
-          </p>
-        ) : null}
-      </section>
-
-      {hasIssues ? (
-        <section className="coverage-card issues-card">
-          <SectionHeading
-            title={t("coverage.issues")}
-            level={3}
-            compact
-            count={t("coverage.showingIssues", {
-              shown: shownIssues,
-              total: report.issue_count,
-            })}
-          />
-          {adviceList}
-          <div className="issue-groups">
-            {issueGroups.map((group) => {
-              const Icon = ISSUE_ICONS[group.kind];
-              const headingId = `${issueListId}-${group.kind}`;
-              return (
-                <section
-                  key={group.kind}
-                  className="issue-group"
-                  data-kind={group.kind}
-                >
-                  <h4 id={headingId} className="issue-group-head">
-                    <Icon size={14} className="issue-group-icon" aria-hidden />
-                    <span>{t(`coverage.issueKind.${group.kind}`)}</span>
-                    <span className="issue-group-count">
-                      {formatCount(group.total, locale)}
-                    </span>
-                  </h4>
-                  <ul className="issue-list" aria-labelledby={headingId}>
-                    {group.rows.map((issue) => (
-                      <li
-                        className="issue-row"
-                        key={`${issue.path_b64}-${issue.kind}`}
-                      >
-                        <span className="issue-path" dir="ltr">
-                          {issue.display_path}
-                        </span>
-                        {issue.message && issue.message !== group.common ? (
-                          <span className="issue-message">{issue.message}</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              );
-            })}
-          </div>
-        </section>
-      ) : advice.length ? (
-        <section className="coverage-card issues-card">
-          <SectionHeading title={t("coverage.advice")} level={3} compact />
-          {adviceList}
-        </section>
-      ) : null}
+          </>
+        ) : hasIssuesOrAdvice ? (
+          <>
+            <div className="coverage-col is-primary">{issuesCard}</div>
+            <div className="coverage-col is-secondary">{countsCard}</div>
+          </>
+        ) : (
+          <>
+            <div className="coverage-col is-primary">{hiddenCard}</div>
+            <div className="coverage-col is-secondary">{countsCard}</div>
+          </>
+        )}
+      </div>
 
       <Dialog.Root
         open={thinOpen}

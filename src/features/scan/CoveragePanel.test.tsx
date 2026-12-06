@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -13,12 +19,15 @@ import type {
   VolumeSpaceDetails,
 } from "@/lib/types";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { TooltipProvider } from "@/components/Tooltip";
 import CoveragePanel from "./CoveragePanel";
 
 const GB = 1000 ** 3;
 
 const feed = vi.hoisted(() => ({
   report: null as unknown as CoverageReport,
+  isTauri: false,
+  accessStatus: vi.fn(),
   snapshots: vi.fn(),
   snapshotDelete: vi.fn(),
   snapshotsThin: vi.fn(),
@@ -28,9 +37,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
+    isTauri: () => feed.isTauri,
     api: {
       ...actual.api,
       coverage: async () => feed.report,
+      accessStatus: feed.accessStatus,
       snapshotsList: feed.snapshots,
       snapshotDelete: feed.snapshotDelete,
       snapshotsThin: feed.snapshotsThin,
@@ -158,13 +169,15 @@ function renderPanel(remote = false) {
   return render(
     <QueryClientProvider client={client}>
       <FeedbackProvider>
-        <CoveragePanel
-          scanId="scan-1"
-          locale="en"
-          scanning={false}
-          remote={remote}
-        />
-        <ConfirmDialog />
+        <TooltipProvider>
+          <CoveragePanel
+            scanId="scan-1"
+            locale="en"
+            scanning={false}
+            remote={remote}
+          />
+          <ConfirmDialog />
+        </TooltipProvider>
       </FeedbackProvider>
     </QueryClientProvider>,
   );
@@ -202,6 +215,15 @@ describe("CoveragePanel accounting", () => {
     expect(
       screen.getByRole("heading", { name: "Hidden space" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        /Disk space used outside the files this scan could read/,
+      ),
+    ).not.toBeInTheDocument();
+    fireEvent.focus(screen.getByRole("button", { name: "About hidden space" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Disk space used outside the files this scan could read/,
+    );
     expect(screen.getByText(/82 GB/)).toBeInTheDocument();
     expect(screen.getByText("Preboot (system volume)")).toBeInTheDocument();
     expect(screen.getByText("VM (system volume)")).toBeInTheDocument();
@@ -261,6 +283,8 @@ describe("CoveragePanel access advice", () => {
 
   afterEach(() => {
     useAppStore.setState({ platform: "other" });
+    feed.isTauri = false;
+    feed.accessStatus.mockReset();
   });
 
   it("names macOS and offers System Settings when folders are denied", async () => {
@@ -271,14 +295,48 @@ describe("CoveragePanel access advice", () => {
     renderPanel();
 
     expect(
-      await screen.findByText(/On macOS, grant DustBunny Full Disk Access/),
+      await screen.findByText(/Grant Full Disk Access on macOS/),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/Some folders are protected by the operating system/),
+      screen.queryByText(/Some folders are protected by the OS/),
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Open System Settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("explains remaining macOS denials without asking for Full Disk Access when already granted", async () => {
+    useAppStore.setState({ platform: "macos" });
+    feed.isTauri = true;
+    feed.accessStatus.mockResolvedValue({
+      platform: "macos",
+      full_disk_access: true,
+      checked_at: "2026-12-06T12:00:00Z",
+      probes: [],
+    });
+    feed.report = report({
+      counts: { ...report().counts, dirs_denied: 4 },
+    });
+    renderPanel();
+
+    const advice = await screen.findByText(
+      /Full Disk Access is on · system-protected/,
+    );
+    expect(advice).toBeInTheDocument();
+    fireEvent.focus(
+      screen.getByRole("button", {
+        name: "Full Disk Access is on · system-protected",
+      }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Remaining denied folders are protected by macOS/,
+    );
+    expect(
+      screen.queryByText(/Grant Full Disk Access on macOS/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Open System Settings" }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses the generic permissions advice on other platforms", async () => {
@@ -289,11 +347,9 @@ describe("CoveragePanel access advice", () => {
     renderPanel();
 
     expect(
-      await screen.findByText(
-        /Some folders are protected by the operating system/,
-      ),
+      await screen.findByText(/Some folders are protected by the OS/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/On macOS/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/on macOS/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Open System Settings" }),
     ).not.toBeInTheDocument();
@@ -353,7 +409,7 @@ describe("CoveragePanel issue list", () => {
     expect(screen.getByText("Showing 4 of 4 issues")).toBeInTheDocument();
 
     const fda = screen
-      .getByText(/On macOS, grant DustBunny Full Disk Access/)
+      .getByText(/Grant Full Disk Access on macOS/)
       .closest("li") as HTMLElement;
     expect(
       within(fda).getByRole("button", { name: "Open System Settings" }),
@@ -532,5 +588,48 @@ describe("CoveragePanel hidden space breakdown", () => {
       screen.queryByRole("button", { name: "Thin snapshots…" }),
     ).not.toBeInTheDocument();
     expect(feed.snapshots).not.toHaveBeenCalled();
+  });
+
+  it("arranges cards into fill-mode panes based on present sections", async () => {
+    feed.report = report({
+      hidden: [],
+      issues: [],
+      issue_count: 0,
+      volume_coverage: null,
+      volume_used_bytes: 0,
+    });
+    const clean = renderPanel();
+    await screen.findByText(/100%/);
+    expect(
+      clean.container.querySelector(".coverage-body.is-single"),
+    ).not.toBeNull();
+    clean.unmount();
+
+    feed.report = report({
+      issues: [
+        {
+          path_b64: btoa("/private/a"),
+          display_path: "/private/a",
+          kind: "permission_denied",
+          message: "Permission denied",
+        },
+      ],
+      issue_count: 1,
+      counts: { ...report().counts, dirs_denied: 1 },
+    });
+    const full = renderPanel();
+    await screen.findByText("/private/a");
+    expect(
+      full.container.querySelector(".coverage-body.is-full"),
+    ).not.toBeNull();
+    expect(
+      full.container.querySelector(".coverage-col.is-primary .issues-card"),
+    ).not.toBeNull();
+    expect(
+      full.container.querySelector(".coverage-col.is-secondary .hidden-card"),
+    ).not.toBeNull();
+    expect(
+      full.container.querySelector(".coverage-col.is-secondary .counts-card"),
+    ).not.toBeNull();
   });
 });

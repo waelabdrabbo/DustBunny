@@ -981,7 +981,6 @@ export default function ScanPage() {
   };
   const inspectorHidden = listView && !hiddenFocus;
   const statusLabel = t(`scan.${data.status}`);
-  const coverage = data.coverage_summary;
   const atVolumeRoot = !hiddenFocus && ancestors.length === 0;
   // The strip describes the chart it sits under, so it follows the size metric.
   const metricBytes =
@@ -997,7 +996,6 @@ export default function ScanPage() {
           value: formatPercent(percentOf(focusBytes, metricBytes), locale),
           label: t("coverage.ofScanned"),
         };
-  const coverageIssues = coverage?.issue_count ?? 0;
   const showSaving =
     !scanning &&
     data.saved === false &&
@@ -1339,10 +1337,6 @@ export default function ScanPage() {
         items={tabs.map((value) => ({
           value,
           label: t(`scan.${value}`),
-          badge:
-            value === "coverage" && coverageIssues > 0
-              ? coverageIssues
-              : undefined,
         }))}
         value={tab}
         onChange={(value) => setTab(value as typeof tab)}

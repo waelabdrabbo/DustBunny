@@ -56,6 +56,7 @@ import RemoteScanDialog from "@/features/connections/RemoteScanDialog";
 import HistoryDialog from "@/features/history/HistoryDialog";
 import Page from "@/app/Page";
 import BrandIllustration from "@/components/BrandIllustration";
+import Button from "@/components/Button";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
 import EmptyState from "@/components/EmptyState";
 import { LiveMark } from "@/components/LiveMark";
@@ -81,9 +82,10 @@ import RowFeedback from "@/components/RowFeedback";
 import PageHeader from "@/components/PageHeader";
 import SectionHeading from "@/components/SectionHeading";
 import SizeFigure from "@/components/SizeFigure";
+
 /**
- * The home panel is a glance: the three latest places, each with its latest
- * run. Whole-volume runs stay on their disk rows instead.
+ * The home panel shows the latest scanned folders, each with its newest run.
+ * Whole-volume runs stay on their disk rows above.
  */
 const RECENT_LOCATIONS = 3;
 
@@ -135,6 +137,7 @@ export default function HomePage() {
     enabled: isTauri(),
     staleTime: 5 * 60_000,
   });
+
   const locale = i18n.language;
   const theme = useResolvedTheme();
   const rescan = useRescan();
@@ -273,6 +276,7 @@ export default function HomePage() {
             <DiskCard
               key={group.id}
               group={group}
+              primaryVolumeId={homeVolume?.id ?? null}
               health={health}
               locale={locale}
               theme={theme}
@@ -299,74 +303,79 @@ export default function HomePage() {
         </TextButton>
       </SectionHeading>
 
-      {history.isLoading || volumes.isLoading ? null : history.isError ? (
-        <div className="recent-empty" role="alert">
-          <p className="form-error">{errorMessage(history.error)}</p>
-          <RetryAction
-            label={t("common.retry")}
-            onClick={() => void history.refetch()}
-          />
-        </div>
-      ) : recent.length === 0 ? (
-        <p className="recent-empty">
-          {scans.length === 0
-            ? t("home.noScansBody")
-            : t("home.volumeRunsAbove")}
-        </p>
-      ) : (
-        <div
-          className="recent-list"
-          ref={recentRef}
-          onKeyDown={onRecentKeyDown}
-        >
-          {recent.map(({ scan, previous }) => {
-            const path = scan.roots.map((root) => root.display_path).join(", ");
-            const canReveal =
-              Boolean(path) &&
-              !isRemoteSummary(scan) &&
-              scan.roots.length === 1;
-            const menuItems: ContextMenuEntry[] = [
-              {
-                label: scan.available ? t("common.open") : t("scan.rescan"),
-                onSelect: () => openScan(scan),
-              },
-              {
-                label: revealLabel,
-                disabled: !canReveal,
-                onSelect: () => reveal(scan.id, path),
-              },
-              {
-                label: t("shortcuts.copyPath"),
-                disabled: !path,
-                onSelect: () => void copyPath(path),
-              },
-            ];
-            return (
-              <Fragment key={scan.id}>
-                <RecentRow
-                  scan={scan}
-                  previous={previous}
-                  locale={locale}
-                  volumes={volumes.data}
-                  reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
-                  menuItems={menuItems}
-                  onOpen={() => openScan(scan)}
-                />
-                <RowFeedback
-                  feedback={rows.items.get(scan.id) ?? null}
-                  onDismiss={() => rows.clear(scan.id)}
-                />
-              </Fragment>
-            );
-          })}
-        </div>
-      )}
+      <div className="recent-card">
+        {history.isLoading || volumes.isLoading ? null : history.isError ? (
+          <div className="recent-empty" role="alert">
+            <p className="form-error">{errorMessage(history.error)}</p>
+            <RetryAction
+              label={t("common.retry")}
+              onClick={() => void history.refetch()}
+            />
+          </div>
+        ) : recent.length === 0 ? (
+          <p className="recent-empty">
+            {scans.length === 0
+              ? t("home.noScansBody")
+              : t("home.volumeRunsAbove")}
+          </p>
+        ) : (
+          <div
+            className="recent-list"
+            ref={recentRef}
+            onKeyDown={onRecentKeyDown}
+          >
+            {recent.map(({ scan, previous }) => {
+              const path = scan.roots
+                .map((root) => root.display_path)
+                .join(", ");
+              const canReveal =
+                Boolean(path) &&
+                !isRemoteSummary(scan) &&
+                scan.roots.length === 1;
+              const menuItems: ContextMenuEntry[] = [
+                {
+                  label: scan.available ? t("common.open") : t("scan.rescan"),
+                  onSelect: () => openScan(scan),
+                },
+                {
+                  label: revealLabel,
+                  disabled: !canReveal,
+                  onSelect: () => reveal(scan.id, path),
+                },
+                {
+                  label: t("shortcuts.copyPath"),
+                  disabled: !path,
+                  onSelect: () => void copyPath(path),
+                },
+              ];
+              return (
+                <Fragment key={scan.id}>
+                  <RecentRow
+                    scan={scan}
+                    previous={previous}
+                    locale={locale}
+                    volumes={volumes.data}
+                    reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
+                    menuItems={menuItems}
+                    onOpen={() => openScan(scan)}
+                  />
+                  <RowFeedback
+                    feedback={rows.items.get(scan.id) ?? null}
+                    onDismiss={() => rows.clear(scan.id)}
+                  />
+                </Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </section>
   );
 
   return (
     <Page
       className="home-page"
+      mode="fill"
       header={
         <PageHeader
           className="home-head"
@@ -412,37 +421,62 @@ export default function HomePage() {
       ) : null}
 
       {isTauri() ? (
-        <AccessNotice variant="banner" homeDir={info.data?.home_dir ?? null} />
-      ) : null}
-
-      {isTauri() ? (
-        <StartPanel
-          homeDir={info.data?.home_dir ?? null}
-          commonDirs={info.data?.common_dirs ?? []}
-          volume={homeVolume}
-          locale={locale}
-          choosing={choosing}
-          onScan={(path) => scan([path])}
-          onRemote={() => setRemoteOpen(true)}
-        />
-      ) : null}
-
-      {disksSection}
-      {recentSection}
-
-      {isTauri() ? (
-        <div className="home-drop">
-          <p className="home-drop-hint">
-            <HandGrabbingIcon size={16} aria-hidden="true" />
-            {t("home.dropHint")}
-          </p>
+        <div className="home-content">
+          <AccessNotice
+            variant="banner"
+            homeDir={info.data?.home_dir ?? null}
+          />
+          {disksSection}
+          <StartPanel
+            homeDir={info.data?.home_dir ?? null}
+            commonDirs={info.data?.common_dirs ?? []}
+            volume={homeVolume}
+            runs={runsByPath}
+            locale={locale}
+            choosing={choosing}
+            onScan={(path) => scan([path])}
+            onRemote={() => setRemoteOpen(true)}
+          />
+          {recentSection}
+          <div className="home-drop">
+            <p className="home-drop-hint">
+              <HandGrabbingIcon size={15} aria-hidden="true" />
+              {t("home.dropHint")}
+            </p>
+          </div>
         </div>
-      ) : null}
+      ) : (
+        recentSection
+      )}
 
       <HistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
     </Page>
   );
+}
+
+function healthVitals(
+  health: DiskHealth | undefined,
+  t: ReturnType<typeof useTranslation>["t"],
+  locale: string,
+): string[] {
+  if (!health || health.status === "unavailable") return [];
+  const details: string[] = [];
+  if (health.wear_used_pct != null) {
+    details.push(
+      t("home.healthWear", {
+        percent: formatCount(health.wear_used_pct, locale),
+      }),
+    );
+  }
+  if (health.temperature_c != null) {
+    details.push(
+      t("home.healthTemp", {
+        temp: formatCount(health.temperature_c, locale),
+      }),
+    );
+  }
+  return details;
 }
 
 function DiskHealthBadge({
@@ -468,21 +502,7 @@ function DiskHealthBadge({
         ? t("home.healthWarning")
         : t("home.healthVerified");
 
-  const details: string[] = [];
-  if (health.wear_used_pct != null) {
-    details.push(
-      t("home.healthWear", {
-        percent: formatCount(health.wear_used_pct, locale),
-      }),
-    );
-  }
-  if (health.temperature_c != null) {
-    details.push(
-      t("home.healthTemp", {
-        temp: formatCount(health.temperature_c, locale),
-      }),
-    );
-  }
+  const details = healthVitals(health, t, locale);
   if (health.power_on_hours != null) {
     details.push(
       t("home.healthHours", {
@@ -521,6 +541,7 @@ function runningAt(
 
 function DiskCard({
   group,
+  primaryVolumeId,
   health,
   locale,
   theme,
@@ -531,6 +552,7 @@ function DiskCard({
   running,
 }: {
   group: VolumeGroup;
+  primaryVolumeId: string | null;
   health?: DiskHealth;
   locale: string;
   theme: string;
@@ -542,6 +564,7 @@ function DiskCard({
 }) {
   const { t } = useTranslation();
   const grouped = group.volumes.length > 1;
+  const hasPrimary = group.volumes.some((v) => v.id === primaryVolumeId);
   const label =
     group.name ||
     (group.index != null
@@ -554,7 +577,15 @@ function DiskCard({
     : null;
 
   return (
-    <li className={grouped ? "disk-card is-grouped" : "disk-card"}>
+    <li
+      className={[
+        "disk-card",
+        grouped ? "is-grouped" : "",
+        hasPrimary ? "is-primary" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
       {grouped ? (
         <header className="disk-head">
           <HardDriveIcon
@@ -574,6 +605,8 @@ function DiskCard({
             <VolumeRow
               key={volume.id}
               volume={volume}
+              primary={volume.id === primaryVolumeId}
+              diskName={!grouped ? group.name : undefined}
               health={grouped ? undefined : health}
               locale={locale}
               theme={theme}
@@ -592,6 +625,8 @@ function DiskCard({
 
 function VolumeRow({
   volume,
+  primary,
+  diskName,
   health,
   locale,
   theme,
@@ -602,6 +637,8 @@ function VolumeRow({
   onOpenRunning,
 }: {
   volume: VolumeInfo;
+  primary: boolean;
+  diskName?: string;
   health?: DiskHealth;
   locale: string;
   theme: string;
@@ -618,29 +655,32 @@ function VolumeRow({
   const segments = useMemo(() => {
     const types = run?.catalog?.types;
     if (!types || types.length === 0 || usage.totalBytes <= 0) return [];
-    const sorted = [...types]
-      .filter((entry) => entry.bytes > 0)
-      .sort((a, b) => b.bytes - a.bytes);
-    const catalogTotal = sorted.reduce((sum, entry) => sum + entry.bytes, 0);
+    const positive = types.filter((entry) => entry.bytes > 0);
+    const catalogTotal = positive.reduce((sum, entry) => sum + entry.bytes, 0);
     if (catalogTotal <= 0) return [];
     const scale = Math.min(1, catalogTotal / usage.totalBytes);
-    const top: UsageSegment[] = sorted.slice(0, 4).map((entry) => ({
+    const named = positive
+      .filter((entry) => entry.file_type !== "other")
+      .sort((a, b) => b.bytes - a.bytes);
+    const top: UsageSegment[] = named.slice(0, 4).map((entry) => ({
       id: entry.file_type,
       label: t(`types.${entry.file_type}`),
       bytes: entry.bytes,
       color: fileTypeColor(entry.file_type, theme),
       pct: (entry.bytes / catalogTotal) * scale * 100,
     }));
-    const accounted = top.reduce((sum, entry) => sum + entry.pct, 0);
-    const remainingUsedPct = Math.max(0, usage.usedFraction * 100 - accounted);
-    if (remainingUsedPct >= 1.5) {
+    const accountedPct = top.reduce((sum, entry) => sum + entry.pct, 0);
+    const accountedBytes = top.reduce((sum, entry) => sum + entry.bytes, 0);
+    const remainingUsedPct = Math.max(
+      0,
+      usage.usedFraction * 100 - accountedPct,
+    );
+    const otherBytes = Math.max(0, usage.usedBytes - accountedBytes);
+    if (remainingUsedPct >= 1.5 && otherBytes > 0) {
       top.push({
-        id: "remainder",
+        id: "other",
         label: t("types.other"),
-        bytes: Math.max(
-          0,
-          usage.usedBytes - top.reduce((sum, entry) => sum + entry.bytes, 0),
-        ),
+        bytes: otherBytes,
         color: fileTypeColor("other", theme),
         pct: remainingUsedPct,
       });
@@ -662,7 +702,11 @@ function VolumeRow({
       : volume.is_home
         ? "home"
         : "disk";
-  const details = [formatBytes(usage.totalBytes, locale), volume.file_system]
+  const details = [
+    formatBytes(usage.totalBytes, locale),
+    volume.file_system,
+    primary && diskName && diskName !== name ? diskName : null,
+  ]
     .filter(Boolean)
     .join(" · ");
   const live = run ? liveState(run.live, run.available) : null;
@@ -692,11 +736,224 @@ function VolumeRow({
         : action === "rescan"
           ? t("home.rescanVolumeName", { name })
           : t("home.scanVolumeName", { name });
+  const primaryButtonText =
+    action === "running"
+      ? t("common.open")
+      : action === "open"
+        ? t("common.open")
+        : action === "rescan"
+          ? t("scan.rescan")
+          : t("home.scan");
   const runPrimary = () => {
     if (scanning) onOpenRunning(scanning.id);
     else if (action === "open" && run) onOpen(run);
     else onScan();
   };
+
+  const segmentedTrack = (
+    <div
+      className="disk-usage-track"
+      tabIndex={primary ? undefined : 0}
+      aria-hidden={primary || undefined}
+    >
+      <div className="disk-usage-segments">
+        {segments.map((segment) => (
+          <span
+            key={segment.id}
+            className="disk-usage-segment"
+            style={{
+              inlineSize: `${segment.pct}%`,
+              backgroundColor: segment.color,
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+
+  const track =
+    segments.length > 0 ? (
+      primary ? (
+        segmentedTrack
+      ) : (
+        <Tooltip
+          content={
+            <ul className="tooltip-legend">
+              {segments.map((segment) => (
+                <li className="tooltip-legend-row" key={segment.id}>
+                  <span
+                    className="tooltip-legend-dot"
+                    style={{ backgroundColor: segment.color }}
+                  />
+                  <span className="tooltip-legend-label">{segment.label}</span>
+                  <span className="tooltip-legend-size">
+                    {formatBytes(segment.bytes, locale)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          }
+        >
+          {segmentedTrack}
+        </Tooltip>
+      )
+    ) : (
+      <div className="disk-usage-track" aria-hidden="true">
+        <span
+          className="disk-usage-fill"
+          data-level={level}
+          style={{ inlineSize: `${usage.usedFraction * 100}%` }}
+        />
+      </div>
+    );
+
+  const vitals = primary ? healthVitals(health, t, locale) : [];
+
+  if (primary) {
+    return (
+      <li
+        className="disk-volume is-primary"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, a")) return;
+          runPrimary();
+        }}
+      >
+        <div className="disk-primary-top">
+          <span className={`disk-glyph is-${tone}`} aria-hidden="true">
+            <HardDriveIcon size={20} weight="duotone" />
+          </span>
+          <div className="disk-volume-main">
+            <div className="disk-volume-head">
+              <div className="disk-volume-title">
+                <span className="disk-volume-name">{name}</span>
+                {scanning ? (
+                  <span className="disk-volume-run" role="status">
+                    <Spinner size={12} />
+                    <span className="disk-volume-run-text">
+                      {t("home.scanningNow", {
+                        size: formatBytes(
+                          scanning.progress?.allocated ??
+                            scanning.totals.allocated,
+                          locale,
+                        ),
+                      })}
+                    </span>
+                  </span>
+                ) : run ? (
+                  <span className="disk-volume-run">
+                    <span className="disk-volume-run-text">
+                      {t("home.scannedWhen", {
+                        when: formatRelative(run.created_at, locale),
+                      })}
+                    </span>
+                    {liveShown ? <LiveBadge state={live} /> : null}
+                  </span>
+                ) : null}
+              </div>
+              <span className="disk-volume-meta">
+                <span>{details}</span>
+                {volume.name && volume.name !== volume.mount ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="disk-volume-mount" dir="ltr">
+                      {volume.mount}
+                    </span>
+                  </>
+                ) : null}
+                {volume.is_home ? (
+                  <Tag tone="quiet">{t("home.home")}</Tag>
+                ) : null}
+                {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
+                {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
+                <DiskHealthBadge health={health} locale={locale} />
+                {vitals.length > 0 ? (
+                  <span className="disk-health-vitals">
+                    {vitals.join(" · ")}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          </div>
+          <div className="disk-primary-side">
+            <div className="disk-primary-capacity">
+              {purgeable > 0 ? (
+                <Tooltip
+                  hint={t("home.purgeableHint", {
+                    size: formatBytes(purgeable, locale),
+                  })}
+                >
+                  <span
+                    className={`disk-primary-free ${freeClass}`}
+                    tabIndex={0}
+                  >
+                    {freeText}
+                  </span>
+                </Tooltip>
+              ) : (
+                <span className={`disk-primary-free ${freeClass}`}>
+                  {freeText}
+                </span>
+              )}
+              <span className="disk-primary-used">
+                {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}
+                {purgeable > 0 ? (
+                  <>
+                    {" · "}
+                    {t("home.purgeableShort", {
+                      size: formatBytes(purgeable, locale),
+                    })}
+                  </>
+                ) : null}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              aria-label={actionName}
+              onClick={runPrimary}
+              className="disk-primary-action"
+            >
+              {primaryButtonText}
+            </Button>
+          </div>
+        </div>
+
+        <div className="disk-usage is-primary">
+          {track}
+          {segments.length > 0 ? (
+            <ul
+              className="disk-usage-types"
+              aria-label={t("home.typeBreakdown")}
+            >
+              {segments.map((segment) => (
+                <li className="disk-usage-type" key={segment.id}>
+                  <span
+                    className="disk-usage-type-dot"
+                    style={{ backgroundColor: segment.color }}
+                    aria-hidden="true"
+                  />
+                  <span className="disk-usage-type-label">{segment.label}</span>
+                  <span className="disk-usage-type-size">
+                    {formatBytes(segment.bytes, locale)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="disk-usage-legend">
+              <span>{t("home.scanForBreakdown")}</span>
+              <span>
+                {t("home.totalUsed", {
+                  used: formatBytes(usage.usedBytes, locale),
+                  total: formatBytes(usage.totalBytes, locale),
+                })}
+              </span>
+            </div>
+          )}
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li
@@ -754,51 +1011,7 @@ function VolumeRow({
         </div>
       </div>
       <div className="disk-usage">
-        {segments.length > 0 ? (
-          <Tooltip
-            content={
-              <ul className="tooltip-legend">
-                {segments.map((segment) => (
-                  <li className="tooltip-legend-row" key={segment.id}>
-                    <span
-                      className="tooltip-legend-dot"
-                      style={{ backgroundColor: segment.color }}
-                    />
-                    <span className="tooltip-legend-label">
-                      {segment.label}
-                    </span>
-                    <span className="tooltip-legend-size">
-                      {formatBytes(segment.bytes, locale)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            }
-          >
-            <div className="disk-usage-track" tabIndex={0}>
-              <div className="disk-usage-segments">
-                {segments.map((segment) => (
-                  <span
-                    key={segment.id}
-                    className="disk-usage-segment"
-                    style={{
-                      inlineSize: `${segment.pct}%`,
-                      backgroundColor: segment.color,
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          </Tooltip>
-        ) : (
-          <div className="disk-usage-track" aria-hidden="true">
-            <span
-              className="disk-usage-fill"
-              data-level={level}
-              style={{ inlineSize: `${usage.usedFraction * 100}%` }}
-            />
-          </div>
-        )}
+        {track}
         <div className="disk-usage-legend">
           <span>
             {t("home.used", { size: formatBytes(usage.usedBytes, locale) })}

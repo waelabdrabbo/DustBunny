@@ -237,7 +237,10 @@
     "startVolumeMeta": "{{used}} مستخدَمة من أصل {{total}}",
     "diskPressure": "المتاح {{free}} فقط",
     "startRemote": "موقع بعيد",
-    "startRemoteMeta": "خادم ⁦SSH⁩ أو تخزين سحابي"
+    "startRemoteMeta": "خادم ⁦SSH⁩ أو تخزين سحابي",
+    "purgeableShort": "{{size}} قابلة للتحرير",
+    "typeBreakdown": "التخزين حسب نوع الملف",
+    "scanForBreakdown": "افحص لعرض التوزيع حسب نوع الملف"
   },
   "volumes": {},
   "scan": {
@@ -509,9 +512,16 @@
     "liveNet": "صافي التغيير",
     "liveHint": "تُقاس التغييرات المباشرة بعد انتهاء الفحص ولا تغيّر جودة التغطية الأصلية.",
     "advice": "تحسين التغطية",
+    "aboutHidden": "حول المساحة المخفية",
+    "adviceFdaShort": "امنح الوصول الكامل إلى القرص في ⁦macOS⁩",
     "adviceFda": "في ⁦macOS⁩، امنح DustBunny صلاحية الوصول الكامل إلى القرص من إعدادات النظام ← الخصوصية والأمان، ثم أعد الفحص.",
+    "adviceFdaGrantedShort": "الوصول الكامل مفعّل · مجلدات محمية من النظام",
+    "adviceFdaGranted": "صلاحية الوصول الكامل إلى القرص مفعّلة. المجلدات المرفوضة المتبقية محمية من ⁦macOS⁩ أو تتطلب صلاحيات المسؤول.",
+    "advicePermissionsShort": "بعض المجلدات محمية من نظام التشغيل",
     "advicePermissions": "بعض المجلدات محمية من نظام التشغيل. أعد الفحص بعد منح الصلاحية أو أضفها إلى قائمة الاستبعاد.",
+    "adviceMountsShort": "فحص أنظمة الملفات الأخرى متوقف",
     "adviceMounts": "فحص أنظمة الملفات الأخرى متوقف. فعّله في خيارات الفحص لتضمين نقاط وصل أخرى.",
+    "adviceCanceledShort": "أُلغي الفحص قبل اكتماله",
     "adviceCanceled": "أُلغي هذا الفحص، لذا حُفظت صورة جزئية فقط.",
     "confidenceHighShort": "شبه كاملة",
     "confidenceMediumShort": "جزئية",

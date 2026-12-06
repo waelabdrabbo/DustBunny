@@ -436,12 +436,20 @@ describe("HomePage disks", () => {
     expect(plain(disks)).toContain("89 GB free");
   });
 
-  it("keeps the type legend in the bar tooltip, not under it", async () => {
+  it("shows the type legend under the primary disk bar and keeps secondary rows tooltip-only", async () => {
     feed.volumes = [
-      volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
-        id: "disk0",
-        name: "APPLE SSD AP0512R",
-        index: 0,
+      {
+        ...volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+      volume("backup", "Backup", "/Volumes/Backup", 500 * GB, 300 * GB, {
+        id: "disk1",
+        name: "External SSD",
+        index: 1,
       }),
     ];
     feed.history = [
@@ -461,16 +469,50 @@ describe("HomePage disks", () => {
           ],
         },
       }),
+      historyEntry({
+        id: "backup-run",
+        created_at: "2026-11-05T10:30:00+00:00",
+        roots: ["/Volumes/Backup"],
+        allocated: 200 * GB,
+        available: false,
+        catalog: {
+          dirs: [],
+          files: [],
+          types: [{ file_type: "binary", bytes: 100 * GB, files: 2 }],
+        },
+      }),
     ];
     renderHome();
 
     const disks = await screen.findByRole("region", { name: "Disks" });
     await within(disks).findByText("Macintosh HD");
-    expect(disks.querySelector(".disk-usage-types")).toBeNull();
 
-    const track = disks.querySelector<HTMLElement>(".disk-usage-track");
-    expect(track).not.toBeNull();
-    fireEvent.focus(track as HTMLElement);
+    const inlineLegend = disks.querySelector(
+      ".disk-volume.is-primary .disk-usage-types",
+    );
+    expect(inlineLegend).not.toBeNull();
+    const inlineLabels = Array.from(
+      inlineLegend!.querySelectorAll(".disk-usage-type-label"),
+    ).map((el) => el.textContent);
+    expect(inlineLabels).toEqual(["Programs", "Archives", "Code", "Other"]);
+    const inlineSizes = Array.from(
+      inlineLegend!.querySelectorAll(".disk-usage-type-size"),
+    ).map((el) => plain(el as HTMLElement));
+    expect(inlineSizes).toEqual(["78.5 GB", "42.9 GB", "28.8 GB", "150 GB"]);
+
+    const primaryTrack = disks.querySelector<HTMLElement>(
+      ".disk-volume.is-primary .disk-usage-track",
+    );
+    expect(primaryTrack).not.toBeNull();
+    expect(primaryTrack!.hasAttribute("tabindex")).toBe(false);
+
+    const secondaryRow = disks.querySelector(".disk-volume:not(.is-primary)");
+    expect(secondaryRow?.querySelector(".disk-usage-types")).toBeNull();
+
+    const secondaryTrack =
+      secondaryRow?.querySelector<HTMLElement>(".disk-usage-track");
+    expect(secondaryTrack).not.toBeNull();
+    fireEvent.focus(secondaryTrack as HTMLElement);
 
     const tip = await screen.findByRole("tooltip");
     const rows = Array.from(tip.querySelectorAll(".tooltip-legend-row"));
@@ -480,8 +522,8 @@ describe("HomePage disks", () => {
     const sizes = rows.map((row) =>
       plain(row.querySelector(".tooltip-legend-size") as HTMLElement),
     );
-    expect(labels).toEqual(["Programs", "Archives", "Code", "Other"]);
-    expect(sizes).toEqual(["78.5 GB", "42.9 GB", "28.8 GB", "150 GB"]);
+    expect(labels).toEqual(["Programs", "Other"]);
+    expect(sizes).toEqual(["100 GB", "200 GB"]);
   });
 
   it("starts the volume scan from anywhere on the card body", async () => {
@@ -1227,5 +1269,79 @@ describe("HomePage S.M.A.R.T. health badges", () => {
     expect(await screen.findByText("Health warning")).toBeInTheDocument();
     expect(await screen.findByText("Drive failing")).toBeInTheDocument();
     expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("HomePage fill layout", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    feed.history = [];
+    feed.volumes = [];
+    feed.disksHealth = [];
+    feed.cleanup = null;
+    feed.isTauri = true;
+  });
+
+  it("uses fill mode and keeps quick scan enriched with last-run size", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 500 * GB, 300 * GB),
+        is_home: true,
+      },
+    ];
+    feed.history = [
+      scan("dl", "2026-11-05T10:34:00+00:00", "/Users/me/Downloads", 18 * GB),
+    ];
+    renderHome();
+
+    expect(document.querySelector(".home-page.page-mode-fill")).not.toBeNull();
+    expect(document.querySelector(".home-overview")).toBeNull();
+    expect(document.querySelector(".home-largest")).toBeNull();
+    expect(document.querySelector(".home-index-card")).toBeNull();
+
+    const start = await screen.findByRole("region", {
+      name: "Start with a scan",
+    });
+    await waitFor(() => expect(plain(start)).toContain("18 GB"));
+  });
+
+  it("merges catalog other bytes with unaccounted space into one Other segment", async () => {
+    feed.volumes = [
+      {
+        ...volume("system", "Macintosh HD", "/", 500 * GB, 428 * GB, {
+          id: "disk0",
+          name: "APPLE SSD",
+          index: 0,
+        }),
+        is_home: true,
+      },
+    ];
+    feed.history = [
+      historyEntry({
+        id: "other-run",
+        created_at: "2026-11-05T10:34:00+00:00",
+        roots: ["/"],
+        allocated: 374 * GB,
+        available: false,
+        catalog: {
+          dirs: [],
+          files: [],
+          types: [
+            { file_type: "other", bytes: 213 * GB, files: 100 },
+            { file_type: "binary", bytes: 94.5 * GB, files: 40 },
+            { file_type: "archive", bytes: 43 * GB, files: 10 },
+            { file_type: "code", bytes: 24 * GB, files: 50 },
+          ],
+        },
+      }),
+    ];
+    renderHome();
+
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await within(disks).findByText("Macintosh HD");
+    const labels = Array.from(
+      disks.querySelectorAll(".disk-usage-type-label"),
+    ).map((el) => el.textContent);
+    expect(labels).toEqual(["Programs", "Archives", "Code", "Other"]);
   });
 });
