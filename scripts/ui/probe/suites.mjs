@@ -496,6 +496,23 @@ export async function shellSuite(page) {
   const scrollbar = await page.evaluate(scrollbarScript());
   data.scrollbarRules = scrollbar.rules.length;
 
+  const railColumn = await (async () => {
+    const centers = `(function(){
+      function center(el){ if (!el) return null; var r = el.getBoundingClientRect(); return r.left + r.width / 2; }
+      return {
+        nav: center(document.querySelector('.rail-link svg')),
+        search: center(document.querySelector('.search-launcher svg'))
+      };
+    })()`;
+    const expanded = await page.evaluate(centers);
+    await page.click(".rail-toggle");
+    await sleep(500);
+    const collapsed = await page.evaluate(centers);
+    await page.click(".rail-toggle");
+    await sleep(500);
+    return { expanded, collapsed };
+  })();
+
   checks.push(
     check("body.user-select", data.bodyUserSelect === "none", {
       phase: 1,
@@ -565,6 +582,25 @@ export async function shellSuite(page) {
       selector: ".rail-version",
       target: "src/app/AppShell.tsx",
     }),
+    check(
+      "rail.icon-column",
+      railColumn.expanded != null &&
+        railColumn.collapsed != null &&
+        ["nav", "search"].every(
+          (key) =>
+            railColumn.expanded[key] != null &&
+            railColumn.collapsed[key] != null &&
+            Math.abs(railColumn.expanded[key] - railColumn.collapsed[key]) <= 2,
+        ),
+      {
+        phase: 5,
+        expected:
+          "the nav icon and search glyph hold still when the rail collapses",
+        actual: railColumn,
+        selector: ".rail-link svg, .search-launcher svg",
+        target: "src/styles/app.css",
+      },
+    ),
     check(
       "home.disks",
       !data.homeHero && data.homeDisks && data.diskCards > 0,

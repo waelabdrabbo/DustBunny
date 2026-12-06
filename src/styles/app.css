@@ -409,7 +409,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 .rail.is-collapsed {
   width: 64px;
   flex-basis: 64px;
-  padding-inline: var(--space-2);
+  padding-inline: calc((64px - var(--control-lg)) / 2);
   background: var(--bg);
 }
 
@@ -424,20 +424,12 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 
 .rail.is-collapsed .rail-link {
   gap: 0;
-  inline-size: var(--control-lg);
-  margin-inline: auto;
   padding-inline: calc((var(--control-lg) - 18px) / 2);
 }
 
 .rail.is-collapsed .rail-brand {
-  padding-inline: var(--space-1);
   gap: 0;
-}
-
-.rail.is-collapsed .rail-mark {
-  width: 40px;
-  height: 40px;
-  padding: var(--space-1);
+  padding-inline: calc(var(--space-1) / 2);
 }
 
 .rail.is-collapsed .search-launcher .kbd {
@@ -447,9 +439,9 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .rail.is-collapsed .search-launcher {
-  inline-size: var(--control-md);
+  inline-size: calc(100% - (var(--control-lg) - var(--control-md)));
   margin-inline: auto;
-  padding-inline: var(--space-2) 0;
+  padding-inline: calc((var(--control-md) - 18px) / 2) 0;
   gap: 0;
 }
 
@@ -460,9 +452,9 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 .rail-brand {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding-inline: var(--space-1-5);
-  block-size: 56px;
+  gap: var(--space-2-5);
+  padding-inline: var(--space-1);
+  block-size: var(--control-lg);
   margin-block-end: var(--space-3-5);
   transition:
     gap var(--motion-layout) var(--ease-out),
@@ -471,14 +463,9 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .rail-mark {
-  width: 56px;
-  height: 56px;
-  padding: var(--space-1-5);
+  width: var(--control-md);
+  height: var(--control-md);
   object-fit: contain;
-  transition:
-    width var(--motion-layout) var(--ease-out),
-    height var(--motion-layout) var(--ease-out),
-    padding var(--motion-layout) var(--ease-out);
 }
 
 .rail-wordmark {
@@ -494,9 +481,9 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 
 .rail-name {
   font-family: var(--font-display);
-  font-size: var(--fs-card);
+  font-size: var(--fs-body);
   font-weight: var(--fw-semibold);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
