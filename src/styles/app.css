@@ -88,6 +88,7 @@
   --disabled-opacity: 0.7;
   --titlebar-height: 0px;
   --page-pad: clamp(24px, 3vw, 40px);
+  --page-start-pad: var(--space-4-5);
   --page-end-pad: var(--space-3);
   --section-gap: var(--space-8);
   --rail-width: 212px;
@@ -338,6 +339,7 @@ pre {
 
 html[data-platform="macos"] {
   --titlebar-height: 38px;
+  --page-start-pad: var(--space-1-5);
 }
 
 .window-drag-strip {
@@ -709,7 +711,7 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
   flex: none;
   position: relative;
   z-index: 1;
-  padding-block: var(--space-4) var(--space-5);
+  padding-block: var(--page-start-pad) var(--space-5);
   padding-inline: max(
     var(--page-pad),
     calc((100% - var(--content-max)) / 2 + var(--page-pad))
