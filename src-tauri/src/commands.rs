@@ -9,9 +9,9 @@ use crate::state::{
 use crate::window_chrome;
 use dustbunny_core::apps::{
     AppActionMode, AppActionPlan, AppEnvironment, AppSizeCache, InstalledAppRecord,
-    discover_apps_fast, execute_app_action, execute_app_actions_batch, finish_pending_sizes,
-    list_apps, list_apps_with, measure_single_app, plan_app_action, quit_app, refresh_app_record,
-    refresh_app_status, uninstall_homebrew_cask,
+    discover_apps_fast, discover_apps_fast_forced, execute_app_action, execute_app_actions_batch,
+    finish_pending_sizes, list_apps, list_apps_with, measure_single_app, plan_app_action, quit_app,
+    refresh_app_record, refresh_app_status, uninstall_homebrew_cask,
 };
 use dustbunny_core::automation::{
     HygieneRule, HygieneRulePreview, HygieneRuleRunResult, evaluate_hygiene_rule,
@@ -3513,12 +3513,17 @@ fn apps_inventory(app: &AppHandle, forced: bool) -> Vec<InstalledAppRecord> {
         return apps;
     }
     let generation = state.next_apps_generation();
-    let size_cache = if forced {
+    let previous_cache = state.load_apps_size_cache();
+    let fast = if forced {
+        discover_apps_fast_forced(&previous_cache)
+    } else {
+        discover_apps_fast(&previous_cache)
+    };
+    let job_cache = if forced {
         AppSizeCache::default()
     } else {
-        state.load_apps_size_cache()
+        previous_cache
     };
-    let fast = discover_apps_fast(&size_cache);
     let records = fast.records;
     state.store_apps(records.clone());
     if !fast.pending_paths.is_empty() {
@@ -3527,7 +3532,7 @@ fn apps_inventory(app: &AppHandle, forced: bool) -> Vec<InstalledAppRecord> {
                 generation,
                 records: records.clone(),
                 pending: fast.pending_paths,
-                cache: size_cache,
+                cache: job_cache,
             });
         }
         start_apps_sizing(app.clone());

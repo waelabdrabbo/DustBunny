@@ -553,7 +553,15 @@ pub fn list_apps() -> Vec<InstalledAppRecord> {
 /// mtime-validated cached sizes without walking uncached directories.
 pub fn discover_apps_fast(cache: &AppSizeCache) -> FastAppsResult {
     let environment = AppEnvironment::discover();
-    discover_apps_fast_with(&environment, cache, true)
+    discover_apps_fast_with_mode(&environment, cache, true, false)
+}
+
+/// Fast initial inventory for an explicit refresh: seeds placeholders from
+/// `cache.last_known` so rows do not drop to zero while every path is queued
+/// for fresh measurement.
+pub fn discover_apps_fast_forced(cache: &AppSizeCache) -> FastAppsResult {
+    let environment = AppEnvironment::discover();
+    discover_apps_fast_with_mode(&environment, cache, true, true)
 }
 
 pub fn discover_apps_fast_with(
@@ -561,12 +569,21 @@ pub fn discover_apps_fast_with(
     cache: &AppSizeCache,
     use_spotlight: bool,
 ) -> FastAppsResult {
+    discover_apps_fast_with_mode(environment, cache, use_spotlight, false)
+}
+
+fn discover_apps_fast_with_mode(
+    environment: &AppEnvironment,
+    cache: &AppSizeCache,
+    use_spotlight: bool,
+    force_remeasure: bool,
+) -> FastAppsResult {
     let records = match environment.platform {
         PlatformKind::Macos => collect_macos_records(environment),
         PlatformKind::Windows => collect_windows_records(environment),
         PlatformKind::Linux => collect_linux_records(environment),
     };
-    finalize_fast(records, environment, cache, use_spotlight)
+    finalize_fast(records, environment, cache, use_spotlight, force_remeasure)
 }
 
 /// Measure any uncached artifact paths from [`discover_apps_fast`], updating
@@ -631,13 +648,27 @@ pub fn measure_single_app(record: &mut InstalledAppRecord, cache: &mut AppSizeCa
     if !record.sizes_pending {
         return;
     }
-    let pending: Vec<PathBuf> = record
-        .artifacts
-        .iter()
-        .filter(|artifact| artifact.allocated == 0 && artifact.members.is_empty())
-        .map(|artifact| PathBuf::from(&artifact.path))
-        .collect();
+    let mut pending = Vec::new();
+    for artifact in &mut record.artifacts {
+        if !artifact.members.is_empty() {
+            continue;
+        }
+        let path = Path::new(&artifact.path);
+        if let Some(cached) = cache.get(path) {
+            artifact.allocated = cached;
+            artifact.unmeasured = false;
+        } else if artifact.kind == AppArtifactKind::Bundle
+            && artifact.path == record.install_path
+            && artifact.allocated > 0
+            && cache.last_known(path).is_none()
+        {
+            continue;
+        } else {
+            pending.push(path.to_path_buf());
+        }
+    }
     if pending.is_empty() {
+        recompute_totals(record);
         record.sizes_pending = false;
         return;
     }
@@ -4007,6 +4038,7 @@ fn finalize_fast(
     environment: &AppEnvironment,
     cache: &AppSizeCache,
     use_spotlight: bool,
+    force_remeasure: bool,
 ) -> FastAppsResult {
     for record in &mut records {
         let mut seen = HashSet::new();
@@ -4043,9 +4075,12 @@ fn finalize_fast(
                 && let Some(size) = meta.and_then(|entry| entry.physical_size)
             {
                 artifact.allocated = size;
-            } else if let Some(cached) = cache.get(path) {
+            } else if !force_remeasure && let Some(cached) = cache.get(path) {
                 artifact.allocated = cached;
             } else {
+                if let Some(previous) = cache.last_known(path) {
+                    artifact.allocated = previous;
+                }
                 any_pending = true;
                 if pending_seen.insert(artifact.path.clone()) {
                     pending_paths.push(path.to_path_buf());
@@ -6422,6 +6457,47 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
         assert!(!second.records[0].sizes_pending);
         assert!(second.pending_paths.is_empty());
         assert_eq!(second.records[0].total_bytes, first.records[0].total_bytes);
+    }
+
+    #[test]
+    fn fast_discovery_keeps_last_known_size_while_changed_folder_remeasures() {
+        let dir = TempDir::new("fast-last-known");
+        let applications = dir.join(&["Applications"]);
+        let library = dir.join(&["Library"]);
+        write_app(&applications, "ActiveApp", "com.example.active");
+        let app_cache = library.join("Caches/com.example.active");
+        write_file(&app_cache.join("a.bin"), 16 * 1024);
+        let environment = mac_environment(dir.path());
+
+        let mut cache = AppSizeCache::default();
+        let mut first = discover_apps_fast_with(&environment, &cache, false);
+        finish_pending_sizes(&mut first.records, &first.pending_paths, &mut cache);
+        let initial_data = first.records[0].data_bytes;
+        let initial_total = first.records[0].total_bytes;
+        assert!(initial_data > 0);
+
+        write_file(&app_cache.join("b.bin"), 64 * 1024);
+
+        let mut second = discover_apps_fast_with(&environment, &cache, false);
+        assert!(second.records[0].sizes_pending);
+        assert!(!second.pending_paths.is_empty());
+        assert_eq!(second.records[0].data_bytes, initial_data);
+        assert_eq!(second.records[0].total_bytes, initial_total);
+
+        let mut single_record = second.records[0].clone();
+        let mut single_cache = cache.clone();
+        measure_single_app(&mut single_record, &mut single_cache);
+        assert!(!single_record.sizes_pending);
+        assert!(single_record.data_bytes > initial_data);
+
+        finish_pending_sizes(&mut second.records, &second.pending_paths, &mut cache);
+        assert!(!second.records[0].sizes_pending);
+        assert_eq!(second.records[0].data_bytes, single_record.data_bytes);
+
+        let forced = discover_apps_fast_with_mode(&environment, &cache, false, true);
+        assert!(forced.records[0].sizes_pending);
+        assert!(!forced.pending_paths.is_empty());
+        assert_eq!(forced.records[0].total_bytes, second.records[0].total_bytes);
     }
 
     #[test]
