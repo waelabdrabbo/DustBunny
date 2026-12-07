@@ -344,6 +344,7 @@ pre {
 
 html[data-platform="macos"] {
   --titlebar-height: 52px;
+  --traffic-lights-clearance: 88px;
 }
 
 .window-drag-strip {
@@ -400,6 +401,13 @@ html[data-platform="macos"] :is(.page-head, .scan-head) .display-title {
 
 html[data-platform="macos"] .page-body {
   padding-block-start: var(--space-2);
+}
+
+html[data-platform="macos"][dir="rtl"] :is(.page-head, .scan-head) {
+  padding-inline-end: max(
+    var(--traffic-lights-clearance),
+    calc((100% - var(--content-max)) / 2 + var(--page-pad))
+  );
 }
 
 html[data-platform="macos"] .rail-collapsed :is(.page-head, .scan-head) {

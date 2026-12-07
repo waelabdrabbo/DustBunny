@@ -7117,6 +7117,37 @@ export async function rtlSuite(page) {
         // measurements below report the chart state
       }
       await sleep(400);
+      const headClearance = await page.evaluate(`(function(){
+        var head = document.querySelector('.scan-head');
+        if (!head) return null;
+        var left = Infinity;
+        head.querySelectorAll('button, a, [role="switch"], .tag').forEach(function(el){
+          var rect = el.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) left = Math.min(left, rect.left);
+        });
+        return {
+          platform: document.documentElement.dataset.platform,
+          headTop: head.getBoundingClientRect().top,
+          leftmostControl: left === Infinity ? null : Math.round(left),
+        };
+      })()`);
+      checks.push(
+        check(
+          "rtl.titlebar-clearance",
+          !headClearance ||
+            headClearance.platform !== "macos" ||
+            (headClearance.leftmostControl != null &&
+              headClearance.leftmostControl >= 80),
+          {
+            phase: 5,
+            expected:
+              "in Arabic the scan header's controls stay clear of the macOS traffic lights at the window's left edge",
+            actual: headClearance,
+            selector: ".scan-head",
+            target: "src/styles/app.css",
+          },
+        ),
+      );
       const metrics = await scanPaneMetrics(page);
       checks.push(
         check(
