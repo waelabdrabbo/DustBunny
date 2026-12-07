@@ -842,6 +842,7 @@
     "domainEmptyTitle": "No app or system junk found",
     "domainEmptyBody": "No reclaimable browser caches, messaging attachments, or device backups were detected.",
     "domainFilterEmptyTitle": "No items in this category",
+    "domainFilterShowAll": "Show all categories",
     "domainSystemWideDisabledTitle": "System-wide caches are not scanned yet",
     "domainSystemWideDisabledBody": "Turn on system-wide scanning to inspect shared caches and system logs (requires administrator approval).",
     "domainGroupSafe": "{{size}} safe",

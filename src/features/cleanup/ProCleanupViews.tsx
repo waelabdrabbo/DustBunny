@@ -506,7 +506,7 @@ export function DomainCleanersView() {
                 illustration={<BrandIllustration kind="search-empty" />}
                 title={t("cleanup.domainFilterEmptyTitle")}
                 action={{
-                  label: t("cleanup.filterAll"),
+                  label: t("cleanup.domainFilterShowAll"),
                   onClick: () => setFilter("all"),
                 }}
               />

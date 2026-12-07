@@ -914,6 +914,7 @@
     "domainEmptyTitle": "لا توجد مخلفات تطبيقات أو نظام",
     "domainEmptyBody": "لم يُعثر على ذاكرات متصفح أو مرفقات محادثات أو نسخ احتياطية يمكن تحرير مساحتها.",
     "domainFilterEmptyTitle": "لا توجد عناصر في هذه الفئة",
+    "domainFilterShowAll": "عرض كل الفئات",
     "domainSystemWideDisabledTitle": "لم تُفحص ذاكرات النظام بعد",
     "domainSystemWideDisabledBody": "فعّل الفحص على مستوى النظام لفحص الذاكرات المشتركة وسجلات النظام (يتطلب موافقة المسؤول).",
     "domainGroupSafe": "{{size}} آمن",
