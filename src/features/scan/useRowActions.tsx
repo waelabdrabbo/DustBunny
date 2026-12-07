@@ -108,12 +108,14 @@ export function useRowActions({
     rows: NodeRow[];
     initialMode?: DeleteMode;
     plan: CleanupPlan | null;
+    planRows: NodeRow[];
     error: string | null;
     executeError: string | null;
   }>({
     open: false,
     rows: [],
     plan: null,
+    planRows: [],
     error: null,
     executeError: null,
   });
@@ -291,6 +293,7 @@ export function useRowActions({
     [fail, locale, queryClient, report, scanId, t],
   );
 
+  const previewSeq = useRef(0);
   const previewDelete = useMutation({
     mutationFn: async (rows: NodeRow[]) => {
       const plan = await api.cleanupPreview(
@@ -304,10 +307,18 @@ export function useRowActions({
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
       return plan;
     },
-    onSuccess: (plan) => {
-      setDeleteReview((prev) => ({ ...prev, plan, error: null }));
+    onMutate: () => ({ seq: ++previewSeq.current }),
+    onSuccess: (plan, rows, context) => {
+      if (context?.seq !== previewSeq.current) return;
+      setDeleteReview((prev) => ({
+        ...prev,
+        plan,
+        planRows: rows,
+        error: null,
+      }));
     },
-    onError: (error) => {
+    onError: (error, _rows, context) => {
+      if (context?.seq !== previewSeq.current) return;
       setDeleteReview((prev) => ({ ...prev, error: errorMessage(error) }));
     },
   });
@@ -327,6 +338,7 @@ export function useRowActions({
         ...prev,
         open: false,
         plan: null,
+        planRows: [],
         executeError: null,
       }));
       setResultSummary({
@@ -370,6 +382,7 @@ export function useRowActions({
         rows: list,
         initialMode: modeOverride ?? deleteMode,
         plan: null,
+        planRows: [],
         error: null,
         executeError: null,
       });
@@ -570,7 +583,7 @@ export function useRowActions({
           setDeleteReview((prev) => ({ ...prev, executeError: null }));
           trash.mutate({
             token: deleteReview.plan.token,
-            rows: deleteReview.rows,
+            rows: deleteReview.planRows,
             mode,
             beforeBytes: deleteReviewTotalBytes,
           });

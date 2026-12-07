@@ -443,6 +443,7 @@ fn trash_reclaim_sources(sources: &[PathBuf]) -> CleanupResult {
                 node_id: 0,
                 path: src.display().to_string(),
                 path_b64: encode_path(src),
+                resolved_b64: String::new(),
                 category: CleanupCategory::Manual,
                 safety: SafetyLevel::Review,
                 allocated: 0,

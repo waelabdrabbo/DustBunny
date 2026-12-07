@@ -119,6 +119,8 @@ impl HygieneRule {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HygieneMatch {
     pub path: String,
+    #[serde(default)]
+    pub path_b64: String,
     pub name: String,
     pub bytes: u64,
     pub mtime: i64,
@@ -279,6 +281,7 @@ pub fn evaluate_hygiene_rule(
             }
             matches.push(HygieneMatch {
                 path: path.display().to_string(),
+                path_b64: encode_path(&path),
                 name,
                 bytes: size,
                 mtime,
@@ -342,7 +345,10 @@ pub fn execute_hygiene_rule(
 
     let mut plan_items = Vec::new();
     for item in &preview.matched_items {
-        let path = PathBuf::from(&item.path);
+        let path = match crate::store::decode_path(&item.path_b64) {
+            Ok(path) => path,
+            Err(_) => PathBuf::from(&item.path),
+        };
         if let Err(err) =
             validate_path_for_cleanup_with_protected(&path, &scope_roots, data_dir, user_protected)
         {
@@ -360,6 +366,7 @@ pub fn execute_hygiene_rule(
             node_id: 0,
             path: item.path.clone(),
             path_b64: encode_path(&path),
+            resolved_b64: String::new(),
             category: CleanupCategory::OldDownloads,
             safety: SafetyLevel::Review,
             allocated: item.bytes,

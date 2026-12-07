@@ -6,7 +6,7 @@ use crate::apps::{
 };
 use crate::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
-    delete_paths_permanently, trash_paths, validate_app_uninstall_path,
+    delete_paths_permanently, trash_paths, validate_app_uninstall_path_with_protected,
 };
 use crate::cleanup_env::KnownDirs;
 use crate::paths::OsBytes;
@@ -346,6 +346,7 @@ pub fn clean_orphaned_leftovers(
     mode: DeleteMode,
     confirmed: bool,
     data_dir: &Path,
+    user_protected: &[PathBuf],
 ) -> Result<CleanupResult> {
     if mode == DeleteMode::Permanent && !confirmed {
         return Err(Error::safety("permanent deletion was not confirmed"));
@@ -360,7 +361,7 @@ pub fn clean_orphaned_leftovers(
     let mut items = Vec::with_capacity(paths.len());
     for raw in paths {
         let path = PathBuf::from(raw);
-        validate_app_uninstall_path(&path, &roots, data_dir)?;
+        validate_app_uninstall_path_with_protected(&path, &roots, data_dir, user_protected)?;
         if !path.exists() {
             continue;
         }
@@ -369,6 +370,7 @@ pub fn clean_orphaned_leftovers(
             node_id: 0,
             path: raw.clone(),
             path_b64: encode_path(&path),
+            resolved_b64: String::new(),
             category: CleanupCategory::AppLeftovers,
             safety: SafetyLevel::Review,
             allocated: allocated_size(&path),
@@ -858,6 +860,7 @@ pub fn remove_system_extension(
     mode: DeleteMode,
     confirmed: bool,
     data_dir: &Path,
+    user_protected: &[PathBuf],
 ) -> Result<CleanupResult> {
     if mode == DeleteMode::Permanent && !confirmed {
         return Err(Error::safety("permanent deletion was not confirmed"));
@@ -875,7 +878,7 @@ pub fn remove_system_extension(
         user_lib.join("Spotlight"),
     ];
     let target = PathBuf::from(path);
-    validate_app_uninstall_path(&target, &roots, data_dir)?;
+    validate_app_uninstall_path_with_protected(&target, &roots, data_dir, user_protected)?;
     #[cfg(target_os = "macos")]
     if target.starts_with(user_lib.join("LaunchAgents"))
         && target.extension().and_then(OsStr::to_str) == Some("plist")
@@ -898,6 +901,7 @@ pub fn remove_system_extension(
             node_id: 0,
             path: path.to_owned(),
             path_b64: encode_path(&target),
+            resolved_b64: String::new(),
             category: CleanupCategory::AppLeftovers,
             safety: SafetyLevel::Review,
             allocated: bytes,
@@ -951,6 +955,32 @@ mod tests {
         );
         assert_eq!(disabled.get("com.acme.agent"), Some(&true));
         assert_eq!(disabled.get("com.acme.live"), Some(&false));
+    }
+
+    #[test]
+    fn orphaned_leftover_removal_respects_the_user_protect_list() {
+        let home =
+            std::env::temp_dir().join(format!("dustbunny-ext-protected-{}", uuid::Uuid::now_v7()));
+        let library = home.join("Library");
+        let launch_agents = library.join("LaunchAgents");
+        std::fs::create_dir_all(&launch_agents).unwrap();
+        let target = launch_agents.join("com.acme.agent.plist");
+        std::fs::write(&target, b"plist").unwrap();
+        let data_dir = home.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let env = crate::apps::test_environment(&home, &library);
+
+        let refused = clean_orphaned_leftovers(
+            &env,
+            &[target.display().to_string()],
+            DeleteMode::Trash,
+            false,
+            &data_dir,
+            std::slice::from_ref(&target),
+        );
+        assert!(matches!(refused, Err(Error::Safety(_))), "{refused:?}");
+        assert!(target.exists());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

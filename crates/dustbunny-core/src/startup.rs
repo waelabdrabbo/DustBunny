@@ -457,6 +457,7 @@ pub fn trash_orphaned_startup_items(
             node_id: 0,
             path: path.display().to_string(),
             path_b64: b64,
+            resolved_b64: String::new(),
             category: CleanupCategory::AppLeftovers,
             allocated: size,
             safety: SafetyLevel::Safe,

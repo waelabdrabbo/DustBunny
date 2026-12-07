@@ -823,6 +823,7 @@ export interface HygieneRule {
 
 export interface HygieneMatch {
   path: string;
+  path_b64: string;
   name: string;
   bytes: number;
   mtime: number;
@@ -958,6 +959,7 @@ export interface CleanupPlanItem {
   node_id: number;
   path: string;
   path_b64: string;
+  resolved_b64?: string;
   category: CleanupCategory;
   safety: SafetyLevel;
   allocated: number;

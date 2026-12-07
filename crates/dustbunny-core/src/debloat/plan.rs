@@ -666,7 +666,9 @@ fn run_items(
             }
         } else if step.status == ItemStatus::Failed && newly_inserted.contains(&change.tweak.id) {
             let untouched = match step.after_state.as_ref() {
-                None => true,
+                // Without a reading of the state after the failed step there is
+                // no proof the tweak is still as it was, so its baseline stays.
+                None => false,
                 Some(after) => {
                     after == &before_state
                         || (!after.partial(&change.tweak)
@@ -1927,6 +1929,65 @@ mod tests {
         assert!(
             store.load_baseline().unwrap().is_empty(),
             "untouched tweak must not remain permanently managed after cancelled apply"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    struct BlindFailingExecutor(FakeExecutor);
+
+    impl DebloatExecutor for BlindFailingExecutor {
+        fn platform(&self) -> TargetPlatform {
+            self.0.platform()
+        }
+
+        fn probe(&self, catalog: &mut super::super::types::Catalog) -> Result<ProbeResult> {
+            self.0.probe(catalog)
+        }
+
+        fn execute(
+            &self,
+            items: &[ExecutionItem],
+            _dry_run: bool,
+            _progress: &mut dyn FnMut(PlatformProgress),
+        ) -> Result<Vec<StepResult>> {
+            Ok(items
+                .iter()
+                .map(|item| StepResult {
+                    tweak_id: item.tweak.id.clone(),
+                    status: ItemStatus::Failed,
+                    message: "The platform could not report the tweak's state.".to_owned(),
+                    after_state: None,
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn failed_apply_without_an_after_state_keeps_its_baseline() {
+        let root = temp_root("blind-failure-baseline");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = BlindFailingExecutor(FakeExecutor::new(TargetPlatform::MacOs));
+        let mut progress = |_update: ProgressUpdate| {};
+        let result = apply_selection(
+            &executor,
+            &store,
+            &[ChangeRequest {
+                id: mac_telemetry_id(),
+                enabled: false,
+            }],
+            false,
+            false,
+            "run-blind-failure",
+            &mut progress,
+        )
+        .unwrap();
+        assert_eq!(result.record.status, RecordStatus::Failed);
+        assert!(
+            store
+                .load_baseline()
+                .unwrap()
+                .contains_key(&mac_telemetry_id()),
+            "a failed step with no after-state may have changed the tweak, so its baseline is kept"
         );
         let _ = std::fs::remove_dir_all(root);
     }

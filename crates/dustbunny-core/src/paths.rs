@@ -86,6 +86,37 @@ pub fn path_key_from_bytes(raw: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Windows `canonicalize` returns verbatim paths (`\\?\C:\…`). The prefix
+/// defeats byte-prefix comparisons against ordinary paths and globs, so it is
+/// removed: `\\?\C:\…` becomes `C:\…` and `\\?\UNC\server\share` becomes
+/// `\\server\share`. Anything else, including the verbatim volume form, is
+/// returned unchanged.
+pub fn strip_verbatim(path: &Path) -> PathBuf {
+    let raw = OsBytes::from_path(path).0;
+    let Some(rest) = raw.strip_prefix(br"\\?\") else {
+        return path.to_path_buf();
+    };
+    let stripped = if let Some(unc) = rest.strip_prefix(br"UNC\") {
+        let mut out = Vec::with_capacity(unc.len() + 2);
+        out.extend_from_slice(br"\\");
+        out.extend_from_slice(unc);
+        out
+    } else if rest.len() >= 3
+        && rest[0].is_ascii_alphabetic()
+        && rest[1] == b':'
+        && is_separator(rest[2])
+    {
+        rest.to_vec()
+    } else {
+        return path.to_path_buf();
+    };
+    PathBuf::from(OsString::assert_from_raw_vec(stripped))
+}
+
+fn is_separator(byte: u8) -> bool {
+    byte == b'/' || byte == b'\\'
+}
+
 /// Display a duration for friendly CLI output.
 pub fn format_duration_ms(millis: u64) -> String {
     if millis < 1_000 {
@@ -108,6 +139,30 @@ mod tests {
         let bytes = OsBytes::from_path(path);
         assert_eq!(bytes.to_path_buf(), path);
         assert!(bytes.display().contains("🧹"));
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\Windows\Temp")),
+            PathBuf::from(r"C:\Windows\Temp")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\Volume{1234-abcd}\")),
+            PathBuf::from(r"\\?\Volume{1234-abcd}\")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"C:\Windows\Temp")),
+            PathBuf::from(r"C:\Windows\Temp")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new("/tmp/dust")),
+            PathBuf::from("/tmp/dust")
+        );
     }
 
     #[test]

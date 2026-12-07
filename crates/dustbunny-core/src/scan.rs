@@ -546,6 +546,12 @@ where
     }
 
     let mut pending: u64 = prepared.roots.len() as u64;
+    // Every directory whose listing the scan still awaits: queued in the
+    // backlog, waiting in the worker channel, or being read right now. A
+    // canceled scan leaves each of them unlisted, so it cannot tell them apart
+    // from an empty folder.
+    let mut pending_dirs: HashSet<NodeId> =
+        prepared.roots.iter().map(|root| root.node_id).collect();
     let mut backlog: VecDeque<Job> = prepared
         .roots
         .iter()
@@ -591,6 +597,7 @@ where
             canceled = true;
             break;
         }
+        pending_dirs.remove(&result.parent_id);
 
         accumulator.progress.excluded_entries += result.excluded_entries;
         accumulator.mount_aliases += result.mount_aliases;
@@ -721,6 +728,7 @@ where
             for (idx, child_path, child_device, may_app, may_mount) in dir_jobs {
                 if let Some(&new_id) = inserted_ids.get(idx) {
                     pending += 1;
+                    pending_dirs.insert(new_id);
                     backlog.push_back(Job {
                         node_id: new_id,
                         path: child_path,
@@ -751,6 +759,16 @@ where
     drop(result_rx);
     for handle in worker_handles {
         let _ = handle.join();
+    }
+
+    if canceled {
+        let mut tree = prepared
+            .tree
+            .write()
+            .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+        for node_id in &pending_dirs {
+            tree.mark_partial_up(*node_id);
+        }
     }
 
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -1971,13 +1989,73 @@ mod tests {
         assert!(outcome.progress.dirs_denied >= 1);
 
         let tree = prepared.tree.read().unwrap();
-        let clutter = crate::duplicates::structural_clutter(&tree);
+        let clutter = crate::duplicates::structural_clutter(&tree, outcome.status);
         let names: Vec<String> = clutter
             .empty_dirs
             .iter()
             .map(|&id| tree.name(id).to_string())
             .collect();
         assert_eq!(names, vec!["empty".to_string()]);
+        drop(tree);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_canceled_scan_never_reports_unlisted_folders_as_empty() {
+        let root = temp_root("cancel-clutter");
+        let children = 800;
+        for index in 0..children {
+            let dir = root.join(format!("d{index:04}"));
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("photo.heic"), b"x").unwrap();
+        }
+        let mut request = ScanRequest::new(vec![root.clone()]);
+        request.options.workers = 1;
+        let prepared = Arc::new(prepare_scan(request).unwrap());
+        let scanning = Arc::clone(&prepared);
+        let handle = thread::spawn(move || run_scan(&scanning, |_| {}));
+
+        let scan_root = prepared.roots[0].node_id;
+        let listed = || {
+            prepared
+                .tree
+                .read()
+                .map(|tree| tree.child_count(scan_root) == children)
+                .unwrap_or(false)
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !listed() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(listed(), "the scan never listed its root");
+        prepared.cancel();
+        let outcome = handle.join().unwrap().unwrap();
+        assert_eq!(outcome.status, ScanStatus::Canceled);
+
+        let tree = prepared.tree.read().unwrap();
+        let unlisted: Vec<NodeId> = (0..tree.nodes.len() as NodeId)
+            .filter(|&id| {
+                let node = &tree.nodes[id as usize];
+                node.kind == EntryKind::Directory
+                    && !node.dead
+                    && id != tree.root_id
+                    && !tree.is_root(id)
+                    && tree.child_count(id) == 0
+            })
+            .collect();
+        assert!(
+            !unlisted.is_empty(),
+            "canceling right after the root listing must leave folders unlisted"
+        );
+        assert!(
+            unlisted
+                .iter()
+                .all(|&id| tree.nodes[id as usize].flags & crate::platform::FLAG_PARTIAL != 0),
+            "a folder the canceled scan never opened must be marked partial"
+        );
+        let clutter = crate::duplicates::structural_clutter(&tree, ScanStatus::Canceled);
+        assert!(clutter.empty_dirs.is_empty());
         drop(tree);
 
         let _ = fs::remove_dir_all(root);

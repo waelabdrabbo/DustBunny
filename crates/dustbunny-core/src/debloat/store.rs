@@ -228,25 +228,17 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
     }
-    match fs::rename(&temporary, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            // Windows does not replace an existing file with rename; the
-            // fallback keeps the write ordered and removes the temporary file.
-            let _ = fs::remove_file(path);
-            fs::rename(&temporary, path).map_err(|second| {
-                let _ = fs::remove_file(&temporary);
-                if second.kind() == std::io::ErrorKind::PermissionDenied {
-                    Error::Permission(format!("cannot write {}", path.display()))
-                } else {
-                    Error::Io(std::io::Error::new(
-                        err.kind(),
-                        format!("cannot replace {}: {second}", path.display()),
-                    ))
-                }
-            })
+    fs::rename(&temporary, path).map_err(|err| {
+        let _ = fs::remove_file(&temporary);
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            Error::Permission(format!("cannot write {}", path.display()))
+        } else {
+            Error::Io(std::io::Error::new(
+                err.kind(),
+                format!("cannot replace {}: {err}", path.display()),
+            ))
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -263,6 +255,24 @@ mod tests {
             std::env::temp_dir().join(format!("dustbunny-debloat-{name}-{}", uuid::Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_destination_untouched() {
+        let root = temp_root("write-failure");
+        let blocked = root.join("baseline.json");
+        fs::create_dir_all(&blocked).unwrap();
+        fs::write(blocked.join("marker"), b"keep").unwrap();
+
+        assert!(write_atomic(&blocked, b"new state").is_err());
+
+        assert!(blocked.join("marker").is_file());
+        assert!(!root.read_dir().unwrap().any(|entry| {
+            entry
+                .map(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+                .unwrap_or(false)
+        }));
+        let _ = fs::remove_dir_all(root);
     }
 
     fn baseline_entry(id: &str, enabled: bool) -> BaselineEntry {

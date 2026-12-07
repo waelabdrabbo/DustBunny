@@ -122,6 +122,7 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
                     node_id: 0,
                     path: path.display().to_string(),
                     path_b64: encode_path(&path),
+                    resolved_b64: String::new(),
                     category: CleanupCategory::LargeFiles,
                     safety: SafetyLevel::Review,
                     allocated,

@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
+import type { CleanupPlan, NodeRow } from "@/lib/types";
 import ExtensionsPanel from "./ExtensionsPanel";
 import { EMPTY_QUEUE, useTrashQueue } from "./trashQueue";
 
@@ -19,6 +20,49 @@ vi.mock("@/lib/api", () => ({
   api: mockApi,
   isTauri: () => true,
 }));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function stagedRow(id: number, name: string): NodeRow {
+  return {
+    id,
+    name,
+    path: `/fixture/${name}`,
+    kind: "file",
+    size: 8_000,
+    allocated: 8_000,
+    file_count: 0,
+    flags: 0,
+    mtime: 0,
+    is_dir: false,
+  };
+}
+
+function planFor(row: NodeRow, token: string): CleanupPlan {
+  return {
+    token,
+    scan_id: "scan-1",
+    items: [
+      {
+        node_id: row.id,
+        path: row.path,
+        path_b64: "",
+        category: "manual",
+        safety: "review",
+        allocated: row.allocated,
+        is_dir: false,
+      },
+    ],
+    total_allocated: row.allocated,
+    warnings: [],
+  };
+}
 
 function renderPanel(props?: Partial<Parameters<typeof ExtensionsPanel>[0]>) {
   const client = new QueryClient({
@@ -242,5 +286,74 @@ describe("ExtensionsPanel", () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /1 more/i })).toBeNull();
+  });
+
+  it("executes the newest cleanup preview when an older one resolves last", async () => {
+    const user = userEvent.setup();
+    const older = deferred<CleanupPlan>();
+    const latest = deferred<CleanupPlan>();
+    mockApi.cleanupPreview.mockReset();
+    mockApi.cleanupPreview
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(latest.promise);
+    mockApi.cleanupExecute.mockReset();
+    mockApi.cleanupExecute.mockResolvedValue({
+      token: "plan-b",
+      removed: 1,
+      failed: 0,
+      bytes: 8_000,
+      errors: [],
+      finished_at: "2026-12-07T00:00:00Z",
+    });
+    renderPanel();
+
+    const itemA = stagedRow(42, "demo.mp4");
+    const itemB = stagedRow(43, "clip.mp4");
+    act(() => {
+      useTrashQueue.setState({ scanId: "scan-1", rows: [itemA] });
+    });
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+
+    const firstDialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    await user.click(
+      within(firstDialog).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Review cleanup" }),
+      ).toBeNull(),
+    );
+
+    act(() => {
+      useTrashQueue.setState({ scanId: "scan-1", rows: [itemB] });
+    });
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+
+    await act(async () => latest.resolve(planFor(itemB, "plan-b")));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    await waitFor(() => expect(dialog).toHaveTextContent("clip.mp4"));
+
+    await act(async () => older.resolve(planFor(itemA, "plan-a")));
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /Move .* to Trash/ }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.cleanupExecute).toHaveBeenCalledWith(
+        "plan-b",
+        "trash",
+        true,
+      ),
+    );
+    expect(mockApi.cleanupExecute).not.toHaveBeenCalledWith(
+      "plan-a",
+      "trash",
+      true,
+    );
   });
 });

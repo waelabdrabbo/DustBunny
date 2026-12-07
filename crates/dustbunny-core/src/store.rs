@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -170,6 +170,17 @@ impl SnapshotStore {
         self.paths.scans.join(id)
     }
 
+    /// The directory a record id names, refusing an id that could resolve
+    /// outside the scans root. Record ids and API callers are not trusted.
+    fn checked_snapshot_dir(&self, id: &str) -> Result<PathBuf> {
+        if !plain_snapshot_id(id) {
+            return Err(Error::InvalidPath(format!(
+                "scan snapshot id must be a single directory name: {id}"
+            )));
+        }
+        Ok(self.snapshot_dir(id))
+    }
+
     /// Persist a finished scan including its tree. Used by the CLI, which can
     /// reopen saved scans.
     pub fn save_scan(
@@ -284,15 +295,17 @@ impl SnapshotStore {
     }
 
     pub fn has_tree(&self, id: &str) -> bool {
-        self.snapshot_dir(id).join(TREE_FILE).is_file()
+        self.checked_snapshot_dir(id)
+            .map(|dir| dir.join(TREE_FILE).is_file())
+            .unwrap_or(false)
     }
 
     pub fn load(&self, id: &str) -> Result<LoadedSnapshot> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         if !dir.is_dir() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
         }
-        let meta: SnapshotMeta = read_json(&dir.join(META_FILE))?;
+        let meta: SnapshotMeta = read_snapshot_meta(&dir)?;
         if meta.format > SNAPSHOT_FORMAT_VERSION {
             return Err(Error::UnsupportedFormat(format!(
                 "snapshot format {} is newer than this app supports ({SNAPSHOT_FORMAT_VERSION})",
@@ -315,12 +328,12 @@ impl SnapshotStore {
     }
 
     pub fn load_meta(&self, id: &str) -> Result<SnapshotMeta> {
-        let path = self.snapshot_dir(id).join(META_FILE);
-        read_json(&path)
+        let dir = self.checked_snapshot_dir(id)?;
+        read_snapshot_meta(&dir)
     }
 
     pub fn load_coverage(&self, id: &str) -> Result<CoverageReport> {
-        let path = self.snapshot_dir(id).join(COVERAGE_FILE);
+        let path = self.checked_snapshot_dir(id)?.join(COVERAGE_FILE);
         read_json(&path)
     }
 
@@ -343,7 +356,7 @@ impl SnapshotStore {
             if !meta_path.is_file() {
                 continue;
             }
-            match read_json::<SnapshotMeta>(&meta_path) {
+            match read_snapshot_meta(&entry.path()) {
                 Ok(meta) => metas.push(meta),
                 Err(err) => {
                     tracing::warn!(?err, path = %meta_path.display(), "skipping unreadable snapshot")
@@ -355,7 +368,7 @@ impl SnapshotStore {
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         if !dir.exists() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
         }
@@ -364,7 +377,7 @@ impl SnapshotStore {
     }
 
     pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<SnapshotMeta> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         meta.pinned = pinned;
@@ -385,7 +398,7 @@ impl SnapshotStore {
         keep: bool,
         tree: Option<&EncodedTree>,
     ) -> Result<SnapshotMeta> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         let tree_path = dir.join(TREE_FILE);
@@ -425,7 +438,7 @@ impl SnapshotStore {
         live: &LiveStateMeta,
         tree: Option<&EncodedTree>,
     ) -> Result<()> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
@@ -446,7 +459,9 @@ impl SnapshotStore {
     /// Whether this snapshot still carries a tree file that has to move with
     /// the record. Desktop records keep only their measurement.
     pub fn keeps_tree(&self, id: &str) -> bool {
-        self.snapshot_dir(id).join(TREE_FILE).is_file()
+        self.checked_snapshot_dir(id)
+            .map(|dir| dir.join(TREE_FILE).is_file())
+            .unwrap_or(false)
     }
 
     /// Rewrite a snapshot that keeps a tree after its entries changed, so the
@@ -460,7 +475,7 @@ impl SnapshotStore {
         totals: SnapshotTotals,
         live: &LiveStateMeta,
     ) -> Result<()> {
-        let dir = self.snapshot_dir(id);
+        let dir = self.checked_snapshot_dir(id)?;
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
@@ -537,7 +552,7 @@ impl SnapshotStore {
             if !meta_path.is_file() {
                 continue;
             }
-            let meta = read_json::<SnapshotMeta>(&meta_path);
+            let meta = read_snapshot_meta(&dir);
             let keeps_tree = meta
                 .as_ref()
                 .is_ok_and(|meta| meta.pinned && meta.keep_tree);
@@ -625,7 +640,7 @@ impl SnapshotStore {
                 .next()
                 .map(|meta| meta.id)
                 .ok_or_else(|| Error::NotFound("no scans yet".into()))
-        } else if self.snapshot_dir(id).is_dir() {
+        } else if self.checked_snapshot_dir(id)?.is_dir() {
             Ok(id.to_owned())
         } else {
             Err(Error::NotFound(format!("scan snapshot {id}")))
@@ -639,6 +654,25 @@ pub struct Housekeeping {
     pub trees_dropped: usize,
     pub bytes_freed: u64,
     pub expired: usize,
+}
+
+/// Snapshot ids name one directory directly under the scans root. Anything
+/// else — an absolute path, a separator, a parent component — is refused
+/// before a read or a removal.
+fn plain_snapshot_id(id: &str) -> bool {
+    let mut components = Path::new(id).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
+/// Read a record's meta and pin its id to the directory it lives in. The id
+/// field is data from disk while retention deletes by id, so the directory the
+/// record was found in is the only id that can be trusted.
+fn read_snapshot_meta(dir: &Path) -> Result<SnapshotMeta> {
+    let mut meta: SnapshotMeta = read_json(&dir.join(META_FILE))?;
+    if let Some(name) = dir.file_name() {
+        meta.id = name.to_string_lossy().into_owned();
+    }
+    Ok(meta)
 }
 
 /// Remove a record's tree and live journal. Returns the bytes freed, or `None`
@@ -1284,6 +1318,58 @@ mod tests {
         let data = temp_root("missing");
         let store = SnapshotStore::open(Some(data.clone())).unwrap();
         assert!(matches!(store.load("nope"), Err(Error::NotFound(_))));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn refuses_snapshot_ids_that_leave_the_store() {
+        let data = temp_root("traversal-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let victim = data.join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("keep.txt"), b"keep").unwrap();
+
+        for id in ["../victim", "/abs", "..", "sub/dir"] {
+            assert!(
+                matches!(store.delete(id), Err(Error::InvalidPath(_))),
+                "delete({id}) must be refused"
+            );
+            assert!(
+                matches!(store.load(id), Err(Error::InvalidPath(_))),
+                "load({id}) must be refused"
+            );
+        }
+        assert!(victim.join("keep.txt").is_file());
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn retention_removes_the_record_directory_not_a_forged_meta_id() {
+        let (prepared, outcome, root) = prepared_fixture("forged-id");
+        let data = temp_root("forged-id-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_record(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let record = store.snapshot_dir(&meta.id);
+        let victim = data.join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("keep.txt"), b"keep").unwrap();
+
+        let path = record.join(META_FILE);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["id"] = serde_json::json!("../victim");
+        fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
+        assert_eq!(store.list().unwrap()[0].id, meta.id);
+        assert_eq!(store.apply_retention(0, 365).unwrap(), 1);
+        assert!(
+            victim.join("keep.txt").is_file(),
+            "a forged meta id must not remove anything outside the store"
+        );
+        assert!(!record.exists());
+        let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
     }
 

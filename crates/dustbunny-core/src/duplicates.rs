@@ -16,6 +16,7 @@ use crate::cleanup_env::CleanupEnvironment;
 use crate::error::{Error, Result};
 use crate::filetypes::{FileType, classify as classify_file_type};
 use crate::platform::{EntryKind, FLAG_DENIED, FLAG_EXCLUDED, FLAG_PARTIAL, FileIdentity};
+use crate::scan::ScanStatus;
 use crate::store::encode_path;
 use crate::tree::{NodeId, Tree};
 use image::GenericImageView as _;
@@ -2562,8 +2563,10 @@ fn broken_symlink_ids(tree: &Tree) -> HashSet<NodeId> {
 
 /// Empty directories and dangling symlinks that are safe to surface. Package
 /// and repository internals are never candidates, and neither is a folder the
-/// scan could not list in full.
-pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
+/// scan could not list in full. A scan that did not run to completion leaves
+/// folders unlisted, so its tree cannot tell an empty folder from one it never
+/// read: only a complete scan reports empty folders.
+pub fn structural_clutter(tree: &Tree, status: ScanStatus) -> StructuralClutter {
     let mut empty_dirs = Vec::new();
     let mut broken_symlinks = Vec::new();
     let mut bytes = 0u64;
@@ -2576,7 +2579,8 @@ pub fn structural_clutter(tree: &Tree) -> StructuralClutter {
         }
         match node.kind {
             EntryKind::Directory => {
-                if tree.child_count(id) != 0
+                if status != ScanStatus::Complete
+                    || tree.child_count(id) != 0
                     || node.flags & (FLAG_DENIED | FLAG_PARTIAL | FLAG_EXCLUDED) != 0
                     || node_path_is_protected(tree, id)
                 {
@@ -3331,7 +3335,7 @@ mod tests {
             0,
         );
 
-        let clutter = structural_clutter(&tree);
+        let clutter = structural_clutter(&tree, ScanStatus::Complete);
         assert_eq!(clutter.empty_dirs, vec![empty]);
         assert!(clutter.broken_symlinks.is_empty());
         assert!(!clutter.truncated);
@@ -3365,7 +3369,7 @@ mod tests {
         tree.mark_flag(withheld, FLAG_EXCLUDED);
         let empty = insert(&mut tree, pictures, "Empty", EntryKind::Directory, 0, 0);
 
-        let clutter = structural_clutter(&tree);
+        let clutter = structural_clutter(&tree, ScanStatus::Complete);
         assert_eq!(clutter.empty_dirs, vec![empty]);
     }
 
@@ -3379,7 +3383,7 @@ mod tests {
         let scan_root = tree.add_scan_root(&root, 0, 0, 0);
         let broken = insert(&mut tree, scan_root, "broken", EntryKind::Symlink, 1, 0);
 
-        let clutter = structural_clutter(&tree);
+        let clutter = structural_clutter(&tree, ScanStatus::Complete);
         assert_eq!(clutter.broken_symlinks, vec![broken]);
         assert!(clutter.empty_dirs.is_empty());
 

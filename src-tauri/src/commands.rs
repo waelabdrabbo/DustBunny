@@ -2669,7 +2669,7 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
                 .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
             let mut scan =
                 scan_tree_for_cleanup_with_thresholds(&tree, &view.id, &environment, thresholds);
-            let clutter = structural_clutter(&tree);
+            let clutter = structural_clutter(&tree, view.status());
             apply_structural_clutter(&tree, &mut scan, clutter, &environment);
             scan
         };
@@ -3358,7 +3358,8 @@ fn execute_cleanup(
         .collect();
     let validator = CleanupValidator::new(&scan_roots, &state.store.paths.root, &user_protected);
     for item in &plan.items {
-        if let Err(err) = validator.validate(Path::new(&item.path)) {
+        let target = dustbunny_core::store::decode_path(&item.path_b64)?;
+        if let Err(err) = validator.validate(&target) {
             restore_cleanup_plan(state, &plan);
             return Err(ApiError::from(err));
         }
@@ -3372,8 +3373,12 @@ fn execute_cleanup(
     let gone_items: Vec<(NodeId, PathBuf)> = plan
         .items
         .iter()
-        .filter(|item| std::fs::symlink_metadata(&item.path).is_err())
-        .map(|item| (item.node_id, PathBuf::from(&item.path)))
+        .filter_map(|item| {
+            let path = dustbunny_core::store::decode_path(&item.path_b64).ok()?;
+            std::fs::symlink_metadata(&path)
+                .is_err()
+                .then_some((item.node_id, path))
+        })
         .collect();
     let removed_paths: Vec<PathBuf> = gone_items.iter().map(|(_, path)| path.clone()).collect();
     let updated_live = {
@@ -3748,12 +3753,19 @@ pub async fn apps_clean_orphaned_leftovers(
     off_thread("apps clean orphaned leftovers", move || {
         let state = app.state::<AppState>();
         let env = dustbunny_core::apps::AppEnvironment::discover();
+        let user_protected: Vec<std::path::PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
         let result = dustbunny_core::macos_extensions::clean_orphaned_leftovers(
             &env,
             &paths,
             mode,
             confirmed,
             &state.store.paths.root,
+            &user_protected,
         )?;
         if result.removed > 0 {
             let mode_str = if mode == DeleteMode::Permanent {
@@ -3804,11 +3816,18 @@ pub async fn apps_extension_remove(
 ) -> ApiResult<CleanupResult> {
     off_thread("apps extension remove", move || {
         let state = app.state::<AppState>();
+        let user_protected: Vec<std::path::PathBuf> = state
+            .settings()
+            .protect_user_paths
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
         let result = dustbunny_core::macos_extensions::remove_system_extension(
             &path,
             mode,
             confirmed,
             &state.store.paths.root,
+            &user_protected,
         )?;
         if result.removed > 0 {
             let mode_str = if mode == DeleteMode::Permanent {

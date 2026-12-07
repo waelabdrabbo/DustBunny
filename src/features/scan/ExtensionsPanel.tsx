@@ -381,13 +381,22 @@ export default function ExtensionsPanel({
     open: boolean;
     items: StagedItem[];
     plan: CleanupPlan | null;
+    planItems: StagedItem[];
     error: string | null;
     executeError: string | null;
-  }>({ open: false, items: [], plan: null, error: null, executeError: null });
+  }>({
+    open: false,
+    items: [],
+    plan: null,
+    planItems: [],
+    error: null,
+    executeError: null,
+  });
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
 
+  const previewSeq = useRef(0);
   const previewDelete = useMutation({
     mutationFn: async (items: StagedItem[]) => {
       const plan = await api.cleanupPreview(
@@ -401,10 +410,18 @@ export default function ExtensionsPanel({
       if (plan.items.length === 0) throw new Error(t("inspector.broken"));
       return plan;
     },
-    onSuccess: (plan) => {
-      setDeleteReview((prev) => ({ ...prev, plan, error: null }));
+    onMutate: () => ({ seq: ++previewSeq.current }),
+    onSuccess: (plan, items, context) => {
+      if (context?.seq !== previewSeq.current) return;
+      setDeleteReview((prev) => ({
+        ...prev,
+        plan,
+        planItems: items,
+        error: null,
+      }));
     },
-    onError: (err) => {
+    onError: (err, _items, context) => {
+      if (context?.seq !== previewSeq.current) return;
       setDeleteReview((prev) => ({ ...prev, error: errorMessage(err) }));
     },
   });
@@ -424,6 +441,7 @@ export default function ExtensionsPanel({
         ...prev,
         open: false,
         plan: null,
+        planItems: [],
         executeError: null,
       }));
       setResultSummary({
@@ -471,6 +489,7 @@ export default function ExtensionsPanel({
         open: true,
         items: list,
         plan: null,
+        planItems: [],
         error: null,
         executeError: null,
       });
@@ -612,7 +631,7 @@ export default function ExtensionsPanel({
           setDeleteReview((prev) => ({ ...prev, executeError: null }));
           trash.mutate({
             token: deleteReview.plan.token,
-            items: deleteReview.items,
+            items: deleteReview.planItems,
             mode,
             beforeBytes: deleteReviewTotalBytes,
           });

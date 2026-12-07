@@ -70,16 +70,13 @@ impl SizeCache {
             file.write_all(&encoded).map_err(Error::from)?;
             file.sync_all().map_err(Error::from)?;
         }
-        if let Err(err) = std::fs::rename(&temp, &path) {
-            let _ = std::fs::remove_file(&path);
-            std::fs::rename(&temp, &path).map_err(|second| {
-                let _ = std::fs::remove_file(&temp);
-                Error::Io(std::io::Error::new(
-                    err.kind(),
-                    format!("cannot replace {}: {second}", path.display()),
-                ))
-            })?;
-        }
+        std::fs::rename(&temp, &path).map_err(|err| {
+            let _ = std::fs::remove_file(&temp);
+            Error::Io(std::io::Error::new(
+                err.kind(),
+                format!("cannot replace {}: {err}", path.display()),
+            ))
+        })?;
         Ok(())
     }
 
@@ -130,6 +127,34 @@ fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_save_leaves_the_destination_untouched() {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-size-cache-fail-{}",
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("sample");
+        std::fs::create_dir_all(&target).unwrap();
+        let mut cache = SizeCache::default();
+        cache.insert(&target, 1024);
+        cache.save(&root).unwrap();
+
+        let path = root.join(SizeCache::RELATIVE_PATH);
+        let before = std::fs::read(&path).unwrap();
+        let blocked = path.parent().unwrap().join("size-cache.json");
+        std::fs::rename(&blocked, blocked.with_extension("json.saved")).unwrap();
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("marker"), b"keep").unwrap();
+
+        assert!(cache.save(&root).is_err());
+
+        assert!(blocked.join("marker").is_file());
+        let saved = blocked.with_extension("json.saved");
+        assert_eq!(std::fs::read(&saved).unwrap(), before);
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn save_overwrites_existing_cache_file_cleanly() {

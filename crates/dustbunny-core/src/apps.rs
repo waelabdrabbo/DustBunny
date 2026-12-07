@@ -378,6 +378,16 @@ impl Default for AppEnvironment {
     }
 }
 
+/// A bare environment for tests: no discovery, only the paths a test sets.
+#[cfg(test)]
+pub(crate) fn test_environment(home: &Path, library: &Path) -> AppEnvironment {
+    AppEnvironment {
+        home: Some(home.to_owned()),
+        library: Some(library.to_owned()),
+        ..AppEnvironment::default()
+    }
+}
+
 impl AppEnvironment {
     pub fn discover() -> Self {
         let known = KnownDirs::discover();
@@ -946,6 +956,7 @@ pub fn execute_app_actions_batch(
                         node_id: 0,
                         path: path.display().to_string(),
                         path_b64: encoded.clone(),
+                        resolved_b64: String::new(),
                         category: CleanupCategory::AppLeftovers,
                         safety: item.safety,
                         allocated: allocated_size(&path),
@@ -966,6 +977,7 @@ pub fn execute_app_actions_batch(
                 node_id: 0,
                 path: item.path.clone(),
                 path_b64: item.path_b64.clone(),
+                resolved_b64: String::new(),
                 category: CleanupCategory::AppLeftovers,
                 safety: item.safety,
                 allocated: item.allocated,
@@ -987,7 +999,7 @@ pub fn execute_app_actions_batch(
 
     let (user_items, elevated_items): (Vec<CleanupPlanItem>, Vec<CleanupPlanItem>) = items
         .into_iter()
-        .partition(|item| !requires_macos_elevation(Path::new(&item.path)));
+        .partition(|item| !requires_macos_elevation(&cleanup_item_path(item)));
     let user_plan = CleanupPlan {
         token: token.clone(),
         scan_id: String::new(),
@@ -2231,18 +2243,25 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
     #[cfg(target_os = "macos")]
     {
         let mut commands = Vec::new();
+        let mut targeted: Vec<&CleanupPlanItem> = Vec::new();
         for item in items {
-            let path = Path::new(&item.path);
-            if !crate::cleanup::is_allowed_macos_system_library_subpath(path) {
+            let path = cleanup_item_path(item);
+            if !crate::cleanup::is_allowed_macos_system_library_subpath(&path) {
                 continue;
             }
-            let quoted = shell_single_quote(&item.path);
-            if item.path.starts_with("/Library/LaunchDaemons/") && item.path.ends_with(".plist") {
+            // AppleScript carries text, so a path that is not text cannot be
+            // passed to the shell without risking a different file.
+            let Some(text) = path.to_str() else {
+                continue;
+            };
+            let quoted = shell_single_quote(text);
+            if text.starts_with("/Library/LaunchDaemons/") && text.ends_with(".plist") {
                 commands.push(format!(
                     "/bin/launchctl bootout system {quoted} 2>/dev/null || true"
                 ));
             }
             commands.push(format!("/bin/rm -rf -- {quoted}"));
+            targeted.push(item);
         }
         if commands.is_empty() {
             return CleanupResult {
@@ -2265,11 +2284,11 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
         match status {
             Ok(out) if out.status.success() => CleanupResult {
                 token: token.to_owned(),
-                removed: items.len(),
+                removed: targeted.len(),
                 failed: 0,
-                bytes: items
+                bytes: targeted
                     .iter()
-                    .fold(0u64, |s, i| s.saturating_add(i.allocated)),
+                    .fold(0u64, |sum, item| sum.saturating_add(item.allocated)),
                 errors: Vec::new(),
                 finished_at: crate::now_rfc3339(),
             },
@@ -2283,7 +2302,7 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
                 CleanupResult {
                     token: token.to_owned(),
                     removed: 0,
-                    failed: items.len(),
+                    failed: targeted.len(),
                     bytes: 0,
                     errors: vec![CleanupFailure {
                         path: "/Library".to_owned(),
@@ -2295,7 +2314,7 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
             Err(err) => CleanupResult {
                 token: token.to_owned(),
                 removed: 0,
-                failed: items.len(),
+                failed: targeted.len(),
                 bytes: 0,
                 errors: vec![CleanupFailure {
                     path: "/Library".to_owned(),
@@ -2860,6 +2879,7 @@ pub fn strip_app_localizations(
             node_id: 0,
             path: loc.path,
             path_b64: encode_path(&path),
+            resolved_b64: String::new(),
             category: CleanupCategory::AppLeftovers,
             safety: SafetyLevel::Review,
             allocated: loc.bytes,
@@ -4185,6 +4205,10 @@ fn artifact_safety(kind: AppArtifactKind, shared_with: &[String]) -> (SafetyLeve
 }
 
 fn plan_item_path(item: &AppPlanItem) -> PathBuf {
+    decode_path(&item.path_b64).unwrap_or_else(|| PathBuf::from(&item.path))
+}
+
+fn cleanup_item_path(item: &CleanupPlanItem) -> PathBuf {
     decode_path(&item.path_b64).unwrap_or_else(|| PathBuf::from(&item.path))
 }
 

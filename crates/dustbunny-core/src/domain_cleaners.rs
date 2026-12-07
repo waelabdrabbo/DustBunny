@@ -1242,6 +1242,13 @@ pub fn sqlite_freelist_bytes(path: &Path) -> Option<u64> {
 
 /// Strict allowlist for opt-in elevated system-wide cleanup targets.
 pub fn is_allowed_system_wide_path(path: &Path) -> bool {
+    // `..` resolves to a path the allowlist never named, so it never passes.
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return false;
+    }
     let normalized = path.to_string_lossy();
 
     #[cfg(target_os = "macos")]
@@ -1265,9 +1272,18 @@ pub fn is_allowed_system_wide_path(path: &Path) -> bool {
 
     #[cfg(target_os = "windows")]
     {
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         let lower = normalized.replace('/', "\\").to_ascii_lowercase();
-        if lower.ends_with("\\windows\\temp")
-            || lower.ends_with("\\windows\\softwaredistribution\\download")
+        let temp = root.join("Temp").to_string_lossy().to_ascii_lowercase();
+        let download = root
+            .join("SoftwareDistribution")
+            .join("Download")
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if lower.trim_end_matches('\\') == temp.trim_end_matches('\\')
+            || lower.trim_end_matches('\\') == download.trim_end_matches('\\')
         {
             return true;
         }
@@ -1282,6 +1298,47 @@ pub fn is_allowed_system_wide_path(path: &Path) -> bool {
 
     let _ = normalized;
     false
+}
+
+/// An elevated delete target as the root shell will see it: resolved on disk,
+/// with no parent component and no symlinked ancestor, and still matching the
+/// allowlist. The shell expands `path/*` as root, so a target that resolves
+/// somewhere else would delete somewhere else.
+fn checked_system_wide_path(path: &Path) -> Result<PathBuf> {
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(Error::Safety(format!(
+            "elevated cleanup path contains a parent component: {}",
+            path.display()
+        )));
+    }
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        if ancestor.as_os_str().is_empty() {
+            continue;
+        }
+        if std::fs::symlink_metadata(ancestor).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(Error::Safety(format!(
+                "elevated cleanup path runs through a symlink: {}",
+                ancestor.display()
+            )));
+        }
+    }
+    let canonical = std::fs::canonicalize(path).map_err(|err| {
+        Error::Safety(format!(
+            "elevated cleanup path cannot be resolved: {}: {err}",
+            path.display()
+        ))
+    })?;
+    if !is_allowed_system_wide_path(&canonical) {
+        return Err(Error::Safety(format!(
+            "path is outside the allowed system-wide cleanup list: {}",
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
 }
 
 fn is_apple_system_name(name: &str) -> bool {
@@ -1368,6 +1425,7 @@ pub fn execute_domain_clean_in(
                     node_id: 0,
                     path: path.display().to_string(),
                     path_b64: sel.path_b64.clone(),
+                    resolved_b64: String::new(),
                     category: CleanupCategory::Caches,
                     safety: SafetyLevel::Review,
                     allocated: size_before,
@@ -1402,17 +1460,16 @@ pub fn execute_domain_clean_in(
                     }
                 }
             }
-            DomainActionKind::ElevatedDelete => {
-                if !is_allowed_system_wide_path(&path) {
+            DomainActionKind::ElevatedDelete => match checked_system_wide_path(&path) {
+                Ok(path) => elevated_paths.push(path),
+                Err(err) => {
                     failed += 1;
                     errors.push(CleanupFailure {
                         path: path.display().to_string(),
-                        message: "path is outside the allowed system-wide cleanup list".to_owned(),
+                        message: err.to_string(),
                     });
-                    continue;
                 }
-                elevated_paths.push(path);
-            }
+            },
             DomainActionKind::ElevatedJournalVacuum => {
                 if !is_allowed_system_wide_path(&path) {
                     failed += 1;
@@ -1837,6 +1894,9 @@ mod tests {
             "/Library/Caches/com.apple.Safari"
         )));
         assert!(!is_allowed_system_wide_path(Path::new("/System/Library")));
+        assert!(!is_allowed_system_wide_path(Path::new(
+            "/private/var/folders/../../C"
+        )));
         #[cfg(target_os = "macos")]
         {
             assert!(is_allowed_system_wide_path(Path::new(
@@ -1845,6 +1905,25 @@ mod tests {
             assert!(is_allowed_system_wide_path(Path::new(
                 "/private/var/folders/ab/cd1234/C"
             )));
+        }
+    }
+
+    #[test]
+    fn elevated_cleanup_refuses_traversal_and_symlinked_targets() {
+        assert!(checked_system_wide_path(Path::new("/private/var/folders/../../C")).is_err());
+        #[cfg(unix)]
+        {
+            let dir = temp_dir("elevated-symlink");
+            let real = dir.join("real");
+            fs::create_dir_all(&real).unwrap();
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let refused = checked_system_wide_path(&link);
+            assert!(
+                matches!(refused, Err(Error::Safety(ref message)) if message.contains("symlink")),
+                "a symlinked elevated target must be refused: {refused:?}"
+            );
+            let _ = fs::remove_dir_all(dir);
         }
     }
 

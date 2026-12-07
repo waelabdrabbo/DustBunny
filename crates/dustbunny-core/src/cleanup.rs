@@ -335,6 +335,12 @@ pub struct CleanupPlanItem {
     pub node_id: NodeId,
     pub path: String,
     pub path_b64: String,
+    /// The canonical target the plan approved. Execution refuses the item when
+    /// the path resolves anywhere else, so a directory swapped for a symlink
+    /// after the plan was reviewed cannot redirect the removal. Plans executed
+    /// without a review window leave it empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resolved_b64: String,
     pub category: CleanupCategory,
     pub safety: SafetyLevel,
     pub allocated: u64,
@@ -601,9 +607,11 @@ impl<'a> Accumulator<'a> {
             let cloud_items =
                 crate::reclaim::detect_evictable_cloud_items(self.tree, self.scan_id, &known);
             for item in cloud_items {
-                if !existing.contains(&item.node_id)
-                    && !self.environment.is_excluded(Path::new(&item.path))
-                {
+                let excluded = match crate::store::decode_path(&item.path_b64) {
+                    Ok(path) => self.environment.is_excluded(&path),
+                    Err(_) => true,
+                };
+                if !existing.contains(&item.node_id) && !excluded {
                     items.push(item);
                 }
             }
@@ -1385,7 +1393,7 @@ pub fn scan_tree_for_cleanup_with_duplicates(
 
 fn canonicalize_best_effort(path: &Path) -> PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
-        return canonical;
+        return crate::paths::strip_verbatim(&canonical);
     }
     let mut tail: Vec<OsString> = Vec::new();
     let mut cursor = path;
@@ -1398,11 +1406,11 @@ fn canonicalize_best_effort(path: &Path) -> PathBuf {
             for component in tail.into_iter().rev() {
                 canonical.push(component);
             }
-            return canonical;
+            return crate::paths::strip_verbatim(&canonical);
         }
         cursor = parent;
     }
-    path.to_path_buf()
+    crate::paths::strip_verbatim(path)
 }
 
 fn resolve_cleanup_target(path: &Path) -> Result<PathBuf> {
@@ -1413,17 +1421,40 @@ fn resolve_cleanup_target(path: &Path) -> Result<PathBuf> {
             Error::Io(err)
         }
     })?;
-    if metadata.file_type().is_symlink() {
+    let resolved = if metadata.file_type().is_symlink() {
         let parent = path
             .parent()
             .ok_or_else(|| Error::safety(format!("{} has no parent directory", path.display())))?;
         let name = path
             .file_name()
             .ok_or_else(|| Error::safety(format!("{} has no file name", path.display())))?;
-        Ok(std::fs::canonicalize(parent)?.join(name))
+        std::fs::canonicalize(parent)?.join(name)
     } else {
-        Ok(std::fs::canonicalize(path)?)
+        std::fs::canonicalize(path)?
+    };
+    // Windows hands back verbatim `\\?\` paths; comparisons against the
+    // protected list and the ignore globs expect ordinary ones.
+    Ok(crate::paths::strip_verbatim(&resolved))
+}
+
+/// The item's target as it is at execution time. A plan that was reviewed
+/// recorded where its path resolved then; if the path resolves anywhere else
+/// now, a directory on the way was swapped (a symlink planted in its place),
+/// so the item is refused instead of followed.
+fn checked_execution_target(item: &CleanupPlanItem) -> Result<PathBuf> {
+    let target = plan_item_target(item)?;
+    let resolved = resolve_cleanup_target(&target)?;
+    if !item.resolved_b64.is_empty() {
+        let approved = crate::store::decode_path(&item.resolved_b64)?;
+        if resolved != approved {
+            return Err(Error::safety(format!(
+                "{} now resolves to {}; it changed since the cleanup was reviewed",
+                target.display(),
+                resolved.display()
+            )));
+        }
     }
+    Ok(resolved)
 }
 
 /// Reject paths that are outside all scan roots, equal to a scan root, in
@@ -1455,6 +1486,16 @@ pub fn validate_app_uninstall_path(
     data_dir: &Path,
 ) -> Result<()> {
     validate_path_for_cleanup_inner(path, scan_roots, data_dir, &[], true)
+}
+
+/// [`validate_app_uninstall_path`] with the user's ignore list applied.
+pub fn validate_app_uninstall_path_with_protected(
+    path: &Path,
+    scan_roots: &[PathBuf],
+    data_dir: &Path,
+    user_protected: &[PathBuf],
+) -> Result<()> {
+    validate_path_for_cleanup_inner(path, scan_roots, data_dir, user_protected, true)
 }
 
 pub fn is_allowed_windows_app_subpath(path: &Path) -> bool {
@@ -1819,6 +1860,9 @@ pub fn plan_from_selection(
             node_id: node,
             path: path.display().to_string(),
             path_b64: crate::store::encode_path(&path),
+            resolved_b64: resolve_cleanup_target(&path)
+                .map(|resolved| crate::store::encode_path(&resolved))
+                .unwrap_or_default(),
             category: CleanupCategory::DeveloperArtifacts,
             safety: SafetyLevel::Review,
             allocated,
@@ -1869,22 +1913,35 @@ pub fn trash_paths_with_progress(
 fn trash_paths_using(
     plan: &CleanupPlan,
     mut on_progress: impl FnMut(TrashProgress),
-    mut trasher: impl FnMut(&[&str]) -> std::result::Result<(), String>,
+    mut trasher: impl FnMut(&[&Path]) -> std::result::Result<(), String>,
 ) -> CleanupResult {
     let mut failures: Vec<Option<String>> = vec![None; plan.items.len()];
     let mut pending: Vec<usize> = Vec::new();
+    let mut paths: Vec<PathBuf> = Vec::with_capacity(plan.items.len());
     for (index, item) in plan.items.iter().enumerate() {
-        if std::fs::symlink_metadata(&item.path).is_err() {
-            failures[index] = Some("the item no longer exists".to_owned());
-        } else {
-            pending.push(index);
+        match checked_execution_target(item) {
+            Ok(path) => {
+                if std::fs::symlink_metadata(&path).is_err() {
+                    failures[index] = Some("the item no longer exists".to_owned());
+                } else {
+                    pending.push(index);
+                }
+                paths.push(path);
+            }
+            Err(err) => {
+                failures[index] = Some(match err {
+                    Error::NotFound(_) => "the item no longer exists".to_owned(),
+                    other => other.to_string(),
+                });
+                paths.push(PathBuf::new());
+            }
         }
     }
     let total = plan.items.len();
     let mut done = total - pending.len();
     for batch in trash_batches(&plan.items, &pending) {
         let batch = &pending[batch];
-        trash_batch(&plan.items, batch, &mut failures, &mut trasher);
+        trash_batch(&paths, batch, &mut failures, &mut trasher);
         done += batch.len();
         on_progress(TrashProgress { done, total });
     }
@@ -1949,37 +2006,37 @@ fn trash_batches(items: &[CleanupPlanItem], pending: &[usize]) -> Vec<std::ops::
 /// instead of one command per item, and the rest still go as one undo step
 /// each.
 fn trash_batch(
-    items: &[CleanupPlanItem],
+    paths: &[PathBuf],
     batch: &[usize],
     failures: &mut [Option<String>],
-    trasher: &mut impl FnMut(&[&str]) -> std::result::Result<(), String>,
+    trasher: &mut impl FnMut(&[&Path]) -> std::result::Result<(), String>,
 ) {
     let present: Vec<usize> = batch
         .iter()
         .copied()
-        .filter(|index| std::fs::symlink_metadata(&items[*index].path).is_ok())
+        .filter(|index| std::fs::symlink_metadata(&paths[*index]).is_ok())
         .collect();
     if present.is_empty() {
         return;
     }
-    let paths: Vec<&str> = present
+    let batch_paths: Vec<&Path> = present
         .iter()
-        .map(|index| items[*index].path.as_str())
+        .map(|index| paths[*index].as_path())
         .collect();
-    let Err(message) = trasher(&paths) else {
+    let Err(message) = trasher(&batch_paths) else {
         return;
     };
     let remaining: Vec<usize> = present
         .into_iter()
-        .filter(|index| std::fs::symlink_metadata(&items[*index].path).is_ok())
+        .filter(|index| std::fs::symlink_metadata(&paths[*index]).is_ok())
         .collect();
     match remaining.len() {
         0 => {}
         1 if batch.len() == 1 => failures[remaining[0]] = Some(message),
         _ => {
             let (left, right) = remaining.split_at(remaining.len().div_ceil(2));
-            trash_batch(items, left, failures, trasher);
-            trash_batch(items, right, failures, trasher);
+            trash_batch(paths, left, failures, trasher);
+            trash_batch(paths, right, failures, trasher);
         }
     }
 }
@@ -1996,8 +2053,18 @@ pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
         finished_at: crate::now_rfc3339(),
     };
     for item in &plan.items {
-        let path = Path::new(&item.path);
-        let metadata = match std::fs::symlink_metadata(path) {
+        let path = match checked_execution_target(item) {
+            Ok(path) => path,
+            Err(err) => {
+                result.failed += 1;
+                result.errors.push(CleanupFailure {
+                    path: item.path.clone(),
+                    message: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(err) => {
                 result.failed += 1;
@@ -2009,9 +2076,9 @@ pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
             }
         };
         let outcome = if metadata.file_type().is_symlink() || metadata.is_file() {
-            std::fs::remove_file(path)
+            std::fs::remove_file(&path)
         } else {
-            std::fs::remove_dir_all(path)
+            std::fs::remove_dir_all(&path)
         };
         match outcome {
             Ok(()) => {
@@ -2033,6 +2100,12 @@ pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
 
 fn path_key(path: &Path) -> Vec<u8> {
     crate::paths::path_key(path)
+}
+
+/// The path a plan item names. Execution goes by the encoded bytes; the
+/// display string is lossy and only for showing.
+fn plan_item_target(item: &CleanupPlanItem) -> Result<PathBuf> {
+    crate::store::decode_path(&item.path_b64)
 }
 
 #[cfg(test)]
@@ -3326,7 +3399,8 @@ mod tests {
                 .map(|(index, path)| CleanupPlanItem {
                     node_id: index as NodeId,
                     path: path.clone(),
-                    path_b64: String::new(),
+                    path_b64: crate::store::encode_path(Path::new(path)),
+                    resolved_b64: String::new(),
                     category: CleanupCategory::Caches,
                     safety: SafetyLevel::Review,
                     allocated: 10,
@@ -3392,6 +3466,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let paths: Vec<String> = (0..64)
             .map(|index| {
                 let path = dir.join(format!("item-{index:02}"));
@@ -3409,7 +3484,10 @@ mod tests {
             |progress| reports.push(progress),
             |batch| {
                 calls += 1;
-                if batch.contains(&bad.as_str()) {
+                if batch
+                    .iter()
+                    .any(|path| path.as_os_str() == OsStr::new(&bad))
+                {
                     return Err("Finder refused an item".to_owned());
                 }
                 for path in batch {
@@ -3431,6 +3509,149 @@ mod tests {
             })
         );
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn app_uninstall_validation_applies_the_user_protect_list() {
+        let root = temp_root("app-protect");
+        let launch_agents = root.join("LaunchAgents");
+        fs::create_dir_all(&launch_agents).unwrap();
+        let target = launch_agents.join("com.acme.agent.plist");
+        fs::write(&target, b"plist").unwrap();
+        let roots = vec![launch_agents.clone()];
+        let data_dir = temp_root("app-protect-data");
+        fs::create_dir_all(&data_dir).unwrap();
+
+        validate_app_uninstall_path_with_protected(&target, &roots, &data_dir, &[])
+            .expect("an unprotected app path is allowed inside its root");
+        let refused = validate_app_uninstall_path_with_protected(
+            &target,
+            &roots,
+            &data_dir,
+            std::slice::from_ref(&target),
+        );
+        assert!(
+            matches!(refused, Err(Error::Safety(_))),
+            "a user-protected path must be refused: {refused:?}"
+        );
+        assert!(target.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_executes_the_encoded_path_not_the_lossy_display_name() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = temp_root("lossy-delete");
+        fs::create_dir_all(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        let real = dir.join("real-caf\u{E9}.txt");
+        let decoy = dir.join("decoy-caf\u{FFFD}.txt");
+        fs::write(&real, b"real").unwrap();
+        fs::write(&decoy, b"decoy").unwrap();
+        // The display string is lossy, so it can name a different sibling; the
+        // encoded bytes are what the plan actually approved.
+        let item = CleanupPlanItem {
+            node_id: 0,
+            path: decoy.display().to_string(),
+            path_b64: crate::store::encode_path(&real),
+            resolved_b64: String::new(),
+            category: CleanupCategory::Caches,
+            safety: SafetyLevel::Safe,
+            allocated: 4,
+            is_dir: false,
+        };
+        let plan = CleanupPlan {
+            token: "token".to_owned(),
+            scan_id: "scan".to_owned(),
+            items: vec![item],
+            total_allocated: 4,
+            warnings: Vec::new(),
+        };
+
+        let mut trashed: Option<Vec<u8>> = None;
+        let result = trash_paths_using(
+            &plan,
+            |_| {},
+            |paths| {
+                trashed = paths
+                    .first()
+                    .map(|path| path.as_os_str().as_bytes().to_vec());
+                Ok(())
+            },
+        );
+        assert_eq!(result.removed, 1);
+        assert_eq!(trashed, Some(real.as_os_str().as_bytes().to_vec()));
+
+        let result = delete_paths_permanently(&plan);
+        assert_eq!(result.removed, 1);
+        assert!(!real.exists());
+        assert!(
+            decoy.exists(),
+            "the lossy display name must not delete its sibling"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deletion_refuses_a_target_whose_parent_became_a_symlink() {
+        let root = temp_root("swapped-parent");
+        fs::create_dir_all(&root).unwrap();
+        let cache = root.join("cache");
+        let keep = root.join("keep");
+        fs::create_dir_all(&cache).unwrap();
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(cache.join("item.txt"), b"planned").unwrap();
+        fs::write(keep.join("item.txt"), b"keep me").unwrap();
+        let planned = cache.join("item.txt");
+        let root = fs::canonicalize(&root).unwrap();
+        let planned = fs::canonicalize(&planned).unwrap();
+        let cache = root.join("cache");
+        let keep = root.join("keep");
+        let data_dir = temp_root("swapped-parent-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let validator = CleanupValidator::new(std::slice::from_ref(&root), &data_dir, &[]);
+        let selection = PlanSelection {
+            checked: vec![planned.clone()],
+            selected: vec![(0, planned.clone(), 4, false)],
+        };
+        let plan = plan_from_selection("scan", selection, &validator).unwrap();
+
+        let mut commands = 0usize;
+        let result = trash_paths_using(
+            &plan,
+            |_| {},
+            |_| {
+                commands += 1;
+                Ok(())
+            },
+        );
+        assert_eq!((result.removed, result.failed, commands), (1, 0, 1));
+
+        fs::rename(&cache, root.join("cache-old")).unwrap();
+        std::os::unix::fs::symlink(&keep, &cache).unwrap();
+
+        let mut commands = 0usize;
+        let result = trash_paths_using(
+            &plan,
+            |_| {},
+            |_| {
+                commands += 1;
+                Ok(())
+            },
+        );
+        assert_eq!((result.removed, result.failed, commands), (0, 1, 0));
+
+        let result = delete_paths_permanently(&plan);
+        assert_eq!((result.removed, result.failed), (0, 1));
+        assert!(
+            keep.join("item.txt").is_file(),
+            "must not delete through the swapped parent"
+        );
+        assert!(root.join("cache-old/item.txt").is_file());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3488,7 +3709,8 @@ mod tests {
             Some(CleanupCategory::Installers)
         );
 
-        let clutter = crate::duplicates::structural_clutter(&fixture.tree);
+        let clutter =
+            crate::duplicates::structural_clutter(&fixture.tree, crate::scan::ScanStatus::Complete);
         apply_structural_clutter(&fixture.tree, &mut scan, clutter, &structural());
         assert_eq!(
             item(&scan, "empty-dir").map(|entry| entry.category),

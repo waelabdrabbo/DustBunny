@@ -582,6 +582,7 @@ pub fn clean_project_artifacts(
             node_id: 0,
             path: path.display().to_string(),
             path_b64: encode_path(path),
+            resolved_b64: String::new(),
             category: CleanupCategory::DeveloperArtifacts,
             safety: SafetyLevel::Safe,
             allocated: super::tree_allocated(path),
