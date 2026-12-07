@@ -9644,10 +9644,6 @@ button.chip:hover:not(:disabled) svg {
   padding-inline-end: var(--subrow-pad);
 }
 
-.runtimes-group-items .runtimes-row-size {
-  align-self: center;
-}
-
 .runtimes-group-items .runtimes-row-meta {
   line-height: 1.45;
 }
@@ -9850,6 +9846,7 @@ button.chip:hover:not(:disabled) svg {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  align-self: center;
   justify-content: flex-end;
   min-inline-size: 4.5rem;
   color: var(--text);
