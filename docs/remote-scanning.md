@@ -21,7 +21,7 @@ From the home screen choose **Remote scans → SSH server** and fill in:
 Notes:
 
 - The server must expose the `sftp` subsystem. Shell-only SSH servers are not supported.
-- The connection is direct: `~/.ssh/config` aliases and `ProxyJump` are not read in this release.
+- `~/.ssh/config` host aliases supply `HostName`, `User`, `Port`, and `IdentityFile`. `ProxyJump` and `Match` blocks are not read, so the connection is always direct.
 - SSH agent support depends on `SSH_AUTH_SOCK`; key files and passwords work on every platform. On Windows, agent support is limited to agents the SSH backend can reach.
 - Servers that offer only keyboard-interactive authentication (not the SSH `password` method) may refuse a password connection; use a key or enable password authentication on the server. Host certificates signed by a CA are not matched against `known_hosts` in this release.
 - Passwords and key passphrases are kept in memory for the connection attempt and are never written to history, settings, logs, or coverage.

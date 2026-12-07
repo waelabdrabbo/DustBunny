@@ -39,7 +39,7 @@ wired into release builds. Windows/Linux native interaction remains manual.
 
 ## Performance benchmarks
 
-The audit in [`docs/performance-audit.md`](performance-audit.md) is tracked by two harnesses.
+Scan, search, store, and cleanup performance is tracked by two harnesses.
 
 ```bash
 # In-memory micro-benchmarks: search, store round trip, catalog, cleanup walks.
@@ -61,7 +61,7 @@ diagnostic: keep them out of CI unless a hosted runner has stable timing.
 1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-app -- --path /tmp/fixture`.
 2. Confirm home volume list is not duplicated, scan finishes, saving chip disappears, coverage shows 100%.
 3. Attach and eject a disk image while the app is open; confirm the disk list and totals update with a notice and no reload.
-4. Add/remove files; confirm totals/chart/ledger update and survive relaunch.
+4. Add/remove files; confirm totals/chart/ledger update without a rescan and that History keeps the measured totals after relaunch.
 5. Switch Sunburst/Treemap, zoom, breadcrumb, search overlay (This scan and All indexed files), copy path.
 6. Open Coverage, confirm issue list and advice.
 7. Open Cleanup from a cold start: start the smart scan, stop one, then run another against a fixture folder. Select developer artifacts, review, and move them to Trash; confirm the panel refreshes, History stays unchanged, and leaving/re-entering Cleanup reattaches to the session scan. Reopen a saved scan's Cleanup tab and confirm the embedded panel still works.

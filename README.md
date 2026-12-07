@@ -2,34 +2,52 @@
 
 A cross-platform disk analyzer, cleaner, and whole-disk search index built with **Rust + Tauri 2** and **React + TypeScript**.
 
-DustBunny shows where disk space actually goes with a sunburst or treemap, keeps the active scan live as files change, records every scan with coverage and history, and lets you clean up through a reviewed Trash-first workflow.
+DustBunny shows where disk space actually goes with a sunburst, treemap, table, or column view, keeps the active scan live as files change, records every scan with coverage and history, and lets you clean up through a reviewed Trash-first workflow. Applications, developer and AI runtimes, and OS tweaks each get their own reviewed page.
 
 ![DustBunny scan view](docs/screenshots/scan-sunburst.png)
 
 ## Features
 
+### Scanning and exploring
+
 - **Fast, cancellable scans** with a compact mutable tree, on-disk allocation sizes, hardlink dedupe, symlink and mount safety, and coverage tracking.
-- **Sunburst and treemap** exploration on a canvas renderer, with drill-down, breadcrumbs, top-N grouping, keyboard controls, and an accessible ledger.
-- **Live scan tree** — add, remove, rename, or resize files while the app is open and the chart, totals, ledgers, search results, and coverage update without a rescan. A watcher-health chip exposes pause/resume and catch-up.
-- **Results / Coverage / History / Cleanup** on every scan. Coverage distinguishes scope completeness from volume coverage and explains denied folders, skipped mounts, exclusions, and confidence.
-- **History comparison** with added/removed/changed counts, scope and coverage warnings, and a bounded list of the biggest changes.
-- **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, old downloads, duplicates, and large files. Cache roots are listed per app on macOS and Linux; app-leftover detection is conservative and fails closed when the installed-app catalog is unavailable. The page runs its own session-only scan, so it never depends on a recent History run; the Cleanup tab inside a scan keeps the same panel. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal.
-- **OS debloating** for macOS and Windows 11. The page detects the host version and architecture, loads only that platform's catalog, verifies every tweak against the live system, and refuses protected security, update, and networking services. Essential, Balanced, and Aggressive presets are cumulative and opt-in; high-risk and app-removal changes need explicit consent. Every change captures its original state first, is written to a local history, and can be restored individually or all at once. Dry-run review and streamed progress are built in.
+- **Home disk cards** group partitions by physical disk, follow attached and ejected volumes without a reload, and open read-only S.M.A.R.T. health on macOS NVMe drives.
+- **Sunburst and treemap** exploration on a canvas renderer, with drill-down, breadcrumbs, top-N grouping, animated transitions, keyboard controls, and an accessible ledger. **Table**, **columns**, and **extension** views share the same inspector and filter.
+- **Live scan tree** — add, remove, rename, or resize files while the app is open and the chart, totals, ledgers, search results, and coverage update without a rescan. A Live updates switch pauses and resumes the watcher.
+- **Results / Coverage / History / Cleanup** on every scan. Coverage distinguishes scope completeness from volume coverage and explains denied folders, skipped mounts, exclusions, snapshots and purgeable space, and confidence.
+- **History comparison** with added/removed/changed counts, scope and coverage warnings, trend sparklines, and a bounded list of the biggest changes. Whole locations or single runs can be deleted from History.
+- **Exports** of a scan to CSV, JSON, or Markdown, and non-destructive reclaim (verified move, `.zip`/`.tar.zst` archive, cloud local-copy eviction).
 - **Remote scans** — connect to an SSH server over SFTP, or to Google Drive, OneDrive, Dropbox, S3, WebDAV, and other providers through rclone. Remote runs are read-only, point-in-time, and appear in History with a source badge; passwords and cloud tokens are never stored by DustBunny.
-- **Dust Index** — a persistent local name/metadata index for whole-computer search. Build it for any set of roots, search from anywhere, and reopen it without rebuilding.
-- **CLI** for scanning, history, coverage, diff, search (scan and index), cleanup, index management, completions, and info.
+
+### Search
+
+- **Dust Index** — a persistent local name/metadata index for whole-computer search, with optional live sync. Build it for any set of roots and reopen it without rebuilding.
+- **Quick Search** — the global shortcut summons a floating search panel over the Dust Index without bringing the main window forward (a non-activating panel on macOS).
+
+### Cleaning up
+
+- **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, installers, old downloads, duplicates, and large files. Duplicates are confirmed with full-file BLAKE3 hashes and grouped with a keep rule. Browser, mail and messages, and iOS backup cleaners, a Trash browser, and Trash-first folder hygiene rules sit beside it. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal.
+- **Applications** — an installed-app inventory with native icons and footprint sizes, reviewed uninstall and reset plans that find each app's companion files, orphaned leftovers, and Login Items, LaunchAgents, and app extensions.
+- **Dev & AI runtimes** — local AI model stores, container engines, Xcode data, and package-manager caches, grouped by tool with cached sizes measured in the background, plus a project artifact sweeper for `node_modules`, `target/`, `.venv`, and other build output. Tool-owned state is released through the tool's own command.
+- **System Optimization** for macOS 13+, Windows 10/11, and systemd-based Linux. The page detects the host version and architecture, loads only that platform's catalog, verifies every tweak against the live system, and refuses protected security, update, and networking services. Essential, Balanced, and Aggressive presets are cumulative and opt-in; high-risk and app-removal changes need explicit consent. Every change captures its original state first, is written to a local history, and can be restored individually or all at once. Startup items are managed on the same page.
+
+### App
+
+- **CLI** for scanning, history, coverage, diff, export, search (scan and index), cleanup, apps, runtimes, debloat, snapshots, index management, completions, and info.
 - **Full RTL UI** with Arabic (including bidi path isolation, logical CSS, mirrored chrome, and RTL-aware charts) and English. Locale files are ready for additional languages.
-- **Keyboard shortcuts** and an offline Help center with contextual troubleshooting.
-- **Signed self-update** plumbing (Tauri updater) with a configurable release feed.
+- **Native desktop chrome** — light and dark themes, native menus, a tray with disk-space alerts, Quick Look previews, and keyboard shortcuts.
+- **Offline Help** with contextual troubleshooting, and **signed self-update** plumbing (Tauri updater) with a configurable release feed.
 - **Local-first by default**: no telemetry, analytics, or remote content. Update checks, an SSH server you choose, and the `rclone` process you configure are the only network callers. See [remote scanning](docs/remote-scanning.md) for setup and limits.
 
 ## Screens
 
-|                                            |                                                         |
-| ------------------------------------------ | ------------------------------------------------------- |
-| ![Home](docs/screenshots/home.png)         | ![Search](docs/screenshots/search.png)                  |
-| ![Cleanup](docs/screenshots/cleanup.png)   | ![Compare](docs/screenshots/compare.png)                |
-| ![Coverage](docs/screenshots/coverage.png) | ![Arabic RTL treemap](docs/screenshots/rtl-treemap.png) |
+|                                                      |                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------- |
+| ![Home](docs/screenshots/home.png)                   | ![Search](docs/screenshots/search.png)                  |
+| ![Cleanup](docs/screenshots/cleanup.png)             | ![Compare](docs/screenshots/compare.png)                |
+| ![Applications](docs/screenshots/apps.png)           | ![Dev & AI runtimes](docs/screenshots/runtimes.png)     |
+| ![System Optimization](docs/screenshots/debloat.png) | ![Coverage](docs/screenshots/coverage.png)              |
+| ![Scan table view](docs/screenshots/scan-table.png)  | ![Arabic RTL treemap](docs/screenshots/rtl-treemap.png) |
 
 ## Build and run
 
@@ -75,6 +93,11 @@ dustbunny index build ~/Projects
 dustbunny search "node_modules" --source index
 dustbunny clean --category developer_artifacts --dry-run
 dustbunny clean --category developer_artifacts --delete --yes
+dustbunny export latest --format md -o report.md
+dustbunny apps list --sort unused
+dustbunny runtimes list
+dustbunny debloat apply --preset essential --dry-run
+dustbunny snapshots list
 dustbunny completions zsh
 ```
 
@@ -96,12 +119,14 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 
 ## Limitations
 
-- Content search is not in this build; name/path/metadata search works across the index and the active scan, and the UI does not offer a content-search control.
-- The Dust Index is refreshed manually (or via a rebuild); it does not run as an always-on daemon and does not yet carry its own watcher.
-- Remote scans are desktop-only: the CLI still accepts local paths. SSH supports direct SFTP connections (not `~/.ssh/config` aliases or ProxyJump), and shell-only servers are unsupported. Cloud providers are the ones rclone supports and require rclone installed and configured.
-- Additional LTR locales are not translated yet; the localization pipeline and full RTL layout are in place with English and Arabic.
+- Search matches names, paths, and metadata across the Dust Index and the active scan; file contents are not searched.
+- The Dust Index stays in sync only while the app runs (live sync is on by default). Changes made while it is closed are caught up after launch when the index is more than a day old, or by a manual refresh or rebuild; there is no background daemon.
+- Remote scans are desktop-only: the CLI still accepts local paths. SSH needs the `sftp` subsystem and reads `HostName`, `User`, `Port`, and `IdentityFile` from `~/.ssh/config`, but not `ProxyJump` or `Match` blocks. Cloud providers are the ones rclone supports and require rclone installed and configured.
+- On Wayland no app can register a global shortcut; bind `dustbunny --quick-search` in the desktop environment instead.
+- System Optimization on Linux needs systemd; other init systems get no tweaks.
+- Only English and Arabic are translated; the localization pipeline and full RTL layout are ready for more.
 - Bundle signing/notarization is a release-ops task; CI wiring is provided but secrets are required.
-- macOS was the only platform GUI-tested in this session. Windows/Linux are covered by CI builds where available.
+- The native UI audit harness is macOS-only. Windows and Linux are covered by CI builds and the Rust and frontend test suites, not by GUI automation.
 
 ## License
 
