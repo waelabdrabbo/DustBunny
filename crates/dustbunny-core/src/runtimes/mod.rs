@@ -1875,28 +1875,58 @@ mod tests {
 /// call instead of an `lstat` per file; that matters for stores such as the
 /// npm cache that hold millions of small files.
 pub(crate) fn tree_allocated(path: &Path) -> u64 {
+    tree_allocated_cancelable(path, None).unwrap_or(0)
+}
+
+pub(crate) fn tree_allocated_cancelable(
+    path: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<u64> {
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        return None;
+    }
     #[cfg(target_os = "macos")]
     {
-        if let Some(total) = bulk_tree_allocated(path) {
-            return total;
+        match bulk_tree_allocated(path, cancel) {
+            BulkTreeOutcome::Total(total) => return Some(total),
+            BulkTreeOutcome::Canceled => return None,
+            BulkTreeOutcome::Unsupported => {}
         }
     }
-    crate::apps::allocated_size(path)
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        return None;
+    }
+    Some(crate::apps::allocated_size(path))
 }
 
 #[cfg(target_os = "macos")]
-fn bulk_tree_allocated(path: &Path) -> Option<u64> {
+enum BulkTreeOutcome {
+    Total(u64),
+    Canceled,
+    Unsupported,
+}
+
+#[cfg(target_os = "macos")]
+fn bulk_tree_allocated(
+    path: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> BulkTreeOutcome {
     use crate::dir_bulk::{BUFFER_BYTES, BulkError, BulkItem, read_dir_bulk};
     use crate::platform::EntryKind;
     use std::os::unix::ffi::OsStrExt;
-    let metadata = std::fs::symlink_metadata(path).ok()?;
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return BulkTreeOutcome::Unsupported;
+    };
     if !metadata.is_dir() {
-        return Some(crate::platform::sized_meta(&metadata, path).allocated);
+        return BulkTreeOutcome::Total(crate::platform::sized_meta(&metadata, path).allocated);
     }
     let mut buffer = vec![0u8; BUFFER_BYTES];
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     while let Some(directory) = stack.pop() {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            return BulkTreeOutcome::Canceled;
+        }
         let outcome = read_dir_bulk(&directory, &mut buffer, |item| {
             if let BulkItem::Entry {
                 name,
@@ -1917,8 +1947,8 @@ fn bulk_tree_allocated(path: &Path) -> Option<u64> {
             true
         });
         if matches!(outcome, Err(BulkError::Unsupported)) && directory == path {
-            return None;
+            return BulkTreeOutcome::Unsupported;
         }
     }
-    Some(total)
+    BulkTreeOutcome::Total(total)
 }

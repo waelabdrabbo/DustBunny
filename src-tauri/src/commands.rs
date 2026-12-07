@@ -50,7 +50,8 @@ use dustbunny_core::platform::EntryKind;
 use dustbunny_core::remote::rclone;
 use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
 use dustbunny_core::runtimes::projects::{
-    ProjectSweepResult, clean_project_artifacts, default_project_roots, sweep_project_artifacts,
+    ProjectSweepResult, clean_project_artifacts, default_project_roots,
+    sweep_project_artifacts_with_progress,
 };
 use dustbunny_core::runtimes::{
     RuntimeEnvironment, RuntimeExecuteResult, RuntimeGroup, RuntimePlan, RuntimeProbe, SizeMode,
@@ -4503,6 +4504,12 @@ pub async fn runtimes_sweep_projects(
 ) -> ApiResult<ProjectSweepResult> {
     off_thread("sweep project artifacts", move || {
         let state = app.state::<AppState>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut slot) = state.project_sweep_cancel.lock()
+            && let Some(prev) = slot.replace(cancel.clone())
+        {
+            prev.store(true, Ordering::Relaxed);
+        }
         let search_roots: Vec<PathBuf> = match roots {
             Some(list) if !list.is_empty() => list
                 .into_iter()
@@ -4515,12 +4522,36 @@ pub async fn runtimes_sweep_projects(
                 default_project_roots(&home)
             }
         };
-        Ok(sweep_project_artifacts(
+        let progress_app = app.clone();
+        let result = sweep_project_artifacts_with_progress(
             &search_roots,
             Some(&state.runtime_sizes),
-        ))
+            Some(&cancel),
+            |progress| {
+                let _ = progress_app.emit("project-artifacts-progress", progress);
+            },
+        );
+        if let Ok(mut slot) = state.project_sweep_cancel.lock()
+            && slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+        {
+            *slot = None;
+        }
+        Ok(result)
     })
     .await
+}
+
+#[tauri::command]
+pub fn runtimes_cancel_project_sweep(state: State<'_, AppState>) -> bool {
+    if let Ok(slot) = state.project_sweep_cancel.lock()
+        && let Some(flag) = slot.as_ref()
+    {
+        flag.store(true, Ordering::Relaxed);
+        return true;
+    }
+    false
 }
 
 #[tauri::command]

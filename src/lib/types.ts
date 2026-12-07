@@ -1658,11 +1658,24 @@ export interface ProjectArtifact {
   project_mtime: number;
 }
 
+export interface ProjectSweepProgress {
+  phase: "walking" | "sizing";
+  current_path: string;
+  dirs_visited: number;
+  artifacts_found: number;
+  artifacts_sized: number;
+  total_bytes: number;
+  roots_done: number;
+  roots_total: number;
+  elapsed_ms: number;
+}
+
 export interface ProjectSweepResult {
   roots: string[];
   artifacts: ProjectArtifact[];
   total_bytes: number;
   truncated: boolean;
+  canceled?: boolean;
   scanned_at: string;
 }
 

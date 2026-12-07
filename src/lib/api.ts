@@ -494,6 +494,8 @@ export const api = {
     invoke<import("./types").ProjectSweepResult>("runtimes_sweep_projects", {
       roots: roots ?? null,
     }),
+  runtimesCancelProjectSweep: () =>
+    invoke<boolean>("runtimes_cancel_project_sweep"),
   runtimesCleanProjectArtifacts: (
     paths: string[],
     mode: import("./types").DeleteMode,
@@ -831,6 +833,15 @@ export function onRuntimesProgress(
 ): Promise<() => void> {
   return listenEvent<import("./types").RuntimeProgress>(
     "runtimes-progress",
+    handler,
+  );
+}
+
+export function onProjectArtifactsProgress(
+  handler: (event: import("./types").ProjectSweepProgress) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").ProjectSweepProgress>(
+    "project-artifacts-progress",
     handler,
   );
 }

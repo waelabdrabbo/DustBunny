@@ -5345,6 +5345,11 @@ button.chip:hover:not(:disabled) svg {
   block-size: 152px;
 }
 
+.cleanup-start-visual .brand-illustration.is-dev-runtimes {
+  inline-size: 184px;
+  block-size: 152px;
+}
+
 .cleanup-stage {
   flex: 1 1 auto;
   justify-content: center;

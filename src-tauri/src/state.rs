@@ -467,6 +467,7 @@ pub struct AppState {
     pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
     pub runtime_probe: Mutex<Option<Arc<RuntimeProbe>>>,
     pub runtime_plans: Mutex<HashMap<String, Arc<RuntimePlan>>>,
+    pub project_sweep_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Store sizes measured by an earlier probe, shared with the background
     /// measuring pass.
     pub runtime_sizes: SharedSizeCache,
@@ -586,6 +587,7 @@ impl AppState {
             app_plans: Mutex::new(HashMap::new()),
             runtime_probe: Mutex::new(None),
             runtime_plans: Mutex::new(HashMap::new()),
+            project_sweep_cancel: Mutex::new(None),
             apps_cache: Mutex::new(None),
             runtime_sizes,
             runtime_sizing: AtomicBool::new(false),

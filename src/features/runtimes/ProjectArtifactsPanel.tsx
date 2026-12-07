@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowsClockwiseIcon,
@@ -8,23 +8,30 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import { api, isTauri, onProjectArtifactsProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useFeedback } from "@/lib/feedback";
+import { useSteadyShare } from "@/lib/progress";
+import { useAppStore } from "@/lib/store";
 import {
   cn,
   compactPath,
   formatBytes,
   formatCount,
+  formatDuration,
   formatRelative,
   pluralize,
 } from "@/lib/format";
 import { useRevealLabel } from "@/lib/useNativeLabels";
-import type { DeleteMode, ProjectArtifactKind } from "@/lib/types";
+import type {
+  DeleteMode,
+  ProjectArtifactKind,
+  ProjectSweepProgress,
+} from "@/lib/types";
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import Checkbox from "@/components/Checkbox";
-import { ChipButton } from "@/components/Chip";
+import Chip, { ChipButton } from "@/components/Chip";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
@@ -34,7 +41,7 @@ import DeleteReviewDialog, {
 } from "@/components/DeleteReviewDialog";
 import EmptyState from "@/components/EmptyState";
 import IconButton from "@/components/IconButton";
-import LoadingState from "@/components/LoadingState";
+import ProgressBar from "@/components/ProgressBar";
 import SearchField from "@/components/SearchField";
 import SectionFeedback from "@/components/SectionFeedback";
 import Select from "@/components/Select";
@@ -45,10 +52,28 @@ import SelectionBar, {
 import SizeFigure from "@/components/SizeFigure";
 import Spinner from "@/components/Spinner";
 import Tag from "@/components/Tag";
-import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
+import TextButton from "@/components/TextButton";
+import Toolbar from "@/components/Toolbar";
+import Tooltip from "@/components/Tooltip";
 
 type SortMode = "stale" | "size";
 type KindFilter = "all" | ProjectArtifactKind;
+
+function projectSweepShare(
+  progress: ProjectSweepProgress | null,
+): number | null {
+  if (!progress) return null;
+  if (progress.phase === "sizing" && progress.artifacts_found > 0) {
+    return 0.4 + 0.6 * (progress.artifacts_sized / progress.artifacts_found);
+  }
+  const rootsTotal = Math.max(1, progress.roots_total);
+  const inCurrentRoot = progress.dirs_visited / (progress.dirs_visited + 40);
+  const walked = Math.min(
+    rootsTotal,
+    progress.roots_done + inCurrentRoot * 0.8,
+  );
+  return 0.4 * (walked / rootsTotal);
+}
 
 export default function ProjectArtifactsPanel() {
   const { t, i18n } = useTranslation();
@@ -57,7 +82,11 @@ export default function ProjectArtifactsPanel() {
   const { notifySection } = useFeedback();
   const queryClient = useQueryClient();
 
-  const [customRoots, setCustomRoots] = useState<string[] | null>(null);
+  const scanRoots = useAppStore((state) => state.projectArtifactsRoots);
+  const setScanRoots = useAppStore((state) => state.setProjectArtifactsRoots);
+  const [picking, setPicking] = useState(false);
+  const [sweepRun, setSweepRun] = useState(0);
+  const [progress, setProgress] = useState<ProjectSweepProgress | null>(null);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("stale");
@@ -67,10 +96,50 @@ export default function ProjectArtifactsPanel() {
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
 
-  const sweep = useQuery({
-    queryKey: ["projectArtifacts", customRoots],
-    queryFn: () => api.runtimesSweepProjects(customRoots),
+  const info = useQuery({
+    queryKey: ["appInfo"],
+    queryFn: api.appInfo,
+    enabled: isTauri(),
   });
+  const homeDir = info.data?.home_dir ?? null;
+
+  const started = scanRoots !== null;
+  const customRoots = scanRoots && scanRoots.length > 0 ? scanRoots : null;
+
+  const sweep = useQuery({
+    queryKey: ["projectArtifacts", scanRoots],
+    queryFn: () => api.runtimesSweepProjects(customRoots),
+    enabled: started,
+  });
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void onProjectArtifactsProgress((event) => {
+      if (active) setProgress(event);
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const stop = useMutation({
+    mutationFn: () => api.runtimesCancelProjectSweep(),
+    onError: (err) => {
+      notifySection("project-artifacts-clean", {
+        tone: "error",
+        title: t("errors.generic"),
+        message: errorMessage(err),
+      });
+    },
+  });
+
+  const share = useSteadyShare(projectSweepShare(progress), String(sweepRun));
 
   const allArtifacts = useMemo(
     () => sweep.data?.artifacts ?? [],
@@ -130,11 +199,28 @@ export default function ProjectArtifactsPanel() {
     [visible],
   );
 
+  const startDefaultScan = () => {
+    setProgress(null);
+    setSweepRun((n) => n + 1);
+    setSelected(new Set());
+    setScanRoots([]);
+  };
+
+  const restartScan = () => {
+    setProgress(null);
+    setSweepRun((n) => n + 1);
+    void sweep.refetch();
+  };
+
   const chooseFolder = async () => {
+    if (picking) return;
+    setPicking(true);
     try {
       const picked = await api.pickFolder(t("common.chooseFolder"));
       if (picked) {
-        setCustomRoots([picked]);
+        setProgress(null);
+        setSweepRun((n) => n + 1);
+        setScanRoots([picked]);
         setSelected(new Set());
       }
     } catch (err) {
@@ -143,6 +229,8 @@ export default function ProjectArtifactsPanel() {
         title: t("errors.generic"),
         message: errorMessage(err),
       });
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -238,111 +326,271 @@ export default function ProjectArtifactsPanel() {
     setReviewOpen(true);
   };
 
+  const canceled = Boolean(sweep.data?.canceled);
+  const scanning =
+    started && (sweep.isLoading || (sweep.isFetching && canceled));
+  const sweepStage = !started || scanning;
+  const scope =
+    customRoots && customRoots.length === 1
+      ? compactPath(customRoots[0]!, 48)
+      : t("cleanup.homeFolder");
   const filtered = Boolean(search.trim()) || kindFilter !== "all";
-  const hasMatches = !sweep.isLoading && !sweep.isError && visible.length > 0;
+  const hasMatches =
+    started && !scanning && !canceled && !sweep.isError && visible.length > 0;
+
+  if (sweepStage) {
+    return (
+      <div className="runtimes-view">
+        <section
+          className="runtimes-panel"
+          aria-label={
+            scanning
+              ? t("cleanup.scanningTitle", { scope })
+              : t("runtimes.tabProjects")
+          }
+          aria-busy={scanning || undefined}
+        >
+          <div className={scanning ? "cleanup-progress" : "cleanup-start"}>
+            <span className="cleanup-start-visual" aria-hidden="true">
+              <BrandIllustration kind="dev-runtimes" animated={scanning} />
+            </span>
+            <div className="cleanup-stage-body">
+              {!started ? (
+                <>
+                  <h2 id="projects-start-title">
+                    {t("runtimes.projectsStartTitle")}
+                  </h2>
+                  <p className="cleanup-start-lede">
+                    {t("runtimes.projectsStartBody")}
+                  </p>
+                  {homeDir ? (
+                    <Chip className="cleanup-start-scope">
+                      <span className="cleanup-start-scope-label">
+                        {t("cleanup.scopeLabel")}
+                      </span>
+                      <Tooltip value={homeDir}>
+                        <span
+                          className="cleanup-start-scope-path"
+                          dir="ltr"
+                          tabIndex={0}
+                        >
+                          {compactPath(homeDir, 48)}
+                        </span>
+                      </Tooltip>
+                    </Chip>
+                  ) : null}
+                  <div className="cleanup-start-actions">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={picking}
+                      onClick={startDefaultScan}
+                    >
+                      {t("runtimes.projectsStartScan")}
+                    </Button>
+                    <TextButton
+                      type="button"
+                      disabled={picking}
+                      onClick={() => void chooseFolder()}
+                    >
+                      {t("common.chooseFolder")}
+                    </TextButton>
+                  </div>
+                </>
+              ) : (
+                <div className="cleanup-scan-stage" aria-busy="true">
+                  <div className="scan-progress-top">
+                    <span dir="auto">
+                      {progress?.current_path
+                        ? compactPath(progress.current_path, 72)
+                        : t("cleanup.preparing")}
+                    </span>
+                    <span className="progress-meta">
+                      {progress ? formatDuration(progress.elapsed_ms) : ""}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    className="scan-progress-bar"
+                    value={share ?? 0}
+                    label={t("scan.progress")}
+                  />
+                  <div className="scan-progress-figures">
+                    {progress ? (
+                      <>
+                        <span>
+                          {t("scan.dirsScanned", {
+                            count: progress.dirs_visited,
+                            formatted: formatCount(
+                              progress.dirs_visited,
+                              locale,
+                            ),
+                          })}
+                        </span>
+                        {progress.artifacts_found > 0 ? (
+                          <span>
+                            {t(
+                              pluralize(
+                                progress.artifacts_found,
+                                "cleanup.itemCountOne",
+                                "cleanup.itemCountMany",
+                              ),
+                              {
+                                count: formatCount(
+                                  progress.artifacts_found,
+                                  locale,
+                                ),
+                              },
+                            )}
+                          </span>
+                        ) : null}
+                        {progress.total_bytes > 0 ? (
+                          <span>
+                            {formatBytes(progress.total_bytes, locale)}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="cleanup-scan-actions">
+                    <Button
+                      type="button"
+                      onClick={() => stop.mutate()}
+                      loading={stop.isPending}
+                      variant="danger-ghost"
+                    >
+                      {t("scan.stop")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <SectionFeedback anchor="project-artifacts-clean" />
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (canceled) {
+    return (
+      <div className="runtimes-view">
+        <section
+          className="runtimes-panel"
+          aria-label={t("runtimes.tabProjects")}
+        >
+          <EmptyState
+            illustration={<BrandIllustration kind="error" />}
+            size="large"
+            className="cleanup-stage"
+            title={t("scan.canceled")}
+            body={t("cleanup.canceledBody")}
+            action={{
+              label: t("cleanup.startAgain"),
+              primary: true,
+              disabled: picking,
+              onClick: restartScan,
+            }}
+            secondaryAction={{
+              label: t("common.chooseFolder"),
+              disabled: picking,
+              onClick: () => void chooseFolder(),
+            }}
+          />
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="runtimes-view">
       <section
         className="runtimes-panel"
         aria-label={t("runtimes.tabProjects")}
-        aria-busy={sweep.isLoading || undefined}
       >
-        {sweep.isLoading ? (
-          <ToolbarSkeleton
-            className="runtimes-panel-head runtimes-skeleton-head"
-            start={[{ flex: true, height: 32 }]}
-            end={[
-              { width: 112, height: 28 },
-              { width: 124, height: 28 },
-              { width: 28, height: 28, round: true },
-              { width: 28, height: 28, round: true },
-            ]}
+        <Toolbar className="runtimes-panel-head">
+          <SearchField
+            containerClassName="cleanup-search"
+            value={search}
+            onChange={setSearch}
+            placeholder={t("runtimes.projectsSearchPlaceholder")}
+            label={t("runtimes.projectsSearchPlaceholder")}
+            clearLabel={t("common.clear")}
           />
-        ) : (
-          <Toolbar className="runtimes-panel-head">
-            <SearchField
-              containerClassName="cleanup-search"
-              value={search}
-              onChange={setSearch}
-              placeholder={t("runtimes.projectsSearchPlaceholder")}
-              label={t("runtimes.projectsSearchPlaceholder")}
-              clearLabel={t("common.clear")}
+          <div className="runtimes-panel-controls">
+            <Select
+              className="compact"
+              aria-label={t("runtimes.projectsFilterKind")}
+              value={kindFilter}
+              onValueChange={(v) => setKindFilter(v as KindFilter)}
+              options={[
+                { value: "all", label: t("runtimes.categoryAll") },
+                { value: "node_modules", label: "node_modules" },
+                { value: "rust_target", label: "Rust target/" },
+                { value: "python_venv", label: "Python .venv" },
+                { value: "next_build", label: "Next.js .next" },
+                { value: "gradle_build", label: "Gradle build/" },
+              ]}
             />
-            <div className="runtimes-panel-controls">
-              <Select
-                className="compact"
-                aria-label={t("runtimes.projectsFilterKind")}
-                value={kindFilter}
-                onValueChange={(v) => setKindFilter(v as KindFilter)}
-                options={[
-                  { value: "all", label: t("runtimes.categoryAll") },
-                  { value: "node_modules", label: "node_modules" },
-                  { value: "rust_target", label: "Rust target/" },
-                  { value: "python_venv", label: "Python .venv" },
-                  { value: "next_build", label: "Next.js .next" },
-                  { value: "gradle_build", label: "Gradle build/" },
-                ]}
-              />
-              <Select
-                className="compact"
-                icon={SortAscendingIcon}
-                aria-label={t("runtimes.projectsSortLabel")}
-                value={sortMode}
-                onValueChange={(v) => setSortMode(v as SortMode)}
-                options={[
-                  { value: "stale", label: t("runtimes.projectsSortStale") },
-                  { value: "size", label: t("runtimes.sortSize") },
-                ]}
-              />
-              {customRoots && customRoots.length > 0 ? (
-                <ChipButton
-                  type="button"
-                  aria-label={t("common.clear")}
-                  onClick={() => {
-                    setCustomRoots(null);
-                    setSelected(new Set());
-                  }}
-                >
-                  <span dir="ltr">{compactPath(customRoots[0]!, 28)}</span>
-                  <XIcon size={12} aria-hidden="true" />
-                </ChipButton>
-              ) : null}
-              <IconButton
+            <Select
+              className="compact"
+              icon={SortAscendingIcon}
+              aria-label={t("runtimes.projectsSortLabel")}
+              value={sortMode}
+              onValueChange={(v) => setSortMode(v as SortMode)}
+              options={[
+                { value: "stale", label: t("runtimes.projectsSortStale") },
+                { value: "size", label: t("runtimes.sortSize") },
+              ]}
+            />
+            {customRoots && customRoots.length > 0 ? (
+              <ChipButton
                 type="button"
-                size="sm"
-                label={t("common.chooseFolder")}
-                onClick={() => void chooseFolder()}
-              >
-                <FolderOpenIcon />
-              </IconButton>
-              <IconButton
-                type="button"
-                size="sm"
-                label={t("runtimes.refresh")}
-                disabled={sweep.isFetching}
+                aria-label={t("common.clear")}
                 onClick={() => {
-                  void sweep.refetch().then((result) => {
-                    if (!result.error) {
-                      notifySection("project-artifacts-refresh", {
-                        tone: "success",
-                        message: t("runtimes.projectsRefreshed"),
-                      });
-                    }
-                  });
+                  setProgress(null);
+                  setSweepRun((n) => n + 1);
+                  setScanRoots([]);
+                  setSelected(new Set());
                 }}
               >
-                {sweep.isFetching ? (
-                  <Spinner size={12} />
-                ) : (
-                  <ArrowsClockwiseIcon />
-                )}
-              </IconButton>
-            </div>
-          </Toolbar>
-        )}
+                <span dir="ltr">{compactPath(customRoots[0]!, 28)}</span>
+                <XIcon size={12} aria-hidden="true" />
+              </ChipButton>
+            ) : null}
+            <IconButton
+              type="button"
+              size="sm"
+              label={t("common.chooseFolder")}
+              onClick={() => void chooseFolder()}
+            >
+              <FolderOpenIcon />
+            </IconButton>
+            <IconButton
+              type="button"
+              size="sm"
+              label={t("runtimes.refresh")}
+              disabled={sweep.isFetching}
+              onClick={() => {
+                void sweep.refetch().then((result) => {
+                  if (!result.error) {
+                    notifySection("project-artifacts-refresh", {
+                      tone: "success",
+                      message: t("runtimes.projectsRefreshed"),
+                    });
+                  }
+                });
+              }}
+            >
+              {sweep.isFetching ? (
+                <Spinner size={12} />
+              ) : (
+                <ArrowsClockwiseIcon />
+              )}
+            </IconButton>
+          </div>
+        </Toolbar>
 
-        {!sweep.isLoading && hasMatches ? (
+        {hasMatches ? (
           <header className="runtimes-section-head runtimes-panel-title">
             <h2 id="runtimes-projects-heading">{t("runtimes.tabProjects")}</h2>
             <div className="runtimes-section-actions">
@@ -350,7 +598,6 @@ export default function ProjectArtifactsPanel() {
                 <Checkbox
                   checked={allVisibleSelected}
                   indeterminate={someVisibleSelected}
-                  disabled={sweep.isLoading}
                   onChange={() => toggleAllVisible(!allVisibleSelected)}
                   aria-label={t("runtimes.selectAllIn", {
                     section: t("runtimes.tabProjects"),
@@ -363,13 +610,7 @@ export default function ProjectArtifactsPanel() {
         ) : null}
 
         <div className="runtimes-scroll">
-          {sweep.isLoading ? (
-            <LoadingState
-              className="runtimes-skeleton"
-              rows={4}
-              label={t("runtimes.projectsScanning")}
-            />
-          ) : sweep.isError ? (
+          {sweep.isError ? (
             <EmptyState
               size="large"
               illustration={<BrandIllustration kind="error" />}

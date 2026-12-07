@@ -1068,7 +1068,11 @@ export default function BrandIllustration({
   if (kind === "dev-runtimes") {
     return (
       <svg
-        className={cn("brand-illustration is-dev-runtimes", className)}
+        className={cn(
+          "brand-illustration is-dev-runtimes",
+          animated && "is-animated",
+          className,
+        )}
         viewBox="0 0 184 152"
         fill="none"
         aria-hidden="true"
@@ -1081,78 +1085,90 @@ export default function BrandIllustration({
           </radialGradient>
         </defs>
 
-        <circle cx="94" cy="78" r="62" fill={`url(#${id("dev-halo")})`} />
+        <circle
+          className="brand-dev-halo"
+          cx="94"
+          cy="78"
+          r="62"
+          fill={`url(#${id("dev-halo")})`}
+        />
 
         <g filter={`url(#${id("prop-shadow")})`}>
-          <g transform="translate(106 78)">
-            <polygon
-              points="24,0 48,13 24,26 0,13"
-              fill="#e4f0ff"
-              stroke="#007aff"
-              strokeOpacity="0.4"
-              strokeWidth="1.3"
-            />
-            <polygon
-              points="0,13 24,26 24,52 0,39"
-              fill="#cfe3fd"
-              stroke="#007aff"
-              strokeOpacity="0.4"
-              strokeWidth="1.3"
-            />
-            <polygon
-              points="48,13 24,26 24,52 48,39"
-              fill="#b5d4fb"
-              stroke="#007aff"
-              strokeOpacity="0.4"
-              strokeWidth="1.3"
-            />
+          <g className="brand-dev-cube is-a">
+            <g transform="translate(106 78)">
+              <polygon
+                points="24,0 48,13 24,26 0,13"
+                fill="#e4f0ff"
+                stroke="#007aff"
+                strokeOpacity="0.4"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="0,13 24,26 24,52 0,39"
+                fill="#cfe3fd"
+                stroke="#007aff"
+                strokeOpacity="0.4"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="48,13 24,26 24,52 48,39"
+                fill="#b5d4fb"
+                stroke="#007aff"
+                strokeOpacity="0.4"
+                strokeWidth="1.3"
+              />
+            </g>
           </g>
-          <g transform="translate(120 44)">
-            <polygon
-              points="16,0 32,9 16,18 0,9"
-              fill="#6ebaff"
-              fillOpacity="0.45"
-              stroke="#007aff"
-              strokeOpacity="0.65"
-              strokeWidth="1.3"
-            />
-            <polygon
-              points="0,9 16,18 16,35 0,26"
-              fill="#007aff"
-              fillOpacity="0.24"
-              stroke="#007aff"
-              strokeOpacity="0.65"
-              strokeWidth="1.3"
-            />
-            <polygon
-              points="32,9 16,18 16,35 32,26"
-              fill="#007aff"
-              fillOpacity="0.38"
-              stroke="#007aff"
-              strokeOpacity="0.65"
-              strokeWidth="1.3"
-            />
+          <g className="brand-dev-cube is-b">
+            <g transform="translate(120 44)">
+              <polygon
+                points="16,0 32,9 16,18 0,9"
+                fill="#6ebaff"
+                fillOpacity="0.45"
+                stroke="#007aff"
+                strokeOpacity="0.65"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="0,9 16,18 16,35 0,26"
+                fill="#007aff"
+                fillOpacity="0.24"
+                stroke="#007aff"
+                strokeOpacity="0.65"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="32,9 16,18 16,35 32,26"
+                fill="#007aff"
+                fillOpacity="0.38"
+                stroke="#007aff"
+                strokeOpacity="0.65"
+                strokeWidth="1.3"
+              />
+            </g>
           </g>
-          <rect
-            x="96"
-            y="22"
-            width="36"
-            height="20"
-            rx="10"
-            fill="#0b2149"
-            opacity="0.9"
-          />
-          <text
-            x="114"
-            y="35.5"
-            textAnchor="middle"
-            fontFamily="var(--font-mono)"
-            fontSize="10"
-            fontWeight="600"
-            fill="#61b3ff"
-          >
-            {"</>"}
-          </text>
+          <g className="brand-dev-badge">
+            <rect
+              x="96"
+              y="22"
+              width="36"
+              height="20"
+              rx="10"
+              fill="#0b2149"
+              opacity="0.9"
+            />
+            <text
+              x="114"
+              y="35.5"
+              textAnchor="middle"
+              fontFamily="var(--font-mono)"
+              fontSize="10"
+              fontWeight="600"
+              fill="#61b3ff"
+            >
+              {"</>"}
+            </text>
+          </g>
         </g>
 
         <ellipse

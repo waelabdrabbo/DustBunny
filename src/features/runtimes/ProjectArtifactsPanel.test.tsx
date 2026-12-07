@@ -1,16 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { FeedbackProvider } from "@/lib/feedback";
+import { useAppStore } from "@/lib/store";
+import type { ProjectSweepProgress } from "@/lib/types";
 import ProjectArtifactsPanel from "./ProjectArtifactsPanel";
 
 const apiMock = vi.hoisted(() => ({
+  appInfo: vi.fn(),
   runtimesSweepProjects: vi.fn(),
+  runtimesCancelProjectSweep: vi.fn(),
   runtimesCleanProjectArtifacts: vi.fn(),
   pickFolder: vi.fn(),
   revealPath: vi.fn(),
+  progressHandler: null as ((event: ProjectSweepProgress) => void) | null,
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -18,9 +23,21 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => true,
+    onProjectArtifactsProgress: async (
+      handler: (event: ProjectSweepProgress) => void,
+    ) => {
+      apiMock.progressHandler = handler;
+      return () => {
+        if (apiMock.progressHandler === handler) {
+          apiMock.progressHandler = null;
+        }
+      };
+    },
     api: {
       ...actual.api,
+      appInfo: apiMock.appInfo,
       runtimesSweepProjects: apiMock.runtimesSweepProjects,
+      runtimesCancelProjectSweep: apiMock.runtimesCancelProjectSweep,
       runtimesCleanProjectArtifacts: apiMock.runtimesCleanProjectArtifacts,
       pickFolder: apiMock.pickFolder,
       revealPath: apiMock.revealPath,
@@ -44,10 +61,19 @@ function renderPanel() {
 describe("ProjectArtifactsPanel", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    useAppStore.getState().setProjectArtifactsRoots(null);
+    apiMock.progressHandler = null;
+    apiMock.appInfo.mockResolvedValue({
+      home_dir: "/Users/me",
+    });
+    apiMock.runtimesCancelProjectSweep.mockResolvedValue(true);
     apiMock.runtimesSweepProjects.mockResolvedValue({
       roots: [],
       artifacts: [],
       total_bytes: 0,
+      truncated: false,
+      canceled: false,
+      scanned_at: "2026-12-07T00:00:00Z",
     });
   });
 
@@ -55,24 +81,127 @@ describe("ProjectArtifactsPanel", () => {
     vi.clearAllMocks();
   });
 
-  it("renders a skeleton toolbar and rows while sweeping projects", () => {
+  it("stays idle until the user starts a scan or picks a folder", async () => {
+    const user = userEvent.setup();
+    const { container } = renderPanel();
+
+    expect(
+      screen.getByRole("heading", {
+        name: i18n.t("runtimes.projectsStartTitle"),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector(".brand-illustration.is-dev-runtimes"),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(".brand-illustration.is-animated"),
+    ).toBeNull();
+    expect(await screen.findByText("/Users/me")).toHaveAttribute("dir", "ltr");
+    expect(container.querySelector(".runtimes-panel-head")).toBeNull();
+    expect(container.querySelector(".selection-bar")).toBeNull();
+    expect(apiMock.runtimesSweepProjects).not.toHaveBeenCalled();
+
+    apiMock.pickFolder.mockResolvedValueOnce(null);
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("common.chooseFolder") }),
+    );
+    expect(apiMock.runtimesSweepProjects).not.toHaveBeenCalled();
+
+    apiMock.pickFolder.mockResolvedValueOnce("/Users/me/code");
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("common.chooseFolder") }),
+    );
+    expect(
+      await screen.findByText("No project build artifacts found"),
+    ).toBeTruthy();
+    expect(apiMock.runtimesSweepProjects).toHaveBeenCalledWith([
+      "/Users/me/code",
+    ]);
+  });
+
+  it("animates the bunny, updates the progress bar, and supports stopping", async () => {
+    const user = userEvent.setup();
     apiMock.runtimesSweepProjects.mockImplementation(
       () => new Promise(() => {}),
     );
     const { container } = renderPanel();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("runtimes.projectsStartScan"),
+      }),
+    );
+    expect(apiMock.runtimesSweepProjects).toHaveBeenCalledWith(null);
     const panel = screen.getByRole("region", {
-      name: i18n.t("runtimes.tabProjects"),
+      name: "Scanning Home folder",
     });
     expect(panel).toHaveAttribute("aria-busy", "true");
-    const head = panel.querySelector(".toolbar-skeleton")!;
-    expect(head).toHaveAttribute("aria-hidden", "true");
-    expect(head.querySelectorAll(".skeleton")).toHaveLength(5);
-    expect(within(panel).queryByRole("textbox")).toBeNull();
-    expect(container.querySelectorAll(".skeleton-row")).toHaveLength(4);
+    expect(
+      container.querySelector(
+        ".brand-illustration.is-dev-runtimes.is-animated",
+      ),
+    ).not.toBeNull();
+    const bar = screen.getByRole("progressbar", {
+      name: i18n.t("scan.progress"),
+    });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => {
+      apiMock.progressHandler?.({
+        phase: "sizing",
+        current_path: "/Users/me/DustBunny/target",
+        dirs_visited: 42,
+        artifacts_found: 2,
+        artifacts_sized: 1,
+        total_bytes: 1_048_576,
+        roots_done: 1,
+        roots_total: 1,
+        elapsed_ms: 1500,
+      });
+    });
+
+    expect(screen.getByText("/Users/me/DustBunny/target")).toBeInTheDocument();
+    expect(bar).toHaveAttribute("aria-valuenow", "70");
+
+    await user.click(screen.getByRole("button", { name: i18n.t("scan.stop") }));
+    expect(apiMock.runtimesCancelProjectSweep).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a canceled state with restart and choose folder actions", async () => {
+    const user = userEvent.setup();
+    apiMock.runtimesSweepProjects.mockResolvedValueOnce({
+      roots: ["/Users/me/DustBunny"],
+      artifacts: [],
+      total_bytes: 0,
+      truncated: false,
+      canceled: true,
+      scanned_at: "2026-12-07T00:00:00Z",
+    });
+    renderPanel();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("runtimes.projectsStartScan"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(i18n.t("scan.canceled")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: i18n.t("cleanup.startAgain") }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: i18n.t("common.chooseFolder") }),
+    ).toBeInTheDocument();
   });
 
   it("renders a compact toolbar, non-card empty state, and compact footer", async () => {
+    const user = userEvent.setup();
     const { container } = renderPanel();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("runtimes.projectsStartScan"),
+      }),
+    );
     expect(
       await screen.findByText("No project build artifacts found"),
     ).toBeTruthy();
@@ -105,6 +234,11 @@ describe("ProjectArtifactsPanel", () => {
       total_bytes: 512_000_000,
     });
     const { container } = renderPanel();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("runtimes.projectsStartScan"),
+      }),
+    );
     const heading = await screen.findByRole("heading", {
       name: "Project Artifacts",
     });
@@ -181,6 +315,11 @@ describe("ProjectArtifactsPanel", () => {
       new Error("disk busy"),
     );
     renderPanel();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("runtimes.projectsStartScan"),
+      }),
+    );
 
     await user.click(
       await screen.findByRole("checkbox", {

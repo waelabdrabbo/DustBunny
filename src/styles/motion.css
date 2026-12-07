@@ -311,6 +311,25 @@
     animation-delay: 0.7s;
   }
 
+  .brand-illustration.is-dev-runtimes.is-animated .brand-dev-halo {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-sweep-halo 2.6s ease-in-out infinite;
+  }
+
+  .brand-illustration.is-dev-runtimes.is-animated .brand-dev-cube {
+    animation: brand-sweep-float 2.6s ease-in-out infinite;
+  }
+
+  .brand-illustration.is-dev-runtimes.is-animated .brand-dev-cube.is-b {
+    animation-delay: 0.35s;
+  }
+
+  .brand-illustration.is-dev-runtimes.is-animated .brand-dev-badge {
+    animation: brand-sweep-float 2.6s ease-in-out infinite;
+    animation-delay: 0.7s;
+  }
+
   .brand-illustration.is-drop .brand-drop-folder {
     animation: brand-drop-float 2.4s ease-in-out infinite;
   }

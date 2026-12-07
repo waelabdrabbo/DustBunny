@@ -46,6 +46,7 @@ interface AppUiState {
   searchFolder: string | null;
   activeScanId: string | null;
   cleanupScanId: string | null;
+  projectArtifactsRoots: string[] | null;
   reconnectOrigin: ScanOrigin | null;
   /** Leftovers the OS smart-delete found, shown in the Apps leftovers view. */
   appsLeftoversNotice: { app: string; count: number } | null;
@@ -71,6 +72,7 @@ interface AppUiState {
   openSearchInFolder: (folder: string) => void;
   setActiveScanId: (scanId: string | null) => void;
   setCleanupScanId: (scanId: string | null) => void;
+  setProjectArtifactsRoots: (roots: string[] | null) => void;
   openReconnect: (origin: ScanOrigin) => void;
   closeReconnect: () => void;
   setAppsLeftoversNotice: (notice: { app: string; count: number }) => void;
@@ -129,6 +131,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   searchFolder: null,
   activeScanId: null,
   cleanupScanId: null,
+  projectArtifactsRoots: null,
   reconnectOrigin: null,
   appsLeftoversNotice: null,
   availableUpdate: localStorage.getItem(AVAILABLE_UPDATE_KEY),
@@ -210,6 +213,8 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     }),
   setActiveScanId: (activeScanId) => set({ activeScanId }),
   setCleanupScanId: (cleanupScanId) => set({ cleanupScanId }),
+  setProjectArtifactsRoots: (projectArtifactsRoots) =>
+    set({ projectArtifactsRoots }),
   openReconnect: (reconnectOrigin) => set({ reconnectOrigin }),
   closeReconnect: () => set({ reconnectOrigin: null }),
   setAppsLeftoversNotice: (appsLeftoversNotice) => set({ appsLeftoversNotice }),

@@ -13,10 +13,13 @@ use crate::store::encode_path;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_SWEEP_DEPTH: usize = 5;
 const MAX_PROJECT_ARTIFACTS: usize = 400;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,37 +57,134 @@ pub struct ProjectArtifact {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectSweepProgress {
+    pub phase: String,
+    pub current_path: String,
+    pub dirs_visited: u64,
+    pub artifacts_found: u64,
+    pub artifacts_sized: u64,
+    pub total_bytes: u64,
+    pub roots_done: u64,
+    pub roots_total: u64,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectSweepResult {
     pub roots: Vec<String>,
     pub artifacts: Vec<ProjectArtifact>,
     pub total_bytes: u64,
     pub truncated: bool,
+    #[serde(default)]
+    pub canceled: bool,
     pub scanned_at: String,
 }
 
+const FALLBACK_HOME_CANDIDATES: &[&str] = &[
+    "Projects",
+    "Developer",
+    "Code",
+    "Workspace",
+    "Workspaces",
+    "src",
+    "repos",
+    "Repos",
+    "git",
+    "dev",
+    "Dev",
+    "work",
+    "Work",
+    "Documents",
+    "Desktop",
+];
+
 pub fn default_project_roots(home: &Path) -> Vec<PathBuf> {
-    let candidates = [
-        "Projects",
-        "Developer",
-        "Code",
-        "Workspace",
-        "Workspaces",
-        "src",
-        "repos",
-        "Repos",
-        "git",
-        "Documents",
-        "Desktop",
-    ];
-    let mut roots: Vec<PathBuf> = candidates
-        .iter()
-        .map(|name| home.join(name))
-        .filter(|path| path.is_dir())
-        .collect();
-    if roots.is_empty() && home.is_dir() {
-        roots.push(home.to_path_buf());
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return FALLBACK_HOME_CANDIDATES
+            .iter()
+            .map(|name| home.join(name))
+            .filter(|path| path.is_dir())
+            .collect();
+    };
+
+    let mut ranked: Vec<(u8, String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        if should_skip_home_dir(&name) {
+            continue;
+        }
+        let tier = home_dir_priority(&name);
+        ranked.push((tier, name.to_ascii_lowercase(), entry.path()));
     }
-    roots
+
+    ranked.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    ranked.into_iter().map(|(_, _, path)| path).collect()
+}
+
+fn home_dir_priority(name: &str) -> u8 {
+    match name.to_ascii_lowercase().as_str() {
+        "projects" | "developer" | "code" | "workspace" | "workspaces" | "src" | "repos"
+        | "git" | "dev" | "work" => 0,
+        "documents" | "desktop" => 2,
+        _ => 1,
+    }
+}
+
+fn should_skip_home_dir(name: &str) -> bool {
+    if should_skip_walk_dir(name) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".localized")
+        || lower.ends_with(".photoslibrary")
+        || lower.ends_with(".musiclibrary")
+        || lower.ends_with(".tvlibrary")
+        || lower.ends_with(".fcpbundle")
+        || lower.ends_with(".vmwarevm")
+        || lower.ends_with(".pvm")
+        || matches!(
+            lower.as_str(),
+            "applications"
+                | "library"
+                | "downloads"
+                | "movies"
+                | "music"
+                | "pictures"
+                | "public"
+                | "videos"
+                | "templates"
+                | "appdata"
+                | "contacts"
+                | "favorites"
+                | "links"
+                | "saved games"
+                | "searches"
+                | "onedrive"
+                | "dropbox"
+                | "google drive"
+                | "creative cloud files"
+                | "orbstack"
+                | "parallels"
+                | "applications (parallels)"
+                | "snap"
+                | "miniconda3"
+                | "anaconda3"
+                | "miniforge3"
+                | "mambaforge"
+                | "micromamba"
+        )
 }
 
 /// Find build artifacts under `roots` and size them. A size recorded in
@@ -93,32 +193,141 @@ pub fn sweep_project_artifacts(
     roots: &[PathBuf],
     sizes: Option<&SharedSizeCache>,
 ) -> ProjectSweepResult {
+    sweep_project_artifacts_with_progress(roots, sizes, None, |_| {})
+}
+
+pub fn sweep_project_artifacts_with_progress(
+    roots: &[PathBuf],
+    sizes: Option<&SharedSizeCache>,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl Fn(ProjectSweepProgress) + Sync,
+) -> ProjectSweepResult {
+    let started = Instant::now();
+    let valid_roots: Vec<&PathBuf> = roots.iter().filter(|r| r.is_dir()).collect();
+    let roots_total = valid_roots.len() as u64;
     let mut found: Vec<(ProjectArtifactKind, PathBuf, PathBuf)> = Vec::new();
     let mut seen_artifacts: HashSet<PathBuf> = HashSet::new();
     let mut truncated = false;
+    let mut dirs_visited = 0u64;
+    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
 
-    for root in roots {
-        if !root.is_dir() {
-            continue;
+    on_progress(ProjectSweepProgress {
+        phase: "walking".to_owned(),
+        current_path: valid_roots
+            .first()
+            .map(|r| r.display().to_string())
+            .unwrap_or_default(),
+        dirs_visited: 0,
+        artifacts_found: 0,
+        artifacts_sized: 0,
+        total_bytes: 0,
+        roots_done: 0,
+        roots_total,
+        elapsed_ms: 0,
+    });
+
+    for (root_index, root) in valid_roots.iter().enumerate() {
+        if is_canceled(cancel) {
+            return canceled_result(roots);
         }
-        walk_projects(root, 0, &mut found, &mut seen_artifacts, &mut truncated);
+        let mut walk_state = WalkState {
+            found: &mut found,
+            seen: &mut seen_artifacts,
+            truncated: &mut truncated,
+            dirs_visited: &mut dirs_visited,
+            roots_done: root_index as u64,
+            roots_total,
+            started,
+            last_emit: &mut last_emit,
+            cancel,
+            on_progress: &on_progress,
+        };
+        walk_projects(root, 0, &mut walk_state);
+        if is_canceled(cancel) {
+            return canceled_result(roots);
+        }
+        let roots_done = (root_index + 1) as u64;
+        last_emit = Instant::now();
+        on_progress(ProjectSweepProgress {
+            phase: "walking".to_owned(),
+            current_path: root.display().to_string(),
+            dirs_visited,
+            artifacts_found: found.len() as u64,
+            artifacts_sized: 0,
+            total_bytes: 0,
+            roots_done,
+            roots_total,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
         if truncated {
             break;
         }
     }
 
+    if is_canceled(cancel) {
+        return canceled_result(roots);
+    }
+
+    let artifacts_found = found.len() as u64;
+    let artifacts_sized = AtomicU64::new(0);
+    let measured_bytes = AtomicU64::new(0);
+    let sizing_gate = Mutex::new(Instant::now() - PROGRESS_INTERVAL);
+
+    if artifacts_found > 0 {
+        on_progress(ProjectSweepProgress {
+            phase: "sizing".to_owned(),
+            current_path: found[0].2.display().to_string(),
+            dirs_visited,
+            artifacts_found,
+            artifacts_sized: 0,
+            total_bytes: 0,
+            roots_done: roots_total,
+            roots_total,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+
     let sizes: Vec<u64> = super::map_bounded(&found, |(_, _, artifact)| {
-        if let Some(size) = sizes.and_then(|sizes| sizes.lock().ok()?.get(artifact)) {
-            return size;
+        if is_canceled(cancel) {
+            return 0;
         }
-        let size = super::tree_allocated(artifact);
-        if let Some(sizes) = sizes
-            && let Ok(mut sizes) = sizes.lock()
+        let size = if let Some(cached) = sizes.and_then(|sizes| sizes.lock().ok()?.get(artifact)) {
+            cached
+        } else {
+            let Some(measured) = super::tree_allocated_cancelable(artifact, cancel) else {
+                return 0;
+            };
+            if let Some(sizes) = sizes
+                && let Ok(mut sizes) = sizes.lock()
+            {
+                sizes.insert(artifact, measured);
+            }
+            measured
+        };
+        let done = artifacts_sized.fetch_add(1, Ordering::Relaxed) + 1;
+        let bytes = measured_bytes.fetch_add(size, Ordering::Relaxed) + size;
+        if let Ok(mut last) = sizing_gate.lock()
+            && (done == artifacts_found || last.elapsed() >= PROGRESS_INTERVAL)
         {
-            sizes.insert(artifact, size);
+            *last = Instant::now();
+            on_progress(ProjectSweepProgress {
+                phase: "sizing".to_owned(),
+                current_path: artifact.display().to_string(),
+                dirs_visited,
+                artifacts_found,
+                artifacts_sized: done,
+                total_bytes: bytes,
+                roots_done: roots_total,
+                roots_total,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            });
         }
         size
     });
+
+    if is_canceled(cancel) {
+        return canceled_result(roots);
+    }
 
     let mut artifacts = Vec::new();
     for ((kind, project_dir, artifact_dir), bytes) in found.into_iter().zip(sizes) {
@@ -164,19 +373,61 @@ pub fn sweep_project_artifacts(
         artifacts,
         total_bytes,
         truncated,
+        canceled: false,
         scanned_at: crate::now_rfc3339(),
     }
 }
 
-fn walk_projects(
+fn is_canceled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+fn canceled_result(roots: &[PathBuf]) -> ProjectSweepResult {
+    ProjectSweepResult {
+        roots: roots.iter().map(|r| r.display().to_string()).collect(),
+        artifacts: Vec::new(),
+        total_bytes: 0,
+        truncated: false,
+        canceled: true,
+        scanned_at: crate::now_rfc3339(),
+    }
+}
+
+struct WalkState<'a, F: Fn(ProjectSweepProgress)> {
+    found: &'a mut Vec<(ProjectArtifactKind, PathBuf, PathBuf)>,
+    seen: &'a mut HashSet<PathBuf>,
+    truncated: &'a mut bool,
+    dirs_visited: &'a mut u64,
+    roots_done: u64,
+    roots_total: u64,
+    started: Instant,
+    last_emit: &'a mut Instant,
+    cancel: Option<&'a AtomicBool>,
+    on_progress: &'a F,
+}
+
+fn walk_projects<F: Fn(ProjectSweepProgress)>(
     dir: &Path,
     depth: usize,
-    found: &mut Vec<(ProjectArtifactKind, PathBuf, PathBuf)>,
-    seen: &mut HashSet<PathBuf>,
-    truncated: &mut bool,
+    state: &mut WalkState<'_, F>,
 ) {
-    if depth > MAX_SWEEP_DEPTH || *truncated {
+    if depth > MAX_SWEEP_DEPTH || *state.truncated || is_canceled(state.cancel) {
         return;
+    }
+    *state.dirs_visited += 1;
+    if state.last_emit.elapsed() >= PROGRESS_INTERVAL {
+        *state.last_emit = Instant::now();
+        (state.on_progress)(ProjectSweepProgress {
+            phase: "walking".to_owned(),
+            current_path: dir.display().to_string(),
+            dirs_visited: *state.dirs_visited,
+            artifacts_found: state.found.len() as u64,
+            artifacts_sized: 0,
+            total_bytes: 0,
+            roots_done: state.roots_done,
+            roots_total: state.roots_total,
+            elapsed_ms: state.started.elapsed().as_millis() as u64,
+        });
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -227,12 +478,12 @@ fn walk_projects(
         };
         if let Some(kind) = kind {
             artifact_names.insert(name.clone());
-            if seen.insert(path.clone()) {
-                if found.len() >= MAX_PROJECT_ARTIFACTS {
-                    *truncated = true;
+            if state.seen.insert(path.clone()) {
+                if state.found.len() >= MAX_PROJECT_ARTIFACTS {
+                    *state.truncated = true;
                     return;
                 }
-                found.push((kind, dir.to_path_buf(), path.clone()));
+                state.found.push((kind, dir.to_path_buf(), path.clone()));
             }
         }
     }
@@ -241,8 +492,8 @@ fn walk_projects(
         if artifact_names.contains(&name) || should_skip_walk_dir(&name) {
             continue;
         }
-        walk_projects(&path, depth + 1, found, seen, truncated);
-        if *truncated {
+        walk_projects(&path, depth + 1, state);
+        if *state.truncated || is_canceled(state.cancel) {
             return;
         }
     }
@@ -442,5 +693,84 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn default_roots_include_projects_directly_under_home_and_skip_system_dirs() {
+        let home = std::env::temp_dir().join(format!("dustbunny-home-{}", uuid::Uuid::now_v7()));
+        for dir in [
+            "DustBunny",
+            "Projects",
+            "Documents",
+            "Desktop",
+            "Downloads",
+            "Library",
+            "Pictures",
+            "Movies",
+            "Music",
+            "Public",
+            "OrbStack",
+            "miniconda3",
+            ".cache",
+            "Tool.app",
+            "Virtual Machines.localized",
+        ] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        fs::write(home.join("README.md"), b"note").unwrap();
+
+        let roots = default_project_roots(&home);
+        let names: Vec<String> = roots
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+            .collect();
+        assert_eq!(names, vec!["Projects", "DustBunny", "Desktop", "Documents"]);
+
+        fs::create_dir_all(home.join("DustBunny/target/debug")).unwrap();
+        fs::write(home.join("DustBunny/Cargo.toml"), b"[package]").unwrap();
+        fs::write(home.join("DustBunny/target/debug/bin"), vec![1u8; 8192]).unwrap();
+
+        let sweep = sweep_project_artifacts(&roots, None);
+        assert_eq!(sweep.artifacts.len(), 1);
+        assert_eq!(sweep.artifacts[0].project_name, "DustBunny");
+        assert_eq!(sweep.artifacts[0].kind, ProjectArtifactKind::RustTarget);
+
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn emits_progress_and_honors_cancellation() {
+        let root = std::env::temp_dir().join(format!("dustbunny-prog-{}", uuid::Uuid::now_v7()));
+        let app = root.join("app");
+        fs::create_dir_all(app.join("node_modules/pkg")).unwrap();
+        fs::write(app.join("package.json"), b"{}").unwrap();
+        fs::write(app.join("node_modules/pkg/index.js"), vec![1u8; 8192]).unwrap();
+
+        let events = Mutex::new(Vec::new());
+        let sweep =
+            sweep_project_artifacts_with_progress(std::slice::from_ref(&root), None, None, |ev| {
+                events.lock().unwrap().push(ev);
+            });
+        assert!(!sweep.canceled);
+        assert_eq!(sweep.artifacts.len(), 1);
+        let recorded = events.lock().unwrap();
+        assert!(recorded.iter().any(|ev| ev.phase == "walking"));
+        assert!(
+            recorded
+                .iter()
+                .any(|ev| ev.phase == "sizing" && ev.artifacts_sized == 1)
+        );
+
+        let cancel = AtomicBool::new(true);
+        let stopped = sweep_project_artifacts_with_progress(
+            std::slice::from_ref(&root),
+            None,
+            Some(&cancel),
+            |_| {},
+        );
+        assert!(stopped.canceled);
+        assert!(stopped.artifacts.is_empty());
+
+        let _ = fs::remove_dir_all(root);
     }
 }
