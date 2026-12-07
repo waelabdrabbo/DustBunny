@@ -56,6 +56,12 @@ export function signedText(sign: string, text: string): string {
   return sign ? ltr(`${sign}${text}`) : text;
 }
 
+/** A value rounded to the number of fraction digits it will be shown with. */
+function roundTo(value: number, digits: number): number {
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+}
+
 export function formatBytes(
   bytes: number,
   locale = "en",
@@ -66,12 +72,21 @@ export function formatBytes(
   }
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
+  let digits = 0;
+  // A value that rounds up to the next unit's threshold crosses it too, so a
+  // size never reads "1,000 KB".
+  for (;;) {
+    digits =
+      options.digits ??
+      (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
+    const rounded = roundTo(value, digits);
+    if (rounded < 1000 || unit === UNITS.length - 1) {
+      value = rounded;
+      break;
+    }
     value /= 1000;
     unit += 1;
   }
-  const digits =
-    options.digits ?? (value >= 100 ? 0 : value >= 10 ? 1 : unit === 0 ? 0 : 2);
   const nf = numberFormat(locale, {
     maximumFractionDigits: digits,
     minimumFractionDigits: 0,
@@ -145,11 +160,15 @@ export function formatRelative(
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return ltr(`${Math.round(ms)} ms`);
-  const seconds = ms / 1000;
-  if (seconds < 60) return ltr(`${seconds.toFixed(1)} s`);
+  const wholeMs = Math.round(ms);
+  if (wholeMs < 1000) return ltr(`${wholeMs} ms`);
+  // Choose the unit from the rounded value, so 59.96 s reads as 1m 00s
+  // instead of 60.0 s.
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) return ltr(`${(tenths / 10).toFixed(1)} s`);
+  const seconds = Math.round(ms / 1000);
   const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
+  const rest = seconds % 60;
   return ltr(`${minutes}m ${rest.toString().padStart(2, "0")}s`);
 }
 

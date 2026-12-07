@@ -751,6 +751,21 @@ pub fn read_tree_file(path: &Path) -> Result<Tree> {
 
 const TREE_HEADER_LEN: u64 = 24;
 
+/// The most a tree's payload plausibly grows over its compressed file; a
+/// header beyond this is corrupt rather than a very large scan.
+const TREE_MAX_EXPANSION: u64 = 512;
+/// Fixed file overhead dominates the ratio on small trees.
+const TREE_MIN_LENGTH_LIMIT: u64 = 64 * 1024 * 1024;
+/// Capacity reserved before reading; the rest grows from the decompressed
+/// stream instead of trusting the header.
+const TREE_INITIAL_CAPACITY: u64 = 1024 * 1024;
+
+fn tree_length_limit(compressed_len: u64) -> u64 {
+    compressed_len
+        .saturating_mul(TREE_MAX_EXPANSION)
+        .max(TREE_MIN_LENGTH_LIMIT)
+}
+
 struct CrcWriter<W: Write> {
     inner: W,
     hasher: crc32fast::Hasher,
@@ -892,6 +907,12 @@ fn read_tree(path: &Path) -> Result<Tree> {
     if uncompressed_len > 8 * 1024 * 1024 * 1024 {
         return Err(Error::DataCorrupt("scan tree is unreasonably large".into()));
     }
+    let compressed_len = file.metadata()?.len().saturating_sub(TREE_HEADER_LEN);
+    if uncompressed_len > tree_length_limit(compressed_len) {
+        return Err(Error::DataCorrupt(format!(
+            "scan tree claims {uncompressed_len} bytes, beyond what its compressed size can hold"
+        )));
+    }
     let checked = CrcReader {
         inner: file,
         hasher: crc32fast::Hasher::new(),
@@ -899,7 +920,7 @@ fn read_tree(path: &Path) -> Result<Tree> {
     let corrupt =
         |err: std::io::Error| Error::DataCorrupt(format!("cannot decompress scan tree: {err}"));
     let mut decoder = zstd::stream::read::Decoder::new(checked).map_err(corrupt)?;
-    let mut decoded = Vec::with_capacity(uncompressed_len as usize);
+    let mut decoded = Vec::with_capacity(uncompressed_len.min(TREE_INITIAL_CAPACITY) as usize);
     (&mut decoder)
         .take(uncompressed_len.saturating_add(1))
         .read_to_end(&mut decoded)
@@ -1066,6 +1087,28 @@ mod tests {
             read_tree_file(&encoded),
             Err(Error::DataCorrupt(_))
         ));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_tree_length_hint_beyond_the_compressed_size_is_refused() {
+        let data = temp_root("tree-length");
+        fs::create_dir_all(&data).unwrap();
+        let path = data.join("tree.bin");
+        write_tree_file(&path, &sample_tree(8)).unwrap();
+
+        let mut bytes = fs::read(&path).unwrap();
+        let claimed = 8u64 * 1024 * 1024 * 1024;
+        bytes[16..24].copy_from_slice(&claimed.to_le_bytes());
+        fs::write(&path, &bytes).unwrap();
+
+        match read_tree_file(&path) {
+            Err(Error::DataCorrupt(message)) => assert!(
+                message.contains("compressed"),
+                "a length beyond the compressed size must be refused as such: {message}"
+            ),
+            other => panic!("expected DataCorrupt, got {other:?}"),
+        }
         let _ = fs::remove_dir_all(data);
     }
 

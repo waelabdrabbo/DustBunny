@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::now_rfc3339;
 use crate::store::{decode_path, encode_path};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const MAX_TRASH_ENTRIES: usize = 500;
@@ -510,12 +510,19 @@ pub fn parse_xdg_trashinfo(
         if let Some(raw) = trimmed.strip_prefix("Path=") {
             let decoded = percent_decode(raw);
             let candidate = PathBuf::from(&decoded);
-            let resolved = if candidate.is_absolute() {
-                candidate
-            } else {
-                volume_mount.join(candidate)
-            };
-            orig_path = Some(resolved.display().to_string());
+            let escapes = candidate
+                .components()
+                .any(|component| component == Component::ParentDir);
+            if !escapes {
+                let resolved = if candidate.is_absolute() {
+                    candidate
+                } else {
+                    volume_mount.join(candidate)
+                };
+                if resolved.starts_with(volume_mount) {
+                    orig_path = Some(resolved.display().to_string());
+                }
+            }
         } else if let Some(raw) = trimmed.strip_prefix("DeletionDate=") {
             let rfc = if raw.ends_with('Z') {
                 raw.to_owned()
@@ -900,6 +907,47 @@ mod tests {
 
         // Reject restoring a file outside any known Trash directory.
         assert!(restore_from_locations(&expected_dest, &[loc], None).is_err());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn trashinfo_paths_must_stay_inside_their_volume() {
+        let root =
+            std::env::temp_dir().join(format!("dustbunny-trashinfo-{}", uuid::Uuid::now_v7()));
+        let volume = root.join("ExtDrive");
+        std::fs::create_dir_all(volume.join("Documents")).unwrap();
+        let info = root.join("item.trashinfo");
+        let inside = volume.join("Documents/a.txt");
+        let inside_text = inside.to_string_lossy().into_owned();
+        let parse = |body: &str| {
+            std::fs::write(&info, body).unwrap();
+            parse_xdg_trashinfo(&info, &volume).and_then(|(orig, _)| orig)
+        };
+
+        assert_eq!(
+            parse("[Trash Info]\nPath=../../etc/passwd\n").as_deref(),
+            None,
+            "a parent component must not leave the volume"
+        );
+        assert_eq!(
+            parse("[Trash Info]\nPath=%2E%2E/%2E%2E/etc/passwd\n").as_deref(),
+            None,
+            "percent-encoded parent components count too"
+        );
+        assert_eq!(
+            parse("[Trash Info]\nPath=/etc/passwd\n").as_deref(),
+            None,
+            "an absolute path outside the volume is rejected"
+        );
+        assert_eq!(
+            parse("[Trash Info]\nPath=Documents/a.txt\n").as_deref(),
+            Some(inside_text.as_str())
+        );
+        assert_eq!(
+            parse(&format!("[Trash Info]\nPath={inside_text}\n")).as_deref(),
+            Some(inside_text.as_str())
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

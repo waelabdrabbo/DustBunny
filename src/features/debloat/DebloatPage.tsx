@@ -369,10 +369,12 @@ export default function DebloatPage() {
       if (disposed) return;
       progressSeen.current = true;
       setProgress(event);
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else unlisten = cleanup;
-    });
+    })
+      .then((cleanup) => {
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      })
+      .catch((error) => console.warn("event listener unavailable", error));
     return () => {
       disposed = true;
       unlisten();

@@ -118,10 +118,12 @@ export default function ProjectArtifactsPanel() {
     let unlisten: (() => void) | undefined;
     void onProjectArtifactsProgress((event) => {
       if (active) setProgress(event);
-    }).then((fn) => {
-      if (active) unlisten = fn;
-      else fn();
-    });
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch((error) => console.warn("event listener unavailable", error));
     return () => {
       active = false;
       unlisten?.();

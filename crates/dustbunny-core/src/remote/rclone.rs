@@ -316,7 +316,7 @@ pub fn parse_remotes_plain(text: &str) -> Vec<CloudRemote> {
 }
 
 pub fn browse(bin: &Path, remote: &str, path: &str) -> Result<Vec<CloudDir>> {
-    let target = target(remote, path);
+    let target = target(remote, path)?;
     let output = command(bin)
         .arg("lsjson")
         .arg(&target)
@@ -365,13 +365,18 @@ pub fn browse(bin: &Path, remote: &str, path: &str) -> Result<Vec<CloudDir>> {
     Ok(dirs)
 }
 
-pub fn target(remote: &str, path: &str) -> String {
+pub fn target(remote: &str, path: &str) -> Result<String> {
+    if remote.starts_with('-') {
+        return Err(Error::Remote(format!(
+            "rclone remote name {remote:?} cannot start with a dash"
+        )));
+    }
     let path = path.trim_matches('/');
-    if path.is_empty() {
+    Ok(if path.is_empty() {
         format!("{remote}:")
     } else {
         format!("{remote}:{path}")
-    }
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,27 +407,27 @@ pub fn supports_fast_list(provider: Option<&str>) -> bool {
     )
 }
 
-pub fn scan_args(remote: &str, path: &str) -> Vec<String> {
-    vec![
+pub fn scan_args(remote: &str, path: &str) -> Result<Vec<String>> {
+    Ok(vec![
         "lsjson".to_owned(),
-        target(remote, path),
+        target(remote, path)?,
         "--recursive".to_owned(),
         "--no-mimetype".to_owned(),
-    ]
+    ])
 }
 
-pub fn scan_args_for(remote: &str, path: &str, provider: Option<&str>) -> Vec<String> {
-    let mut args = scan_args(remote, path);
+pub fn scan_args_for(remote: &str, path: &str, provider: Option<&str>) -> Result<Vec<String>> {
+    let mut args = scan_args(remote, path)?;
     if supports_fast_list(provider) {
         args.push("--fast-list".to_owned());
     }
-    args
+    Ok(args)
 }
 
 pub fn about(bin: &Path, remote: &str) -> Option<CloudQuota> {
     let output = command(bin)
         .arg("about")
-        .arg(target(remote, ""))
+        .arg(target(remote, "").ok()?)
         .arg("--json")
         .output()
         .ok()?;
@@ -721,14 +726,14 @@ mod tests {
 
     #[test]
     fn target_does_not_double_slash() {
-        assert_eq!(target("gdrive", ""), "gdrive:");
-        assert_eq!(target("gdrive", "/Media/"), "gdrive:Media");
+        assert_eq!(target("gdrive", "").unwrap(), "gdrive:");
+        assert_eq!(target("gdrive", "/Media/").unwrap(), "gdrive:Media");
         assert_eq!(
-            scan_args("gdrive", "Media"),
+            scan_args("gdrive", "Media").unwrap(),
             vec!["lsjson", "gdrive:Media", "--recursive", "--no-mimetype"]
         );
         assert_eq!(
-            scan_args_for("gdrive", "Media", Some("drive")),
+            scan_args_for("gdrive", "Media", Some("drive")).unwrap(),
             vec![
                 "lsjson",
                 "gdrive:Media",
@@ -738,9 +743,16 @@ mod tests {
             ]
         );
         assert_eq!(
-            scan_args_for("nas", "Media", Some("sftp")),
+            scan_args_for("nas", "Media", Some("sftp")).unwrap(),
             vec!["lsjson", "nas:Media", "--recursive", "--no-mimetype"]
         );
+    }
+
+    #[test]
+    fn a_remote_name_cannot_become_a_flag() {
+        assert!(target("-oops", "Media").is_err());
+        assert!(scan_args("-oops", "Media").is_err());
+        assert!(scan_args_for("-oops", "Media", None).is_err());
     }
 
     #[test]

@@ -22,6 +22,7 @@ import type {
 import SettingsDialog from "./SettingsDialog";
 
 const feed = vi.hoisted(() => ({
+  listenerFails: false,
   settingsFails: true,
   settingsSetFails: false,
   savedSettings: [] as Settings[],
@@ -108,6 +109,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => true,
+    onUpdateProgress: async () => {
+      if (feed.listenerFails) throw new Error("event bridge unavailable");
+      return () => {};
+    },
     api: {
       ...actual.api,
       settingsGet: async () => {
@@ -188,6 +193,7 @@ const daysAgo = (days: number) =>
 describe("SettingsDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
+    feed.listenerFails = false;
     feed.settingsFails = true;
     feed.settingsSetFails = false;
     feed.savedSettings = [];
@@ -704,6 +710,21 @@ describe("SettingsDialog", () => {
       await waitFor(() =>
         expect(feed.savedSettings.at(-1)?.maintenance_reminder_days).toBe(days),
       );
+    }
+  });
+
+  it("renders when the event bridge cannot be subscribed", async () => {
+    feed.listenerFails = true;
+    feed.settingsFails = false;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPage();
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(
+        await screen.findByRole("group", { name: "Theme" }),
+      ).toBeInTheDocument();
+    } finally {
+      warn.mockRestore();
     }
   });
 });

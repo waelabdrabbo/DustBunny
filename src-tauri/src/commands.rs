@@ -4359,8 +4359,12 @@ pub async fn history_keep_tree(
 }
 
 #[tauri::command]
-pub fn settings_get(state: State<'_, AppState>) -> Settings {
-    state.settings()
+pub async fn settings_get(app: AppHandle) -> ApiResult<Settings> {
+    off_thread("settings read", move || {
+        let state = app.state::<AppState>();
+        Ok(state.settings())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -6752,6 +6756,7 @@ fn drop_measured_sizes(state: &AppState, roots: &[PathBuf]) {
     }
 }
 
+#[allow(dead_code)]
 fn posix_shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -6782,21 +6787,55 @@ fn build_privileged_scan_args(
     args
 }
 
+#[cfg(not(unix))]
 #[allow(dead_code)]
-fn macos_privileged_script(exe: &Path, args: &[String]) -> String {
+fn hand_back_staging(_staging: &Path) -> Option<String> {
+    None
+}
+
+/// Give the staging tree the elevated scan fills back to this user, so the app
+/// can remove it. The scan's own exit status survives the fixup.
+#[cfg(unix)]
+#[allow(dead_code)]
+fn hand_back_staging(staging: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let owner = std::fs::metadata(staging).ok()?;
+    Some(format!(
+        "chown -R {}:{} {} 2>/dev/null || true",
+        owner.uid(),
+        owner.gid(),
+        posix_shell_quote(&staging.display().to_string())
+    ))
+}
+
+#[allow(dead_code)]
+fn unix_privileged_command(exe: &Path, args: &[String], staging: &Path) -> String {
     let mut parts = Vec::with_capacity(args.len() + 1);
     parts.push(posix_shell_quote(&exe.display().to_string()));
     for arg in args {
         parts.push(posix_shell_quote(arg));
     }
     let command = parts.join(" ");
-    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+    match hand_back_staging(staging) {
+        Some(fixup) => {
+            format!("{command}; __dustbunny_status=$?; {fixup}; exit $__dustbunny_status")
+        }
+        None => command,
+    }
+}
+
+#[allow(dead_code)]
+fn macos_privileged_script(exe: &Path, args: &[String], staging: &Path) -> String {
+    let escaped = unix_privileged_command(exe, args, staging)
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     format!("do shell script \"{escaped}\" with administrator privileges")
 }
 
 /// `Start-Process` joins its argument list with spaces and the child splits it
 /// again, so an argument keeps its own boundaries only inside double quotes.
 /// The single quotes are PowerShell's, so they are doubled first.
+#[allow(dead_code)]
 fn windows_argument(arg: &str) -> String {
     format!("'\"{}\"'", arg.replace('\'', "''").replace('"', "\\\""))
 }
@@ -6815,6 +6854,67 @@ fn windows_privileged_script(exe: &Path, args: &[String]) -> String {
     )
 }
 
+fn privileged_scan_command(
+    exe: &Path,
+    args: &[String],
+    staging: &Path,
+) -> std::io::Result<std::process::Command> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("/usr/bin/osascript");
+        command.args(["-e", &macos_privileged_script(exe, args, staging)]);
+        Ok(command)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = std::process::Command::new("pkexec");
+        command
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(unix_privileged_command(exe, args, staging));
+        Ok(command)
+    }
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("powershell.exe");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &windows_privileged_script(exe, args),
+        ]);
+        Ok(command)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        let _ = (exe, args, staging);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "privileged scan is not supported on this platform",
+        ))
+    }
+}
+
+/// Wait for a privileged scan, killing it once the scan is cancelled.
+/// `None` means it was killed instead of finishing.
+fn wait_for_privileged_child(
+    child: &mut std::process::Child,
+    canceled: impl Fn() -> bool,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    const POLL: std::time::Duration = std::time::Duration::from_millis(100);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if canceled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 fn run_privileged_scan(
     prepared: &dustbunny_core::scan::PreparedScan,
 ) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
@@ -6827,42 +6927,36 @@ fn run_privileged_scan(
         .map(|root| root.path.clone())
         .collect();
     let args = build_privileged_scan_args(&staging, &roots, &prepared.options);
+    let stdout_path = staging.join("privileged-scan.stdout");
+    let stderr_path = staging.join("privileged-scan.stderr");
 
-    let output = {
-        #[cfg(target_os = "macos")]
-        {
-            let script = macos_privileged_script(&exe, &args);
-            std::process::Command::new("/usr/bin/osascript")
-                .args(["-e", &script])
-                .output()
+    let mut command = privileged_scan_command(&exe, &args, &staging).map_err(Error::Io)?;
+    command
+        .stdout(Stdio::from(
+            std::fs::File::create(&stdout_path).map_err(Error::Io)?,
+        ))
+        .stderr(Stdio::from(
+            std::fs::File::create(&stderr_path).map_err(Error::Io)?,
+        ));
+    let mut child = command.spawn().map_err(Error::Io)?;
+    let status = match wait_for_privileged_child(&mut child, || prepared.is_canceled()) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(Error::Canceled);
         }
-        #[cfg(target_os = "linux")]
-        {
-            let mut cmd = std::process::Command::new("pkexec");
-            cmd.arg(&exe).args(&args);
-            cmd.output()
-        }
-        #[cfg(windows)]
-        {
-            let script = windows_privileged_script(&exe, &args);
-            std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                .output()
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-        {
-            let _ = (&exe, &args);
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "privileged scan is not supported on this platform",
-            ))
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(Error::Io(err));
         }
     };
 
     let result = (|| -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
-        let output = output.map_err(Error::Io)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if !status.success() {
+            let stderr = std::fs::read_to_string(&stderr_path)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
             let lower = stderr.to_ascii_lowercase();
             if lower.contains("user canceled")
                 || lower.contains("dismissed")
@@ -6873,7 +6967,7 @@ fn run_privileged_scan(
             return Err(Error::internal(if stderr.is_empty() {
                 format!(
                     "administrator scan exited with status {}",
-                    output.status.code().unwrap_or(-1)
+                    status.code().unwrap_or(-1)
                 )
             } else {
                 format!("administrator scan failed: {stderr}")
@@ -7212,8 +7306,11 @@ mod privileged_scan_tests {
         assert!(args.contains(&"--cross-filesystems".to_owned()));
         assert!(args.contains(&"*.tmp".to_owned()));
 
-        let script =
-            macos_privileged_script(Path::new("/Applications/DustBunny.app/dustbunny"), &args);
+        let script = macos_privileged_script(
+            Path::new("/Applications/DustBunny.app/dustbunny"),
+            &args,
+            Path::new("/tmp/db data"),
+        );
         assert!(script.contains("with administrator privileges"));
         assert!(script.contains("o'\\\\''neil"));
 
@@ -7223,6 +7320,84 @@ mod privileged_scan_tests {
         );
         assert!(ps.contains("-Verb RunAs"));
         assert!(ps.contains("o''neil"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_privileged_script_hands_the_staging_tree_back() {
+        use std::os::unix::fs::MetadataExt;
+        let staging = std::env::temp_dir().join(format!(
+            "dustbunny-privileged-script-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&staging).unwrap();
+        let args = vec![
+            "scan".to_owned(),
+            "--data-dir".to_owned(),
+            staging.display().to_string(),
+        ];
+
+        let command =
+            unix_privileged_command(Path::new("/usr/local/bin/dustbunny"), &args, &staging);
+        let owner = std::fs::metadata(&staging).unwrap();
+        assert!(
+            command.contains(&format!("chown -R {}:{} ", owner.uid(), owner.gid())),
+            "{command}"
+        );
+        assert!(command.contains("exit $__dustbunny_status"), "{command}");
+        assert!(
+            command.contains(&posix_shell_quote(&staging.display().to_string())),
+            "{command}"
+        );
+
+        let script =
+            macos_privileged_script(Path::new("/usr/local/bin/dustbunny"), &args, &staging);
+        assert!(script.contains("chown -R"), "{script}");
+        assert!(script.contains("with administrator privileges"), "{script}");
+
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[test]
+    fn a_cancelled_admin_scan_kills_its_child() {
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = std::process::Command::new("/bin/sleep");
+            command.arg("30");
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.args(["/C", "ping -n 30 127.0.0.1"]);
+            command
+        };
+        let mut child = command.spawn().unwrap();
+        let started = std::time::Instant::now();
+
+        let status = wait_for_privileged_child(&mut child, || true).unwrap();
+
+        assert!(status.is_none(), "a cancelled wait kills the child");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_finished_admin_scan_reports_its_status() {
+        #[cfg(unix)]
+        let mut command = std::process::Command::new("true");
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.args(["/C", "exit", "0"]);
+            command
+        };
+        let mut child = command.spawn().unwrap();
+
+        let status = wait_for_privileged_child(&mut child, || false)
+            .unwrap()
+            .expect("the child finishes on its own");
+
+        assert!(status.success());
     }
 
     #[test]

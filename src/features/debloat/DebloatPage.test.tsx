@@ -16,6 +16,7 @@ import type {
 
 const feed = vi.hoisted(() => ({
   isTauri: true,
+  listenerFails: false,
   overview: null as DebloatOverview | null,
   plan: null as DebloatPlan | null,
   apply: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     onDebloatProgress: async (
       callback: (event: DebloatProgressEvent) => void,
     ) => {
+      if (feed.listenerFails) throw new Error("event bridge unavailable");
       feed.onProgress = callback;
       return () => {};
     },
@@ -304,6 +306,7 @@ function renderPage() {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  feed.listenerFails = false;
   feed.isTauri = true;
   feed.overview = overview;
   feed.plan = plan();
@@ -892,5 +895,17 @@ describe("DebloatPage", () => {
       await screen.findByText(/needs the DustBunny desktop app/i),
     ).toBeInTheDocument();
     expect(feed.debloatPlan).not.toHaveBeenCalled();
+  });
+
+  it("renders when its progress listener cannot subscribe", async () => {
+    feed.listenerFails = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPage();
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(await screen.findByText("macOS 27.2")).toBeInTheDocument();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

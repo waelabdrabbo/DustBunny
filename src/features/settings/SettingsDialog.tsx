@@ -473,10 +473,12 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       } else if (event.state === "installed") {
         setUpdateState("installed");
       }
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else dispose = cleanup;
-    });
+    })
+      .then((cleanup) => {
+        if (disposed) cleanup();
+        else dispose = cleanup;
+      })
+      .catch((error) => console.warn("event listener unavailable", error));
     return () => {
       disposed = true;
       dispose?.();

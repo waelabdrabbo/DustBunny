@@ -4,6 +4,8 @@
 //! `"smart-delete-app"` when orphaned companion artifacts remain in `~/Library`.
 
 use serde::Serialize;
+use std::collections::HashSet;
+use std::path::Path;
 use tauri::AppHandle;
 
 #[derive(Clone, Debug, Serialize)]
@@ -26,7 +28,7 @@ const MAX_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 /// created or changed at a `.app` directly inside it, or a change reported
 /// for the folder as a whole.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn touches_an_app(trash_dir: &std::path::Path, event: notify::Result<notify::Event>) -> bool {
+fn touches_an_app(trash_dir: &Path, event: notify::Result<notify::Event>) -> bool {
     let Ok(event) = event else {
         return false;
     };
@@ -49,13 +51,44 @@ fn touches_an_app(trash_dir: &std::path::Path, event: notify::Result<notify::Eve
     })
 }
 
+/// Forget the Trash entries a removal event reports, so an app trashed again
+/// after being restored or deleted is announced again instead of being taken
+/// for one already handled.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn forget_removed(
+    seen: &mut HashSet<String>,
+    trash_dir: &Path,
+    event: &notify::Result<notify::Event>,
+) {
+    let Ok(event) = event else {
+        return;
+    };
+    if !matches!(event.kind, notify::EventKind::Remove(_)) {
+        return;
+    }
+    for path in &event.paths {
+        let Ok(relative) = path.strip_prefix(trash_dir) else {
+            continue;
+        };
+        if let Some(first) = relative.components().next() {
+            seen.remove(first.as_os_str().to_string_lossy().as_ref());
+        }
+    }
+}
+
+/// Keep only the names still present in the listing, so a long-lived watcher
+/// does not remember every app it has ever seen.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn prune_absent(seen: &mut HashSet<String>, present: &HashSet<String>) {
+    seen.retain(|name| present.contains(name));
+}
+
 #[cfg(target_os = "macos")]
 pub fn start(app: AppHandle) {
     use dustbunny_core::apps::{
         AppEnvironment, find_companions_for_trashed_app, read_bundle_identity,
     };
     use notify::{RecursiveMode, Watcher};
-    use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Instant;
@@ -97,6 +130,7 @@ pub fn start(app: AppHandle) {
                 if crate::is_quitting() {
                     break;
                 }
+                forget_removed(&mut seen, &trash_dir, &first);
                 // A cleanup drops thousands of items in a burst: gather the
                 // burst and list the folder once when it has settled.
                 let mut relevant = touches_an_app(&trash_dir, first);
@@ -107,7 +141,10 @@ pub fn start(app: AppHandle) {
                         break;
                     }
                     match rx.recv_timeout(SETTLE.min(left)) {
-                        Ok(event) => relevant |= touches_an_app(&trash_dir, event),
+                        Ok(event) => {
+                            forget_removed(&mut seen, &trash_dir, &event);
+                            relevant |= touches_an_app(&trash_dir, event);
+                        }
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
@@ -118,7 +155,13 @@ pub fn start(app: AppHandle) {
                 let Ok(entries) = std::fs::read_dir(&trash_dir) else {
                     continue;
                 };
-                for entry in entries.flatten() {
+                let entries: Vec<_> = entries.flatten().collect();
+                let present: HashSet<String> = entries
+                    .iter()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect();
+                prune_absent(&mut seen, &present);
+                for entry in entries {
                     let file_name = entry.file_name().to_string_lossy().into_owned();
                     if !file_name.ends_with(".app") || !seen.insert(file_name) {
                         continue;
@@ -198,5 +241,68 @@ mod tests {
                 "/Users/me/.Trash/Foo.app"
             )
         ));
+    }
+
+    #[test]
+    fn a_removed_app_is_forgotten_so_trashing_it_again_announces_it() {
+        let trash = Path::new("/Users/me/.Trash");
+        let removed = EventKind::Remove(RemoveKind::Any);
+        let mut seen: HashSet<String> = ["Foo.app".to_owned(), "Bar.app".to_owned()]
+            .into_iter()
+            .collect();
+
+        forget_removed(
+            &mut seen,
+            trash,
+            &event(removed, "/Users/me/.Trash/Foo.app"),
+        );
+
+        assert!(!seen.contains("Foo.app"));
+        assert!(seen.contains("Bar.app"));
+
+        forget_removed(
+            &mut seen,
+            trash,
+            &event(
+                EventKind::Remove(RemoveKind::Any),
+                "/Users/me/.Trash/Bar.app/Contents/Info.plist",
+            ),
+        );
+        assert!(!seen.contains("Bar.app"));
+
+        let mut seen: HashSet<String> = ["Baz.app".to_owned()].into_iter().collect();
+        forget_removed(
+            &mut seen,
+            trash,
+            &event(
+                EventKind::Create(CreateKind::Any),
+                "/Users/me/.Trash/Baz.app",
+            ),
+        );
+        assert!(seen.contains("Baz.app"), "a creation is not a removal");
+
+        forget_removed(
+            &mut seen,
+            trash,
+            &event(EventKind::Remove(RemoveKind::Any), "/tmp/Baz.app"),
+        );
+        assert!(seen.contains("Baz.app"), "only the Trash is watched");
+    }
+
+    #[test]
+    fn the_watcher_forgets_apps_that_left_the_trash() {
+        let mut seen: HashSet<String> = ["Foo.app", "Bar.app", "Old.app"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let present: HashSet<String> = ["Foo.app", "notes.txt"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+
+        prune_absent(&mut seen, &present);
+
+        assert_eq!(seen.len(), 1);
+        assert!(seen.contains("Foo.app"));
     }
 }

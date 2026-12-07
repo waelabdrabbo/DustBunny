@@ -21,6 +21,13 @@ describe("format", () => {
     expect(plain(formatBytes(804 * 1000 ** 3, "en"))).toBe("804 GB");
   });
 
+  it("rounds before choosing the byte unit", () => {
+    expect(plain(formatBytes(999_400, "en"))).toBe("999 KB");
+    expect(plain(formatBytes(999_999, "en"))).toBe("1 MB");
+    expect(plain(formatBytes(999_999_999, "en"))).toBe("1 GB");
+    expect(plain(formatBytes(999_999_999_999, "en"))).toBe("1 TB");
+  });
+
   it("formats percentages with Intl", () => {
     expect(plain(formatPercent(0.873, "en"))).toBe("87.3%");
     expect(plain(formatPercent(1, "en"))).toBe("100%");
@@ -46,6 +53,13 @@ describe("format", () => {
     expect(percentOf(50, 0)).toBe(0);
     expect(plain(formatDuration(62_000))).toBe("1m 02s");
     expect(plain(formatDuration(1_500))).toBe("1.5 s");
+  });
+
+  it("carries a rounded value into the next unit", () => {
+    expect(plain(formatDuration(59_940))).toBe("59.9 s");
+    expect(plain(formatDuration(59_960))).toBe("1m 00s");
+    expect(plain(formatDuration(119_600))).toBe("2m 00s");
+    expect(plain(formatDuration(999.6))).toBe("1.0 s");
   });
 });
 

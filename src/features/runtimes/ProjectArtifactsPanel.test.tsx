@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -9,6 +9,7 @@ import type { ProjectSweepProgress } from "@/lib/types";
 import ProjectArtifactsPanel from "./ProjectArtifactsPanel";
 
 const apiMock = vi.hoisted(() => ({
+  listenerFails: false,
   appInfo: vi.fn(),
   runtimesSweepProjects: vi.fn(),
   runtimesCancelProjectSweep: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     onProjectArtifactsProgress: async (
       handler: (event: ProjectSweepProgress) => void,
     ) => {
+      if (apiMock.listenerFails) throw new Error("event bridge unavailable");
       apiMock.progressHandler = handler;
       return () => {
         if (apiMock.progressHandler === handler) {
@@ -62,6 +64,7 @@ describe("ProjectArtifactsPanel", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
     useAppStore.getState().setProjectArtifactsRoots(null);
+    apiMock.listenerFails = false;
     apiMock.progressHandler = null;
     apiMock.appInfo.mockResolvedValue({
       home_dir: "/Users/me",
@@ -336,5 +339,21 @@ describe("ProjectArtifactsPanel", () => {
 
     const alert = await within(review).findByRole("alert");
     expect(alert).toHaveTextContent("disk busy");
+  });
+
+  it("renders when its progress listener cannot subscribe", async () => {
+    apiMock.listenerFails = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPanel();
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(
+        screen.getByRole("heading", {
+          name: i18n.t("runtimes.projectsStartTitle"),
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

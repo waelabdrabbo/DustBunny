@@ -59,7 +59,7 @@ where
             quota
         })
         .ok();
-    let args = rclone::scan_args_for(&remote, &path, provider.as_deref());
+    let args = rclone::scan_args_for(&remote, &path, provider.as_deref())?;
     let mut command = rclone::command(&bin);
     command
         .args(&args)
@@ -224,7 +224,7 @@ where
             state.volume = Some(crate::volumes::VolumeSnapshot {
                 volume_id: format!("cloud:{remote}"),
                 name: remote.clone(),
-                mount: rclone::target(&remote, ""),
+                mount: rclone::target(&remote, "").unwrap_or_default(),
                 file_system: fs,
                 total_bytes: total,
                 available_bytes: available,
