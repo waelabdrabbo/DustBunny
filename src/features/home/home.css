@@ -53,10 +53,11 @@
 }
 
 .disk-health-chip {
-  padding: 2px var(--space-2);
-  font-size: var(--fs-micro);
+  block-size: 22px;
+  padding-block: 0;
+  font-size: var(--fs-meta);
   font-weight: var(--fw-medium);
-  line-height: 1.3;
+  line-height: 1;
 }
 
 .disk-health-chip.is-warning {

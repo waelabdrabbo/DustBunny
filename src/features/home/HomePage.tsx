@@ -296,6 +296,7 @@ export default function HomePage() {
             <DiskCard
               key={group.id}
               group={group}
+              severalDisks={groups.length > 1}
               primaryVolumeId={homeVolume?.id ?? null}
               health={health}
               locale={locale}
@@ -645,6 +646,7 @@ function runningAt(
 
 function DiskCard({
   group,
+  severalDisks,
   primaryVolumeId,
   health,
   locale,
@@ -656,6 +658,7 @@ function DiskCard({
   running,
 }: {
   group: VolumeGroup;
+  severalDisks: boolean;
   primaryVolumeId: string | null;
   health?: DiskHealth;
   locale: string;
@@ -710,6 +713,7 @@ function DiskCard({
               key={volume.id}
               volume={volume}
               primary={volume.id === primaryVolumeId}
+              severalDisks={severalDisks}
               diskName={!grouped ? group.name : undefined}
               health={grouped ? undefined : health}
               locale={locale}
@@ -730,6 +734,7 @@ function DiskCard({
 function VolumeRow({
   volume,
   primary,
+  severalDisks,
   diskName,
   health,
   locale,
@@ -742,6 +747,8 @@ function VolumeRow({
 }: {
   volume: VolumeInfo;
   primary: boolean;
+  /** More than one disk is listed, so naming the startup disk tells them apart. */
+  severalDisks: boolean;
   diskName?: string;
   health?: DiskHealth;
   locale: string;
@@ -810,6 +817,7 @@ function VolumeRow({
     formatBytes(usage.totalBytes, locale),
     volume.file_system,
     primary && diskName && diskName !== name ? diskName : null,
+    volume.is_home && severalDisks ? t("home.startupDisk") : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -956,9 +964,6 @@ function VolumeRow({
                     </span>
                   </>
                 ) : null}
-                {volume.is_home ? (
-                  <Tag tone="quiet">{t("home.home")}</Tag>
-                ) : null}
                 {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
                 {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
                 <DiskHealthBadge
@@ -1093,7 +1098,6 @@ function VolumeRow({
                 </span>
               </>
             ) : null}
-            {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
             {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
             {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
             <DiskHealthBadge

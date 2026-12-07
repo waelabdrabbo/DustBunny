@@ -446,6 +446,43 @@ describe("HomePage disks", () => {
     expect(plain(disks)).toContain("89 GB free");
   });
 
+  it("names the startup disk in words only when it has to be told apart", async () => {
+    const startup = {
+      ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB, {
+        id: "disk0",
+        name: "APPLE SSD AP0512R",
+        index: 0,
+      }),
+      is_home: true,
+    };
+    feed.volumes = [startup];
+    renderHome();
+    const alone = await screen.findByRole("region", { name: "Disks" });
+    await within(alone).findByText("Macintosh HD");
+    expect(within(alone).queryByText("Home")).toBeNull();
+    expect(plain(alone)).not.toContain("Startup disk");
+    cleanup();
+
+    feed.volumes = [
+      startup,
+      volume("backup", "Backup", "/Volumes/Backup", 2000 * GB, 900 * GB, {
+        id: "disk2",
+        name: "External SSD",
+        index: 2,
+      }),
+    ];
+    renderHome();
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await within(disks).findByText("Backup");
+    const meta = [
+      ...disks.querySelectorAll<HTMLElement>(".disk-volume-meta"),
+    ].map(plain);
+    expect(meta.filter((line) => line.includes("Startup disk"))).toHaveLength(
+      1,
+    );
+    expect(meta[0]).toContain("Startup disk");
+  });
+
   it("shows the type legend under the primary disk bar and keeps secondary rows tooltip-only", async () => {
     feed.volumes = [
       {

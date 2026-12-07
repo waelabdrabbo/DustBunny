@@ -205,7 +205,7 @@
     "lastScan": "Last scan",
     "networkVolume": "Network volume",
     "removable": "Removable",
-    "home": "Home",
+    "startupDisk": "Startup disk",
     "healthTitle": "S.M.A.R.T. health",
     "healthVerified": "Healthy",
     "healthWarning": "Health warning",

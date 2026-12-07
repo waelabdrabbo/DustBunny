@@ -213,7 +213,7 @@
     "lastScan": "آخر فحص",
     "networkVolume": "وحدة تخزين شبكية",
     "removable": "قابلة للإزالة",
-    "home": "الرئيسي",
+    "startupDisk": "قرص بدء التشغيل",
     "healthTitle": "حالة القرص (S.M.A.R.T.)",
     "healthVerified": "سليم",
     "healthWarning": "تحذير القرص",

@@ -2643,6 +2643,54 @@ export async function densitySuite(page) {
     ),
   );
 
+  const diskMeta = await page.evaluate(`(function(){
+    var meta = document.querySelector('.disk-volume.is-primary .disk-volume-meta');
+    var chip = meta ? meta.querySelector('.disk-health-chip') : null;
+    var lines = Array.prototype.map.call(document.querySelectorAll('.disk-volume-meta'), function(line){
+      return line.textContent.replace(/[\u2066-\u2069]/g, '');
+    });
+    var disks = document.querySelectorAll('.disk-list > *').length;
+    if (!meta) return { meta: false };
+    var tags = Array.prototype.map.call(meta.querySelectorAll('.tag'), function(tag){ return tag.textContent.trim(); });
+    var details = meta.firstElementChild ? meta.firstElementChild.getBoundingClientRect() : null;
+    var box = chip ? chip.getBoundingClientRect() : null;
+    var style = chip ? getComputedStyle(chip) : null;
+    return {
+      meta: true,
+      disks: disks,
+      tags: tags,
+      startupLines: lines.filter(function(line){ return line.indexOf('Startup disk') >= 0; }).length,
+      chip: chip ? {
+        height: Math.round(box.height),
+        fontSize: style.fontSize,
+        centred: details ? Math.abs((box.top + box.bottom) / 2 - (details.top + details.bottom) / 2) <= 1.5 : null
+      } : null
+    };
+  })()`);
+  checks.push(
+    diskMeta.meta && diskMeta.chip
+      ? check(
+          "density.disk-meta-line",
+          diskMeta.tags.indexOf("Home") < 0 &&
+            diskMeta.startupLines === (diskMeta.disks > 1 ? 1 : 0) &&
+            diskMeta.chip.height === 22 &&
+            diskMeta.chip.fontSize === "12px" &&
+            diskMeta.chip.centred,
+          {
+            phase: 5,
+            expected:
+              "no Home tag; 'Startup disk' in words only when several disks are listed; the health chip is tag height (22px) in the meta line's 12px type and centred on it",
+            actual: diskMeta,
+            selector: ".disk-volume.is-primary .disk-volume-meta",
+            target: "src/features/home/home.css",
+          },
+        )
+      : skipped("density.disk-meta-line", {
+          phase: 5,
+          detail: "no primary disk card with a health chip",
+        }),
+  );
+
   checks.push(
     check(
       "density.title-size",
