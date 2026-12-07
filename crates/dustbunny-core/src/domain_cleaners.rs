@@ -1332,6 +1332,8 @@ fn checked_system_wide_path(path: &Path) -> Result<PathBuf> {
             path.display()
         ))
     })?;
+    // Windows resolves to `\\?\C:\…`, which the allow-list never names.
+    let canonical = crate::paths::strip_verbatim(&canonical);
     if !is_allowed_system_wide_path(&canonical) {
         return Err(Error::Safety(format!(
             "path is outside the allowed system-wide cleanup list: {}",
@@ -1906,6 +1908,21 @@ mod tests {
                 "/private/var/folders/ab/cd1234/C"
             )));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn elevated_cleanup_accepts_the_windows_temp_folder() {
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let temp = root.join("Temp");
+        let checked = checked_system_wide_path(&temp).expect("Windows Temp is allowed");
+        assert!(
+            !checked.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            checked.display()
+        );
     }
 
     #[test]

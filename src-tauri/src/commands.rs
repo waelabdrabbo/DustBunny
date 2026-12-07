@@ -6808,6 +6808,15 @@ fn hand_back_staging(staging: &Path) -> Option<String> {
     ))
 }
 
+/// The file the app creates in the staging folder to stop an elevated scan.
+/// The app cannot signal a process running as root, so the root shell that
+/// started the scan watches for it and stops the scan itself.
+const PRIVILEGED_CANCEL_MARKER: &str = "cancel";
+
+/// How long a cancelled elevated scan gets to stop on its own before the app
+/// stops waiting for it.
+const PRIVILEGED_CANCEL_GRACE: Duration = Duration::from_secs(5);
+
 #[allow(dead_code)]
 fn unix_privileged_command(exe: &Path, args: &[String], staging: &Path) -> String {
     let mut parts = Vec::with_capacity(args.len() + 1);
@@ -6816,12 +6825,19 @@ fn unix_privileged_command(exe: &Path, args: &[String], staging: &Path) -> Strin
         parts.push(posix_shell_quote(arg));
     }
     let command = parts.join(" ");
-    match hand_back_staging(staging) {
-        Some(fixup) => {
-            format!("{command}; __dustbunny_status=$?; {fixup}; exit $__dustbunny_status")
-        }
-        None => command,
-    }
+    let marker = posix_shell_quote(&staging.join(PRIVILEGED_CANCEL_MARKER).display().to_string());
+    let fixup = hand_back_staging(staging)
+        .map(|fixup| format!("{fixup}; "))
+        .unwrap_or_default();
+    format!(
+        "[ -e {marker} ] && exit 130; \
+         {command} & __dustbunny_pid=$!; \
+         while kill -0 $__dustbunny_pid 2>/dev/null; do \
+         if [ -e {marker} ]; then kill $__dustbunny_pid 2>/dev/null; fi; \
+         sleep 0.2; done; \
+         wait $__dustbunny_pid; __dustbunny_status=$?; \
+         {fixup}exit $__dustbunny_status"
+    )
 }
 
 #[allow(dead_code)]
@@ -6837,7 +6853,35 @@ fn macos_privileged_script(exe: &Path, args: &[String], staging: &Path) -> Strin
 /// The single quotes are PowerShell's, so they are doubled first.
 #[allow(dead_code)]
 fn windows_argument(arg: &str) -> String {
-    format!("'\"{}\"'", arg.replace('\'', "''").replace('"', "\\\""))
+    format!("'{}'", windows_quoted_argument(arg).replace('\'', "''"))
+}
+
+#[allow(dead_code)]
+/// Quote one argument so `CommandLineToArgvW` splits it back unchanged.
+/// Backslashes are literal except before a double quote, so a run of them
+/// before a quote — or before the closing quote, as in `C:\` — is doubled.
+fn windows_quoted_argument(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
 }
 
 #[allow(dead_code)]
@@ -6895,24 +6939,58 @@ fn privileged_scan_command(
     }
 }
 
-/// Wait for a privileged scan, killing it once the scan is cancelled.
-/// `None` means it was killed instead of finishing.
+#[derive(Debug)]
+enum PrivilegedWait {
+    Finished(std::process::ExitStatus),
+    /// The scan was cancelled. `stopped` says whether the elevated process has
+    /// exited; when it has not, a background thread waits for it and removes
+    /// the staging folder afterwards.
+    Canceled {
+        stopped: bool,
+    },
+}
+
+/// Wait for a privileged scan. On cancel, ask the root shell to stop the scan
+/// through the marker file, give it `grace` to do so, and never block past
+/// that: a process running as root cannot be killed from here, and waiting
+/// on it would hold the cancel until the whole scan finished.
 fn wait_for_privileged_child(
-    child: &mut std::process::Child,
+    mut child: std::process::Child,
+    staging: &Path,
     canceled: impl Fn() -> bool,
-) -> std::io::Result<Option<std::process::ExitStatus>> {
-    const POLL: std::time::Duration = std::time::Duration::from_millis(100);
+    grace: Duration,
+) -> std::io::Result<PrivilegedWait> {
+    const POLL: Duration = Duration::from_millis(100);
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(PrivilegedWait::Finished(status));
         }
         if canceled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(None);
+            break;
         }
         std::thread::sleep(POLL);
     }
+    let _ = std::fs::File::create(staging.join(PRIVILEGED_CANCEL_MARKER));
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if child.try_wait()?.is_some() {
+            return Ok(PrivilegedWait::Canceled { stopped: true });
+        }
+        std::thread::sleep(POLL);
+    }
+    // Still running: the password prompt may be open, which this process
+    // owns and can close. A root process refuses the signal.
+    let _ = child.kill();
+    std::thread::sleep(POLL);
+    if child.try_wait()?.is_some() {
+        return Ok(PrivilegedWait::Canceled { stopped: true });
+    }
+    let staging = staging.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&staging);
+    });
+    Ok(PrivilegedWait::Canceled { stopped: false })
 }
 
 fn run_privileged_scan(
@@ -6938,11 +7016,18 @@ fn run_privileged_scan(
         .stderr(Stdio::from(
             std::fs::File::create(&stderr_path).map_err(Error::Io)?,
         ));
-    let mut child = command.spawn().map_err(Error::Io)?;
-    let status = match wait_for_privileged_child(&mut child, || prepared.is_canceled()) {
-        Ok(Some(status)) => status,
-        Ok(None) => {
-            let _ = std::fs::remove_dir_all(&staging);
+    let child = command.spawn().map_err(Error::Io)?;
+    let status = match wait_for_privileged_child(
+        child,
+        &staging,
+        || prepared.is_canceled(),
+        PRIVILEGED_CANCEL_GRACE,
+    ) {
+        Ok(PrivilegedWait::Finished(status)) => status,
+        Ok(PrivilegedWait::Canceled { stopped }) => {
+            if stopped {
+                let _ = std::fs::remove_dir_all(&staging);
+            }
             return Err(Error::Canceled);
         }
         Err(err) => {
@@ -7358,8 +7443,86 @@ mod privileged_scan_tests {
         let _ = std::fs::remove_dir_all(&staging);
     }
 
+    fn staging_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-privileged-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn wait_with_deadline(
+        child: &mut std::process::Child,
+        limit: std::time::Duration,
+    ) -> Option<std::process::ExitStatus> {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                return Some(status);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        None
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn a_cancelled_admin_scan_kills_its_child() {
+    fn the_root_shell_stops_the_scan_when_the_marker_appears() {
+        let staging = staging_dir("marker-stop");
+        let command =
+            unix_privileged_command(Path::new("/bin/sleep"), &["30".to_owned()], &staging);
+        let mut shell = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&command)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        std::fs::File::create(staging.join(PRIVILEGED_CANCEL_MARKER)).unwrap();
+
+        let status = wait_with_deadline(&mut shell, std::time::Duration::from_secs(5))
+            .expect("the shell stops the scan and exits once the marker appears");
+
+        assert!(
+            !status.success(),
+            "a stopped scan reports failure: {status}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_marker_left_before_launch_skips_the_scan() {
+        let staging = staging_dir("marker-early");
+        std::fs::File::create(staging.join(PRIVILEGED_CANCEL_MARKER)).unwrap();
+        let started_file = staging.join("started");
+        let command = unix_privileged_command(
+            Path::new("/usr/bin/touch"),
+            &[started_file.display().to_string()],
+            &staging,
+        );
+
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&command)
+            .status()
+            .unwrap();
+
+        assert_eq!(status.code(), Some(130));
+        assert!(!started_file.exists(), "the scan must not start");
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[test]
+    fn a_cancelled_admin_scan_returns_without_waiting_for_the_child() {
         #[cfg(unix)]
         let mut command = {
             let mut command = std::process::Command::new("/bin/sleep");
@@ -7372,13 +7535,28 @@ mod privileged_scan_tests {
             command.args(["/C", "ping -n 30 127.0.0.1"]);
             command
         };
-        let mut child = command.spawn().unwrap();
+        let staging = staging_dir("cancel-wait");
+        let child = command.spawn().unwrap();
         let started = std::time::Instant::now();
 
-        let status = wait_for_privileged_child(&mut child, || true).unwrap();
+        let outcome = wait_for_privileged_child(
+            child,
+            &staging,
+            || true,
+            std::time::Duration::from_millis(300),
+        )
+        .unwrap();
 
-        assert!(status.is_none(), "a cancelled wait kills the child");
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            matches!(outcome, PrivilegedWait::Canceled { .. }),
+            "{outcome:?}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(
+            staging.join(PRIVILEGED_CANCEL_MARKER).exists(),
+            "the cancel asks the root shell to stop through the marker"
+        );
+        let _ = std::fs::remove_dir_all(&staging);
     }
 
     #[test]
@@ -7391,13 +7569,18 @@ mod privileged_scan_tests {
             command.args(["/C", "exit", "0"]);
             command
         };
-        let mut child = command.spawn().unwrap();
+        let staging = staging_dir("finished");
+        let child = command.spawn().unwrap();
 
-        let status = wait_for_privileged_child(&mut child, || false)
-            .unwrap()
-            .expect("the child finishes on its own");
+        let outcome =
+            wait_for_privileged_child(child, &staging, || false, std::time::Duration::from_secs(1))
+                .unwrap();
 
-        assert!(status.success());
+        match outcome {
+            PrivilegedWait::Finished(status) => assert!(status.success()),
+            other => panic!("the child finishes on its own: {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&staging);
     }
 
     #[test]
@@ -7418,6 +7601,70 @@ mod privileged_scan_tests {
         );
         assert!(script.contains("'\"a\\\"b\"'"), "{script}");
         assert!(script.contains("@('\"scan\"',"), "{script}");
+    }
+
+    /// `CommandLineToArgvW`'s rules for one quoted argument: 2n backslashes
+    /// before a quote are n literal backslashes, 2n+1 are n plus a literal
+    /// quote, and any other backslash is literal.
+    fn split_windows_quoted(quoted: &str) -> String {
+        let inner = quoted
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("a double-quoted argument");
+        let chars: Vec<char> = inner.chars().collect();
+        let mut out = String::new();
+        let mut index = 0;
+        while index < chars.len() {
+            let mut backslashes = 0;
+            while index < chars.len() && chars[index] == '\\' {
+                backslashes += 1;
+                index += 1;
+            }
+            if index < chars.len() && chars[index] == '"' {
+                assert_eq!(backslashes % 2, 1, "an unescaped quote ends the argument");
+                out.extend(std::iter::repeat_n('\\', backslashes / 2));
+                out.push('"');
+                index += 1;
+            } else if index == chars.len() {
+                assert_eq!(backslashes % 2, 0, "a trailing backslash escapes the close");
+                out.extend(std::iter::repeat_n('\\', backslashes / 2));
+            } else {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(chars[index]);
+                index += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn windows_arguments_ending_in_a_backslash_keep_it() {
+        assert_eq!(windows_quoted_argument(r"C:\"), r#""C:\\""#);
+        assert_eq!(
+            windows_quoted_argument(r"C:\Program Files\"),
+            r#""C:\Program Files\\""#
+        );
+        assert_eq!(windows_quoted_argument(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(windows_argument(r"C:\"), r#"'"C:\\"'"#);
+
+        for original in [
+            r"C:\",
+            r"D:\",
+            r"C:\Program Files\",
+            r"C:\Users\Wael Abd\My Documents",
+            r#"a"b"#,
+            r#"a\"b"#,
+            r#"a\\"b\\"#,
+            r"\\server\share\",
+            "o'neil",
+            "",
+        ] {
+            assert_eq!(
+                split_windows_quoted(&windows_quoted_argument(original)),
+                original,
+                "{original}"
+            );
+        }
     }
 }
 
