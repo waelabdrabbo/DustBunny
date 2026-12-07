@@ -29,6 +29,7 @@ fn stage_private_file(content: &str) -> std::result::Result<(PathBuf, PathBuf), 
     use std::io::Write as _;
 
     let dir = std::env::temp_dir().join(format!("dustbunny-stage-{}", uuid::Uuid::now_v7()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

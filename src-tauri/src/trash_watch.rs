@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::AppHandle;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, Serialize)]
 pub struct SmartDeleteEvent {
     pub app_id: String,

@@ -509,7 +509,9 @@ fn stderr_tail(lines: &Arc<Mutex<VecDeque<String>>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::{ScanOptions, prepare_remote_scan, run_scan};
+    #[cfg(unix)]
+    use crate::scan::run_scan;
+    use crate::scan::{ScanOptions, prepare_remote_scan};
     use crate::source::{CloudTarget, RemoteSpec, ScanOrigin};
 
     fn prepared(remote: &str, path: &str) -> PreparedScan {

@@ -296,6 +296,7 @@ pub fn parse_tmutil_names(output: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn merge_snapshots(
     mut snapshots: Vec<LocalSnapshotInfo>,
     names: &[String],
@@ -313,6 +314,7 @@ fn merge_snapshots(
     snapshots
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn sum_snapshot_bytes(snapshots: &[LocalSnapshotInfo]) -> Option<u64> {
     let mut total = 0u64;
     let mut known = false;

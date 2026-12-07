@@ -1266,16 +1266,22 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
         "$ErrorActionPreference = 'SilentlyContinue'\n$ProgressPreference = 'SilentlyContinue'\n$os = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'\n$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\n",
     );
     script.push_str("$regSpecs = @(\n");
-    for (id, spec) in &registry_specs {
-        script.push_str(&format!(
-            "  @{{ tweak={}; hive={}; key={}; name={} }},\n",
-            ps_quote(id),
-            ps_quote(spec.hive.short()),
-            ps_quote(&spec.key),
-            ps_quote(&spec.name)
-        ));
-    }
-    script.push_str(")\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  $valName = if ($spec.name -eq '(Default)') { '' } else { $spec.name }\n  $raw = if ($null -ne $regKey) { $regKey.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { $null }\n  if ($null -eq $regKey -or $null -eq $raw) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($valName)\n    $data = switch ($kind) {\n      'DWord' { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0) }\n      'QWord' { [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$raw), 0) }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
+    script.push_str(
+        &registry_specs
+            .iter()
+            .map(|(id, spec)| {
+                format!(
+                    "  @{{ tweak={}; hive={}; key={}; name={} }}",
+                    ps_quote(id),
+                    ps_quote(spec.hive.short()),
+                    ps_quote(&spec.key),
+                    ps_quote(&spec.name)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",\n"),
+    );
+    script.push_str("\n)\n$registry = [System.Collections.Generic.List[object]]::new()\n$regCache = @{}\nforeach ($spec in $regSpecs) {\n  $path = $spec.hive + ':\\' + $spec.key\n  if (-not $regCache.ContainsKey($path)) {\n    $regCache[$path] = Get-Item -Path $path -ErrorAction SilentlyContinue\n  }\n  $regKey = $regCache[$path]\n  $valName = if ($spec.name -eq '(Default)') { '' } else { $spec.name }\n  $raw = if ($null -ne $regKey) { $regKey.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { $null }\n  if ($null -eq $regKey -or $null -eq $raw) {\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$false; kind=$null; data=$null })\n  } else {\n    $kind = [string]$regKey.GetValueKind($valName)\n    $data = switch ($kind) {\n      'DWord' { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$raw), 0) }\n      'QWord' { [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$raw), 0) }\n      'Binary' { @($raw | ForEach-Object { [int]$_ }) }\n      'MultiString' { @($raw) }\n      default { [string]$raw }\n    }\n    $registry.Add(@{ tweak=$spec.tweak; hive=$spec.hive; key=$spec.key; name=$spec.name; exists=$true; kind=$kind; data=$data })\n  }\n}\n");
     script.push_str("$appxNames = @(");
     script.push_str(
         &appx_names
@@ -1295,14 +1301,16 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
     );
     script.push_str(")\n$services = [System.Collections.Generic.List[object]]::new()\nforeach ($name in $serviceNames) {\n  $item = Get-ItemProperty -Path ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $name) -Name 'Start' -ErrorAction SilentlyContinue\n  $start = $null\n  if ($null -ne $item) { $start = [int]$item.Start }\n  $services.Add(@{ name=$name; start=$start })\n}\n");
     script.push_str("$taskSpecs = @(\n");
-    for (path, name) in &tasks {
-        script.push_str(&format!(
-            "  @{{ path={}; name={} }},\n",
-            ps_quote(path),
-            ps_quote(name)
-        ));
-    }
-    script.push_str(")\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
+    script.push_str(
+        &tasks
+            .iter()
+            .map(|(path, name)| {
+                format!("  @{{ path={}; name={} }}", ps_quote(path), ps_quote(name))
+            })
+            .collect::<Vec<_>>()
+            .join(",\n"),
+    );
+    script.push_str("\n)\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
     script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $approvedMap = @{}\n  $approvedKey = Get-Item -Path ($hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run') -ErrorAction SilentlyContinue\n  if ($null -ne $approvedKey) {\n    foreach ($v in $approvedKey.GetValueNames()) {\n      $b = $approvedKey.GetValue($v, $null)\n      if ($b -is [byte[]] -and $b.Length -gt 0 -and ($b[0] -eq 3 -or $b[0] -eq 7)) { $approvedMap[$v.ToLowerInvariant()] = $true }\n    }\n  }\n  foreach ($sub in @('Software\\Microsoft\\Windows\\CurrentVersion\\Run','Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce')) {\n    $key = $hive + ':\\' + $sub\n    $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n    if ($null -ne $regKey) {\n      foreach ($valueName in $regKey.GetValueNames()) {\n        if ([string]::IsNullOrEmpty($valueName)) { continue }\n        $kind = [string]$regKey.GetValueKind($valueName)\n        $disabled = $approvedMap.ContainsKey($valueName.ToLowerInvariant())\n        $startup.Add(@{ hive=$hive; key=$sub; source='registry'; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind; disabled_by_approved=$disabled })\n      }\n    }\n  }\n}\nforeach ($pair in @(@('HKCU',[Environment]::GetFolderPath('Startup')), @('HKLM',[Environment]::GetFolderPath('CommonStartup')))) {\n  $dir = $pair[1]\n  if ($dir -and (Test-Path $dir)) {\n    foreach ($file in (Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {\n      if ($file.Name -like '*.dustbunny-disabled' -or $file.Name -ieq 'desktop.ini') { continue }\n      $startup.Add(@{ hive=$pair[0]; key='StartupFolder'; source='folder'; name=[string]$file.BaseName; value=[string]$file.FullName; kind='Folder'; disabled_by_approved=$false })\n    }\n  }\n}\n$activeScheme = $null\n$schemeOut = (& powercfg.exe /getactivescheme 2>$null | Out-String)\nif ($schemeOut -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { $activeScheme = $Matches[1] }\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
     script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; active_power_scheme=$activeScheme; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
@@ -1818,6 +1826,22 @@ mod tests {
         assert!(script.contains("Get-ScheduledTask"));
         assert!(script.contains("GetValueNames"));
         assert!(script.contains("CurrentVersion\\\\Run") || script.contains("CurrentVersion\\Run"));
+    }
+
+    #[test]
+    fn probe_script_lists_have_no_trailing_comma() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let script = probe_script(&catalog);
+        let lines: Vec<&str> = script.lines().collect();
+        for (index, pair) in lines.windows(2).enumerate() {
+            assert!(
+                !(pair[0].trim_end().ends_with(',') && pair[1].trim_start().starts_with(')')),
+                "line {} ends a list with a comma, which PowerShell rejects: {}",
+                index + 1,
+                pair[0]
+            );
+        }
+        assert!(!script.contains(",)"));
     }
 
     #[test]

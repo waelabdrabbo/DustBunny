@@ -357,6 +357,7 @@ pub fn parse_windows_storage_json(
     })
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn try_smartctl(device: &str, disk_id: &str, checked_at: &str) -> Option<DiskHealth> {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &[

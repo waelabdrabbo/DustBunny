@@ -38,6 +38,7 @@ pub struct VolumeInfo {
     pub purgeable_bytes: Option<u64>,
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[derive(Clone, Debug)]
 struct DiskIdentity {
     id: String,
@@ -1053,8 +1054,10 @@ pub fn whole_disk_root() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("SystemDrive")
-            .map(PathBuf::from)
-            .map(|p| p.join("\\"))
+            .map(|mut drive| {
+                drive.push("\\");
+                PathBuf::from(drive)
+            })
             .or_else(|| Some(PathBuf::from("C:\\")))
     }
     #[cfg(not(target_os = "windows"))]

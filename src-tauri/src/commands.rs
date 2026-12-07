@@ -6934,6 +6934,7 @@ fn privileged_scan_command(
     }
     #[cfg(windows)]
     {
+        let _ = staging;
         let mut command = std::process::Command::new("powershell.exe");
         command.args([
             "-NoProfile",
@@ -7470,6 +7471,7 @@ mod privileged_scan_tests {
         dir
     }
 
+    #[cfg(unix)]
     fn wait_with_deadline(
         child: &mut std::process::Child,
         limit: std::time::Duration,

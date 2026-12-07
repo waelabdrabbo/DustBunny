@@ -1950,6 +1950,7 @@ mod tests {
         let data_dir = temp_dir("domain-batch-data");
         let cache_a = home.join("Library/Caches/TestA");
         let target_dir = home.join("Documents/KeepMe");
+        #[cfg(unix)]
         let link_b = home.join("Library/Caches/TestLink");
         fs::create_dir_all(&cache_a).unwrap();
         fs::create_dir_all(&target_dir).unwrap();
@@ -1967,6 +1968,7 @@ mod tests {
             linux_journal_dir: None,
             running_processes: HashSet::new(),
         };
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut selections = vec![DomainCleanSelection {
             path_b64: encode_path(&cache_a),
             action: DomainActionKind::DeletePath,

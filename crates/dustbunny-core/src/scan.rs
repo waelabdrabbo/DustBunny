@@ -1005,7 +1005,7 @@ where
 }
 
 /// Probe every scanned volume root at once; folder scans stay untouched.
-fn probe_volume_space(roots: &[PreparedRoot]) -> VolumeSpaceDetails {
+pub(crate) fn probe_volume_space(roots: &[PreparedRoot]) -> VolumeSpaceDetails {
     let mounts: Vec<String> = roots
         .iter()
         .filter(|root| root.is_volume_root)
@@ -1621,6 +1621,7 @@ fn classify_io_error(err: &std::io::Error) -> IssueKind {
 }
 
 pub fn default_excludes_for_paths(roots: &[PathBuf]) -> Vec<String> {
+    #[cfg_attr(target_os = "windows", allow(unused_mut))]
     let mut excludes = Vec::new();
     #[cfg(not(target_os = "windows"))]
     {
@@ -1716,6 +1717,7 @@ pub(crate) fn add_exclude_patterns(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::coverage::Confidence;
     use std::io::Write;
 

@@ -167,6 +167,8 @@ pub fn trust_host(host: &str, port: u16, public_key: &str) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 

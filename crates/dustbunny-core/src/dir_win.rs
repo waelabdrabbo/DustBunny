@@ -624,7 +624,7 @@ pub(crate) fn try_scan_mft(
     let mft_start = u64::try_from(vol_data.mft_start_lcn)
         .ok()?
         .checked_mul(cluster_size)?;
-    if record_size < 512 || record_size > 16384 || mft_len == 0 {
+    if !(512..=16384).contains(&record_size) || mft_len == 0 {
         return None;
     }
 
@@ -721,46 +721,44 @@ pub(crate) fn try_scan_mft(
     }
     on_progress(&progress);
 
-    let volume_used = prepared.volumes.first().map(|v| v.used_bytes);
-    let volume_coverage =
-        volume_used.and_then(|used| crate::coverage::volume_share(total_allocated, used));
+    let volume_used = prepared.volumes.first().map(|v| v.used_bytes).unwrap_or(0);
+    let volume_coverage = crate::coverage::volume_share(total_allocated, volume_used);
+    let space = crate::scan::probe_volume_space(&prepared.roots);
+    let platform = crate::coverage::PlatformSpace {
+        snapshots_bytes: space.snapshots_bytes,
+        purgeable_bytes: space.purgeable_bytes,
+        reserve_bytes: crate::storage_hidden::system_reserve_bytes(std::slice::from_ref(
+            &root.path,
+        )),
+    };
+    let hidden = crate::coverage::hidden_space(volume_used, total_allocated, &[], &platform);
     let coverage = crate::coverage::CoverageReport {
-        scan_id: prepared.id.to_string(),
-        origin: prepared.origin.clone(),
-        scope: crate::coverage::ScanScope::FullVolume,
-        roots: vec![crate::coverage::RootCoverage {
-            path: root.path.display().to_string(),
-            is_volume_root: true,
-            volume_id: root.volume_id.clone(),
-            mounted: true,
-        }],
-        volumes: prepared.volumes.clone(),
-        bytes: crate::coverage::CoverageBytes {
-            allocated_bytes: total_allocated,
-            logical_bytes: total_logical,
-            volume_used_bytes: volume_used,
-            unaccounted_bytes: volume_used.map(|used| used.saturating_sub(total_allocated)),
-        },
+        format: crate::SNAPSHOT_FORMAT_VERSION,
+        scope: prepared.scope.clone(),
+        volumes: crate::volumes::snapshot_volumes(&prepared.volumes),
         counts: crate::coverage::CoverageCounts {
             dirs_visited: progress.dirs_visited,
-            dirs_denied: 0,
-            dirs_errored: 0,
             files: progress.files,
             symlinks: progress.symlinks,
-            special: 0,
             hardlinks: progress.hardlinks,
             placeholders: progress.placeholders,
             excluded_entries: progress.excluded_entries,
-            skipped_mounts: 0,
-            mount_aliases: 0,
+            ..Default::default()
+        },
+        bytes: crate::coverage::CoverageBytes {
+            logical: total_logical,
+            allocated: total_allocated,
         },
         scope_completeness: 1.0,
         volume_coverage,
+        volume_used_bytes: volume_used,
+        hidden,
+        space,
         confidence: crate::coverage::Confidence::High,
-        platform_space: crate::coverage::PlatformSpace::default(),
-        hidden_space: Vec::new(),
         issues: Vec::new(),
         issue_count: 0,
+        duration_ms,
+        finished_at: crate::now_rfc3339(),
         canceled: false,
         live: crate::coverage::LiveCoverage::default(),
     };

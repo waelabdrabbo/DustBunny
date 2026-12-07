@@ -5,7 +5,9 @@
 
 use dustbunny_core::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShellIntegrationStatus {
@@ -82,6 +84,7 @@ fn macos_workflow_dir() -> Option<PathBuf> {
     )
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn write_macos_quick_action(workflow_dir: &Path, exe: &Path) -> Result<()> {
     let contents = workflow_dir.join("Contents");
     std::fs::create_dir_all(&contents)?;
@@ -248,6 +251,7 @@ pub fn write_macos_quick_action(workflow_dir: &Path, exe: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
