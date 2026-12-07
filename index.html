@@ -37,6 +37,25 @@
           // localStorage can be unavailable before the webview is ready
         }
       })();
+      (() => {
+        const tauri = window.__TAURI_INTERNALS__;
+        if (!tauri) return;
+        const commands = [
+          "app_info",
+          "volumes_list",
+          "history_list",
+          "scans_running",
+          "disks_health",
+          "cleanup_last_summary",
+        ];
+        if (/Mac/i.test(navigator.userAgent)) commands.push("access_status");
+        const requests = {};
+        for (const command of commands) {
+          requests[command] = tauri.invoke(command, {});
+          requests[command].catch(() => {});
+        }
+        window.__DUSTBUNNY_STARTUP__ = requests;
+      })();
     </script>
   </head>
   <body>

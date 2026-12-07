@@ -27,23 +27,7 @@ import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useDragDrop } from "@/lib/useDragDrop";
 import { useStartScan } from "@/features/scan/useStartScan";
-
-const routePrefetchers: Record<string, () => Promise<unknown>> = {
-  "/cleanup": () => import("@/features/cleanup/CleanupPage"),
-  "/apps": () => import("@/features/apps/AppsPage"),
-  "/runtimes": () => import("@/features/runtimes/RuntimesPage"),
-  "/debloat": () => import("@/features/debloat/DebloatPage"),
-};
-
-const prefetchedRoutes = new Set<string>();
-
-function prefetchRoute(to: string) {
-  if (prefetchedRoutes.has(to)) return;
-  const loader = routePrefetchers[to];
-  if (!loader) return;
-  prefetchedRoutes.add(to);
-  void loader();
-}
+import { preloadRoute } from "@/lib/routeChunks";
 
 const items = [
   { to: "/", key: "nav.scan", icon: ScanIcon, end: true },
@@ -120,8 +104,8 @@ export default function AppShell({ version }: Props) {
                 <NavLink
                   to={to}
                   end={end}
-                  onPointerEnter={() => prefetchRoute(to)}
-                  onFocus={() => prefetchRoute(to)}
+                  onPointerEnter={() => preloadRoute(to)}
+                  onFocus={() => preloadRoute(to)}
                   className={cn("rail-link", isActive && "is-active")}
                 >
                   <Icon

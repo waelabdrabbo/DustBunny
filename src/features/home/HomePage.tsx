@@ -48,6 +48,7 @@ import {
 } from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
+import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import {
   isReadOnlyVolumeSummary,
@@ -150,6 +151,13 @@ export default function HomePage() {
     enabled: isTauri(),
     staleTime: 5 * 60_000,
   });
+
+  const access = useAccessStatus();
+  const ready =
+    !info.isLoading &&
+    !volumes.isLoading &&
+    !history.isLoading &&
+    !access.isLoading;
 
   const locale = i18n.language;
   const theme = useResolvedTheme();
@@ -409,7 +417,7 @@ export default function HomePage() {
         />
       }
     >
-      {volumes.isLoading || history.isLoading ? (
+      {!ready ? (
         <span className="sr-only" role="status">
           {t("common.loading")}
         </span>
@@ -426,7 +434,9 @@ export default function HomePage() {
 
       {launchPath ? <StartupScan path={launchPath} /> : null}
 
-      {isTauri() ? (
+      {!isTauri() ? (
+        recentSection
+      ) : ready ? (
         <div className="home-content">
           <AccessNotice
             variant="banner"
@@ -451,9 +461,7 @@ export default function HomePage() {
             </p>
           </div>
         </div>
-      ) : (
-        recentSection
-      )}
+      ) : null}
 
       <HistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
       <RemoteScanDialog open={remoteOpen} onOpenChange={setRemoteOpen} />

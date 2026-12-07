@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { preloadScanPage } from "@/lib/routeChunks";
 import { errorMessage } from "@/lib/errors";
 import { useSurfaceFeedback, type FeedbackNotice } from "@/lib/feedback";
 import type { ScanOptions } from "@/lib/types";
@@ -43,6 +44,7 @@ export function useRescan(options: RescanOptions = {}) {
         return;
       }
       pending.current = true;
+      preloadScanPage();
       api
         .startScan({
           roots: paths,

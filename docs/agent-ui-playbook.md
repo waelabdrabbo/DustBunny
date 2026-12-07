@@ -152,6 +152,11 @@ persisted trees on launch; do not set that variable outside the audit.
 - **rtl** — Arabic document direction, disk usage templates, LTR volume figures, recent-row order,
   the search launcher's rail side, search meta/kind/Manage/footer, and the scrolling inspector
   pane; it restores the locale afterwards.
+- **boot** — a cold reload of Home sampled from before React mounts: nothing moves after it is
+  first laid out, the Scan page chunk is preloaded by idle time, and a started scan opens its
+  page within 500 ms without Home showing a scanning state. Its test scan's record is deleted
+  afterwards so the seed stays under the retention limit. Run it first after `ui:boot` for a
+  true cold launch.
 - **volumes** — opt-in: attaches a temporary disk image, then ejects it, and checks that the home
   disk list and its connected/disconnected notices follow without a reload. It mounts a real
   volume on the host, so `ui:loop` leaves it out; run `pnpm ui:probe probe --suite volumes`.

@@ -1,4 +1,4 @@
-import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   useQuery,
   useQueryClient,
@@ -69,12 +69,20 @@ import { IconContext, type IconProps } from "@phosphor-icons/react";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import { useStartScan } from "@/features/scan/useStartScan";
+import {
+  appsChunk,
+  cleanupChunk,
+  debloatChunk,
+  preloadAllRoutes,
+  runtimesChunk,
+  scanChunk,
+} from "@/lib/routeChunks";
 
-const ScanPage = lazy(() => import("@/features/scan/ScanPage"));
-const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
-const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
-const RuntimesPage = lazy(() => import("@/features/runtimes/RuntimesPage"));
-const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
+const { Page: ScanPage } = scanChunk;
+const { Page: CleanupPage } = cleanupChunk;
+const { Page: AppsPage } = appsChunk;
+const { Page: RuntimesPage } = runtimesChunk;
+const { Page: DebloatPage } = debloatChunk;
 import type { IndexStatus, ScanSummary, StartupLaunch } from "@/lib/types";
 
 const ICON_DEFAULTS: IconProps = { size: 24, weight: "bold" };
@@ -190,6 +198,16 @@ export default function App() {
       });
     }
   }, [appInfo.data, queryClient]);
+
+  useEffect(() => {
+    const load = () => void preloadAllRoutes();
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(load, { timeout: 1_000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(load, 300);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;

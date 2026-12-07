@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { preloadScanPage } from "@/lib/routeChunks";
 import { errorMessage } from "@/lib/errors";
 import { useSurfaceFeedback, type FeedbackNotice } from "@/lib/feedback";
 
@@ -24,6 +25,7 @@ export function useStartScan(
       const paths = roots.filter(Boolean);
       if (pending.current || paths.length === 0) return;
       pending.current = true;
+      preloadScanPage();
       api
         .startScan({ roots: paths, save: true })
         .then((summary) => {

@@ -11539,7 +11539,258 @@ export async function cleanupResultSuite(page) {
   return checks;
 }
 
+/**
+ * Installs a frame sampler as soon as a freshly reloaded document answers,
+ * before React mounts, on a timer so a background window is still sampled.
+ * Layout boxes come from the offset chain, so transforms
+ * (entrance motion) and scrolling are not counted; only real reflow is.
+ */
+async function installShiftSampler(page, watchMs) {
+  const origin = await page.evaluate(`performance.timeOrigin`);
+  await page.evaluate(`location.reload()`).catch(() => {});
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    try {
+      const installed = await page.evaluate(`(function(){
+        if (performance.timeOrigin === ${JSON.stringify(origin)}) return null;
+        if (window.__bootShift) return true;
+        var root = document.getElementById('root');
+        var state = {
+          installedAt: Math.round(performance.now()),
+          mountedBeforeInstall: !!(root && root.childElementCount),
+          tracked: new Map(),
+          shifts: [],
+          firsts: {},
+          frames: 0,
+          finished: false
+        };
+        window.__bootShift = state;
+        var landmarks = ${JSON.stringify(BOOT_LANDMARKS)};
+        function box(el) {
+          var x = 0, y = 0, node = el;
+          while (node) { x += node.offsetLeft; y += node.offsetTop; node = node.offsetParent; }
+          return { x: x, y: y, w: el.offsetWidth, h: el.offsetHeight };
+        }
+        function describe(el) {
+          var classes = (el.getAttribute('class') || '').split(/\\s+/).filter(Boolean).slice(0, 2);
+          var text = (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40);
+          return el.tagName.toLowerCase() + (classes.length ? '.' + classes.join('.') : '') + (text ? ' "' + text + '"' : '');
+        }
+        var stop = performance.now() + ${watchMs};
+        function frame() {
+          var now = performance.now();
+          state.frames += 1;
+          var main = document.querySelector('.app-main');
+          if (main) {
+            var nodes = main.querySelectorAll('*');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              if (!el.offsetParent || el.offsetHeight < 8 || el.offsetWidth < 8) continue;
+              if (el.closest('[role="status"], .sr-only')) continue;
+              var b = box(el);
+              var known = state.tracked.get(el);
+              if (!known) { state.tracked.set(el, b); continue; }
+              var dx = Math.abs(b.x - known.x), dy = Math.abs(b.y - known.y);
+              if ((dx > 1 || dy > 1) && state.shifts.length < 400) {
+                state.shifts.push({ at: Math.round(now), el: describe(el), from: [known.x, known.y], to: [b.x, b.y] });
+              }
+              state.tracked.set(el, b);
+            }
+          }
+          for (var key in landmarks) {
+            if (state.firsts[key] == null && document.querySelector(landmarks[key])) {
+              state.firsts[key] = Math.round(now);
+            }
+          }
+          if (now < stop) setTimeout(frame, 8); else state.finished = true;
+        }
+        setTimeout(frame, 0);
+        return true;
+      })()`);
+      if (installed) return true;
+    } catch {
+      // the new document is not answering yet
+    }
+    await sleep(15);
+  }
+  return false;
+}
+
+const BOOT_LANDMARKS = {
+  homePage: ".home-page",
+  diskCard: ".disk-volume",
+  diskCapacity: ".disk-primary-capacity",
+  diskBreakdown: ".disk-usage-types",
+  diskHealth: ".disk-health-chip",
+  recentRow: ".home-recent .recent-row",
+  dropHint: ".home-drop-hint",
+};
+
+function collapseShifts(shifts) {
+  const byElement = new Map();
+  for (const shift of shifts) {
+    const entry = byElement.get(shift.el);
+    if (entry) {
+      entry.count += 1;
+      entry.last = shift.at;
+      entry.to = shift.to;
+    } else {
+      byElement.set(shift.el, {
+        ...shift,
+        first: shift.at,
+        last: shift.at,
+        count: 1,
+      });
+    }
+  }
+  return [...byElement.values()]
+    .sort((a, b) => a.first - b.first)
+    .slice(0, 25)
+    .map(({ el, first, last, count, from, to }) => ({
+      el,
+      first,
+      last,
+      count,
+      from,
+      to,
+    }));
+}
+
+export async function bootSuite(page) {
+  const checks = [];
+  await goRoute(page, "#/", ".home-page");
+
+  const watchMs = 4000;
+  const installed = await installShiftSampler(page, watchMs);
+  await sleep(watchMs + 600);
+  const result = installed
+    ? await page.evaluate(`(function(){
+        var s = window.__bootShift;
+        return s ? {
+          installedAt: s.installedAt,
+          mountedBeforeInstall: s.mountedBeforeInstall,
+          frames: s.frames,
+          finished: s.finished,
+          firsts: s.firsts,
+          shifts: s.shifts
+        } : null;
+      })()`)
+    : null;
+  const shifts = result ? collapseShifts(result.shifts) : [];
+  checks.push(
+    check(
+      "boot.sampler-early",
+      !!result && !result.mountedBeforeInstall && result.finished,
+      {
+        phase: 5,
+        expected:
+          "the layout sampler runs from before the first React mount of a cold reload",
+        actual: result && {
+          installedAt: result.installedAt,
+          mountedBeforeInstall: result.mountedBeforeInstall,
+          frames: result.frames,
+        },
+        selector: "#root",
+        target: "scripts/ui/probe/suites.mjs",
+      },
+    ),
+    check("boot.home-no-layout-shift", !!result && shifts.length === 0, {
+      phase: 5,
+      expected:
+        "nothing on Home moves after it is first laid out on a cold reload: late data fills reserved space",
+      actual: { landmarks: result?.firsts, shifts },
+      selector: ".home-page",
+      target: "src/features/home/HomePage.tsx",
+    }),
+  );
+
+  // The scan page's code is fetched while the app is idle, so starting a scan
+  // goes straight to its results instead of lingering on Home.
+  await sleep(400);
+  const scanChunk = await page.evaluate(`(function(){
+    return performance.getEntriesByType('resource')
+      .map(function(entry){ return entry.name; })
+      .filter(function(name){ return /features\\/scan\\/ScanPage|ScanPage[-.]/.test(name); })
+      .length > 0;
+  })()`);
+  checks.push(
+    check("boot.scan-page-preloaded", scanChunk, {
+      phase: 5,
+      expected:
+        "the Scan page chunk has loaded by the time Home is idle after a cold boot",
+      actual: scanChunk,
+      selector: "performance resource entries",
+      target: "src/lib/routeChunks.ts",
+    }),
+  );
+
+  const fixture = fixtureDir;
+  const timing = await page.evaluate(`(function(){
+    return new Promise(function(resolve){
+      var state = window.__DUSTBUNNY_E2E__;
+      if (!state || !state.simulateDrop) { resolve({ available: false }); return; }
+      var started = performance.now();
+      var homeStatus = false;
+      var settled = false;
+      var observer = new MutationObserver(function(){
+        if (document.querySelector('.home-page [role="status"]:not(.sr-only)')) homeStatus = true;
+        if (document.querySelector('.scan-page')) settle();
+      });
+      function settle(timedOut) {
+        if (settled) return;
+        settled = true;
+        observer.disconnect();
+        resolve({
+          available: true,
+          ms: Math.round(performance.now() - started),
+          homeStatus: homeStatus,
+          timedOut: !!timedOut,
+          hash: location.hash
+        });
+      }
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      state.simulateDrop([${JSON.stringify(fixture)}]);
+      window.setTimeout(function(){ settle(true); }, 6000);
+    });
+  })()`);
+  checks.push(
+    check(
+      "boot.scan-start-direct",
+      timing.available &&
+        !timing.timedOut &&
+        !timing.homeStatus &&
+        timing.ms <= 500,
+      {
+        phase: 5,
+        expected:
+          "a started scan opens its page within 500 ms, and Home never shows a scanning state on the way",
+        actual: timing,
+        selector: ".scan-page",
+        target: "src/features/scan/useStartScan.ts",
+      },
+    ),
+  );
+  await goRoute(page, "#/", ".home-page").catch(() => {});
+  const started = /#\/scan\/([^?/]+)/.exec(timing.hash || "")?.[1];
+  if (started) {
+    // The seed sits just under the app's record retention; keep it there.
+    const until = Date.now() + 10_000;
+    while (Date.now() < until) {
+      const removed = await appCommand(page, "history_delete", {
+        scanId: started,
+      }).then(
+        () => true,
+        () => false,
+      );
+      if (removed) break;
+      await sleep(300);
+    }
+  }
+  return checks;
+}
+
 export const SUITES = {
+  boot: bootSuite,
   shell: shellSuite,
   interactions: interactionsSuite,
   a11y: a11ySuite,
