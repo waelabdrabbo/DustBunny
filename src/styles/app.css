@@ -104,9 +104,9 @@
   --fs-meta: 12px;
   --fs-body: 13px;
   --fs-read: 14px;
-  --fs-card: 16px;
-  --fs-toolbar-title: 17px;
-  --fs-section: 19px;
+  --fs-card: 15px;
+  --fs-section: 16px;
+  --fs-heading: 17px;
   --fs-title: 24px;
   --fs-figure: 32px;
   --fw-regular: 400;
@@ -393,7 +393,7 @@ html[data-platform="macos"] .scan-head-top {
 }
 
 html[data-platform="macos"] :is(.page-head, .scan-head) .display-title {
-  font-size: var(--fs-toolbar-title);
+  font-size: var(--fs-heading);
   letter-spacing: -0.01em;
 }
 
@@ -2453,8 +2453,8 @@ input[type="radio"]:active:not(:disabled) {
 
 .dialog-title {
   font-family: var(--font-display);
-  font-size: var(--fs-title);
-  letter-spacing: -0.035em;
+  font-size: var(--fs-heading);
+  letter-spacing: -0.02em;
 }
 
 .dialog-desc {
@@ -4768,7 +4768,7 @@ input[type="radio"]:active:not(:disabled) {
 .help-dialog-title {
   padding-inline: var(--space-2-5);
   font-family: var(--font-display);
-  font-size: var(--fs-section);
+  font-size: var(--fs-heading);
   letter-spacing: -0.02em;
 }
 
@@ -7118,9 +7118,7 @@ button.chip:hover:not(:disabled) svg {
 }
 
 .cleanup-result-dialog .dialog-title {
-  font-size: var(--fs-section);
   line-height: 1.25;
-  letter-spacing: -0.025em;
 }
 
 .cleanup-result-dialog .dialog-desc {

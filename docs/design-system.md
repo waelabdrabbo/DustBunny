@@ -28,9 +28,9 @@ the tokens in this file — components consume semantic names, never raw hex.
    suggestion chips, segmented controls, compact selects, search fields, the rail search
    launcher and rail links round; a collapsed rail draws its launcher and links as circles.
    Nothing in between.
-6. **Type does the hierarchy.** Two or three sizes carry a screen: a 32px page title, 13–14px
-   body, 12px meta. Weights stop at 600. No uppercase tracked labels, no eyebrow above a
-   heading.
+6. **Type does the hierarchy.** Two or three sizes carry a screen: a 17px page or dialog title
+   (`--fs-heading`; a page title off macOS is 21–24px), 16px section headings, 13–14px body,
+   12px meta. Weights stop at 600. No uppercase tracked labels, no eyebrow above a heading.
 
 ## Tokens
 
@@ -52,7 +52,7 @@ for the values. The roles:
 | Radius       | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-pill`                                                   | 6 / 10 / 14 / 16 / round                                                                                                                                    |
 | Control size | `--control-sm`, `--control-md`, `--control-lg`, `--control-icon`, `--control-icon-sm`                                         | 28 / 32 / 36 / 32 / 28                                                                                                                                      |
 | Shadow       | `--shadow-card`, `--shadow-raised`, `--shadow-head`, `--shadow-control`, `--shadow-thumb`, `--shadow-soft`, `--shadow-dialog` | A resting surface, a lifted card, a scrolled page head, the primary pill, a switch thumb, a menu/tooltip/popover, a dialog. All are two-layer and low-alpha |
-| Type         | `--fs-micro` … `--fs-title`                                                                                                   | 11 / 12 / 13 / 14 / 16 / 19 / 24 / 32                                                                                                                       |
+| Type         | `--fs-micro` … `--fs-title`                                                                                                   | 11 / 12 / 13 / 14 / 15 / 16 / 17 / 24 / 32                                                                                                                  |
 
 Dark and light declare the same token set; `src/styles/theme.test.ts` fails a theme that
 drops one or breaks the contrast floors (7:1 for body text, 4.5:1 for meta and status text,
