@@ -48,6 +48,8 @@ interface AppUiState {
   cleanupScanId: string | null;
   projectArtifactsRoots: string[] | null;
   reconnectOrigin: ScanOrigin | null;
+  /** The folder the command line asked to scan, until the home page starts it. */
+  startupPath: string | null;
   /** Leftovers the OS smart-delete found, shown in the Apps leftovers view. */
   appsLeftoversNotice: { app: string; count: number } | null;
   /** The newer version the last update check found, if any. */
@@ -75,6 +77,7 @@ interface AppUiState {
   setProjectArtifactsRoots: (roots: string[] | null) => void;
   openReconnect: (origin: ScanOrigin) => void;
   closeReconnect: () => void;
+  setStartupPath: (path: string | null) => void;
   setAppsLeftoversNotice: (notice: { app: string; count: number }) => void;
   clearAppsLeftoversNotice: () => void;
   setAvailableUpdate: (version: string | null) => void;
@@ -133,6 +136,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   cleanupScanId: null,
   projectArtifactsRoots: null,
   reconnectOrigin: null,
+  startupPath: null,
   appsLeftoversNotice: null,
   availableUpdate: localStorage.getItem(AVAILABLE_UPDATE_KEY),
   setTheme: (theme) => {
@@ -217,6 +221,7 @@ export const useAppStore = create<AppUiState>((set, get) => ({
     set({ projectArtifactsRoots }),
   openReconnect: (reconnectOrigin) => set({ reconnectOrigin }),
   closeReconnect: () => set({ reconnectOrigin: null }),
+  setStartupPath: (startupPath) => set({ startupPath }),
   setAppsLeftoversNotice: (appsLeftoversNotice) => set({ appsLeftoversNotice }),
   clearAppsLeftoversNotice: () => set({ appsLeftoversNotice: null }),
   setAvailableUpdate: (availableUpdate) => {

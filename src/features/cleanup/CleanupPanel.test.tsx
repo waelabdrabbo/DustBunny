@@ -47,6 +47,7 @@ const apiMock = vi.hoisted(() => ({
   trashOverview: vi.fn(),
   mediaThumbnail: vi.fn(),
   pickFolder: vi.fn(),
+  setBusy: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -77,6 +78,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       trashOverview: apiMock.trashOverview,
       mediaThumbnail: apiMock.mediaThumbnail,
       pickFolder: apiMock.pickFolder,
+      setBusy: apiMock.setBusy,
     },
   };
 });
@@ -239,6 +241,41 @@ function dResult(
   };
 }
 
+/** A cleanup scan with a duplicate category but no duplicate groups of its own. */
+function duplicateOnlyScan(scanId: string): CleanupScan {
+  return scan({
+    scan_id: scanId,
+    categories: [
+      {
+        category: "duplicates",
+        label: "Duplicate files",
+        count: 0,
+        bytes: 0,
+        safe_bytes: 0,
+      },
+    ],
+    items: [{ ...kept, scan_id: scanId }],
+  });
+}
+
+function previousScanGroup(): DuplicateGroupDetail {
+  return dGroup({
+    members: [
+      dMember({
+        node_id: 101,
+        name: "scan-a-kept.mov",
+        path: "/fixture/scan-a/kept.mov",
+        kept: true,
+      }),
+      dMember({
+        node_id: 102,
+        name: "scan-a-copy.mov",
+        path: "/fixture/scan-a/copy.mov",
+      }),
+    ],
+  });
+}
+
 /** A cleanup scan whose duplicate groups only exist in the rich result. */
 function richScan(): CleanupScan {
   return scan({
@@ -288,18 +325,23 @@ const plan: CleanupPlan = {
 
 let progressHandler: ((event: DuplicateProgressEvent) => void) | null = null;
 
-function renderPanel() {
+function panelTree(scanId: string, client: QueryClient) {
+  return (
+    <QueryClientProvider client={client}>
+      <FeedbackProvider>
+        <CleanupPanel scanId={scanId} />
+        <ConfirmDialog />
+      </FeedbackProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderPanel(scanId = "scan-1") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={client}>
-      <FeedbackProvider>
-        <CleanupPanel scanId="scan-1" />
-        <ConfirmDialog />
-      </FeedbackProvider>
-    </QueryClientProvider>,
-  );
+  const view = render(panelTree(scanId, client));
+  return { view, client };
 }
 
 describe("CleanupPanel", () => {
@@ -347,6 +389,7 @@ describe("CleanupPanel", () => {
     });
     apiMock.settingsGet.mockResolvedValue(settings);
     apiMock.settingsSet.mockResolvedValue(settings);
+    apiMock.setBusy.mockResolvedValue(undefined);
     apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesApplyRule.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesCancel.mockResolvedValue(undefined);
@@ -1371,6 +1414,90 @@ describe("CleanupPanel", () => {
     expect(alert).toHaveTextContent("Could not evict cloud copies");
     expect(alert).toHaveTextContent("eviction failed");
   });
+
+  it("drops the previous scan's duplicate groups when another scan opens", async () => {
+    apiMock.cleanupScan.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === "scan-a"
+          ? scan({ scan_id: "scan-a" })
+          : duplicateOnlyScan("scan-b"),
+      ),
+    );
+    apiMock.duplicatesScan.mockResolvedValue(
+      dResult([previousScanGroup()], { scan_id: "scan-a" }),
+    );
+
+    const { view, client } = renderPanel("scan-a");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: /scan-a-kept\.mov.*2 copies/,
+      }),
+    ).toBeInTheDocument();
+
+    view.rerender(panelTree("scan-b", client));
+    await screen.findByRole("button", { name: /Duplicate files/ });
+
+    expect(
+      screen.queryByRole("button", {
+        name: /scan-a-kept\.mov.*2 copies/,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ignores a duplicate result from the previous scan that resolves after the switch", async () => {
+    apiMock.cleanupScan.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === "scan-a"
+          ? scan({ scan_id: "scan-a" })
+          : duplicateOnlyScan("scan-b"),
+      ),
+    );
+    let finish: ((value: DuplicateScanResult) => void) | undefined;
+    apiMock.duplicatesScan.mockImplementationOnce(
+      () =>
+        new Promise<DuplicateScanResult>((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    const { view, client } = renderPanel("scan-a");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
+    await waitFor(() =>
+      expect(apiMock.duplicatesScan).toHaveBeenCalledWith(
+        "scan-a",
+        false,
+        "oldest",
+        null,
+      ),
+    );
+
+    view.rerender(panelTree("scan-b", client));
+    await waitFor(() =>
+      expect(apiMock.cleanupScan).toHaveBeenCalledWith("scan-b"),
+    );
+    await screen.findByRole("button", { name: /Duplicate files/ });
+
+    await act(async () => {
+      finish?.(dResult([previousScanGroup()], { scan_id: "scan-a" }));
+    });
+
+    expect(
+      screen.queryByRole("button", {
+        name: /scan-a-kept\.mov.*2 copies/,
+      }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("CleanupPanel result", () => {
@@ -1584,5 +1711,27 @@ describe("CleanupPanel result", () => {
     expect(
       screen.getByText("Select at least one item to review."),
     ).toBeInTheDocument();
+  });
+
+  it("releases only its own quit guard hold when it unmounts", async () => {
+    const holders = new Set<string>(["debloat"]);
+    apiMock.setBusy.mockClear();
+    apiMock.setBusy.mockImplementation(async (key: string, busy: boolean) => {
+      if (busy) holders.add(key);
+      else holders.delete(key);
+    });
+
+    const { view } = renderPanel();
+    await waitFor(() =>
+      expect(apiMock.setBusy).toHaveBeenCalledWith("cleanup", false),
+    );
+    view.unmount();
+
+    expect(apiMock.setBusy).toHaveBeenCalledWith("cleanup", false);
+    expect(
+      holders.has("debloat"),
+      "unmounting Cleanup must leave another page's hold alone",
+    ).toBe(true);
+    expect(holders.has("cleanup")).toBe(false);
   });
 });

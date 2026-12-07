@@ -52,18 +52,22 @@ export interface AppInfo {
   home_dir: string | null;
   /** Well-known folders that exist on this machine, for one-click scans. */
   common_dirs: CommonDir[];
-  startup_scan: string | null;
-  startup_path: string | null;
-  startup_tab: string | null;
-  startup_search: boolean;
-  startup_search_query: string | null;
-  startup_route: string | null;
   snapshot_count: number;
   snapshot_bytes: number;
   platform: string;
   arch: string;
   debug: boolean;
   window_material: string;
+}
+
+/** What the command line asked this launch to do, handed out once. */
+export interface StartupLaunch {
+  scan: string | null;
+  path: string | null;
+  tab: string | null;
+  search: boolean;
+  search_query: string | null;
+  route: string | null;
 }
 
 /** One macOS-protected location the access probe could or could not read. */

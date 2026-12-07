@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { WarningIcon } from "@phosphor-icons/react";
@@ -90,6 +90,7 @@ export default function ReclaimDialog({
   const [canceling, setCanceling] = useState(false);
   const [progress, setProgress] = useState<ReclaimProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const opId = useRef<string | null>(null);
   const rowsKey = useMemo(() => rows.map((row) => row.id).join(","), [rows]);
 
   const volumesQuery = useQuery({
@@ -124,6 +125,7 @@ export default function ReclaimDialog({
 
   useEffect(() => {
     if (!open) return;
+    opId.current = null;
     setDestDir("");
     setArchivePath("");
     setTrashOriginals(true);
@@ -134,35 +136,51 @@ export default function ReclaimDialog({
 
   useEffect(() => {
     if (!open) return;
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     void onReclaimProgress((event) => {
+      if (disposed) return;
+      if (opId.current === null) opId.current = event.op_id;
+      else if (opId.current !== event.op_id) return;
       setProgress(event);
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [open]);
 
   const chooseOffloadFolder = async () => {
-    const picked = await api.pickFolder(t("reclaim.chooseOffloadFolder"));
-    if (picked) {
-      setDestDir(picked);
-      setError(null);
+    try {
+      const picked = await api.pickFolder(t("reclaim.chooseOffloadFolder"));
+      if (picked) {
+        setDestDir(picked);
+        setError(null);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
   const chooseArchiveDest = async () => {
-    const ext = archiveFormat === "zip" ? "zip" : "zst";
-    const picked = await api.pickSaveFile(
-      t("reclaim.chooseArchiveFile"),
-      defaultArchiveName(rows, archiveFormat),
-      ext,
-    );
-    if (picked) {
-      setArchivePath(picked);
-      setError(null);
+    try {
+      const ext = archiveFormat === "zip" ? "zip" : "zst";
+      const picked = await api.pickSaveFile(
+        t("reclaim.chooseArchiveFile"),
+        defaultArchiveName(rows, archiveFormat),
+        ext,
+      );
+      if (picked) {
+        setArchivePath(picked);
+        setError(null);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -170,6 +188,7 @@ export default function ReclaimDialog({
     if (readOnly || rows.length === 0 || running) return;
     setRunning(true);
     setError(null);
+    opId.current = null;
     setProgress(null);
     const nodeIds = rows.map((r) => r.id);
     try {
@@ -196,7 +215,10 @@ export default function ReclaimDialog({
   const cancelRunning = () => {
     if (!progress?.op_id || canceling) return;
     setCanceling(true);
-    void api.reclaimCancel(progress.op_id);
+    void api.reclaimCancel(progress.op_id).catch((err) => {
+      setCanceling(false);
+      setError(errorMessage(err));
+    });
   };
 
   const canSubmit =

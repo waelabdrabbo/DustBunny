@@ -438,10 +438,10 @@ function AppReviewDialog({
   const executeMutation = useMutation({
     mutationFn: () => api.appsExecute(plan!.token, deleteMode, true),
     onMutate: () => {
-      void api.setBusy?.(true)?.catch(() => {});
+      void api.setBusy?.("apps-execute", true)?.catch(() => {});
     },
     onSettled: () => {
-      void api.setBusy?.(false)?.catch(() => {});
+      void api.setBusy?.("apps-execute", false)?.catch(() => {});
     },
     onSuccess: (result) => {
       const uninstall = request?.mode !== "reset";
@@ -470,10 +470,10 @@ function AppReviewDialog({
     mutationFn: () => api.appsUninstallCask(request!.app.id),
     onMutate: () => {
       setExecuteError(null);
-      void api.setBusy?.(true)?.catch(() => {});
+      void api.setBusy?.("apps-cask", true)?.catch(() => {});
     },
     onSettled: () => {
-      void api.setBusy?.(false)?.catch(() => {});
+      void api.setBusy?.("apps-cask", false)?.catch(() => {});
     },
     onSuccess: () => {
       if (request) onCompleted(request.app.id);
@@ -1579,10 +1579,10 @@ function AppsContent() {
       };
     },
     onMutate: () => {
-      void api.setBusy?.(true)?.catch(() => {});
+      void api.setBusy?.("apps-batch", true)?.catch(() => {});
     },
     onSettled: () => {
-      void api.setBusy?.(false)?.catch(() => {});
+      void api.setBusy?.("apps-batch", false)?.catch(() => {});
     },
     onSuccess: (summary, { targets }) => {
       setBatchReviewOpen(false);

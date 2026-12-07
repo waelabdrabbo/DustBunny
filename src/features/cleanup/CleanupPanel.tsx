@@ -346,6 +346,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
     useState<DuplicateProgressEvent | null>(null);
   const adoptedCachedDuplicates = useRef<string | null>(null);
   const duplicateRun = useRef(0);
+  const scanIdRef = useRef(scanId);
   const cancelingDuplicateScan = useRef(false);
   const seededDuplicates = useRef(false);
   const initialDuplicateScan = useRef<string | null>(null);
@@ -900,6 +901,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   });
 
   const adoptDuplicateResult = useCallback((next: DuplicateScanResult) => {
+    if (next.scan_id !== scanIdRef.current) return;
     const previous = effectiveDuplicateRef.current;
     const idsOf = (value: DuplicateScanResult | null) =>
       new Set(
@@ -1222,6 +1224,20 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   });
 
   useEffect(() => {
+    scanIdRef.current = scanId;
+    duplicateRun.current += 1;
+    cancelingDuplicateScan.current = false;
+    adoptedCachedDuplicates.current = null;
+    setSelected(new Set());
+    setDuplicateData(null);
+    setDuplicateBusy(null);
+    setCancelingDuplicates(false);
+    setDuplicatesRequested(false);
+    setDuplicateProgress(null);
+    setDuplicateError(null);
+  }, [scanId]);
+
+  useEffect(() => {
     const cached = cachedDuplicates.data;
     if (!cached || adoptedCachedDuplicates.current === scanId) return;
     adoptedCachedDuplicates.current = scanId;
@@ -1498,7 +1514,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   });
 
   useEffect(() => {
-    void api.setBusy(execute.isPending).catch(() => {});
+    void api.setBusy("cleanup", execute.isPending).catch(() => {});
   }, [execute.isPending]);
 
   const [trashProgress, setTrashProgress] =
@@ -1525,7 +1541,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
 
   useEffect(
     () => () => {
-      void api.setBusy(false).catch(() => {});
+      void api.setBusy("cleanup", false).catch(() => {});
     },
     [],
   );

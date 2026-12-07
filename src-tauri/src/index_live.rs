@@ -254,6 +254,7 @@ pub fn start(app: AppHandle) {
         return;
     }
     let config = live::config_from_roots(&meta.roots, meta.options.clone());
+    let generation = state.index_live_generation.begin();
     let stop_flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut slot) = state.index_live_stop.lock() {
         *slot = Some(Arc::clone(&stop_flag));
@@ -263,10 +264,13 @@ pub fn start(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("dustbunny-index-live".to_owned())
         .spawn(move || {
-            if let Err(err) = run(app_handle.clone(), config, thread_stop) {
+            if let Err(err) = run(app_handle.clone(), config, thread_stop, generation) {
                 tracing::warn!(?err, "Dust Index live watcher stopped");
                 let state = app_handle.state::<AppState>();
-                if state.index_status().state == "ready" && state.settings().index_auto_sync {
+                if state.index_live_generation.is_current(generation)
+                    && state.index_status().state == "ready"
+                    && state.settings().index_auto_sync
+                {
                     set_live_state(&app_handle, &state, "out_of_sync");
                 }
             }
@@ -279,15 +283,22 @@ pub fn start(app: AppHandle) {
         }
         Err(err) => {
             tracing::warn!(?err, "cannot spawn Dust Index live watcher");
-            if let Ok(mut slot) = state.index_live_stop.lock() {
-                *slot = None;
+            if state.index_live_generation.is_current(generation) {
+                if let Ok(mut slot) = state.index_live_stop.lock() {
+                    *slot = None;
+                }
+                set_live_state(&app, &state, "out_of_sync");
             }
-            set_live_state(&app, &state, "out_of_sync");
         }
     }
 }
 
-fn run(app: AppHandle, config: LiveConfig, stop: Arc<AtomicBool>) -> Result<(), Error> {
+fn run(
+    app: AppHandle,
+    config: LiveConfig,
+    stop: Arc<AtomicBool>,
+    generation: u64,
+) -> Result<(), Error> {
     let events: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
     let watcher_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let (tx, rx) = bounded(1);
@@ -322,7 +333,9 @@ fn run(app: AppHandle, config: LiveConfig, stop: Arc<AtomicBool>) -> Result<(), 
 
     {
         let state = app.state::<AppState>();
-        if state.index_status().state == "ready" {
+        if state.index_live_generation.is_current(generation)
+            && state.index_status().state == "ready"
+        {
             set_live_state(&app, &state, "watching");
         }
     }
@@ -449,6 +462,9 @@ fn run(app: AppHandle, config: LiveConfig, stop: Arc<AtomicBool>) -> Result<(), 
 
     drop(watcher);
     let state = app.state::<AppState>();
+    if !state.index_live_generation.is_current(generation) {
+        return Ok(());
+    }
     if state.index_dirty.load(Ordering::Acquire)
         && state.index_status().state == "ready"
         && !state.index_busy.load(Ordering::Acquire)

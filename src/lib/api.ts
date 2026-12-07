@@ -48,6 +48,8 @@ function listenEvent<T>(
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  startupConsume: () =>
+    invoke<import("./types").StartupLaunch>("startup_consume"),
   accessStatus: () => invoke<AccessStatus>("access_status"),
   openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   relaunch: () => invoke<void>("app_relaunch"),
@@ -560,7 +562,8 @@ export const api = {
   revealPath: (path: string) => invoke<void>("path_reveal", { path }),
   quickLook: (paths: string[], index: number) =>
     invoke<void>("quick_look", { paths, index }),
-  setBusy: (busy: boolean) => invoke<void>("set_busy", { busy }),
+  setBusy: (key: string, busy: boolean) =>
+    invoke<void>("set_busy", { key, busy }),
   quitNow: () => invoke<void>("quit_now"),
   openTrash: () => invoke<void>("trash_open"),
   trashInfo: () => invoke<import("./types").TrashInfo>("trash_info"),
@@ -784,6 +787,24 @@ export function onVolumesChanged(
 ): Promise<() => void> {
   return listenEvent<import("./types").VolumeChanges>(
     "volumes-changed",
+    handler,
+  );
+}
+
+export function onAutomationRuleRan(
+  handler: (event: import("./types").HygieneRuleRunResult) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").HygieneRuleRunResult>(
+    "automation-rule-ran",
+    handler,
+  );
+}
+
+export function onScheduledScanFinished(
+  handler: (event: import("./types").SnapshotMeta) => void,
+): Promise<() => void> {
+  return listenEvent<import("./types").SnapshotMeta>(
+    "scheduled-scan-finished",
     handler,
   );
 }

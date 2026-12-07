@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import type { VolumeInfo } from "@/lib/types";
+import type { ReclaimProgress, ReclaimResult, VolumeInfo } from "@/lib/types";
 import ReclaimDialog, {
   type ReclaimDialogMode,
   type ReclaimTargetRow,
@@ -17,6 +17,8 @@ const feed = vi.hoisted(() => ({
   pickSaveFile: vi.fn(),
   reclaimOffload: vi.fn(),
   reclaimArchive: vi.fn(),
+  reclaimCancel: vi.fn(),
+  onReclaimProgress: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -24,7 +26,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => true,
-    onReclaimProgress: async () => () => {},
+    onReclaimProgress: feed.onReclaimProgress,
     api: {
       ...actual.api,
       volumes: async () => feed.volumes,
@@ -32,6 +34,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       pickSaveFile: feed.pickSaveFile,
       reclaimOffload: feed.reclaimOffload,
       reclaimArchive: feed.reclaimArchive,
+      reclaimCancel: feed.reclaimCancel,
     },
   };
 });
@@ -44,16 +47,25 @@ const sampleRow: ReclaimTargetRow = {
   allocated: 20 * GB,
 };
 
-function renderDialog(mode: ReclaimDialogMode, readOnly = false) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const onOpenChange = vi.fn();
-  const onCompleted = vi.fn();
-  render(
+function dialogTree({
+  client,
+  mode,
+  open = true,
+  readOnly = false,
+  onOpenChange = vi.fn(),
+  onCompleted = vi.fn(),
+}: {
+  client: QueryClient;
+  mode: ReclaimDialogMode;
+  open?: boolean;
+  readOnly?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onCompleted?: (result: ReclaimResult) => void;
+}) {
+  return (
     <QueryClientProvider client={client}>
       <ReclaimDialog
-        open
+        open={open}
         onOpenChange={onOpenChange}
         mode={mode}
         scanId="scan-1"
@@ -61,9 +73,51 @@ function renderDialog(mode: ReclaimDialogMode, readOnly = false) {
         readOnly={readOnly}
         onCompleted={onCompleted}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onOpenChange, onCompleted };
+}
+
+function renderDialog(mode: ReclaimDialogMode, readOnly = false) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const onOpenChange = vi.fn();
+  const onCompleted = vi.fn();
+  const view = render(
+    dialogTree({ client, mode, readOnly, onOpenChange, onCompleted }),
+  );
+  return { onOpenChange, onCompleted, client, view };
+}
+
+function progress(overrides: Partial<ReclaimProgress> = {}): ReclaimProgress {
+  return {
+    op_id: "op-1",
+    kind: "archive",
+    current_path: "/Users/me/Movies/BigVideoProject/file.bin",
+    files_done: 1,
+    files_total: 10,
+    bytes_done: GB,
+    bytes_total: 10 * GB,
+    finished: false,
+    canceled: false,
+    ...overrides,
+  };
+}
+
+async function startArchiveRun() {
+  feed.pickSaveFile.mockResolvedValue("/Users/me/Movies/archive.tar.zst");
+  feed.reclaimArchive.mockReturnValue(new Promise<ReclaimResult>(() => {}));
+  const rendered = renderDialog("archive");
+  await userEvent.click(screen.getByRole("button", { name: "Choose file…" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Create archive" }),
+    ).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Create archive" }));
+  await screen.findByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(feed.reclaimArchive).toHaveBeenCalled());
+  return rendered;
 }
 
 describe("ReclaimDialog", () => {
@@ -73,6 +127,9 @@ describe("ReclaimDialog", () => {
     feed.pickSaveFile.mockReset();
     feed.reclaimOffload.mockReset();
     feed.reclaimArchive.mockReset();
+    feed.reclaimCancel.mockReset();
+    feed.onReclaimProgress.mockReset();
+    feed.onReclaimProgress.mockResolvedValue(() => {});
     feed.volumes = [
       {
         id: "ext-small",
@@ -229,5 +286,99 @@ describe("ReclaimDialog", () => {
     expect(
       screen.getByRole("button", { name: "Create archive" }),
     ).toBeDisabled();
+  });
+
+  it("releases a progress subscription that resolves after the dialog closes", async () => {
+    const unlisten = vi.fn();
+    let resolveListener: ((fn: () => void) => void) | undefined;
+    let handleProgress: ((event: ReclaimProgress) => void) | undefined;
+    feed.onReclaimProgress.mockImplementationOnce(
+      (handler: (event: ReclaimProgress) => void) =>
+        new Promise<() => void>((resolve) => {
+          handleProgress = handler;
+          resolveListener = resolve;
+        }),
+    );
+
+    const { client, view } = await startArchiveRun();
+
+    view.rerender(dialogTree({ client, mode: "archive", open: false }));
+    resolveListener?.(unlisten);
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1));
+
+    view.rerender(dialogTree({ client, mode: "archive", open: true }));
+    act(() => {
+      handleProgress?.(
+        progress({ op_id: "op-stale", current_path: "/stale/file.bin" }),
+      );
+    });
+    expect(screen.queryByText("/stale/file.bin")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("ignores progress from an operation other than the running one", async () => {
+    let handleProgress: ((event: ReclaimProgress) => void) | undefined;
+    feed.onReclaimProgress.mockImplementation(
+      async (handler: (event: ReclaimProgress) => void) => {
+        handleProgress = handler;
+        return () => {};
+      },
+    );
+
+    await startArchiveRun();
+    await waitFor(() => expect(handleProgress).toBeDefined());
+
+    act(() => {
+      handleProgress?.(progress({ op_id: "op-1" }));
+    });
+    expect(
+      await screen.findByText("/Users/me/Movies/BigVideoProject/file.bin"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      handleProgress?.(
+        progress({ op_id: "op-2", current_path: "/other/file.bin" }),
+      );
+    });
+    expect(screen.queryByText("/other/file.bin")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("/Users/me/Movies/BigVideoProject/file.bin"),
+    ).toBeInTheDocument();
+  });
+
+  it("clears the canceling state and reports a failed cancel", async () => {
+    let handleProgress: ((event: ReclaimProgress) => void) | undefined;
+    feed.onReclaimProgress.mockImplementation(
+      async (handler: (event: ReclaimProgress) => void) => {
+        handleProgress = handler;
+        return () => {};
+      },
+    );
+    feed.reclaimCancel.mockRejectedValue(new Error("cancel failed"));
+
+    await startArchiveRun();
+    await waitFor(() => expect(handleProgress).toBeDefined());
+    act(() => {
+      handleProgress?.(progress());
+    });
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toBeEnabled());
+    await userEvent.click(cancel);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("cancel failed");
+    expect(cancel).not.toHaveAttribute("aria-busy");
+    expect(cancel).toBeEnabled();
+  });
+
+  it("reports a failed folder picker in the dialog error slot", async () => {
+    feed.pickFolder.mockRejectedValue(new Error("picker failed"));
+
+    renderDialog("offload");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Choose folder…" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("picker failed");
   });
 });

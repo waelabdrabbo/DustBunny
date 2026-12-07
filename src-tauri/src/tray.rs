@@ -228,7 +228,7 @@ fn emit_tray_action(app: &AppHandle, action: &str) {
 /// in-app Quit command does.
 fn quit(app: &AppHandle) {
     crate::mark_quitting();
-    let _ = commands::set_busy(false);
+    commands::clear_busy();
     index_live::shutdown(&app.state::<AppState>());
     app.exit(0);
 }

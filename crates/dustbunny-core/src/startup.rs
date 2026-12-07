@@ -1,6 +1,7 @@
 //! Cross-platform startup items, login agents, and orphaned background service
 //! discovery, toggling, and safe orphan cleanup.
 
+use crate::apps::shell_single_quote;
 use crate::cleanup::{
     CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel, trash_paths,
     validate_path_for_cleanup_with_protected,
@@ -1262,6 +1263,27 @@ fn discover_linux_startup_items() -> Vec<StartupItem> {
     })
 }
 
+/// The `launchctl` command an administrator script runs for `target`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn launchctl_command(verb: &str, target: &str) -> String {
+    format!("/bin/launchctl {verb} {}", shell_single_quote(target))
+}
+
+/// Escape text for the body of a double-quoted AppleScript string.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn escape_apple_script_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Quote a shell command for an administrator `do shell script` line.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn administrator_shell_script(command: &str) -> String {
+    format!(
+        "do shell script \"{}\" with administrator privileges",
+        escape_apple_script_string(command)
+    )
+}
+
 fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
     match item.kind {
         StartupKind::MacLaunchAgent | StartupKind::MacLaunchDaemon => {
@@ -1277,10 +1299,8 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                 let target = format!("{domain}/{}", item.label);
                 let verb = if enabled { "enable" } else { "disable" };
                 if item.requires_admin {
-                    let script = format!(
-                        "do shell script \"/bin/launchctl {verb} '{}'\" with administrator privileges",
-                        target.replace('\'', "'\\''")
-                    );
+                    let command = launchctl_command(verb, &target);
+                    let script = administrator_shell_script(&command);
                     let out = Command::new("/usr/bin/osascript")
                         .args(["-e", &script])
                         .output()?;
@@ -1615,5 +1635,95 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn administrator_script_body(script: &str) -> &str {
+        script
+            .strip_prefix("do shell script \"")
+            .and_then(|rest| rest.strip_suffix("\" with administrator privileges"))
+            .expect("an administrator do shell script line")
+    }
+
+    fn decode_apple_script_body(body: &str) -> String {
+        let mut decoded = String::with_capacity(body.len());
+        let mut chars = body.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    decoded.push(next);
+                }
+            } else {
+                decoded.push(ch);
+            }
+        }
+        decoded
+    }
+
+    fn assert_single_apple_script_string(body: &str) {
+        let mut backslashes = 0usize;
+        for ch in body.chars() {
+            match ch {
+                '\\' => backslashes += 1,
+                '"' => {
+                    assert_eq!(
+                        backslashes % 2,
+                        1,
+                        "an unescaped double quote ends the AppleScript string: {body}"
+                    );
+                    backslashes = 0;
+                }
+                _ => backslashes = 0,
+            }
+        }
+    }
+
+    #[test]
+    fn administrator_script_keeps_an_apple_script_label_inside_the_string() {
+        let label = "evil\" & (do shell script \"touch /tmp/pwn\") & \"";
+        let target = format!("gui/501/{label}");
+        let command = launchctl_command("enable", &target);
+        let script = administrator_shell_script(&command);
+        let body = administrator_script_body(&script);
+        assert_single_apple_script_string(body);
+        assert_eq!(decode_apple_script_body(body), command);
+    }
+
+    #[test]
+    fn administrator_script_doubles_backslashes_in_a_target() {
+        let target = "gui/501/com.example\\helper";
+        let command = launchctl_command("enable", target);
+        let script = administrator_shell_script(&command);
+        let body = administrator_script_body(&script);
+        assert!(
+            body.contains(r"com.example\\helper"),
+            "backslash not doubled in the AppleScript string: {body}"
+        );
+        assert_eq!(decode_apple_script_body(body), command);
+    }
+
+    #[test]
+    fn administrator_script_quotes_a_launchctl_target() {
+        let target = "gui/501/com.example.helper";
+        let command = launchctl_command("enable", target);
+        let script = administrator_shell_script(&command);
+        assert_eq!(
+            script,
+            "do shell script \"/bin/launchctl enable 'gui/501/com.example.helper'\" \
+             with administrator privileges"
+        );
+    }
+
+    #[test]
+    fn shell_quoting_handles_a_single_quote_in_the_target() {
+        assert_eq!(shell_single_quote("gui/501/it's"), r"'gui/501/it'\''s'");
+        let target = "gui/501/it's";
+        let command = launchctl_command("disable", target);
+        let script = administrator_shell_script(&command);
+        let body = administrator_script_body(&script);
+        assert!(
+            body.contains(r"'gui/501/it'\\''s'"),
+            "the embedded single quote is not shell-quoted for the AppleScript string: {body}"
+        );
+        assert_eq!(decode_apple_script_body(body), command);
     }
 }

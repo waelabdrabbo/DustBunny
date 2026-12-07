@@ -27,6 +27,7 @@ import {
   signedText,
 } from "@/lib/format";
 import { useFeedback } from "@/lib/feedback";
+import { useAppStore } from "@/lib/store";
 import { useRowFeedback } from "@/lib/useRowFeedback";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import { copyPath } from "@/lib/clipboard";
@@ -111,6 +112,8 @@ export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const startupPath = useAppStore((state) => state.startupPath);
+  const [launchPath, setLaunchPath] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const info = useQuery({
     queryKey: ["appInfo"],
@@ -222,6 +225,10 @@ export default function HomePage() {
     }
   };
 
+  useEffect(() => {
+    if (startupPath) setLaunchPath(startupPath);
+  }, [startupPath]);
+
   const reveal = (scanId: string, path: string) => {
     void api.revealPath(path).catch((error) =>
       rows.report(scanId, {
@@ -231,15 +238,6 @@ export default function HomePage() {
       }),
     );
   };
-
-  useEffect(() => {
-    if (info.data?.startup_scan) {
-      const tab = info.data.startup_tab;
-      navigate(
-        `/scan/${info.data.startup_scan}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
-      );
-    }
-  }, [info.data?.startup_scan, info.data?.startup_tab, navigate]);
 
   const revealLabel = useRevealLabel();
   const { containerRef: recentRef, onKeyDown: onRecentKeyDown } =
@@ -426,9 +424,7 @@ export default function HomePage() {
         />
       ) : null}
 
-      {info.data?.startup_path ? (
-        <StartupScan path={info.data.startup_path} />
-      ) : null}
+      {launchPath ? <StartupScan path={launchPath} /> : null}
 
       {isTauri() ? (
         <div className="home-content">
@@ -1240,11 +1236,13 @@ function StartupScan({ path }: { path: string }) {
   const { notify } = useFeedback();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const setStartupPath = useAppStore((state) => state.setStartupPath);
 
   useEffect(() => {
     // Let the global scan event listeners mount before auto-starting.
     let active = true;
     const timer = window.setTimeout(() => {
+      setStartupPath(null);
       void api
         .startScan({ roots: [path], save: true })
         .then((summary) => {
@@ -1264,7 +1262,7 @@ function StartupScan({ path }: { path: string }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [navigate, notify, path, t]);
+  }, [navigate, notify, path, setStartupPath, t]);
 
   return null;
 }

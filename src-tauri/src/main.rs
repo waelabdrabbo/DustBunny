@@ -291,6 +291,7 @@ fn main() {
             commands::dev_request_close,
             commands::dev_show_window,
             commands::set_busy,
+            commands::startup_consume,
             commands::quit_now,
             commands::set_window_theme,
             commands::app_ready,

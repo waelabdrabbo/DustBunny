@@ -5,6 +5,7 @@ use crate::quick_look;
 use crate::shell_integration::{self, ShellIntegrationStatus};
 use crate::state::{
     AppState, CleanupCache, CloudConnectJob, IndexData, IndexStatus, ScanView, SshChallenge,
+    StartupLaunch,
 };
 use crate::window_chrome;
 use dustbunny_core::apps::{
@@ -45,7 +46,7 @@ use dustbunny_core::filetypes::{
     compute_ext_subtree_totals, extension_file_ids, extension_files_page, group_files_by_extension,
     summarize_extensions,
 };
-use dustbunny_core::index::{IndexStore, meta_from_outcome};
+use dustbunny_core::index::{IndexMeta, IndexStore, meta_from_outcome};
 use dustbunny_core::platform::EntryKind;
 use dustbunny_core::remote::rclone;
 use dustbunny_core::remote::ssh::{self, SshProbe, SshRequest};
@@ -77,7 +78,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
@@ -136,16 +137,6 @@ where
         .map_err(|err| ApiError::from(format!("{task} task failed: {err}")))?
 }
 
-#[derive(Clone, Debug, Default)]
-struct StartupFields {
-    scan: Option<String>,
-    path: Option<String>,
-    tab: Option<String>,
-    search: bool,
-    search_query: Option<String>,
-    route: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct AppInfo {
     pub name: String,
@@ -153,12 +144,6 @@ pub struct AppInfo {
     pub data_dir: String,
     pub home_dir: Option<String>,
     pub common_dirs: Vec<dustbunny_core::volumes::CommonDir>,
-    pub startup_scan: Option<String>,
-    pub startup_path: Option<String>,
-    pub startup_tab: Option<String>,
-    pub startup_search: bool,
-    pub startup_search_query: Option<String>,
-    pub startup_route: Option<String>,
     pub snapshot_count: usize,
     pub snapshot_bytes: u64,
     pub platform: String,
@@ -549,22 +534,13 @@ pub fn update_restart(app: AppHandle) {
 
 #[tauri::command]
 pub async fn app_info(app: AppHandle) -> AppInfo {
-    let (store, data_dir, startup) = {
+    let (store, data_dir) = {
         let state = app.state::<AppState>();
         (
             state.store.clone(),
             state.store.paths.root.display().to_string(),
-            StartupFields {
-                scan: state.startup_scan.clone(),
-                path: state.startup_path.clone(),
-                tab: state.startup_tab.clone(),
-                search: state.startup_search,
-                search_query: state.startup_search_query.clone(),
-                route: state.startup_route.clone(),
-            },
         )
     };
-    let fallback = startup.clone();
     let fallback_dir = data_dir.clone();
 
     off_thread("app info", move || {
@@ -575,12 +551,6 @@ pub async fn app_info(app: AppHandle) -> AppInfo {
             data_dir: data_dir.clone(),
             home_dir: dustbunny_core::volumes::home_dir().map(|path| path.display().to_string()),
             common_dirs: dustbunny_core::volumes::common_dirs(),
-            startup_scan: startup.scan.clone(),
-            startup_path: startup.path.clone(),
-            startup_tab: startup.tab.clone(),
-            startup_search: startup.search,
-            startup_search_query: startup.search_query.clone(),
-            startup_route: startup.route.clone(),
             snapshot_count,
             snapshot_bytes,
             platform: std::env::consts::OS.to_owned(),
@@ -598,12 +568,6 @@ pub async fn app_info(app: AppHandle) -> AppInfo {
             data_dir: fallback_dir,
             home_dir: None,
             common_dirs: Vec::new(),
-            startup_scan: fallback.scan,
-            startup_path: fallback.path,
-            startup_tab: fallback.tab,
-            startup_search: fallback.search,
-            startup_search_query: fallback.search_query,
-            startup_route: fallback.route,
             snapshot_count: 0,
             snapshot_bytes: 0,
             platform: std::env::consts::OS.to_owned(),
@@ -614,9 +578,64 @@ pub async fn app_info(app: AppHandle) -> AppInfo {
     })
 }
 
+/// What this launch was asked to do. It is handed out once, so a page that
+/// mounts again does not replay a startup scan.
+#[tauri::command]
+pub fn startup_consume(state: State<'_, AppState>) -> StartupLaunch {
+    state.take_startup()
+}
+
 #[tauri::command]
 pub fn index_status(state: State<'_, AppState>) -> IndexStatus {
     state.index_status()
+}
+
+enum IndexBuildAdoption {
+    Adopted,
+    Canceled,
+}
+
+/// Persist a finished index build and make it the readable index. A build the
+/// user cancelled first leaves the previous index in place, so a rebuild that
+/// stopped midway never replaces what search reads.
+fn adopt_index_build(
+    index_store: &IndexStore,
+    index: &Mutex<Option<Arc<IndexData>>>,
+    tree: &Arc<RwLock<Tree>>,
+    meta: &IndexMeta,
+    cancel: &AtomicBool,
+) -> dustbunny_core::Result<IndexBuildAdoption> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(IndexBuildAdoption::Canceled);
+    }
+    {
+        let guard = tree
+            .read()
+            .map_err(|_| dustbunny_core::Error::internal("index tree lock poisoned"))?;
+        index_store.save(meta, &guard)?;
+    }
+    if let Ok(mut slot) = index.lock() {
+        *slot = Some(Arc::new(IndexData {
+            tree: Arc::clone(tree),
+        }));
+    }
+    Ok(IndexBuildAdoption::Adopted)
+}
+
+/// The status of a rebuild that stopped before it replaced anything: the
+/// previous index's figures stay, and the state says why it did not change.
+fn canceled_index_status(previous: &IndexStatus) -> IndexStatus {
+    IndexStatus {
+        state: "canceled".to_owned(),
+        enabled: true,
+        built_at: previous.built_at.clone(),
+        updated_at: previous.updated_at.clone(),
+        live_state: "off".to_owned(),
+        roots: previous.roots.clone(),
+        totals: previous.totals.clone(),
+        progress: None,
+        error: None,
+    }
 }
 
 #[tauri::command]
@@ -675,14 +694,15 @@ pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResul
                 return Err(ApiError::from(err));
             }
         };
-        if let Err(err) = settings.save(&state.store.paths.settings_file) {
+        if let Err(err) = state.update_settings(|current| {
+            current.index_enabled = true;
+            current.index_roots = settings.index_roots.clone();
+        }) {
             release_busy(&state);
             return Err(ApiError::from(err));
         }
-        if let Ok(mut slot) = state.settings.write() {
-            *slot = settings.clone();
-        }
         crate::index_live::stop(&state, false);
+        let previous_status = state.index_status();
         let root_coverages = prepared.scope.roots.clone();
         let initial = IndexStatus {
             state: "building".to_owned(),
@@ -728,8 +748,13 @@ pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResul
                 match outcome {
                     Ok(outcome) => {
                         let tree_arc = Arc::clone(&prepared_for_thread.tree);
-                        let tree = match tree_arc.read() {
-                            Ok(tree) => tree,
+                        let totals = match tree_arc.read() {
+                            Ok(tree) => SnapshotTotals {
+                                logical: tree.total_logical,
+                                allocated: tree.total_allocated,
+                                files: tree.total_files,
+                                dirs: tree.total_dirs,
+                            },
                             Err(_) => {
                                 let mut status = state.index_status();
                                 status.state = "error".to_owned();
@@ -744,12 +769,6 @@ pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResul
                                 let _ = app_handle.emit("index-status", status);
                                 return;
                             }
-                        };
-                        let totals = SnapshotTotals {
-                            logical: tree.total_logical,
-                            allocated: tree.total_allocated,
-                            files: tree.total_files,
-                            dirs: tree.total_dirs,
                         };
                         let meta = meta_from_outcome(
                             &outcome,
@@ -774,49 +793,48 @@ pub async fn index_build(app: AppHandle, request: IndexBuildRequest) -> ApiResul
                                 return;
                             }
                         };
-                        if let Err(err) = index_store.save(&meta, &tree) {
-                            let mut status = state.index_status();
-                            status.state = "error".to_owned();
-                            status.error = Some(err.to_string());
-                            status.progress = None;
-                            status.live_state = "off".to_owned();
-                            state.set_index_status(status.clone());
-                            if let Ok(mut slot) = state.index_cancel.lock() {
-                                *slot = None;
+                        let status = match adopt_index_build(
+                            &index_store,
+                            &state.index,
+                            &tree_arc,
+                            &meta,
+                            &cancel,
+                        ) {
+                            Ok(IndexBuildAdoption::Adopted) => {
+                                state.index_dirty.store(false, Ordering::Release);
+                                IndexStatus {
+                                    state: "ready".to_owned(),
+                                    enabled: true,
+                                    built_at: Some(meta.built_at.clone()),
+                                    updated_at: meta.updated_at.clone(),
+                                    live_state: "off".to_owned(),
+                                    roots: meta.roots.clone(),
+                                    totals: Some(meta.totals.clone()),
+                                    progress: None,
+                                    error: None,
+                                }
                             }
-                            state.index_busy.store(false, Ordering::Release);
-                            let _ = app_handle.emit("index-status", status);
-                            return;
-                        }
-                        drop(tree);
-                        if let Ok(mut slot) = state.index.lock() {
-                            *slot = Some(Arc::new(IndexData { tree: tree_arc }));
-                        }
-                        state.index_dirty.store(false, Ordering::Release);
-                        let canceled = cancel.load(std::sync::atomic::Ordering::Relaxed);
-                        let auto_sync = state.settings().index_auto_sync;
-                        let status = IndexStatus {
-                            state: if canceled {
-                                "canceled".to_owned()
-                            } else {
-                                "ready".to_owned()
-                            },
-                            enabled: true,
-                            built_at: Some(meta.built_at.clone()),
-                            updated_at: meta.updated_at.clone(),
-                            live_state: "off".to_owned(),
-                            roots: meta.roots.clone(),
-                            totals: Some(meta.totals.clone()),
-                            progress: None,
-                            error: None,
+                            Ok(IndexBuildAdoption::Canceled) => {
+                                canceled_index_status(&previous_status)
+                            }
+                            Err(err) => {
+                                let mut status = state.index_status();
+                                status.state = "error".to_owned();
+                                status.error = Some(err.to_string());
+                                status.progress = None;
+                                status.live_state = "off".to_owned();
+                                status
+                            }
                         };
+                        let auto_sync = state.settings().index_auto_sync;
+                        let ready = status.state == "ready";
                         state.set_index_status(status.clone());
                         if let Ok(mut slot) = state.index_cancel.lock() {
                             *slot = None;
                         }
                         state.index_busy.store(false, Ordering::Release);
                         let _ = app_handle.emit("index-status", status);
-                        if !canceled && auto_sync {
+                        if ready && auto_sync {
                             crate::index_live::start(app_handle);
                         }
                     }
@@ -1676,6 +1694,8 @@ fn start_scan(
                         false
                     };
                     if view_for_thread.live().enabled {
+                        let state = app_handle.state::<AppState>();
+                        state.stop_other_live_watchers(&scan_id);
                         let live_config = crate::live::config_from_prepared(&prepared);
                         if let Err(err) = crate::live::start(
                             app_handle.clone(),
@@ -1840,6 +1860,24 @@ pub async fn scan_release(app: AppHandle, scan_id: String) -> ApiResult<bool> {
     .await
 }
 
+/// What a live toggle on a loaded scan does right away. A scan still walking
+/// its roots mouths a tree that is being written, so its watcher waits for the
+/// scan to finish instead of starting now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveToggle {
+    Start,
+    Pending,
+    Stop,
+}
+
+fn live_toggle_action(scanning: bool, enabled: bool) -> LiveToggle {
+    match (enabled, scanning) {
+        (true, true) => LiveToggle::Pending,
+        (true, false) => LiveToggle::Start,
+        (false, _) => LiveToggle::Stop,
+    }
+}
+
 #[tauri::command]
 pub async fn scan_set_live(
     app: AppHandle,
@@ -1855,16 +1893,28 @@ pub async fn scan_set_live(
                 message: "live updates are not available for remote scans".to_owned(),
             });
         }
-        if enabled {
-            let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
-            if let Some(prepared) = prepared {
-                let config = crate::live::config_from_prepared(&prepared);
-                crate::live::start(app.clone(), Arc::clone(&view), state.store.clone(), config)?;
-            } else {
-                crate::live::start_loaded(app.clone(), Arc::clone(&view), state.store.clone())?;
+        match live_toggle_action(view.status() == ScanStatus::Scanning, enabled) {
+            LiveToggle::Pending => {
+                let mut live = view.live();
+                live.enabled = true;
+                live.state = "pending".to_owned();
+                view.set_live(live);
             }
-        } else {
-            view.stop_live();
+            LiveToggle::Start => {
+                let prepared = view.prepared.lock().ok().and_then(|slot| slot.clone());
+                if let Some(prepared) = prepared {
+                    let config = crate::live::config_from_prepared(&prepared);
+                    crate::live::start(
+                        app.clone(),
+                        Arc::clone(&view),
+                        state.store.clone(),
+                        config,
+                    )?;
+                } else {
+                    crate::live::start_loaded(app.clone(), Arc::clone(&view), state.store.clone())?;
+                }
+            }
+            LiveToggle::Stop => view.stop_live(),
         }
         Ok(summary_from_view(&view, true))
     })
@@ -2706,6 +2756,12 @@ pub async fn cleanup_scan(app: AppHandle, scan_id: String) -> ApiResult<CleanupS
 
 const MAX_THUMBNAIL_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// A duplicate search caches its groups only when it ran to completion and no
+/// newer search for the scan started while it ran.
+fn keeps_duplicates_result(cancelled: bool, current: bool) -> bool {
+    !cancelled && current
+}
+
 /// Recompute the exact duplicate groups for a scan and, when asked, cluster its
 /// near-duplicate images. Candidates are collected under the scan-tree lock;
 /// content is read after it is released.
@@ -2734,6 +2790,7 @@ pub async fn duplicates_scan(
             });
         }
         let revision = view.revision();
+        let run = state.begin_duplicates_run(&view.id);
         let cancel = Arc::new(AtomicBool::new(false));
         if let Ok(mut slot) = state.duplicates_cancels.lock() {
             slot.insert(view.id.clone(), Arc::clone(&cancel));
@@ -2786,11 +2843,23 @@ pub async fn duplicates_scan(
             &cancel,
             &emit_progress,
         );
-        if let Ok(mut slot) = state.duplicates_scans.lock() {
-            slot.insert(view.id.clone(), Arc::new(result.clone()));
+        if keeps_duplicates_result(
+            cancel.load(Ordering::Relaxed),
+            state.duplicates_run_is_current(&view.id, run),
+        ) {
+            if let Ok(mut slot) = state.duplicates_scans.lock() {
+                slot.insert(view.id.clone(), Arc::new(result.clone()));
+            }
+            if let Ok(mut slot) = state.duplicates_revisions.lock() {
+                slot.insert(view.id.clone(), revision);
+            }
         }
-        if let Ok(mut slot) = state.duplicates_revisions.lock() {
-            slot.insert(view.id.clone(), revision);
+        if let Ok(mut slot) = state.duplicates_cancels.lock()
+            && slot
+                .get(&view.id)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &cancel))
+        {
+            slot.remove(&view.id);
         }
         Ok(result)
     })
@@ -2929,6 +2998,7 @@ pub async fn duplicates_apply_rule(
                 "duplicates scan for {scan_id} is stale"
             ))));
         }
+        let run = state.duplicates_run(&scan_id);
         let mut result = (*cached).clone();
         let prefer_prefix = prefer_folder.as_deref().map(Path::new);
         apply_keep_rule(&mut result.groups, keep_rule, prefer_prefix);
@@ -2937,7 +3007,9 @@ pub async fn duplicates_apply_rule(
             .iter()
             .map(|group| group.reclaimable_bytes)
             .sum();
-        if let Ok(mut slot) = state.duplicates_scans.lock() {
+        if run.is_some_and(|run| state.duplicates_run_is_current(&scan_id, run))
+            && let Ok(mut slot) = state.duplicates_scans.lock()
+        {
             slot.insert(scan_id, Arc::new(result.clone()));
         }
         Ok(result)
@@ -3149,19 +3221,15 @@ pub async fn cleanup_ignore_add(app: AppHandle, path: String) -> ApiResult<Setti
                 message: "path cannot be empty".to_owned(),
             });
         }
-        let mut settings = state.settings();
-        if !settings
-            .protect_user_paths
-            .iter()
-            .any(|existing| existing == trimmed)
-        {
-            settings.protect_user_paths.push(trimmed.to_owned());
-        }
-        settings.sanitize();
-        settings.save(&state.store.paths.settings_file)?;
-        if let Ok(mut slot) = state.settings.write() {
-            *slot = settings.clone();
-        }
+        let settings = state.update_settings(|settings| {
+            if !settings
+                .protect_user_paths
+                .iter()
+                .any(|existing| existing == trimmed)
+            {
+                settings.protect_user_paths.push(trimmed.to_owned());
+            }
+        })?;
         state.invalidate_cleanup_caches();
         Ok(settings)
     })
@@ -3173,15 +3241,11 @@ pub async fn cleanup_ignore_remove(app: AppHandle, path: String) -> ApiResult<Se
     off_thread("cleanup ignore remove", move || {
         let state = app.state::<AppState>();
         let trimmed = path.trim();
-        let mut settings = state.settings();
-        settings
-            .protect_user_paths
-            .retain(|existing| existing != trimmed);
-        settings.sanitize();
-        settings.save(&state.store.paths.settings_file)?;
-        if let Ok(mut slot) = state.settings.write() {
-            *slot = settings.clone();
-        }
+        let settings = state.update_settings(|settings| {
+            settings
+                .protect_user_paths
+                .retain(|existing| existing != trimmed);
+        })?;
         state.invalidate_cleanup_caches();
         Ok(settings)
     })
@@ -4302,12 +4366,11 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> ApiResult<Setti
     off_thread("settings save", move || {
         let state = app.state::<AppState>();
         let prev = state.settings();
-        let mut settings = settings;
-        settings.sanitize();
-        settings.save(&state.store.paths.settings_file)?;
-        if let Ok(mut slot) = state.settings.write() {
-            *slot = settings.clone();
-        }
+        let settings = state.update_settings(|current| {
+            let stored = current.clone();
+            *current = settings;
+            current.keep_run_stamps_from(&stored);
+        })?;
         if prev.protect_user_paths != settings.protect_user_paths {
             state.invalidate_cleanup_caches();
         } else if prev.cleanup_large_file_mb != settings.cleanup_large_file_mb
@@ -4407,13 +4470,8 @@ pub async fn autostart_set(app: AppHandle, enabled: bool) -> ApiResult<bool> {
     off_thread("autostart set", move || {
         let applied = apply_autostart(&app, enabled)?;
         let state = app.state::<AppState>();
-        let mut settings = state.settings();
-        if settings.launch_at_login != applied {
-            settings.launch_at_login = applied;
-            settings.save(&state.store.paths.settings_file)?;
-            if let Ok(mut slot) = state.settings.write() {
-                *slot = settings;
-            }
+        if state.settings().launch_at_login != applied {
+            state.update_settings(|settings| settings.launch_at_login = applied)?;
         }
         Ok(applied)
     })
@@ -4437,13 +4495,9 @@ pub async fn shortcut_set(app: AppHandle, chord: Option<String>) -> ApiResult<Sh
         let status = hotkey::apply_shortcut(&app, chord);
         if status.error.is_none() {
             let state = app.state::<AppState>();
-            let mut settings = state.settings();
-            settings.global_search_shortcut = status.chord.clone();
-            settings.sanitize();
-            settings.save(&state.store.paths.settings_file)?;
-            if let Ok(mut slot) = state.settings.write() {
-                *slot = settings;
-            }
+            state.update_settings(|settings| {
+                settings.global_search_shortcut = status.chord.clone();
+            })?;
         }
         Ok(status)
     })
@@ -4466,12 +4520,7 @@ pub async fn shell_integration_set(
     off_thread("shell integration set", move || {
         let status = shell_integration::set_enabled(enabled)?;
         let state = app.state::<AppState>();
-        let mut settings = state.settings();
-        settings.os_context_menu_enabled = status.enabled;
-        settings.save(&state.store.paths.settings_file)?;
-        if let Ok(mut slot) = state.settings.write() {
-            *slot = settings;
-        }
+        state.update_settings(|settings| settings.os_context_menu_enabled = status.enabled)?;
         Ok(status)
     })
     .await
@@ -4900,11 +4949,12 @@ pub async fn hygiene_rule_run(
                 result.bytes,
                 &result.ran_at,
             );
-            let mut settings = state.settings();
-            if let Some(existing) = settings.hygiene_rules.iter_mut().find(|r| r.id == rule.id) {
-                existing.last_run_at = Some(now);
-                let _ = state.save_settings(settings);
-            }
+            let _ = state.update_settings(|settings| {
+                if let Some(existing) = settings.hygiene_rules.iter_mut().find(|r| r.id == rule.id)
+                {
+                    existing.last_run_at = Some(now);
+                }
+            });
             state.invalidate_cleanup_caches();
         }
         Ok(result)
@@ -5627,22 +5677,61 @@ pub struct DevWindowInfo {
     pub scale_factor: f64,
 }
 
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// One entry per caller holding the quit guard. A page that starts destructive
+/// work adds its key and removes it when it finishes, so an unrelated page
+/// finishing cannot release someone else's hold.
+#[derive(Default)]
+struct BusyHolders {
+    keys: std::collections::BTreeSet<String>,
+}
 
-/// Destructive work is in flight; quitting now would stop it mid-way.
+impl BusyHolders {
+    fn set(&mut self, key: &str, busy: bool) {
+        if busy {
+            self.keys.insert(key.to_owned());
+        } else {
+            self.keys.remove(key);
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.keys.clear();
+    }
+}
+
+static BUSY: Mutex<BusyHolders> = Mutex::new(BusyHolders {
+    keys: std::collections::BTreeSet::new(),
+});
+
+fn busy_holders() -> std::sync::MutexGuard<'static, BusyHolders> {
+    BUSY.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// Destructive work is in flight; quitting now would stop it mid-way. The key
+/// names the caller holding it, so only that caller can release it.
 #[tauri::command]
-pub fn set_busy(busy: bool) -> ApiResult<()> {
-    BUSY.store(busy, Ordering::SeqCst);
+pub fn set_busy(key: String, busy: bool) -> ApiResult<()> {
+    busy_holders().set(&key, busy);
     Ok(())
 }
 
 pub fn is_busy() -> bool {
-    BUSY.load(Ordering::SeqCst)
+    busy_holders().is_busy()
+}
+
+/// Release every hold: quitting cannot be stopped by a page that never
+/// finished its own destructive work.
+pub fn clear_busy() {
+    busy_holders().clear();
 }
 
 #[tauri::command]
 pub fn quit_now(app: AppHandle) -> ApiResult<()> {
-    BUSY.store(false, Ordering::SeqCst);
+    clear_busy();
     app.exit(0);
     Ok(())
 }
@@ -6141,6 +6230,154 @@ mod tests {
         let other = ApiError::from(std::io::Error::other("boom"));
         assert_eq!(other.code, "io");
     }
+
+    fn test_index_meta(built_at: &str, files: u32) -> IndexMeta {
+        IndexMeta {
+            format: dustbunny_core::index::INDEX_FORMAT_VERSION,
+            built_at: built_at.to_owned(),
+            updated_at: Some(built_at.to_owned()),
+            roots: Vec::new(),
+            totals: SnapshotTotals {
+                logical: u64::from(files),
+                allocated: u64::from(files),
+                files,
+                dirs: 0,
+            },
+            options: ScanOptions::default(),
+            duration_ms: 0,
+            status: ScanStatus::Complete,
+            coverage_completeness: 1.0,
+            issue_count: 0,
+        }
+    }
+
+    fn test_index_dir(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn a_canceled_index_build_keeps_the_previous_index() {
+        let root = test_index_dir("index-cancel");
+        let index_store = IndexStore::open(&root).unwrap();
+        let previous = test_index_meta("2026-01-01T00:00:00Z", 10);
+        index_store.save(&previous, &Tree::new()).unwrap();
+        let slot: Mutex<Option<Arc<IndexData>>> = Mutex::new(None);
+        let tree = Arc::new(RwLock::new(Tree::new()));
+        let cancel = AtomicBool::new(true);
+
+        let adoption = adopt_index_build(
+            &index_store,
+            &slot,
+            &tree,
+            &test_index_meta("2026-02-02T00:00:00Z", 20),
+            &cancel,
+        )
+        .unwrap();
+
+        assert!(matches!(adoption, IndexBuildAdoption::Canceled));
+        assert_eq!(
+            index_store.meta().unwrap().unwrap().built_at,
+            previous.built_at,
+            "a canceled build must leave the stored index alone"
+        );
+        assert!(
+            slot.lock().unwrap().is_none(),
+            "a canceled build must not become the readable index"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_finished_index_build_replaces_the_index() {
+        let root = test_index_dir("index-adopt");
+        let index_store = IndexStore::open(&root).unwrap();
+        index_store
+            .save(&test_index_meta("2026-01-01T00:00:00Z", 10), &Tree::new())
+            .unwrap();
+        let slot: Mutex<Option<Arc<IndexData>>> = Mutex::new(None);
+        let tree = Arc::new(RwLock::new(Tree::new()));
+        let cancel = AtomicBool::new(false);
+        let next = test_index_meta("2026-02-02T00:00:00Z", 20);
+
+        let adoption = adopt_index_build(&index_store, &slot, &tree, &next, &cancel).unwrap();
+
+        assert!(matches!(adoption, IndexBuildAdoption::Adopted));
+        assert_eq!(index_store.meta().unwrap().unwrap().built_at, next.built_at);
+        let stored = slot.lock().unwrap().clone().expect("index adopted");
+        assert!(Arc::ptr_eq(&stored.tree, &tree));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_canceled_build_reports_the_previous_index_figures() {
+        let previous = IndexStatus {
+            state: "ready".to_owned(),
+            enabled: true,
+            built_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            updated_at: Some("2026-01-02T00:00:00Z".to_owned()),
+            live_state: "watching".to_owned(),
+            roots: Vec::new(),
+            totals: Some(SnapshotTotals {
+                logical: 100,
+                allocated: 200,
+                files: 3,
+                dirs: 4,
+            }),
+            progress: None,
+            error: None,
+        };
+
+        let status = canceled_index_status(&previous);
+
+        assert_eq!(status.state, "canceled");
+        assert_eq!(status.built_at, previous.built_at);
+        assert_eq!(status.updated_at, previous.updated_at);
+        assert_eq!(status.totals.map(|totals| totals.files), Some(3));
+        assert!(status.progress.is_none());
+        assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn a_live_toggle_waits_for_a_scan_that_is_still_running() {
+        assert_eq!(live_toggle_action(true, true), LiveToggle::Pending);
+        assert_eq!(live_toggle_action(false, true), LiveToggle::Start);
+        assert_eq!(live_toggle_action(true, false), LiveToggle::Stop);
+        assert_eq!(live_toggle_action(false, false), LiveToggle::Stop);
+    }
+
+    #[test]
+    fn a_cancelled_or_superseded_duplicate_search_stays_out_of_the_cache() {
+        assert!(keeps_duplicates_result(false, true));
+        assert!(!keeps_duplicates_result(true, true));
+        assert!(!keeps_duplicates_result(false, false));
+        assert!(!keeps_duplicates_result(true, false));
+    }
+
+    #[test]
+    fn the_quit_guard_releases_only_the_caller_that_holds_it() {
+        busy_holders().clear();
+        busy_holders().set("cleanup", true);
+        busy_holders().set("debloat", true);
+        assert!(is_busy());
+
+        busy_holders().set("cleanup", false);
+        assert!(
+            is_busy(),
+            "a page that finishes must not release another page's hold"
+        );
+
+        busy_holders().set("debloat", false);
+        assert!(!is_busy());
+        busy_holders().set("ghost", false);
+        assert!(!is_busy());
+        busy_holders().clear();
+    }
 }
 
 #[tauri::command]
@@ -6379,12 +6616,19 @@ fn macos_privileged_script(exe: &Path, args: &[String]) -> String {
     format!("do shell script \"{escaped}\" with administrator privileges")
 }
 
+/// `Start-Process` joins its argument list with spaces and the child splits it
+/// again, so an argument keeps its own boundaries only inside double quotes.
+/// The single quotes are PowerShell's, so they are doubled first.
+fn windows_argument(arg: &str) -> String {
+    format!("'\"{}\"'", arg.replace('\'', "''").replace('"', "\\\""))
+}
+
 #[allow(dead_code)]
 fn windows_privileged_script(exe: &Path, args: &[String]) -> String {
     let quote_ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
     let arg_list = args
         .iter()
-        .map(|a| quote_ps(a))
+        .map(|a| windows_argument(a))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -6801,6 +7045,26 @@ mod privileged_scan_tests {
         );
         assert!(ps.contains("-Verb RunAs"));
         assert!(ps.contains("o''neil"));
+    }
+
+    #[test]
+    fn windows_privileged_arguments_keep_their_boundaries() {
+        let args = vec![
+            "scan".to_owned(),
+            r"C:\Users\Wael Abd\My Documents".to_owned(),
+            "a\"b".to_owned(),
+        ];
+        let script = windows_privileged_script(
+            Path::new(r"C:\Program Files\DustBunny\dustbunny.exe"),
+            &args,
+        );
+
+        assert!(
+            script.contains("'\"C:\\Users\\Wael Abd\\My Documents\"'"),
+            "{script}"
+        );
+        assert!(script.contains("'\"a\\\"b\"'"), "{script}");
+        assert!(script.contains("@('\"scan\"',"), "{script}");
     }
 }
 

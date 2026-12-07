@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup } from "@testing-library/react";
 import i18n from "@/i18n";
 import type {
   CleanupScan,
@@ -32,7 +33,6 @@ const feed = vi.hoisted(() => ({
   pickFolder: vi.fn(),
   accessStatus: vi.fn(),
   revealPath: vi.fn(),
-  startupPath: null as string | null,
   isTauri: true,
 }));
 
@@ -49,12 +49,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
         data_dir: "/tmp",
         home_dir: "/Users/me",
         common_dirs: [{ kind: "downloads", path: "/Users/me/Downloads" }],
-        startup_scan: null,
-        startup_path: feed.startupPath,
-        startup_tab: null,
-        startup_search: false,
-        startup_search_query: null,
-        startup_route: null,
         snapshot_count: 0,
         snapshot_bytes: 0,
         platform: "macos",
@@ -116,7 +110,7 @@ const plain = (element: HTMLElement) =>
   (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
 
 afterEach(() => {
-  feed.startupPath = null;
+  useAppStore.setState({ startupPath: null });
   feed.revealPath.mockReset();
 });
 
@@ -206,7 +200,7 @@ describe("HomePage scan actions", () => {
   });
 
   it("reports a startup scan failure on the page", async () => {
-    feed.startupPath = "/Users/me/Downloads";
+    useAppStore.setState({ startupPath: "/Users/me/Downloads" });
     feed.startScan.mockRejectedValue(new Error("denied"));
     renderHome();
 
@@ -216,6 +210,22 @@ describe("HomePage scan actions", () => {
     expect(alert).toHaveTextContent("The scan could not be started.");
     expect(alert).toHaveTextContent("denied");
     expect(alert.closest(".page-feedback")).not.toBeNull();
+  });
+
+  it("does not start the startup scan again after a revisit", async () => {
+    useAppStore.setState({ startupPath: "/Users/me/Downloads" });
+    feed.startScan.mockResolvedValue({ id: "startup-scan" });
+    renderHome();
+    await waitFor(() => expect(feed.startScan).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(useAppStore.getState().startupPath).toBeNull();
+
+    cleanup();
+    renderHome();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(feed.startScan).toHaveBeenCalledTimes(1);
   });
 
   it("starts a volume scan immediately", async () => {

@@ -204,6 +204,18 @@ impl Settings {
         self.hygiene_rules.retain(|rule| !rule.folder.is_empty());
     }
 
+    /// Keep the run stamps the app wrote. A settings save carries a copy the
+    /// page read earlier, which may predate a rule or a scheduled scan that has
+    /// run since, so the stored stamps stay authoritative.
+    pub fn keep_run_stamps_from(&mut self, stored: &Settings) {
+        self.scheduled_scan.last_run_at = stored.scheduled_scan.last_run_at;
+        for rule in &mut self.hygiene_rules {
+            if let Some(previous) = stored.hygiene_rules.iter().find(|r| r.id == rule.id) {
+                rule.last_run_at = previous.last_run_at;
+            }
+        }
+    }
+
     pub fn to_scan_options(&self) -> crate::scan::ScanOptions {
         crate::scan::ScanOptions {
             include_hidden: self.include_hidden,
@@ -443,6 +455,48 @@ mod tests {
         assert!(normalize_shortcut_chord("k").is_err());
         assert!(normalize_shortcut_chord("Shift").is_err());
         assert!(normalize_shortcut_chord("Ctrl+Enter").is_err());
+    }
+
+    #[test]
+    fn stored_run_stamps_win_over_a_copy_that_predates_them() {
+        let ran = HygieneRule {
+            folder: "/tmp/inbox".to_owned(),
+            last_run_at: Some(500),
+            ..HygieneRule::default()
+        };
+        let stored = Settings {
+            scheduled_scan: ScheduledScanConfig {
+                last_run_at: Some(1_000),
+                ..ScheduledScanConfig::default()
+            },
+            hygiene_rules: vec![ran.clone()],
+            ..Settings::default()
+        };
+
+        let mut from_page = Settings {
+            hygiene_rules: vec![
+                HygieneRule {
+                    min_age_days: 7,
+                    ..ran
+                },
+                HygieneRule {
+                    folder: "/tmp/other".to_owned(),
+                    ..HygieneRule::default()
+                },
+            ],
+            ..Settings::default()
+        };
+
+        from_page.keep_run_stamps_from(&stored);
+
+        assert_eq!(from_page.scheduled_scan.last_run_at, Some(1_000));
+        assert_eq!(
+            from_page.hygiene_rules[0].last_run_at,
+            Some(500),
+            "editing a rule keeps when it last ran"
+        );
+        assert_eq!(from_page.hygiene_rules[0].min_age_days, 7);
+        assert_eq!(from_page.hygiene_rules[1].last_run_at, None);
     }
 
     #[test]

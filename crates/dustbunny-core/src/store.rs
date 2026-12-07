@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -157,13 +159,25 @@ pub struct LoadedSnapshot {
 #[derive(Clone, Debug)]
 pub struct SnapshotStore {
     pub paths: DataPaths,
+    meta_lock: Arc<Mutex<()>>,
 }
 
 impl SnapshotStore {
     pub fn open(root: Option<PathBuf>) -> Result<Self> {
         let paths = DataPaths::resolve(root);
         paths.ensure()?;
-        Ok(Self { paths })
+        Ok(Self {
+            paths,
+            meta_lock: Arc::new(Mutex::new(())),
+        })
+    }
+
+    /// Serialise a record's meta read-modify-write so two updates of the same
+    /// record cannot each read the same version and overwrite one another.
+    fn lock_meta(&self) -> Result<MutexGuard<'_, ()>> {
+        self.meta_lock
+            .lock()
+            .map_err(|_| Error::Internal("snapshot meta lock poisoned".into()))
     }
 
     pub fn snapshot_dir(&self, id: &str) -> PathBuf {
@@ -378,6 +392,7 @@ impl SnapshotStore {
 
     pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<SnapshotMeta> {
         let dir = self.checked_snapshot_dir(id)?;
+        let _guard = self.lock_meta()?;
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         meta.pinned = pinned;
@@ -399,6 +414,7 @@ impl SnapshotStore {
         tree: Option<&EncodedTree>,
     ) -> Result<SnapshotMeta> {
         let dir = self.checked_snapshot_dir(id)?;
+        let _guard = self.lock_meta()?;
         let path = dir.join(META_FILE);
         let mut meta: SnapshotMeta = read_json(&path)?;
         let tree_path = dir.join(TREE_FILE);
@@ -439,6 +455,7 @@ impl SnapshotStore {
         tree: Option<&EncodedTree>,
     ) -> Result<()> {
         let dir = self.checked_snapshot_dir(id)?;
+        let _guard = self.lock_meta()?;
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
@@ -476,6 +493,7 @@ impl SnapshotStore {
         live: &LiveStateMeta,
     ) -> Result<()> {
         let dir = self.checked_snapshot_dir(id)?;
+        let _guard = self.lock_meta()?;
         let meta_path = dir.join(META_FILE);
         if !meta_path.is_file() {
             return Err(Error::NotFound(format!("scan snapshot {id}")));
@@ -789,8 +807,8 @@ fn write_compressed_tree(
     path: &Path,
     encode: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
+    let tmp = temp_sibling(path);
+    let result = (|| -> Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(&[0; TREE_HEADER_LEN as usize])?;
         let writer = CrcWriter {
@@ -824,9 +842,13 @@ fn write_compressed_tree(
         header[16..24].copy_from_slice(&uncompressed_len.to_le_bytes());
         file.write_all(&header)?;
         file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)?;
-    Ok(())
+    result
 }
 
 struct CrcReader<R: Read> {
@@ -894,16 +916,30 @@ fn read_tree(path: &Path) -> Result<Tree> {
         .map_err(|err| Error::DataCorrupt(format!("cannot decode scan tree: {err}")))
 }
 
+/// A sibling of `path` that no other writer in this process uses, so
+/// concurrent atomic writes never meet inside one temporary file. The process
+/// id keeps separate processes apart and the sequence keeps writers inside
+/// this one apart.
+fn temp_sibling(path: &Path) -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    path.with_extension(format!("{}.{sequence}.tmp", std::process::id()))
+}
+
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
-    let tmp = path.with_extension("tmp");
-    {
+    let tmp = temp_sibling(path);
+    let result = (|| -> Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(tmp, path)?;
-    Ok(())
+    result
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
@@ -1404,6 +1440,108 @@ mod tests {
         assert!(!store.has_tree(&meta.id));
 
         let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn concurrent_meta_updates_keep_the_pin_and_live_state() {
+        let (prepared, outcome, root) = prepared_fixture("meta-writers");
+        let data = temp_root("meta-writers-data");
+        let store = SnapshotStore::open(Some(data.clone())).unwrap();
+        let meta = store
+            .save_record(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let id = meta.id.clone();
+        let failures = std::sync::Mutex::new(Vec::new());
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let store = store.clone();
+                let id = id.clone();
+                let failures = &failures;
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    for round in 0..100u64 {
+                        let result = if writer % 2 == 0 {
+                            store.set_pinned(&id, true).map(|_| ())
+                        } else {
+                            let live = LiveStateMeta {
+                                enabled: true,
+                                state: format!("round-{round}"),
+                                added: round,
+                                updated_at: Some(crate::now_rfc3339()),
+                                ..LiveStateMeta::default()
+                            };
+                            store.persist_live_state(&id, &live, None)
+                        };
+                        if let Err(err) = result {
+                            failures.lock().unwrap().push(err.to_string());
+                        }
+                    }
+                });
+            }
+        });
+        let failures = failures.into_inner().unwrap();
+        assert!(
+            failures.is_empty(),
+            "concurrent meta updates failed: {failures:?}"
+        );
+        let final_meta = store.load_meta(&id).unwrap();
+        assert!(final_meta.pinned, "a pin was lost to a concurrent update");
+        assert!(
+            final_meta.live.enabled,
+            "a live update was lost to a concurrent update"
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn concurrent_atomic_json_writes_do_not_share_a_temp_file() {
+        let data = temp_root("json-writers");
+        let path = data.join("value.json");
+        let failures = std::sync::Mutex::new(Vec::new());
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let path = &path;
+                let failures = &failures;
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    for round in 0..40 {
+                        let value = serde_json::json!({
+                            "writer": writer,
+                            "round": round,
+                            "payload": "x".repeat(32 * 1024),
+                        });
+                        if let Err(err) = write_json_atomic(path, &value) {
+                            failures.lock().unwrap().push(err.to_string());
+                        }
+                    }
+                });
+            }
+        });
+        let failures = failures.into_inner().unwrap();
+        assert!(
+            failures.is_empty(),
+            "concurrent atomic writes failed: {failures:?}"
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&text).expect("the renamed file holds one intact value");
+        assert_eq!(value["payload"].as_str().unwrap().len(), 32 * 1024);
+        let leftovers: Vec<String> = fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
         let _ = fs::remove_dir_all(data);
     }
 }

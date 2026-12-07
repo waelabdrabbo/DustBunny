@@ -491,14 +491,14 @@ export default function DebloatPage() {
   useEffect(() => {
     if (!busy && !wasBusyRef.current) return;
     wasBusyRef.current = busy;
-    void api.setBusy(busy).catch(() => {});
+    void api.setBusy("debloat", busy).catch(() => {});
   }, [busy]);
 
   useEffect(
     () => () => {
       if (wasBusyRef.current) {
         wasBusyRef.current = false;
-        void api.setBusy(false).catch(() => {});
+        void api.setBusy("debloat", false).catch(() => {});
       }
     },
     [],

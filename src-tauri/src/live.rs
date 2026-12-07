@@ -309,15 +309,8 @@ pub fn start(
         view.set_live(live);
         return Ok(());
     }
-    view.stop_live();
-    let stop = Arc::new(AtomicBool::new(false));
-    if let Ok(mut slot) = view.live_stop.lock() {
-        *slot = Some(Arc::clone(&stop));
-    }
-    let mut live = view.live();
-    live.enabled = true;
-    live.state = "watching".to_owned();
-    view.set_live(live.clone());
+    let (generation, stop) = claim_watch(&view);
+    let live = view.live();
     let _ = app.emit(
         "scan-live-changed",
         json!({
@@ -331,8 +324,18 @@ pub fn start(
     let spawned = std::thread::Builder::new()
         .name(format!("dustbunny-live-{}", view.id))
         .spawn(move || {
-            if let Err(err) = run(app.clone(), Arc::clone(&view), store, config, stop) {
+            if let Err(err) = run(
+                app.clone(),
+                Arc::clone(&view),
+                store,
+                config,
+                stop,
+                generation,
+            ) {
                 tracing::warn!(?err, scan_id = %view.id, "live watcher stopped");
+                if !view.live_generation.is_current(generation) {
+                    return;
+                }
                 let mut live = view.live();
                 live.state = "out_of_sync".to_owned();
                 view.set_live(live.clone());
@@ -348,15 +351,33 @@ pub fn start(
             }
         });
     if let Err(err) = spawned {
-        if let Ok(mut slot) = error_view.live_stop.lock() {
-            *slot = None;
+        if error_view.live_generation.is_current(generation) {
+            if let Ok(mut slot) = error_view.live_stop.lock() {
+                *slot = None;
+            }
+            let mut live = error_view.live();
+            live.state = "out_of_sync".to_owned();
+            error_view.set_live(live);
         }
-        let mut live = error_view.live();
-        live.state = "out_of_sync".to_owned();
-        error_view.set_live(live);
         return Err(Error::internal(format!("cannot start live watcher: {err}")));
     }
     Ok(())
+}
+
+/// Take over a view's live state for a new watcher, replacing any that runs.
+/// The returned generation names the new watcher; the stop flag ends it.
+fn claim_watch(view: &ScanView) -> (u64, Arc<AtomicBool>) {
+    view.stop_live();
+    let generation = view.live_generation.begin();
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = view.live_stop.lock() {
+        *slot = Some(Arc::clone(&stop));
+    }
+    let mut live = view.live();
+    live.enabled = true;
+    live.state = "watching".to_owned();
+    view.set_live(live);
+    (generation, stop)
 }
 
 pub fn start_loaded(
@@ -387,6 +408,7 @@ fn run(
     store: SnapshotStore,
     config: LiveConfig,
     stop: Arc<AtomicBool>,
+    generation: u64,
 ) -> Result<(), Error> {
     // The callback only records paths and rings a one-slot bell, so a burst of
     // events cannot queue unbounded notifications behind a busy batch.
@@ -615,13 +637,23 @@ fn run(
         }
     }
     drop(watcher);
+    settle_run(&view, &store, generation);
+    Ok(())
+}
+
+/// End a watcher run: mark the view paused and write what it saw to its
+/// record. A watcher that another one has replaced leaves both to its
+/// successor.
+fn settle_run(view: &ScanView, store: &SnapshotStore, generation: u64) {
+    if !view.live_generation.is_current(generation) {
+        return;
+    }
     let mut live = view.live();
     if live.state == "watching" || live.state == "out_of_sync" || live.state == "degraded" {
         live.state = "paused".to_owned();
         view.set_live(live.clone());
     }
-    persist_live(&store, &view, &live);
-    Ok(())
+    persist_live(store, view, &live);
 }
 
 /// Write what the watcher has seen back to the record. A record without a tree
@@ -1710,6 +1742,80 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(tree.nodes[root as usize].flags & dustbunny_core::platform::FLAG_DENIED != 0);
+    }
+
+    struct LiveFixture {
+        root: PathBuf,
+        data: PathBuf,
+        store: SnapshotStore,
+        view: Arc<ScanView>,
+    }
+
+    impl LiveFixture {
+        fn new(name: &str) -> Self {
+            let stamp = format!(
+                "{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+            let root = std::env::temp_dir().join(format!("dustbunny-live-{stamp}"));
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("a.txt"), b"hello").unwrap();
+            let prepared = Arc::new(prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap());
+            let outcome = run_scan(&prepared, |_| {}).unwrap();
+            let data = std::env::temp_dir().join(format!("dustbunny-live-data-{stamp}"));
+            let store = SnapshotStore::open(Some(data.clone())).unwrap();
+            store
+                .save_record(&prepared, &outcome, &now_rfc3339())
+                .unwrap();
+            let view = Arc::new(ScanView::active(Arc::clone(&prepared)));
+            Self {
+                root,
+                data,
+                store,
+                view,
+            }
+        }
+
+        fn record_live_state(&self) -> String {
+            self.store.load_meta(&self.view.id).unwrap().live.state
+        }
+    }
+
+    impl Drop for LiveFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.data);
+        }
+    }
+
+    #[test]
+    fn a_superseded_watcher_leaves_the_live_state_to_its_successor() {
+        let fixture = LiveFixture::new("superseded");
+        let (first, first_stop) = claim_watch(&fixture.view);
+        let recorded = fixture.record_live_state();
+        let (second, second_stop) = claim_watch(&fixture.view);
+        assert!(
+            first_stop.load(Ordering::Relaxed),
+            "a new watcher stopped the one it replaces"
+        );
+        assert!(!second_stop.load(Ordering::Relaxed));
+        assert_eq!(fixture.view.live().state, "watching");
+
+        settle_run(&fixture.view, &fixture.store, first);
+        assert_eq!(
+            fixture.view.live().state,
+            "watching",
+            "a replaced watcher paused the view its successor is watching"
+        );
+        assert_eq!(fixture.record_live_state(), recorded);
+
+        settle_run(&fixture.view, &fixture.store, second);
+        assert_eq!(fixture.view.live().state, "paused");
+        assert_eq!(fixture.record_live_state(), "paused");
     }
 
     #[test]

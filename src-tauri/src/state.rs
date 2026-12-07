@@ -17,6 +17,7 @@ use dustbunny_core::store::{
 };
 use dustbunny_core::tree::{ChildSort, NodeId, Tree};
 use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -42,6 +43,49 @@ pub type ExtTotalsCache = (
     HashMap<(u32, String), Arc<HashMap<u32, ExtSubtreeTotals>>>,
 );
 
+/// Which long-lived watcher owns a view's live state. Starting a watcher
+/// moves it on; one that has been replaced is stale from then on.
+#[derive(Debug, Default)]
+pub struct WatchGeneration(AtomicU64);
+
+impl WatchGeneration {
+    /// Take over from every earlier watcher.
+    pub fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.current() == generation
+    }
+}
+
+/// Which duplicate search answers for each scan. A search that starts moves
+/// the run on, so a worker that has been superseded cannot cache its groups.
+#[derive(Default)]
+pub struct DuplicateRuns {
+    runs: HashMap<String, u64>,
+}
+
+impl DuplicateRuns {
+    pub fn begin(&mut self, scan_id: &str) -> u64 {
+        let run = self.runs.entry(scan_id.to_owned()).or_insert(0);
+        *run += 1;
+        *run
+    }
+
+    pub fn current(&self, scan_id: &str) -> Option<u64> {
+        self.runs.get(scan_id).copied()
+    }
+
+    pub fn is_current(&self, scan_id: &str, run: u64) -> bool {
+        self.runs.get(scan_id) == Some(&run)
+    }
+}
+
 pub struct ScanView {
     pub id: String,
     pub tree: Arc<RwLock<Tree>>,
@@ -54,6 +98,7 @@ pub struct ScanView {
     pub prepared: Mutex<Option<Arc<PreparedScan>>>,
     pub live: Mutex<LiveStateMeta>,
     pub live_stop: Mutex<Option<Arc<AtomicBool>>>,
+    pub live_generation: WatchGeneration,
     pub revision: AtomicU64,
     pub ext_summary_cache: Mutex<ExtSummaryCache>,
     pub ext_totals_cache: Mutex<ExtTotalsCache>,
@@ -91,6 +136,7 @@ impl ScanView {
             prepared: Mutex::new(Some(prepared)),
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
+            live_generation: WatchGeneration::default(),
             revision: AtomicU64::new(0),
             ext_summary_cache: Mutex::new((0, HashMap::new())),
             ext_totals_cache: Mutex::new((0, HashMap::new())),
@@ -120,6 +166,7 @@ impl ScanView {
             prepared: Mutex::new(None),
             live: Mutex::new(live),
             live_stop: Mutex::new(None),
+            live_generation: WatchGeneration::default(),
             revision: AtomicU64::new(0),
             ext_summary_cache: Mutex::new((0, HashMap::new())),
             ext_totals_cache: Mutex::new((0, HashMap::new())),
@@ -137,14 +184,19 @@ impl ScanView {
     }
 
     fn eviction_facts(&self) -> EvictionFacts {
+        let reloadable = self
+            .meta
+            .lock()
+            .map(|slot| record_keeps_tree(slot.as_ref()))
+            .unwrap_or(false);
         EvictionFacts {
+            reloadable,
             scanning: self.status() == ScanStatus::Scanning,
             watcher: self
                 .live_stop
                 .lock()
                 .map(|slot| slot.is_some())
                 .unwrap_or(true),
-            saved: self.meta.lock().map(|slot| slot.is_some()).unwrap_or(false),
             last_used: self.last_used.load(Ordering::Relaxed),
         }
     }
@@ -231,7 +283,8 @@ impl ScanView {
         }
         let mut live = self.live();
         if live.enabled {
-            live.state = "paused".to_owned();
+            live.enabled = false;
+            live.state = "off".to_owned();
             self.set_live(live);
         }
     }
@@ -349,21 +402,31 @@ fn spawn_housekeeping(store: SnapshotStore, max_scans: usize, max_age_days: u64)
     }
 }
 
-/// At most this many views keep a tree in memory; older saved ones reload
-/// from the record when they are opened again.
+/// At most this many views keep a tree in memory; older ones that keep their
+/// tree on disk reload from the record when they are opened again.
 const MAX_LOADED_VIEWS: usize = 2;
+
+/// Gates that keep two callers from loading the same saved scan at once. Ids
+/// spread over them, so unrelated scans are read in parallel.
+const SCAN_LOAD_GATES: usize = 16;
+
+/// Whether a record keeps its tree on disk, so its view can be dropped and
+/// loaded again. A desktop scan keeps only its measurement.
+fn record_keeps_tree(meta: Option<&SnapshotMeta>) -> bool {
+    meta.is_some_and(|meta| meta.keep_tree)
+}
 
 #[derive(Clone, Copy, Debug)]
 struct EvictionFacts {
     scanning: bool,
     watcher: bool,
-    saved: bool,
+    reloadable: bool,
     last_used: u64,
 }
 
 fn pick_eviction(entries: impl Iterator<Item = (String, EvictionFacts)>) -> Option<String> {
     entries
-        .filter(|(_, facts)| !facts.scanning && !facts.watcher && facts.saved)
+        .filter(|(_, facts)| !facts.scanning && !facts.watcher && facts.reloadable)
         .min_by_key(|(_, facts)| facts.last_used)
         .map(|(id, _)| id)
 }
@@ -454,8 +517,10 @@ pub struct AppState {
     pub index_busy: AtomicBool,
     pub index_build_lock: Mutex<()>,
     pub index_load_lock: Mutex<()>,
+    scan_load_gates: [Mutex<()>; SCAN_LOAD_GATES],
     pub index_live_stop: Mutex<Option<Arc<AtomicBool>>>,
     pub index_live_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    pub index_live_generation: WatchGeneration,
     pub index_dirty: AtomicBool,
     pub cleanup_plans: Mutex<HashMap<String, Arc<CleanupPlan>>>,
     pub cleanup_cache: Mutex<Option<Arc<CleanupCache>>>,
@@ -463,6 +528,7 @@ pub struct AppState {
     pub duplicates_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub reclaim_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub duplicates_revisions: Mutex<HashMap<String, u64>>,
+    pub duplicates_runs: Mutex<DuplicateRuns>,
     pub duplicates_thumbnails: Mutex<ThumbnailCache>,
     pub app_plans: Mutex<HashMap<String, Arc<AppActionPlan>>>,
     pub runtime_probe: Mutex<Option<Arc<RuntimeProbe>>>,
@@ -499,50 +565,64 @@ pub struct AppState {
     pub index_search_generation: AtomicU64,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
     usage_clock: AtomicU64,
-    pub startup_scan: Option<String>,
-    pub startup_path: Option<String>,
-    pub startup_tab: Option<String>,
-    pub startup_search: bool,
-    pub startup_search_query: Option<String>,
-    pub startup_route: Option<String>,
+    pub startup: Mutex<Option<StartupLaunch>>,
+}
+
+/// What the command line asked this launch to do. Only the first caller takes
+/// it, so visiting the same page again cannot replay a startup scan.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct StartupLaunch {
+    pub scan: Option<String>,
+    pub path: Option<String>,
+    pub tab: Option<String>,
+    pub search: bool,
+    pub search_query: Option<String>,
+    pub route: Option<String>,
+}
+
+impl StartupLaunch {
+    pub fn from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Self {
+        let args: Vec<std::ffi::OsString> = args.into_iter().collect();
+        let value = |flag: &str| {
+            args.windows(2)
+                .find(|pair| pair[0] == flag)
+                .map(|pair| pair[1].to_string_lossy().into_owned())
+        };
+        let search_query = value("--search-query");
+        Self {
+            scan: value("--scan"),
+            path: value("--path"),
+            tab: value("--tab"),
+            search: args.iter().any(|arg| arg == "--search") || search_query.is_some(),
+            search_query,
+            route: value("--route"),
+        }
+    }
 }
 
 impl AppState {
     pub fn new() -> Result<Self, Error> {
         let store = SnapshotStore::open(None)?;
+        let state = Self::from_store(store.clone());
+        let settings = state.settings();
+        spawn_housekeeping(
+            store,
+            settings.max_snapshots as usize,
+            settings.max_snapshot_age_days as u64,
+        );
+        Ok(state)
+    }
+
+    /// Build the state around an opened store. Reading every record for
+    /// housekeeping is launch work on top of the state, not part of it.
+    pub(crate) fn from_store(store: SnapshotStore) -> Self {
         let settings_existed = store.paths.settings_file.exists();
         let settings = Settings::load_or_default(&store.paths.settings_file);
         let runtime_sizes = Arc::new(Mutex::new(SizeCache::load(&store.paths.root)));
         if !settings_existed && let Err(err) = settings.save(&store.paths.settings_file) {
             tracing::warn!(?err, "cannot persist settings on startup");
         }
-        spawn_housekeeping(
-            store.clone(),
-            settings.max_snapshots as usize,
-            settings.max_snapshot_age_days as u64,
-        );
-        let args = std::env::args_os().collect::<Vec<_>>();
-        let startup_scan = args
-            .windows(2)
-            .find(|pair| pair[0] == "--scan")
-            .map(|pair| pair[1].to_string_lossy().into_owned());
-        let startup_path = args
-            .windows(2)
-            .find(|pair| pair[0] == "--path")
-            .map(|pair| pair[1].to_string_lossy().into_owned());
-        let startup_tab = args
-            .windows(2)
-            .find(|pair| pair[0] == "--tab")
-            .map(|pair| pair[1].to_string_lossy().into_owned());
-        let startup_search = args.iter().any(|arg| arg == "--search");
-        let startup_search_query = args
-            .windows(2)
-            .find(|pair| pair[0] == "--search-query")
-            .map(|pair| pair[1].to_string_lossy().into_owned());
-        let startup_route = args
-            .windows(2)
-            .find(|pair| pair[0] == "--route")
-            .map(|pair| pair[1].to_string_lossy().into_owned());
+        let startup = StartupLaunch::from_args(std::env::args_os());
         let enabled = settings.index_enabled;
         let index_status = if let Ok(store_index) = IndexStore::open(&store.paths.root) {
             if let Ok(Some(meta)) = store_index.meta() {
@@ -564,7 +644,7 @@ impl AppState {
         } else {
             IndexStatus::empty(enabled)
         };
-        Ok(Self {
+        Self {
             store,
             settings: RwLock::new(settings),
             scans: Mutex::new(HashMap::new()),
@@ -574,8 +654,10 @@ impl AppState {
             index_busy: AtomicBool::new(false),
             index_build_lock: Mutex::new(()),
             index_load_lock: Mutex::new(()),
+            scan_load_gates: std::array::from_fn(|_| Mutex::new(())),
             index_live_stop: Mutex::new(None),
             index_live_thread: Mutex::new(None),
+            index_live_generation: WatchGeneration::default(),
             index_dirty: AtomicBool::new(false),
             cleanup_plans: Mutex::new(HashMap::new()),
             cleanup_cache: Mutex::new(None),
@@ -583,6 +665,7 @@ impl AppState {
             duplicates_cancels: Mutex::new(HashMap::new()),
             reclaim_cancels: Mutex::new(HashMap::new()),
             duplicates_revisions: Mutex::new(HashMap::new()),
+            duplicates_runs: Mutex::new(DuplicateRuns::default()),
             duplicates_thumbnails: Mutex::new(ThumbnailCache::new()),
             app_plans: Mutex::new(HashMap::new()),
             runtime_probe: Mutex::new(None),
@@ -606,13 +689,8 @@ impl AppState {
             index_search_generation: AtomicU64::new(0),
             cleanup_environment: Mutex::new(None),
             usage_clock: AtomicU64::new(0),
-            startup_scan,
-            startup_path,
-            startup_tab,
-            startup_search: startup_search || startup_search_query.is_some(),
-            startup_search_query,
-            startup_route,
-        })
+            startup: Mutex::new(Some(startup)),
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -622,13 +700,14 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    pub fn save_settings(&self, mut next: Settings) -> dustbunny_core::Result<Settings> {
-        next.sanitize();
-        next.save(&self.store.paths.settings_file)?;
-        if let Ok(mut slot) = self.settings.write() {
-            *slot = next.clone();
-        }
-        Ok(next)
+    /// Take the launch intent. Only the first caller gets it, so a page that
+    /// mounts again does not re-run the startup scan.
+    pub fn take_startup(&self) -> StartupLaunch {
+        self.startup
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .take()
+            .unwrap_or_default()
     }
 
     /// Change the current settings in place and save them, so a background
@@ -827,18 +906,63 @@ impl AppState {
         }
     }
 
+    /// Start a duplicate search and return the run a worker reports against.
+    pub fn begin_duplicates_run(&self, scan_id: &str) -> u64 {
+        self.duplicates_runs
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .begin(scan_id)
+    }
+
+    /// The run that answers for the scan, if a search has started.
+    pub fn duplicates_run(&self, scan_id: &str) -> Option<u64> {
+        self.duplicates_runs
+            .lock()
+            .ok()
+            .and_then(|runs| runs.current(scan_id))
+    }
+
+    /// Whether a worker's run is still the one that answers for the scan.
+    pub fn duplicates_run_is_current(&self, scan_id: &str, run: u64) -> bool {
+        self.duplicates_runs
+            .lock()
+            .map(|runs| runs.is_current(scan_id, run))
+            .unwrap_or(false)
+    }
+
+    /// Only one scan holds the live watcher: the scan that just took it stops
+    /// every other loaded view's, so no two trees are watched at once.
+    pub fn stop_other_live_watchers(&self, keep: &str) {
+        let others: Vec<Arc<ScanView>> = self
+            .scans
+            .lock()
+            .map(|scans| {
+                scans
+                    .iter()
+                    .filter(|(id, _)| id.as_str() != keep)
+                    .map(|(_, view)| Arc::clone(view))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for view in others {
+            view.stop_live();
+        }
+    }
+
     fn tick(&self) -> u64 {
         self.usage_clock.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn remember(&self, view: Arc<ScanView>) {
-        let mut evicted: Vec<Arc<ScanView>> = Vec::new();
+        let mut retired: Vec<Arc<ScanView>> = Vec::new();
         {
             let Ok(mut scans) = self.scans.lock() else {
                 return;
             };
             view.touch(self.tick());
-            scans.insert(view.id.clone(), view);
+            if let Some(replaced) = scans.insert(view.id.clone(), view) {
+                retired.push(replaced);
+            }
             while scans.len() > MAX_LOADED_VIEWS {
                 let target = pick_eviction(
                     scans
@@ -849,12 +973,14 @@ impl AppState {
                     break;
                 };
                 if let Some(removed) = scans.remove(&id) {
-                    evicted.push(removed);
+                    retired.push(removed);
                 }
                 tracing::debug!(scan_id = %id, "evicted a loaded scan tree");
             }
         }
-        drop(evicted);
+        for view in retired {
+            view.stop_live();
+        }
     }
 
     pub fn loaded_live_states(&self) -> HashMap<String, LiveStateMeta> {
@@ -879,6 +1005,11 @@ impl AppState {
             return Ok(view);
         }
         let resolved = self.store.resolve_snapshot_id(id)?;
+        let _loading = self
+            .scan_load_gate(&resolved)
+            .lock()
+            .map_err(|_| Error::internal("scan load lock poisoned"))?;
+        // A caller that held the gate while this one waited has loaded it.
         if let Some(view) = self.get_loaded(&resolved) {
             return Ok(view);
         }
@@ -888,6 +1019,14 @@ impl AppState {
         let view = Arc::new(ScanView::loaded(snapshot));
         self.remember(Arc::clone(&view));
         Ok(view)
+    }
+
+    /// The gate one scan id loads under, so a record is read once and its
+    /// view shared with anyone that asked for it meanwhile.
+    fn scan_load_gate(&self, id: &str) -> &Mutex<()> {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        &self.scan_load_gates[hasher.finish() as usize % SCAN_LOAD_GATES]
     }
 
     /// Forget a loaded view and stop its watcher, which would otherwise keep
@@ -923,12 +1062,19 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dustbunny_core::platform::EntryKind;
+    use dustbunny_core::scan::{ScanOutcome, ScanRequest, prepare_scan, run_scan};
+    use dustbunny_core::tree::NewEntry;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Barrier;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn facts(saved: bool, last_used: u64) -> EvictionFacts {
+    fn facts(reloadable: bool, last_used: u64) -> EvictionFacts {
         EvictionFacts {
             scanning: false,
             watcher: false,
-            saved,
+            reloadable,
             last_used,
         }
     }
@@ -937,8 +1083,280 @@ mod tests {
         (id.to_owned(), facts)
     }
 
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-state-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    struct ScanFixture {
+        root: PathBuf,
+        data: PathBuf,
+        prepared: Arc<PreparedScan>,
+        outcome: ScanOutcome,
+        store: SnapshotStore,
+    }
+
+    impl ScanFixture {
+        fn new(label: &str) -> Self {
+            let root = temp_dir(&format!("scan-{label}"));
+            fs::write(root.join("a.txt"), b"hello").unwrap();
+            fs::create_dir(root.join("nested")).unwrap();
+            fs::write(root.join("nested/b.bin"), b"payload").unwrap();
+            let prepared = Arc::new(prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap());
+            let outcome = run_scan(&prepared, |_| {}).unwrap();
+            let data = temp_dir(&format!("data-{label}"));
+            let store = SnapshotStore::open(Some(data.clone())).unwrap();
+            Self {
+                root,
+                data,
+                prepared,
+                outcome,
+                store,
+            }
+        }
+
+        fn view(&self) -> Arc<ScanView> {
+            let view = Arc::new(ScanView::active(Arc::clone(&self.prepared)));
+            view.set_status(ScanStatus::Complete);
+            view
+        }
+
+        fn record(&self) -> SnapshotMeta {
+            self.store
+                .save_record(
+                    &self.prepared,
+                    &self.outcome,
+                    &dustbunny_core::now_rfc3339(),
+                )
+                .unwrap()
+        }
+
+        fn saved(&self) -> SnapshotMeta {
+            self.store
+                .save_scan(
+                    &self.prepared,
+                    &self.outcome,
+                    &dustbunny_core::now_rfc3339(),
+                )
+                .unwrap()
+        }
+
+        fn inflate_tree(&self, entries: usize) {
+            let mut tree = self.prepared.tree.write().unwrap();
+            let root = tree.scan_roots()[0];
+            for index in 0..entries {
+                tree.insert_entry(
+                    root,
+                    NewEntry {
+                        name: format!("filler-{index}.bin").into_bytes(),
+                        kind: EntryKind::File,
+                        flags: 0,
+                        size: 1,
+                        allocated: 4096,
+                        mtime: 1,
+                    },
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    impl Drop for ScanFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.data);
+        }
+    }
+
     #[test]
-    fn evicts_the_least_recently_used_saved_view() {
+    fn evicts_only_a_view_whose_record_keeps_its_tree() {
+        let fixture = ScanFixture::new("evict");
+        let view = fixture.view();
+        view.set_meta(fixture.record());
+
+        let picked = pick_eviction([(view.id.clone(), view.eviction_facts())].into_iter());
+        assert_eq!(
+            picked, None,
+            "a record that keeps only its measurement cannot be reloaded"
+        );
+
+        let encoded = dustbunny_core::store::encode_tree(&fixture.prepared.tree.read().unwrap())
+            .expect("encode scan tree");
+        view.set_meta(
+            fixture
+                .store
+                .set_keep_tree(&view.id, true, Some(&encoded))
+                .unwrap(),
+        );
+        let picked = pick_eviction([(view.id.clone(), view.eviction_facts())].into_iter());
+        assert_eq!(picked.as_deref(), Some(view.id.as_str()));
+    }
+
+    #[test]
+    fn concurrent_loads_of_one_snapshot_share_a_single_view() {
+        let fixture = ScanFixture::new("concurrent");
+        fixture.inflate_tree(20_000);
+        let meta = fixture.saved();
+        let state = Arc::new(AppState::from_store(fixture.store.clone()));
+        let start = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let state = Arc::clone(&state);
+            let start = Arc::clone(&start);
+            let id = meta.id.clone();
+            handles.push(std::thread::spawn(move || {
+                start.wait();
+                state.get_or_load(&id).unwrap()
+            }));
+        }
+        start.wait();
+        let first = handles.remove(0).join().unwrap();
+        let second = handles.remove(0).join().unwrap();
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "two callers loaded the same saved scan twice"
+        );
+        assert_eq!(state.scans.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn replacing_a_loaded_view_stops_its_watcher() {
+        let fixture = ScanFixture::new("replace");
+        let meta = fixture.saved();
+        let state = AppState::from_store(fixture.store.clone());
+        let first = state.get_or_load(&meta.id).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        *first.live_stop.lock().unwrap() = Some(Arc::clone(&stop));
+        let mut live = first.live();
+        live.enabled = true;
+        live.state = "watching".to_owned();
+        first.set_live(live);
+
+        let replacement = Arc::new(ScanView::loaded(state.store.load(&meta.id).unwrap()));
+        state.remember(Arc::clone(&replacement));
+
+        assert!(
+            stop.load(Ordering::Relaxed),
+            "the replaced view keeps its watcher running"
+        );
+        assert_eq!(first.live().state, "off");
+        assert!(
+            !first.live().enabled,
+            "a stopped watcher must let the scan end start its own"
+        );
+        assert!(Arc::ptr_eq(
+            &state.get_loaded(&meta.id).unwrap(),
+            &replacement
+        ));
+    }
+
+    fn watching(view: &Arc<ScanView>) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        *view.live_stop.lock().unwrap() = Some(Arc::clone(&stop));
+        let mut live = view.live();
+        live.enabled = true;
+        live.state = "watching".to_owned();
+        view.set_live(live);
+        stop
+    }
+
+    #[test]
+    fn a_finished_scan_takes_the_watcher_from_every_other_view() {
+        let first = ScanFixture::new("watch-first");
+        let second = ScanFixture::new("watch-second");
+        let state = AppState::from_store(first.store.clone());
+        let keeping = first.view();
+        let other = second.view();
+        state.remember(Arc::clone(&keeping));
+        state.remember(Arc::clone(&other));
+        let kept_stop = watching(&keeping);
+        let other_stop = watching(&other);
+
+        state.stop_other_live_watchers(&keeping.id);
+
+        assert!(!kept_stop.load(Ordering::Relaxed));
+        assert!(keeping.live().enabled);
+        assert!(
+            other_stop.load(Ordering::Relaxed),
+            "the other view keeps watching beside the new scan"
+        );
+        assert!(!other.live().enabled);
+    }
+
+    #[test]
+    fn the_launch_intent_reads_the_command_line() {
+        let args = [
+            "dustbunny",
+            "--scan",
+            "scan-7",
+            "--tab",
+            "files",
+            "--search",
+            "--search-query",
+            "photos",
+            "--route",
+            "/cleanup",
+            "--path",
+            "/tmp/inbox",
+        ]
+        .map(std::ffi::OsString::from);
+        let launch = StartupLaunch::from_args(args);
+
+        assert_eq!(launch.scan.as_deref(), Some("scan-7"));
+        assert_eq!(launch.tab.as_deref(), Some("files"));
+        assert!(launch.search);
+        assert_eq!(launch.search_query.as_deref(), Some("photos"));
+        assert_eq!(launch.route.as_deref(), Some("/cleanup"));
+        assert_eq!(launch.path.as_deref(), Some("/tmp/inbox"));
+
+        let empty = StartupLaunch::from_args(["dustbunny"].map(std::ffi::OsString::from));
+        assert!(empty.scan.is_none() && empty.path.is_none() && !empty.search);
+
+        let query_only = StartupLaunch::from_args(
+            ["dustbunny", "--search-query", "invoice"].map(std::ffi::OsString::from),
+        );
+        assert!(query_only.search);
+    }
+
+    #[test]
+    fn the_launch_intent_is_handed_out_once() {
+        let data = temp_dir("startup-once");
+        let state = AppState::from_store(SnapshotStore::open(Some(data.clone())).unwrap());
+        *state.startup.lock().unwrap() = Some(StartupLaunch {
+            path: Some("/tmp/inbox".to_owned()),
+            ..StartupLaunch::default()
+        });
+
+        assert_eq!(state.take_startup().path.as_deref(), Some("/tmp/inbox"));
+        assert!(
+            state.take_startup().path.is_none(),
+            "a revisit must not replay the launch"
+        );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_later_duplicate_search_supersedes_the_earlier_run() {
+        let mut runs = DuplicateRuns::default();
+        let first = runs.begin("scan-a");
+        let second = runs.begin("scan-a");
+        assert!(!runs.is_current("scan-a", first));
+        assert!(runs.is_current("scan-a", second));
+        let elsewhere = runs.begin("scan-b");
+        assert!(runs.is_current("scan-b", elsewhere));
+        assert!(runs.is_current("scan-a", second));
+    }
+
+    #[test]
+    fn evicts_the_least_recently_used_reloadable_view() {
         let target = pick_eviction(
             [
                 entry("new", facts(true, 30)),
@@ -948,6 +1366,17 @@ mod tests {
             .into_iter(),
         );
         assert_eq!(target.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn only_the_latest_watcher_generation_is_current() {
+        let generation = WatchGeneration::default();
+        let first = generation.begin();
+        assert!(generation.is_current(first));
+        let second = generation.begin();
+        assert!(!generation.is_current(first));
+        assert!(generation.is_current(second));
+        assert_eq!(generation.current(), second);
     }
 
     #[test]
@@ -974,11 +1403,11 @@ mod tests {
                         ..facts(true, 1)
                     },
                 ),
-                entry("saved", facts(true, 9)),
+                entry("kept", facts(true, 9)),
             ]
             .into_iter(),
         );
-        assert_eq!(target.as_deref(), Some("saved"));
+        assert_eq!(target.as_deref(), Some("kept"));
     }
 
     #[test]
@@ -992,11 +1421,11 @@ mod tests {
                         ..facts(true, 1)
                     },
                 ),
-                entry("saved", facts(true, 9)),
+                entry("kept", facts(true, 9)),
             ]
             .into_iter(),
         );
-        assert_eq!(target.as_deref(), Some("saved"));
+        assert_eq!(target.as_deref(), Some("kept"));
     }
 
     #[test]
@@ -1004,11 +1433,11 @@ mod tests {
         let target = pick_eviction(
             [
                 entry("session", facts(false, 1)),
-                entry("saved", facts(true, 9)),
+                entry("kept", facts(true, 9)),
             ]
             .into_iter(),
         );
-        assert_eq!(target.as_deref(), Some("saved"));
+        assert_eq!(target.as_deref(), Some("kept"));
     }
 
     #[test]

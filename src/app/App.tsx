@@ -17,6 +17,7 @@ import {
   api,
   isTauri,
   onAppsUpdated,
+  onAutomationRuleRan,
   onDomainCleanersUpdated,
   onIndexStatus,
   onOpenGlobalSearch,
@@ -28,6 +29,7 @@ import {
   onScanLiveChanged,
   onScanProgress,
   onScanSaving,
+  onScheduledScanFinished,
   onSmartDeleteApp,
   onTrayAction,
   onVolumesChanged,
@@ -73,7 +75,7 @@ const CleanupPage = lazy(() => import("@/features/cleanup/CleanupPage"));
 const AppsPage = lazy(() => import("@/features/apps/AppsPage"));
 const RuntimesPage = lazy(() => import("@/features/runtimes/RuntimesPage"));
 const DebloatPage = lazy(() => import("@/features/debloat/DebloatPage"));
-import type { IndexStatus, ScanSummary } from "@/lib/types";
+import type { IndexStatus, ScanSummary, StartupLaunch } from "@/lib/types";
 
 const ICON_DEFAULTS: IconProps = { size: 24, weight: "bold" };
 
@@ -344,11 +346,35 @@ export default function App() {
       .catch(() => {});
   }, [settingsQuery.data]);
 
+  const [launch, setLaunch] = useState<StartupLaunch | null>();
+  const startupTaken = useRef(false);
+
   useEffect(() => {
-    if (appInfo.data?.startup_route) {
-      navigate(appInfo.data.startup_route);
+    if (!isTauri()) {
+      setLaunch(null);
+      return;
     }
-  }, [appInfo.data?.startup_route, navigate]);
+    if (startupTaken.current) return;
+    startupTaken.current = true;
+    void api
+      .startupConsume()
+      .then((intent) => {
+        if (intent.path) useAppStore.getState().setStartupPath(intent.path);
+        setLaunch(intent);
+      })
+      .catch(() => setLaunch(null));
+  }, []);
+
+  useEffect(() => {
+    if (launch?.route) {
+      navigate(launch.route);
+    } else if (launch?.scan) {
+      const tab = launch.tab;
+      navigate(
+        `/scan/${launch.scan}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
+      );
+    }
+  }, [launch?.route, launch?.scan, launch?.tab, navigate]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -358,25 +384,25 @@ export default function App() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (restoredRoute.current || !appInfo.data) return;
+    if (restoredRoute.current || !appInfo.data || launch === undefined) return;
     restoredRoute.current = true;
-    if (appInfo.data.startup_route) return;
+    if (launch?.route) return;
     const saved = localStorage.getItem(LAST_ROUTE_KEY);
     if (saved && saved !== "/" && STATIC_ROUTES.has(saved)) {
       navigate(saved, { replace: true });
     }
-  }, [appInfo.data, navigate]);
+  }, [appInfo.data, launch, navigate]);
 
   useEffect(() => {
-    if (appInfo.data?.startup_search) {
-      const timer = window.setTimeout(() => {
-        const store = useAppStore.getState();
-        store.setSearchSeed(appInfo.data?.startup_search_query ?? "");
-        store.setSearchOpen(true, "keyboard");
-      }, 800);
-      return () => window.clearTimeout(timer);
-    }
-  }, [appInfo.data?.startup_search, appInfo.data?.startup_search_query]);
+    if (!launch?.search) return;
+    const query = launch.search_query;
+    const timer = window.setTimeout(() => {
+      const store = useAppStore.getState();
+      store.setSearchSeed(query ?? "");
+      store.setSearchOpen(true, "keyboard");
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [launch?.search, launch?.search_query]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -606,6 +632,16 @@ export default function App() {
               tRef.current("nav.scan"),
           );
         }
+      }),
+      onAutomationRuleRan(() => {
+        if (disposed) return;
+        void queryClient.invalidateQueries({ queryKey: ["settings"] });
+        void queryClient.invalidateQueries({ queryKey: ["history"] });
+      }),
+      onScheduledScanFinished(() => {
+        if (disposed) return;
+        void queryClient.invalidateQueries({ queryKey: ["settings"] });
+        void queryClient.invalidateQueries({ queryKey: ["history"] });
       }),
     ];
     for (const registration of registrations) {

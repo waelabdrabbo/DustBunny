@@ -2239,6 +2239,46 @@ fn is_dir_writable(_dir: &Path) -> bool {
     true
 }
 
+/// Join the item commands for the single administrator shell script.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn join_elevated_commands(commands: &[String]) -> String {
+    commands.join("; ")
+}
+
+/// Report one administrator removal per targeted item: a path that is gone
+/// afterwards was removed, and anything still present is a failure.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn summarize_elevated_removal(
+    token: &str,
+    items: &[&CleanupPlanItem],
+    failure_message: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> CleanupResult {
+    let mut removed = 0usize;
+    let mut bytes = 0u64;
+    let mut errors = Vec::new();
+    for item in items {
+        let path = cleanup_item_path(item);
+        if exists(&path) {
+            errors.push(CleanupFailure {
+                path: path.display().to_string(),
+                message: failure_message.to_owned(),
+            });
+        } else {
+            removed += 1;
+            bytes = bytes.saturating_add(item.allocated);
+        }
+    }
+    CleanupResult {
+        token: token.to_owned(),
+        removed,
+        failed: errors.len(),
+        bytes,
+        errors,
+        finished_at: crate::now_rfc3339(),
+    }
+}
+
 fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> CleanupResult {
     #[cfg(target_os = "macos")]
     {
@@ -2273,7 +2313,7 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
                 finished_at: crate::now_rfc3339(),
             };
         }
-        let script = commands.join(" && ");
+        let script = join_elevated_commands(&commands);
         let apple_script = format!(
             "do shell script \"{}\" with administrator privileges",
             script.replace('\\', "\\\\").replace('"', "\\\"")
@@ -2281,48 +2321,21 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
         let status = std::process::Command::new("/usr/bin/osascript")
             .args(["-e", &apple_script])
             .output();
-        match status {
-            Ok(out) if out.status.success() => CleanupResult {
-                token: token.to_owned(),
-                removed: targeted.len(),
-                failed: 0,
-                bytes: targeted
-                    .iter()
-                    .fold(0u64, |sum, item| sum.saturating_add(item.allocated)),
-                errors: Vec::new(),
-                finished_at: crate::now_rfc3339(),
-            },
+        let message = match &status {
+            Ok(out) if out.status.success() => {
+                "the item is still present after an administrator removal".to_owned()
+            }
             Ok(out) => {
                 let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                let message = if err.is_empty() {
+                if err.is_empty() {
                     "Administrator removal of system Library files failed".to_owned()
                 } else {
                     err
-                };
-                CleanupResult {
-                    token: token.to_owned(),
-                    removed: 0,
-                    failed: targeted.len(),
-                    bytes: 0,
-                    errors: vec![CleanupFailure {
-                        path: "/Library".to_owned(),
-                        message,
-                    }],
-                    finished_at: crate::now_rfc3339(),
                 }
             }
-            Err(err) => CleanupResult {
-                token: token.to_owned(),
-                removed: 0,
-                failed: targeted.len(),
-                bytes: 0,
-                errors: vec![CleanupFailure {
-                    path: "/Library".to_owned(),
-                    message: err.to_string(),
-                }],
-                finished_at: crate::now_rfc3339(),
-            },
-        }
+            Err(err) => err.to_string(),
+        };
+        summarize_elevated_removal(token, &targeted, &message, |path| path.exists())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -2338,8 +2351,8 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
     }
 }
 
-#[cfg(target_os = "macos")]
-fn shell_single_quote(value: &str) -> String {
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
@@ -6847,5 +6860,60 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
             "VLC",
             "desktop"
         ));
+    }
+
+    #[test]
+    fn elevated_removal_commands_do_not_short_circuit() {
+        let commands = vec![
+            "/bin/rm -rf -- '/Library/LaunchDaemons/acme.plist'".to_owned(),
+            "/bin/rm -rf -- '/Library/Application Support/Acme'".to_owned(),
+        ];
+        let script = join_elevated_commands(&commands);
+        assert_eq!(
+            script,
+            "/bin/rm -rf -- '/Library/LaunchDaemons/acme.plist'; \
+             /bin/rm -rf -- '/Library/Application Support/Acme'"
+        );
+        assert!(
+            !script.contains("&&"),
+            "one failed command must not skip the rest: {script}"
+        );
+    }
+
+    fn cleanup_item_for(path: &Path, allocated: u64) -> CleanupPlanItem {
+        CleanupPlanItem {
+            node_id: 0,
+            path: path.display().to_string(),
+            path_b64: encode_path(path),
+            resolved_b64: String::new(),
+            category: CleanupCategory::AppLeftovers,
+            safety: SafetyLevel::Safe,
+            allocated,
+            is_dir: true,
+        }
+    }
+
+    #[test]
+    fn elevated_removal_reports_each_item_by_what_is_left() {
+        let gone = Path::new("/Library/Application Support/Gone");
+        let kept = Path::new("/Library/Application Support/Kept");
+        let items = [cleanup_item_for(gone, 4096), cleanup_item_for(kept, 8192)];
+        let targets: Vec<&CleanupPlanItem> = items.iter().collect();
+        let result = summarize_elevated_removal(
+            "token",
+            &targets,
+            "the item is still present after an administrator removal",
+            |path| path == kept,
+        );
+        assert_eq!(result.token, "token");
+        assert_eq!(result.removed, 1);
+        assert_eq!(result.failed, 1);
+        assert_eq!(result.bytes, 4096);
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.errors[0].path, kept.display().to_string());
+        assert_eq!(
+            result.errors[0].message,
+            "the item is still present after an administrator removal"
+        );
     }
 }
