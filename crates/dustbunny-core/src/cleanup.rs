@@ -1601,6 +1601,7 @@ pub struct CleanupValidator {
     protected_globs: Vec<globset::GlobMatcher>,
     protected_norm: Vec<PathBuf>,
     allow_windows_app_subpath: bool,
+    home_norm: Option<PathBuf>,
 }
 
 impl CleanupValidator {
@@ -1648,6 +1649,7 @@ impl CleanupValidator {
             protected_globs,
             protected_norm,
             allow_windows_app_subpath,
+            home_norm: crate::volumes::home_dir().map(|home| canonicalize_best_effort(&home)),
         }
     }
 
@@ -1705,6 +1707,16 @@ impl CleanupValidator {
                 )));
             }
         }
+        let home = self.home_norm.as_deref();
+        let whole_directory = is_protected_unit(&resolved)
+            || is_protected_unit(path)
+            || home.is_some_and(|home| same_path(&resolved, home) || same_path(path, home));
+        if whole_directory {
+            return Err(Error::safety(format!(
+                "{} cannot be removed as a whole",
+                path.display()
+            )));
+        }
         Ok(())
     }
 }
@@ -1752,6 +1764,28 @@ fn protected_paths() -> &'static [PathBuf] {
         }
         paths
     })
+}
+
+/// Top-level directories that may be cleaned inside but never removed as a
+/// whole: a scan of `/` offers their contents, not the folder itself.
+fn protected_units() -> &'static [PathBuf] {
+    static UNITS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        vec![
+            PathBuf::from("/Users"),
+            PathBuf::from("/home"),
+            PathBuf::from("/Applications"),
+        ]
+    })
+}
+
+fn is_protected_unit(path: &Path) -> bool {
+    let key = path_key(path);
+    protected_units().iter().any(|unit| path_key(unit) == key)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    path_key(left) == path_key(right)
 }
 
 pub fn plan_from_nodes(
@@ -2404,6 +2438,42 @@ mod tests {
         assert!(plan_from_nodes(&tree, "scan", vec![root_id], &roots, &data).is_err());
         assert!(validate_path_for_cleanup(Path::new("/usr"), &roots, &data).is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn whole_directories_are_protected_but_their_contents_are_not() {
+        for unit in ["/Applications", "/Users", "/home"] {
+            assert!(is_protected_unit(Path::new(unit)), "{unit}");
+        }
+        for inside in [
+            "/Applications/Example.app",
+            "/Users/me/Library/Caches/com.acme.App",
+            "/home/me/Downloads",
+        ] {
+            assert!(!is_protected_unit(Path::new(inside)), "{inside}");
+        }
+    }
+
+    #[test]
+    fn the_home_directory_cannot_be_removed_as_a_whole() {
+        let home = crate::volumes::home_dir().expect("home directory");
+        let root = home
+            .ancestors()
+            .last()
+            .expect("filesystem root")
+            .to_path_buf();
+        #[cfg(windows)]
+        let data = PathBuf::from(r"C:\dustbunny-cleanup-unit-test");
+        #[cfg(not(windows))]
+        let data = PathBuf::from("/dustbunny-cleanup-unit-test");
+        let validator = CleanupValidator::new(&[root], &data, &[]);
+
+        let err = validator.validate(&home).unwrap_err();
+        assert!(err.to_string().contains("as a whole"), "{err}");
+        assert!(
+            validator.validate(&std::env::temp_dir()).is_ok(),
+            "cleaning inside a whole directory stays allowed"
+        );
     }
 
     struct Fixture {
