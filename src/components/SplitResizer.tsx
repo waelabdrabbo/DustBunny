@@ -19,7 +19,7 @@ interface Props {
 export default function SplitResizer({
   width,
   min = 280,
-  max = 520,
+  max = 380,
   label,
   onChange,
   onReset,

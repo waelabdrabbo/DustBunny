@@ -101,12 +101,14 @@ on macOS.
 - 13px base type, 30–32px controls, 4/6/10px radii, 208px rail, 24–32px page padding.
 - The marketing hero was replaced with a compact summary (104px ring, 28px total).
 - Explorer is a real split view: a keyboard-accessible 7px separator with a visible 1px grip,
-  280–520px inspector width, persisted as `dustbunny.inspectorWidth`; no single-column stacking
-  at 1080px.
+  280–380px inspector width, persisted as `dustbunny.inspectorWidth`; no single-column stacking.
 - The rail collapses manually (64px) and remembers `dustbunny.railCollapsed`; the automatic
-  viewport collapse was removed. The 980px minimum window keeps its labels.
-- Help keeps a wrapped contents index at ≤1080px instead of hiding it, and the Shortcuts button
-  stays in the same row.
+  viewport collapse was removed. The 1140×700 minimum window keeps its labels.
+- The window's minimum size (1140×700, in `tauri.conf.json` and `tauri.macos.conf.json`) is
+  the only narrow layout: there are no viewport breakpoints, and pane-sized components adapt with
+  container queries. At the minimum, Home keeps four start cards per row.
+- Help keeps a wrapped contents index instead of hiding it, and the Shortcuts button stays in the
+  same row.
 - The page entry animation and full-window dialog blur were removed.
 
 ## Windows and Linux (deferred)
@@ -141,12 +143,12 @@ on macOS.
 12. Resize the inspector with the separator and arrow keys; the 1px grip is visible at rest,
     reload and confirm the width persists.
 13. Collapse/expand the rail; reload and confirm the state persists.
-14. Check Arabic at 1440 and 980: the menu is fully Arabic, the home figures read
+14. Check Arabic at 1440 and 1140: the menu is fully Arabic, the home figures read
     `53.9 GB متاح من 460 GB`, the volume pair stays `used / total`, search meta/kind/Manage are
     Arabic, and the footer says `إظهار في Finder`.
 15. Scroll Settings, Help, and Scan: the header (title, subtitle, primary action) stays on screen
     and no content enters the 38px title-bar strip.
-16. Scan results fills the window at 1440×900 and 980×640; the inspector list scrolls inside its
+16. Scan results fills the window at 1440×900 and 1140×700; the inspector list scrolls inside its
     card and both charts resize with the pane. History's list scrolls under a fixed header.
 17. Point at a button, rail item, row, or menu item: the cursor stays an arrow.
 18. Click a file row: it selects and no Finder window opens. Double-click it: Finder opens once.

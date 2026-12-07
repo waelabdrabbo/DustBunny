@@ -96,11 +96,7 @@ async function selectMenuPageItem(page, selector) {
   })()`);
 }
 
-async function setWindowSize(page, width, height) {
-  if (!width || !height) return;
-  await appCommand(page, "dev_set_window_size", { width, height });
-  await sleep(650);
-}
+export const PROBE_WINDOW = { width: 1140, height: 700 };
 
 /**
  * Scan a throwaway read-only disk image through the app, so the header shows
@@ -2615,28 +2611,19 @@ export async function densitySuite(page) {
         evenHeight: maxH - minH <= 2
       };
     })()`);
-  const startSize = await page.evaluate(
-    "({ width: window.outerWidth || window.innerWidth || 1440, height: window.outerHeight || window.innerHeight || 900 })",
-  );
-  await setWindowSize(page, 1600, 900);
-  const startWide = await startRows();
-  await setWindowSize(page, 980, 900);
-  const startSmall = await startRows();
-  await setWindowSize(page, startSize.width, startSize.height);
+  const start = await startRows();
   checks.push(
     check(
       "density.home-start-columns",
-      startWide.fillMode &&
-        startWide.pageScrollOverflow === false &&
-        startWide.cards === 4 &&
-        startWide.perRow.join() === "4" &&
-        startWide.evenHeight &&
-        startSmall.perRow.join() === "2,2",
+      start.fillMode &&
+        start.pageScrollOverflow === false &&
+        start.cards === 4 &&
+        start.perRow.join() === "4" &&
+        start.evenHeight,
       {
         phase: 5,
-        expected:
-          "fill mode with four even-height quick starts in one row when wide, two by two when small",
-        actual: { wide: startWide, small: startSmall },
+        expected: "fill mode with four even-height quick starts in one row",
+        actual: start,
         selector: ".start-cards",
         target: "src/features/home/home.css",
       },
@@ -2888,7 +2875,6 @@ export async function densitySuite(page) {
   );
 
   // ---------- Home layout ----------
-  await setWindowSize(page, 980, 700);
   await goRoute(page, "#/", ".home-page");
   await page.waitForSelector(".disk-card", 8000).catch(() => {});
   await sleep(500);
@@ -2926,7 +2912,7 @@ export async function densitySuite(page) {
           {
             phase: 5,
             expected:
-              "the Full Disk Access banner fits the column at 980px and leaves the first start card clear",
+              "the Full Disk Access banner fits the column and leaves the first start card clear",
             actual: accessBanner,
             selector: ".access-notice",
             target: "src/features/access/access.css",
@@ -3063,12 +3049,11 @@ export async function densitySuite(page) {
     };
   })(${JSON.stringify(homeVolumes)})`);
 
-  await setWindowSize(page, 1440, 900);
   await goRoute(page, "#/", ".home-page");
   await page.waitForSelector(".home-drop-hint", 4000).catch(() => {});
   await sleep(400);
   const homeDrop = await page.evaluate(`(function(){
-    var scroll = document.querySelector('.home-page .page-scroll');
+    var scroll = document.querySelector('.home-page .home-content') || document.querySelector('.home-page .page-scroll');
     var body = document.querySelector('.home-page .page-body');
     var hint = document.querySelector('.home-page .home-drop-hint');
     var recent = document.querySelector('.home-recent');
@@ -3079,7 +3064,7 @@ export async function densitySuite(page) {
     return {
       text: hint.textContent.trim(),
       fits: scroll.scrollHeight <= scroll.clientHeight + 1,
-      centerOffset: Math.round((h.left + h.width / 2) - (b.left + b.width / 2)),
+      centerOffset: (function () { var c = recent ? recent.getBoundingClientRect() : b; return Math.round((h.left + h.width / 2) - (c.left + c.width / 2)); })(),
       afterRecent: recent ? Math.round(h.top - recent.getBoundingClientRect().bottom) : null,
       bottomGap: Math.round(s.bottom - h.bottom),
       fill: getComputedStyle(hint).backgroundColor,
@@ -3176,7 +3161,7 @@ export async function densitySuite(page) {
       homeLayout != null && homeLayout.bars.every((bar) => bar.overflow <= 1),
       {
         phase: 5,
-        expected: "no disk row overflows at 980px",
+        expected: "no disk row overflows",
         actual: homeLayout?.bars ?? null,
         selector: ".disk-volume",
         target: "src/styles/app.css",
@@ -3296,7 +3281,6 @@ export async function densitySuite(page) {
   );
 
   // ---------- Scan settings modal ----------
-  await setWindowSize(page, 980, 640);
   await goRoute(page, "#/", ".home-page");
   await page.click(
     '.home-page .head-actions .icon-button[aria-label="Scan settings"]',
@@ -3323,7 +3307,6 @@ export async function densitySuite(page) {
   })()`);
   await page.keyboard.press("Escape");
   await sleep(250);
-  await setWindowSize(page, 1440, 900);
   checks.push(
     check(
       "density.scan-settings-dialog",
@@ -3341,7 +3324,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "modal <= 560px, inside the 980×640 window, fields and actions visible",
+          "modal <= 560px, inside the window, fields and actions visible",
         actual: settingsModal,
         selector: ".scan-settings-dialog",
         target: "src/styles/app.css",
@@ -3359,7 +3342,6 @@ export async function densitySuite(page) {
     }
     return true;
   })()`);
-  await setWindowSize(page, 980, 640);
   await goRoute(page, "#/", ".home-page");
   await sleep(500);
   const frame = await page.evaluate(`(function(){
@@ -3396,7 +3378,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          ".app-main clipped, .page-scroll owns the scrollbar on a page taller than the 980×640 window",
+          ".app-main clipped, .page-scroll owns the scrollbar on a page taller than the window",
         actual: frame,
         selector: ".home-page .page-scroll",
         target: "src/app/Page.tsx",
@@ -3582,8 +3564,6 @@ export async function densitySuite(page) {
     ),
   );
 
-  await setWindowSize(page, 1440, 900);
-
   await goRoute(page, "#/", ".home-page");
   await sleep(300);
   const resetTop = await page.evaluate(`(function(){
@@ -3716,7 +3696,7 @@ export async function densitySuite(page) {
           `document.documentElement.dir === 'rtl'`,
         );
         const key =
-          before >= 520
+          before >= 380
             ? rtl
               ? "ArrowLeft"
               : "ArrowRight"
@@ -3765,7 +3745,6 @@ export async function densitySuite(page) {
       // the chart may still be loading; the measurements below report it
     }
 
-    await setWindowSize(page, 1440, 900);
     const scanHeaderRow = await page.evaluate(`(function(){
       var top = document.querySelector('.scan-head-top');
       var status = document.querySelector('.scan-head-status');
@@ -4315,7 +4294,6 @@ export async function densitySuite(page) {
     );
 
     const scanWide = await scanPaneMetrics(page);
-    await setWindowSize(page, 980, 640);
     const scanNarrow = await scanPaneMetrics(page);
     const narrowHeader = await page.evaluate(`(function(){
       var top = document.querySelector('.scan-head-top');
@@ -4353,7 +4331,7 @@ export async function densitySuite(page) {
         {
           phase: 6,
           expected:
-            "one header row at 980 with the primary first and no horizontal overflow",
+            "one header row with the primary first and no horizontal overflow",
           actual: narrowHeader,
           selector: ".scan-head-top",
           target: "src/styles/app.css",
@@ -4367,7 +4345,7 @@ export async function densitySuite(page) {
         {
           phase: 5,
           expected:
-            "page fixed; chart fills its pane; the inspector contains its list (scrolling or paginated) at 1440 and 980",
+            "page fixed; chart fills its pane; the inspector contains its list (scrolling or paginated)",
           actual: { wide: scanWide, narrow: scanNarrow },
           selector: ".explorer-body",
           target: "src/styles/app.css",
@@ -4375,7 +4353,6 @@ export async function densitySuite(page) {
       ),
     );
 
-    await setWindowSize(page, 1440, 900);
     const chartStages = [];
     for (const [label, index] of [
       ["treemap", 1],
@@ -4702,8 +4679,7 @@ export async function densitySuite(page) {
     await sleep(400);
   }
 
-  // ---------- 980x640 layout pass ----------
-  await setWindowSize(page, 980, 640);
+  // ---------- layout pass ----------
 
   const routes = [
     { hash: "#/", selector: ".home-page", head: ".home-page .page-head" },
@@ -4755,10 +4731,138 @@ export async function densitySuite(page) {
         ),
       {
         phase: 5,
-        expected: "every route keeps its header top at 980x640",
+        expected: "every route keeps its header top×700",
         actual: routeResults,
         selector: ".page-head",
         target: "src/app/Page.tsx",
+      },
+    ),
+  );
+
+  const narrowest = { railExpanded: null, routes: [] };
+  const storedInspector = await page.evaluate(
+    `localStorage.getItem('dustbunny.inspectorWidth')`,
+  );
+  let railExpanded = null;
+  try {
+    await goRoute(page, "#/", ".home-page");
+    railExpanded = await page.evaluate(
+      `(function(){ var t = document.querySelector('.rail-toggle'); return t ? t.getAttribute('aria-expanded') : null; })()`,
+    );
+    if (railExpanded === "false") {
+      await page.click(".rail-toggle");
+      await sleep(400);
+    }
+    narrowest.railExpanded = await page.evaluate(
+      `(function(){ var t = document.querySelector('.rail-toggle'); return t ? t.getAttribute('aria-expanded') === 'true' : null; })()`,
+    );
+    await page.evaluate(
+      `localStorage.setItem('dustbunny.inspectorWidth', '380')`,
+    );
+    const narrowRoutes = [
+      { hash: "#/", selector: ".home-page" },
+      { hash: "#/cleanup", selector: ".cleanup-page" },
+      { hash: "#/apps", selector: ".apps-page" },
+      { hash: "#/runtimes", selector: ".runtimes-page" },
+      { hash: "#/debloat", selector: ".debloat-page" },
+    ];
+    if (scanId) {
+      narrowRoutes.push(
+        { hash: `#/scan/${scanId}?tab=results`, selector: ".scan-page" },
+        { hash: `#/scan/${scanId}?tab=history`, selector: ".scan-page" },
+      );
+    }
+    for (const route of narrowRoutes) {
+      const reached = await goRoute(page, route.hash, route.selector, 20000)
+        .then(() => true)
+        .catch(() => false);
+      if (!reached) {
+        narrowest.routes.push({ route: route.hash, reached: false });
+        continue;
+      }
+      if (route.hash === "#/debloat") {
+        await page
+          .waitForSelector(".debloat-preset-chip", 20000)
+          .catch(() => {});
+        await page.click(".debloat-preset-chip").catch(() => {});
+      }
+      await sleep(400);
+      const measured = await page.evaluate(`(function(){
+        function over(el) { return el ? Math.max(0, Math.round(el.scrollWidth - el.clientWidth)) : 0; }
+        var main = document.querySelector('.app-main');
+        var head = document.querySelector('.page-head, .scan-head');
+        var actions = head && head.querySelector('.head-actions');
+        var title = head && head.querySelector('h1');
+        var separator = document.querySelector('.scan-page [role="separator"]');
+        var chart = document.querySelector('.scan-page .chart-canvas-host');
+        var mainBox = main ? main.getBoundingClientRect() : null;
+        var spill = 0;
+        if (mainBox) {
+          Array.prototype.forEach.call(main.querySelectorAll('button, h1, h2, input, .size-figure'), function (el) {
+            var box = el.getBoundingClientRect();
+            if (box.width === 0 || box.height === 0) return;
+            spill = Math.max(spill, Math.round(box.right - mainBox.right), Math.round(mainBox.left - box.left));
+          });
+        }
+        return {
+          width: innerWidth,
+          documentOverflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+          mainOverflow: over(main),
+          scrollerOverflow: over(document.querySelector('.page-scroll')),
+          headOverflow: over(head),
+          spill: spill,
+          headRows: title && actions
+            ? Math.abs(title.getBoundingClientRect().top - actions.getBoundingClientRect().top) < title.getBoundingClientRect().height
+              ? 1
+              : 2
+            : null,
+          inspector: separator ? Number(separator.getAttribute('aria-valuenow')) : null,
+          chartWidth: chart ? Math.round(chart.getBoundingClientRect().width) : null,
+          startColumns: (function(){ var c = document.querySelector('.home-page .start-cards'); return c ? getComputedStyle(c).gridTemplateColumns.split(' ').length : null; })(),
+          toolbarRows: (function(){ var bar = document.querySelector('.debloat-toolbar'); if (!bar) return null; var tops = []; Array.prototype.forEach.call(bar.children, function (el) { var box = el.getBoundingClientRect(); if (box.height === 0) return; var mid = Math.round(box.top + box.height / 2); if (!tops.some(function (t) { return Math.abs(t - mid) < 8; })) tops.push(mid); }); return tops.length; })(),
+          pendingFilter: !!document.querySelector('.debloat-toolbar .segmented button[value="pending"], .debloat-toolbar .segmented [data-value="pending"]') || Array.prototype.some.call(document.querySelectorAll('.debloat-toolbar .segmented button'), function (b) { return /\\(\\d+\\)/.test(b.textContent); })
+        };
+      })()`);
+      narrowest.routes.push({ route: route.hash, ...measured });
+    }
+  } finally {
+    if (railExpanded === "false") {
+      await page.click(".rail-toggle").catch(() => {});
+      await sleep(400);
+    }
+    await page.evaluate(
+      storedInspector == null
+        ? `localStorage.removeItem('dustbunny.inspectorWidth')`
+        : `localStorage.setItem('dustbunny.inspectorWidth', ${JSON.stringify(storedInspector)})`,
+    );
+  }
+  checks.push(
+    check(
+      "density.min-window-fits",
+      narrowest.railExpanded === true &&
+        narrowest.routes.length > 0 &&
+        narrowest.routes.every(
+          (route) =>
+            route.reached !== false &&
+            route.width <= PROBE_WINDOW.width &&
+            route.documentOverflow <= 1 &&
+            route.mainOverflow <= 1 &&
+            route.scrollerOverflow <= 1 &&
+            route.headOverflow <= 1 &&
+            route.spill <= 1 &&
+            route.headRows !== 2 &&
+            (route.chartWidth == null || route.chartWidth >= 280) &&
+            (route.route !== "#/" || route.startColumns === 4) &&
+            (route.route !== "#/debloat" ||
+              (route.toolbarRows === 1 && route.pendingFilter)),
+        ),
+      {
+        phase: 5,
+        expected:
+          "with the rail expanded and the inspector at its widest, every page fits without horizontal overflow, keeps its header on one row, the chart keeps at least 280px, Home keeps four start cards per row, and the Debloat toolbar stays on one row with a pending filter",
+        actual: narrowest,
+        selector: ".app-main",
+        target: "src/styles/app.css",
       },
     ),
   );
@@ -4852,8 +4956,6 @@ export async function densitySuite(page) {
     ),
   );
 
-  await setWindowSize(page, 980, 640);
-
   await goRoute(page, "#/help", ".help-dialog");
   await sleep(300);
   const helpIndex = await page.evaluate(`(function(){
@@ -4880,8 +4982,7 @@ export async function densitySuite(page) {
         helpIndex.panelVisible,
       {
         phase: 5,
-        expected:
-          "a vertical group list beside the visible topics panel at 980px",
+        expected: "a vertical group list beside the visible topics panel",
         actual: helpIndex,
         selector: '.help-side [role="tablist"]',
         target: "src/styles/app.css",
@@ -4889,7 +4990,6 @@ export async function densitySuite(page) {
     ),
   );
 
-  await setWindowSize(page, 980, 640);
   await openHistoryDialog(page, ".history-dialog");
   await sleep(400);
   const historyBefore = await page.evaluate(`(function(){
@@ -4922,7 +5022,7 @@ export async function densitySuite(page) {
         Math.abs(historyAfter.headTop - historyBefore.headTop) <= 1,
       {
         phase: 5,
-        expected: "History table owns the scrollbar; header stays put at 980px",
+        expected: "History table owns the scrollbar; header stays put",
         actual: { before: historyBefore, after: historyAfter },
         selector: ".history-table",
         target: "src/features/history/HistoryPage.tsx",
@@ -4952,7 +5052,7 @@ export async function densitySuite(page) {
         narrow.labelVisible && narrow.wordmarkVisible,
         {
           phase: 5,
-          expected: "rail labels visible at 980px",
+          expected: "rail labels visible",
           actual: narrow,
           selector: ".rail",
           target: "src/styles/app.css",
@@ -4965,7 +5065,7 @@ export async function densitySuite(page) {
           narrow.explorerColumns.split(/\s+/).filter(Boolean).length >= 2,
         {
           phase: 5,
-          expected: "inspector remains beside the chart at 980px",
+          expected: "inspector remains beside the chart",
           actual: narrow,
           selector: ".explorer-body",
           target: "src/styles/app.css",
@@ -4974,7 +5074,6 @@ export async function densitySuite(page) {
     );
   }
 
-  await setWindowSize(page, 1440, 900);
   await openHistoryDialog(page, ".history-table");
   await sleep(500);
   const historyData = (await appCommand(page, "history_list")) || [];
@@ -5367,26 +5466,17 @@ export async function densitySuite(page) {
   await sleep(300);
 
   const pageCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
-  // The app's configured minimum height; the fill layout has to hold there too.
-  await setWindowSize(page, 1440, 640);
-  await sleep(400);
-  const scrollingCleanupFill = await cleanupFillMetrics(page, ".cleanup-page");
-  await setWindowSize(page, 1440, 900);
-  await sleep(400);
   checks.push(
     check(
       "layout.cleanup-fill",
-      cleanupFillPass(embeddedCleanupFill) &&
-        cleanupFillPass(pageCleanupFill) &&
-        cleanupFillPass(scrollingCleanupFill),
+      cleanupFillPass(embeddedCleanupFill) && cleanupFillPass(pageCleanupFill),
       {
         phase: 2,
         expected:
-          "on the smart-scan page and the embedded scan tab, the rail and the ledger run together to within 16px of the pane foot, the list and rail scroll inside when they overflow, the selection footer stays on the ledger's bottom edge, and the rail keeps its top edge at both window sizes",
+          "on the smart-scan page and the embedded scan tab, the rail and the ledger run together to within 16px of the pane foot, the list and rail scroll inside when they overflow, the selection footer stays on the ledger's bottom edge, and the rail keeps its top edge",
         actual: {
           embedded: embeddedCleanupFill,
           page: pageCleanupFill,
-          scrolling: scrollingCleanupFill,
           attached,
         },
         selector: ".cleanup-ledger, .cleanup-rail",
@@ -5432,17 +5522,15 @@ export async function densitySuite(page) {
   );
 
   const toolsScanId = firstScanId();
-  const cleanupTools = {};
+  let cleanupTools = null;
   if (toolsScanId) {
-    for (const width of [1440, 1024]) {
-      await setWindowSize(page, width, 900);
-      await goRoute(
-        page,
-        `#/scan/${toolsScanId}?tab=cleanup`,
-        ".scan-tabpanel .cleanup-ledger",
-      ).catch(() => {});
-      await sleep(300);
-      cleanupTools[width] = await page.evaluate(`(function(){
+    await goRoute(
+      page,
+      `#/scan/${toolsScanId}?tab=cleanup`,
+      ".scan-tabpanel .cleanup-ledger",
+    ).catch(() => {});
+    await sleep(300);
+    cleanupTools = await page.evaluate(`(function(){
         var panel = document.querySelector('.scan-tabpanel');
         var row = panel && panel.querySelector('.cleanup-rail-head .rail-panel-head-row');
         var title = panel && panel.querySelector('.cleanup-ledger-title');
@@ -5459,27 +5547,20 @@ export async function densitySuite(page) {
           selectRowDelta: Math.round((a.top + a.height / 2) - (t.top + t.height / 2))
         };
       })()`);
-    }
-    await setWindowSize(page, 1440, 900);
   }
   checks.push(
     check(
       "layout.cleanup-tools",
-      [1440, 1024].every((width) => {
-        const m = cleanupTools[width];
-        return (
-          m != null &&
-          m.railTools.length === 3 &&
-          m.ledgerTools === 0 &&
-          m.selectIcons >= 1 &&
-          m.selectText === 0 &&
-          Math.abs(m.selectRowDelta) <= 2
-        );
-      }),
+      cleanupTools != null &&
+        cleanupTools.railTools.length === 3 &&
+        cleanupTools.ledgerTools === 0 &&
+        cleanupTools.selectIcons >= 1 &&
+        cleanupTools.selectText === 0 &&
+        Math.abs(cleanupTools.selectRowDelta) <= 2,
       {
         phase: 5,
         expected:
-          "threshold, history and export sit on the rail's summary line at 1440 and 1024, and the ledger's select controls are icon buttons level with its title",
+          "threshold, history and export sit on the rail's summary line, and the ledger's select controls are icon buttons level with its title",
         actual: cleanupTools,
         selector: ".cleanup-rail-head, .cleanup-ledger-actions",
         target: "src/features/cleanup/CleanupPanel.tsx",
@@ -5490,7 +5571,6 @@ export async function densitySuite(page) {
   const bandScanId = firstScanId();
   const cleanupBands = {};
   if (bandScanId) {
-    await setWindowSize(page, 1440, 900);
     await goRoute(
       page,
       `#/scan/${bandScanId}?tab=cleanup`,
@@ -5964,7 +6044,6 @@ export async function densitySuite(page) {
   );
 
   // ---------- Narrow window: supporting screens ----------
-  await setWindowSize(page, 980, 640);
   await goRoute(page, "#/settings", ".settings-page");
   await sleep(600);
   await page.click("#settings-tab-scanning");
@@ -5997,8 +6076,7 @@ export async function densitySuite(page) {
         narrowSettings.narrowest >= narrowSettings.panelWidth - 2,
       {
         phase: 5,
-        expected:
-          "settings sidebar and panel fit 980px with no horizontal overflow",
+        expected: "settings sidebar and panel fit with no horizontal overflow",
         actual: narrowSettings,
         selector: ".settings-panel",
         target: "src/features/settings/SettingsDialog.tsx",
@@ -6014,8 +6092,7 @@ export async function densitySuite(page) {
         destructive.checkInput?.height === 20,
       {
         phase: 4,
-        expected:
-          "switch rows at least 32px tall at 1440 and 980, with a 36x20 switch",
+        expected: "switch rows at least 32px tall, with a 36x20 switch",
         actual: {
           wide: {
             row: destructive.checkRowHeight,
@@ -6064,8 +6141,7 @@ export async function densitySuite(page) {
         narrowHome.overflowX <= 0,
       {
         phase: 5,
-        expected:
-          "at 980 the title and both named header actions share one row",
+        expected: "the title and both named header actions share one row",
         actual: narrowHome,
         selector: ".home-head",
         target: "src/styles/app.css",
@@ -6100,7 +6176,7 @@ export async function densitySuite(page) {
       {
         phase: 5,
         expected:
-          "topic list beside the topics at 980px, filter field in the header, no overflow",
+          "topic list beside the topics, filter field in the header, no overflow",
         actual: narrowHelp,
         selector: ".help-layout",
         target: "src/features/help/HelpDialog.tsx",
@@ -6123,7 +6199,7 @@ export async function densitySuite(page) {
       narrowCleanup.overflowX <= 0 && narrowCleanup.primaries === 1,
       {
         phase: 5,
-        expected: "cleanup fits 980 with one primary action",
+        expected: "cleanup fits with one primary action",
         actual: narrowCleanup,
         selector: ".cleanup-page",
         target: "src/features/cleanup/CleanupPage.tsx",
@@ -6205,7 +6281,7 @@ export async function densitySuite(page) {
         narrowScanSettings.right <= narrowScanSettings.viewport,
       {
         phase: 5,
-        expected: "search and scan settings fit a 980px window",
+        expected: "search and scan settings fit the window",
         actual: { search: narrowSearch, settings: narrowScanSettings },
         selector: ".search-dialog, .scan-settings-dialog",
         target: "src/styles/app.css",
@@ -6223,15 +6299,13 @@ export async function densitySuite(page) {
         narrowLauncher.scrollWidth <= narrowLauncher.viewport,
       {
         phase: 5,
-        expected:
-          "the launcher fits the rail at 980px between the brand and the nav",
+        expected: "the launcher fits the rail between the brand and the nav",
         actual: narrowLauncher,
         selector: ".rail .search-launcher",
         target: "src/styles/app.css",
       },
     ),
   );
-  await setWindowSize(page, 1440, 900);
 
   // Manual rail collapse must be available and reversible.
   await goRoute(page, "#/", ".home-page");
@@ -6398,50 +6472,38 @@ export async function densitySuite(page) {
   const titleScanId = firstScanId();
   if (titleScanId) titleRoutes.push(`#/scan/${titleScanId}?tab=results`);
   const titleLine = {};
-  for (const width of [1440, 1024]) {
-    await setWindowSize(page, width, 900);
-    for (const route of titleRoutes) {
-      await goRoute(page, route, "h1.display-title");
-      await sleep(200);
-      titleLine[`${width} ${route.split("?")[0]}`] =
-        await page.evaluate(`(function(){
+  for (const route of titleRoutes) {
+    await goRoute(page, route, "h1.display-title");
+    await sleep(200);
+    titleLine[route.split("?")[0]] = await page.evaluate(`(function(){
         var h = document.querySelector('h1.display-title');
         if (!h) return null;
         var r = h.getBoundingClientRect();
         return { top: Math.round(r.top), size: getComputedStyle(h).fontSize };
       })()`);
-    }
   }
-  const titleSpread = [1440, 1024].map((width) => {
-    const rows = Object.entries(titleLine)
-      .filter(([key, value]) => key.startsWith(`${width} `) && value)
-      .map(([, value]) => value);
-    return {
-      count: rows.length,
-      tops: new Set(rows.map((row) => row.top)).size,
-      sizes: new Set(rows.map((row) => row.size)).size,
-    };
-  });
+  const titleRows = Object.values(titleLine).filter(Boolean);
+  const titleSpread = {
+    count: titleRows.length,
+    tops: new Set(titleRows.map((row) => row.top)).size,
+    sizes: new Set(titleRows.map((row) => row.size)).size,
+  };
   checks.push(
     check(
       "layout.title-line",
-      titleSpread.every(
-        (spread) =>
-          spread.count === titleRoutes.length &&
-          spread.tops === 1 &&
-          spread.sizes === 1,
-      ),
+      titleSpread.count === titleRoutes.length &&
+        titleSpread.tops === 1 &&
+        titleSpread.sizes === 1,
       {
         phase: 5,
         expected:
-          "every page title, the scan page included, has the same size and top at 1440 and at 1024, whatever controls sit beside it",
+          "every page title, the scan page included, has the same size and top, whatever controls sit beside it",
         actual: titleLine,
         selector: "h1.display-title",
         target: "src/styles/app.css",
       },
     ),
   );
-  await setWindowSize(page, 980, 640);
 
   return checks;
 }
@@ -7555,7 +7617,6 @@ export async function volumesSuite(page) {
 
     const rowReady = await waitForDiskRun(page, label);
     // A scanned disk must not grow taller than an unscanned one.
-    await setWindowSize(page, 1440, 900);
     await sleep(400);
     const heightLayout = await page.evaluate(`(function(label){
       var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
@@ -7579,7 +7640,6 @@ export async function volumesSuite(page) {
           : null
       };
     })(${JSON.stringify(label)})`);
-    await setWindowSize(page, 980, 700);
     await sleep(400);
     const runLayout = await page.evaluate(`(function(label, mount){
       var rows = Array.prototype.slice.call(document.querySelectorAll('.disk-volume'));
@@ -7616,7 +7676,6 @@ export async function volumesSuite(page) {
         recentCount: recentRows.length
       };
     })(${JSON.stringify(label)}, ${JSON.stringify(mountPoint)})`);
-    await setWindowSize(page, 1440, 900);
     await sleep(300);
 
     checks.push(
@@ -7665,7 +7724,7 @@ export async function volumesSuite(page) {
         {
           phase: 5,
           expected:
-            "the run stays inside the disk row at 980px and does not reach the usage bar",
+            "the run stays inside the disk row and does not reach the usage bar",
           actual: runLayout,
           selector: ".disk-volume",
           target: "src/styles/app.css",
@@ -7826,7 +7885,6 @@ export async function connectionsSuite(page) {
     };
   })()`);
 
-  await setWindowSize(page, 980, 640);
   const narrow = await page.evaluate(`(function(){
     var dialog = document.querySelector('.remote-scan-dialog');
     return {
@@ -7835,7 +7893,6 @@ export async function connectionsSuite(page) {
       innerWidth: window.innerWidth,
     };
   })()`);
-  await setWindowSize(page, 1440, 900);
 
   checks.push(
     check("remote-scan.opens-from-home", opened && state.dialog, {
@@ -7874,7 +7931,7 @@ export async function connectionsSuite(page) {
       narrow.horizontalOverflow === 0 && narrow.width <= narrow.innerWidth,
       {
         phase: 5,
-        expected: "the dialog fits at 980px",
+        expected: "the dialog fits",
         actual: narrow,
         selector: ".remote-scan-dialog",
         target: "src/features/connections/connections.css",
@@ -9648,16 +9705,10 @@ export async function debloatSuite(page) {
     ),
   );
 
-  const restore = await page.evaluate(
-    `({ w: window.outerWidth, h: window.outerHeight })`,
-  );
-  const railFoot = {};
-  for (const width of [1440, 1024]) {
-    await setWindowSize(page, width, 900);
-    await goRoute(page, "#/debloat", ".debloat-page");
-    await page.waitForSelector(".debloat-rail-foot", 6000).catch(() => {});
-    await sleep(250);
-    railFoot[width] = await page.evaluate(`(function(){
+  await goRoute(page, "#/debloat", ".debloat-page");
+  await page.waitForSelector(".debloat-rail-foot", 6000).catch(() => {});
+  await sleep(250);
+  const railFoot = await page.evaluate(`(function(){
       var rail = document.querySelector('.debloat-rail');
       var foot = rail && rail.querySelector('.debloat-rail-foot');
       var trigger = foot && foot.querySelector('.debloat-capabilities-trigger');
@@ -9669,7 +9720,6 @@ export async function debloatSuite(page) {
         inlineCapabilities: foot.querySelectorAll('.debloat-capability').length
       };
     })()`);
-  }
   await page.click(".debloat-capabilities-trigger").catch(() => {});
   await page
     .waitForSelector(".debloat-capabilities-popover", 3000)
@@ -9685,20 +9735,14 @@ export async function debloatSuite(page) {
     };
   })()`);
   await page.keyboard.press("Escape").catch(() => {});
-  if (restore?.w && restore?.h) await setWindowSize(page, restore.w, restore.h);
   checks.push(
     check(
       "debloat.meta-bar",
-      [1440, 1024].every((width) => {
-        const m = railFoot[width];
-        return (
-          m != null &&
-          !m.floatingBar &&
-          m.inRail &&
-          Boolean(m.triggerName) &&
-          m.inlineCapabilities === 0
-        );
-      }) &&
+      railFoot != null &&
+        !railFoot.floatingBar &&
+        railFoot.inRail &&
+        Boolean(railFoot.triggerName) &&
+        railFoot.inlineCapabilities === 0 &&
         capabilityPopover != null &&
         capabilityPopover.hasVersion &&
         capabilityPopover.hasGuard &&
@@ -9706,7 +9750,7 @@ export async function debloatSuite(page) {
       {
         phase: 5,
         expected:
-          "no floating meta bar above the panes; OS identity and info button live in the rail footer at 1440 and 1024, and the popover lists version, safety line and capabilities",
+          "no floating meta bar above the panes; OS identity and info button live in the rail footer, and the popover lists version, safety line and capabilities",
         actual: { railFoot, capabilityPopover },
         selector: ".debloat-rail-foot",
         target: "src/features/debloat/DebloatPage.tsx",

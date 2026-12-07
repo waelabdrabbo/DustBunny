@@ -13,7 +13,7 @@ import {
   highlightScript,
   styleMapScript,
 } from "./injected.mjs";
-import { SUITES } from "./suites.mjs";
+import { PROBE_WINDOW, SUITES } from "./suites.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -312,6 +312,7 @@ async function commandProbe() {
     try {
       const checks = await connectAnd(async ({ page }) => {
         await page.waitForSelector(".app-shell", 8000);
+        await resize(page, PROBE_WINDOW.width, PROBE_WINDOW.height);
         return suite(page);
       });
       const file = writeResult(`probe-${name}`, {

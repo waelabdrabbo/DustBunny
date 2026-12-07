@@ -59,12 +59,12 @@ describe("SplitResizer", () => {
   });
 
   it("clamps a dragged or keyed width to the allowed range", () => {
-    const { handle, onChange } = setup("ltr", 500);
+    const { handle, onChange } = setup("ltr", 370);
 
     fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(onChange).toHaveBeenLastCalledWith(516);
+    expect(onChange).toHaveBeenLastCalledWith(380);
     fireEvent.keyDown(handle, { key: "End" });
-    expect(onChange).toHaveBeenLastCalledWith(520);
+    expect(onChange).toHaveBeenLastCalledWith(380);
     fireEvent.keyDown(handle, { key: "Home" });
     expect(onChange).toHaveBeenLastCalledWith(280);
   });

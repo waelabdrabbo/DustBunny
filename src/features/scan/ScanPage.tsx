@@ -242,7 +242,7 @@ export default function ScanPage() {
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     const stored = Number(localStorage.getItem("dustbunny.inspectorWidth"));
     return Number.isFinite(stored) && stored >= 280
-      ? Math.min(520, stored)
+      ? Math.min(380, stored)
       : 340;
   });
   const [resizingInspector, setResizingInspector] = useState(false);

@@ -111,7 +111,7 @@ DUSTBUNNY_E2E_SOCKET=/tmp/dustbunny-pw-$(id -u).sock pnpm ui:probe probe --suite
 | `ui:probe styles`                   | Computed styles for selectors (selection, cursor, overscroll, animation, radii, …)                                                                                                       |
 | `ui:probe dom`                      | Serialized DOM with roles, names, boxes, styles, attrs                                                                                                                                   |
 | `ui:probe aria`                     | Compact role/name tree with `[unnamed]`, `[tab-without-controls]`, `[nested-interactive]` flags                                                                                          |
-| `ui:probe probe --suite …`          | Run checks and write `test-results/ui/latest/probe-<suite>.json`                                                                                                                         |
+| `ui:probe probe --suite …`          | Size the window to the app minimum (`PROBE_WINDOW`, 1140×700), run checks, and write `test-results/ui/latest/probe-<suite>.json`                                                         |
 | `ui:probe highlight`                | Inject numbered bounding boxes, screenshot, remove them                                                                                                                                  |
 | `ui:probe shot`                     | Native window screenshot; optional route/theme/width                                                                                                                                     |
 | `ui:probe press` / `fill` / `click` | Drive the real app (use `Meta+,` not `Meta+Comma` for the settings shortcut)                                                                                                             |
@@ -140,12 +140,12 @@ persisted trees on launch; do not set that variable outside the audit.
 - **controls** — the search boxes (Help, Cleanup, Debloat, the ⌘K bar) share one height, border, radius and clear affordance; the overlay is a named dialog and every box shows focus.
 - **density** — type floor/ceiling and face loading, text contrast, flat surfaces, disabled
   title/control sizes, radii, rail width, compact home, the disk cards (one card per
-  disk, grouped partitions, usage bar ratio, 980px overflow), home region voids, splitter presence
-  and keyboard resize, 980px rail/split behavior, manual rail collapse, fixed page header, pane
+  disk, grouped partitions, usage bar ratio, no overflow), home region voids, splitter presence
+  and keyboard resize, rail/split behavior, manual rail collapse, fixed page header, pane
   layout for Scan results/tabs and History, scan results layout (one status line, named live
   switch, cached reclaim chip, inspector labels and sort), coverage report consolidation, history
   table rows, settings save model and closed grid, the smart-scan start card and its filled
-  session-scan results, text-only Help, compact search, the launcher at 980px and through a rail
+  session-scan results, text-only Help, compact search, the launcher in the expanded rail and through a rail
   collapse, document pages that keep the body scroll, Help contents chips.
 - **native** — platform/material, drag strip, app-menu model and labels, File menu accelerators,
   Arabic menu localization, native theme sync, close-to-hide and geometry restore.
