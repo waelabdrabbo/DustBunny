@@ -131,5 +131,3 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-FSearch (MIT) inspired the query model and index vocabulary; DustBunny does not link to or vendor FSearch.

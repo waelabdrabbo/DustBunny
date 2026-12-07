@@ -1,9 +1,9 @@
 //! Metadata search over a scan tree.
 //!
-//! The query language intentionally follows the useful subset of FSearch:
-//! fuzzy name terms, quoted phrases, `ext:`, `type:`, `size:`, `mtime:`,
-//! `path:`, `in:`, exact case, and negations. Content search lives in the
-//! optional content index; this module is deterministic and in-memory.
+//! The query language supports fuzzy name terms, quoted phrases, `ext:`,
+//! `type:`, `size:`, `mtime:`, `path:`, `in:`, exact case, and negations.
+//! File contents are not searched; this module is deterministic and
+//! in-memory.
 
 use crate::platform::EntryKind;
 use crate::tree::{NodeId, Tree, query_mask};
