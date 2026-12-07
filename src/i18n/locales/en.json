@@ -1292,6 +1292,7 @@
     "shortcutUnset": "Click to record shortcut…",
     "shortcutNeedsModifier": "Include at least one modifier key (Cmd, Ctrl, Alt, or Shift).",
     "shortcutUnsupported": "Global shortcuts are not yet supported on this platform.",
+    "shortcutUseDesktop": "This desktop doesn't let apps register global keys. Add a keyboard shortcut in your system settings that runs this command:",
     "updates": "Updates",
     "autoUpdate": "Check for updates automatically",
     "cli": "Command line",

@@ -109,6 +109,7 @@ describe("theme palette", () => {
     ];
     const declared = new Set<string>([
       "--inspector-width",
+      "--quick-search-max",
       "--row-swatch",
       "--radix-select-trigger-width",
       "--radix-select-content-available-height",

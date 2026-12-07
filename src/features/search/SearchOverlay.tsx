@@ -21,9 +21,8 @@ import {
 } from "@phosphor-icons/react";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { scanShare, useSteadyShare } from "@/lib/progress";
-import { useStartScan } from "@/features/scan/useStartScan";
+import { useSearchHost } from "./searchHost";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -112,13 +111,14 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const setSearchSeed = useAppStore((state) => state.setSearchSeed);
   const feedback = useFeedbackState();
   const rows = useRowFeedback<number>();
-  const navigate = useNavigate();
+  const host = useSearchHost();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const navByKeyboardRef = useRef(false);
   const [source, setSource] = useState<SearchSource>(() => {
+    if (host.panel) return "index";
     if (searchSourceHint) return searchSourceHint;
     if (activeScanId) return "scan";
     const cachedHistory = queryClient.getQueryData<HistoryEntry[]>(["history"]);
@@ -135,10 +135,6 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const revealLabel = useRevealLabel();
   const platform = useAppStore((state) => state.platform);
   const resolvedTheme = useResolvedTheme();
-  const setTheme = useAppStore((state) => state.setTheme);
-  const setChart = useAppStore((state) => state.setChart);
-  const setChartLens = useAppStore((state) => state.setChartLens);
-  const { choose } = useStartScan();
   const typedQuery = query.trim();
   const isCommandMode = typedQuery.startsWith(">");
   const commandQuery = (isCommandMode ? typedQuery.slice(1) : typedQuery)
@@ -147,6 +143,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const settledQuery = useDebounced(typedQuery, 180);
   const debounced = typedQuery === "" ? "" : settledQuery;
 
+  const handoff = host.handoff;
   const paletteActions = useMemo(
     () => [
       {
@@ -154,122 +151,84 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         label: t("common.chooseFolder"),
         keywords: "scan folder open browse",
         icon: FolderIcon,
-        run: () => {
-          setOpen(false);
-          void choose();
-        },
+        run: () => handoff({ kind: "choose-folder" }),
       },
       {
         id: "goto-cleanup",
         label: t("nav.cleanup"),
         keywords: "cleanup clean junk cache reclaim",
         icon: BroomIcon,
-        run: () => {
-          setOpen(false);
-          navigate("/cleanup");
-        },
+        run: () => handoff({ kind: "navigate", to: "/cleanup" }),
       },
       {
         id: "goto-apps",
         label: t("nav.apps"),
         keywords: "applications apps uninstall reset bundles",
         icon: PackageIcon,
-        run: () => {
-          setOpen(false);
-          navigate("/apps");
-        },
+        run: () => handoff({ kind: "navigate", to: "/apps" }),
       },
       {
         id: "goto-debloat",
         label: t("nav.debloat"),
         keywords: "debloat tweaks optimize system",
         icon: SlidersHorizontalIcon,
-        run: () => {
-          setOpen(false);
-          navigate("/debloat");
-        },
+        run: () => handoff({ kind: "navigate", to: "/debloat" }),
       },
       {
         id: "chart-sunburst",
         label: t("search.cmdSunburst"),
         keywords: "sunburst ring chart view",
         icon: ChartPieSliceIcon,
-        run: () => {
-          setChart("sunburst");
-          setOpen(false);
-        },
+        run: () => handoff({ kind: "chart", chart: "sunburst" }),
       },
       {
         id: "chart-treemap",
         label: t("search.cmdTreemap"),
         keywords: "treemap grid chart view",
         icon: SquaresFourIcon,
-        run: () => {
-          setChart("treemap");
-          setOpen(false);
-        },
+        run: () => handoff({ kind: "chart", chart: "treemap" }),
       },
       {
         id: "lens-age",
         label: t("search.cmdLensAge"),
         keywords: "age dust old stale heatmap lens",
         icon: SparkleIcon,
-        run: () => {
-          setChartLens("age");
-          setOpen(false);
-        },
+        run: () => handoff({ kind: "lens", lens: "age" }),
       },
       {
         id: "lens-type",
         label: t("search.cmdLensType"),
         keywords: "type file extension lens color",
         icon: SparkleIcon,
-        run: () => {
-          setChartLens("type");
-          setOpen(false);
-        },
+        run: () => handoff({ kind: "lens", lens: "type" }),
       },
       {
         id: "lens-reclaimable",
         label: t("search.cmdLensReclaimable"),
         keywords: "reclaimable cleanup junk lens",
         icon: SparkleIcon,
-        run: () => {
-          setChartLens("reclaimable");
-          setOpen(false);
-        },
+        run: () => handoff({ kind: "lens", lens: "reclaimable" }),
       },
       {
         id: "toggle-theme",
         label: t("search.cmdToggleTheme"),
         keywords: "theme dark light appearance",
         icon: CircleHalfIcon,
-        run: () => {
-          setTheme(resolvedTheme === "dark" ? "light" : "dark");
-          setOpen(false);
-        },
+        run: () =>
+          handoff({
+            kind: "theme",
+            theme: resolvedTheme === "dark" ? "light" : "dark",
+          }),
       },
       {
         id: "goto-settings",
         label: t("nav.settings"),
         keywords: "settings preferences options",
         icon: GearSixIcon,
-        run: () => {
-          setOpen(false);
-          useAppStore.getState().openSettings();
-        },
+        run: () => handoff({ kind: "settings" }),
       },
     ],
-    [
-      choose,
-      navigate,
-      resolvedTheme,
-      setChart,
-      setChartLens,
-      setOpen,
-      setTheme,
-      t,
-    ],
+    [handoff, resolvedTheme, t],
   );
   const matchedCommands = useMemo(() => {
     if (isCommandMode) {
@@ -308,7 +267,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const history = useQuery({
     queryKey: ["history"],
     queryFn: api.historyList,
-    enabled: open && !activeScanId,
+    enabled: open && !activeScanId && !host.panel,
   });
   const latestScan = history.data?.find((scan) => scan.available) ?? null;
   /** The page's scan while a scan page is open, the newest loaded one otherwise. */
@@ -443,14 +402,15 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   const openHit = async (hit: SearchHit) => {
     remember();
     if (source === "scan" && scanId) {
-      setOpen(false);
-      navigate(
-        `/scan/${scanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`,
-      );
+      handoff({
+        kind: "navigate",
+        to: `/scan/${scanId}?focus=${hit.is_dir ? hit.node_id : hit.parent_id}`,
+      });
       return;
     }
     try {
       await api.openPath(hit.path);
+      if (host.panel) setOpen(false);
     } catch (error) {
       rows.report(hit.node_id, {
         tone: "error",
@@ -464,6 +424,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     remember();
     try {
       await api.revealPath(hit.path);
+      if (host.panel) setOpen(false);
     } catch (error) {
       rows.report(hit.node_id, {
         tone: "error",
@@ -474,8 +435,9 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   };
 
   const applyRecent = (item: RecentSearch) => {
-    const next =
-      item.source === "scan" && !scanId && indexReady
+    const next = host.panel
+      ? "index"
+      : item.source === "scan" && !scanId && indexReady
         ? "index"
         : item.source === "index" && !indexReady && Boolean(scanId)
           ? "scan"
@@ -571,35 +533,39 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           />
         </div>
 
-        <div className="search-sources">
-          <SegmentedControl
-            label={t("search.launcher")}
-            value={source}
-            onChange={(next) => {
-              pickedSource.current = true;
-              setSource(next);
-              if (next === "index") setScope(null);
-              inputRef.current?.focus();
-            }}
-            options={[
-              {
-                value: "scan",
-                icon: <ScanIcon size={13} aria-hidden="true" />,
-                label: scanLabel,
-              },
-              {
-                value: "index",
-                icon: <DatabaseIcon size={13} aria-hidden="true" />,
-                label: (
-                  <>
-                    {t("search.allIndexed")}
-                    {indexReady ? <span className="search-source-dot" /> : null}
-                  </>
-                ),
-              },
-            ]}
-          />
-        </div>
+        {host.panel ? null : (
+          <div className="search-sources">
+            <SegmentedControl
+              label={t("search.launcher")}
+              value={source}
+              onChange={(next) => {
+                pickedSource.current = true;
+                setSource(next);
+                if (next === "index") setScope(null);
+                inputRef.current?.focus();
+              }}
+              options={[
+                {
+                  value: "scan",
+                  icon: <ScanIcon size={13} aria-hidden="true" />,
+                  label: scanLabel,
+                },
+                {
+                  value: "index",
+                  icon: <DatabaseIcon size={13} aria-hidden="true" />,
+                  label: (
+                    <>
+                      {t("search.allIndexed")}
+                      {indexReady ? (
+                        <span className="search-source-dot" />
+                      ) : null}
+                    </>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
 
         <SectionFeedback anchor="search-index" />
 
@@ -711,10 +677,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
               </span>
               <TextButton
                 type="button"
-                onClick={() => {
-                  setOpen(false);
-                  useAppStore.getState().openSettings("index");
-                }}
+                onClick={() => handoff({ kind: "settings", section: "index" })}
               >
                 {t("search.manage")}
               </TextButton>

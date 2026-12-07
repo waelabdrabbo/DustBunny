@@ -5906,6 +5906,9 @@ pub fn set_window_theme(window: tauri::WebviewWindow, theme: String) -> ApiResul
 
 #[tauri::command]
 pub fn app_ready(window: tauri::WebviewWindow) -> ApiResult<()> {
+    if crate::quick_search::launched_for_panel() {
+        return Ok(());
+    }
     window.show().map_err(|err| ApiError {
         code: "window".to_owned(),
         message: err.to_string(),

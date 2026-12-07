@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DustBunny Search</title>
+    <link rel="icon" type="image/png" href="/app-mark-rounded.png" />
+    <script>
+      document.documentElement.dataset.surface = "quick-search";
+      (() => {
+        try {
+          const root = document.documentElement;
+          const stored = localStorage.getItem("dustbunny.theme");
+          const resolved =
+            stored === "dark" || stored === "light"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: light)").matches
+                ? "light"
+                : "dark";
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+
+          const ua = navigator.userAgent;
+          root.dataset.platform = /Mac/i.test(ua)
+            ? "macos"
+            : /Win/i.test(ua)
+              ? "windows"
+              : "linux";
+
+          const locale = localStorage.getItem("dustbunny.locale") || "en";
+          root.lang = locale;
+          root.dir = ["ar", "he", "fa", "ur"].some((prefix) =>
+            locale.toLowerCase().startsWith(prefix),
+          )
+            ? "rtl"
+            : "ltr";
+        } catch {
+          // localStorage can be unavailable before the webview is ready
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/quick-search.tsx"></script>
+  </body>
+</html>

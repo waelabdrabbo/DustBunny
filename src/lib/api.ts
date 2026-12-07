@@ -559,6 +559,14 @@ export const api = {
   updateInstall: () => invoke<void>("update_install"),
   updateRestart: () => invoke<void>("update_restart"),
   openPath: (path: string) => invoke<void>("path_open", { path }),
+  quickSearchState: () =>
+    invoke<import("./types").QuickSearchState>("quick_search_state"),
+  quickSearchHide: () => invoke<void>("quick_search_hide"),
+  quickSearchFit: (height: number) =>
+    invoke<void>("quick_search_fit", { height }),
+  quickSearchHandoff: (
+    handoff: import("@/features/search/searchHost").SearchHandoff,
+  ) => invoke<void>("quick_search_handoff", { handoff }),
   revealPath: (path: string) => invoke<void>("path_reveal", { path }),
   quickLook: (paths: string[], index: number) =>
     invoke<void>("quick_look", { paths, index }),
@@ -699,6 +707,22 @@ export function onOpenPath(
 
 export function onOpenGlobalSearch(handler: () => void): Promise<() => void> {
   return listenEvent<void>("open-global-search", () => handler());
+}
+
+export function onQuickSearchShown(
+  handler: (state: import("./types").QuickSearchState) => void,
+): Promise<() => void> {
+  return listenEvent("quick-search-shown", handler);
+}
+
+export function onQuickSearchHidden(handler: () => void): Promise<() => void> {
+  return listenEvent<void>("quick-search-hidden", () => handler());
+}
+
+export function onSearchHandoff(
+  handler: (payload: unknown) => void,
+): Promise<() => void> {
+  return listenEvent<unknown>("search-handoff", handler);
 }
 
 export function onTrayAction(

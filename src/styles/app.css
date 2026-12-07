@@ -5693,6 +5693,23 @@ button.chip:hover:not(:disabled) svg {
   overflow: hidden;
 }
 
+:root[data-surface="quick-search"] body {
+  background: var(--surface);
+}
+
+:root[data-surface="quick-search"] .dialog-overlay {
+  display: none;
+}
+
+:root[data-surface="quick-search"] .search-dialog {
+  inset-block-start: 0;
+  inline-size: 100%;
+  max-height: var(--quick-search-max, 100vh);
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
 .search-bar {
   display: flex;
   align-items: center;

@@ -45,6 +45,12 @@ export default defineConfig({
     target: ["safari16", "chrome110", "firefox115"],
     sourcemap: false,
     rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        "quick-search": fileURLToPath(
+          new URL("./quick-search.html", import.meta.url),
+        ),
+      },
       output: {
         manualChunks(id) {
           if (id.includes("node_modules/@radix-ui")) return "radix";

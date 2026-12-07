@@ -13,6 +13,7 @@ import { readRecentSearches } from "@/lib/recentSearches";
 import { useAppStore } from "@/lib/store";
 import type { HistoryEntry, SearchHit } from "@/lib/types";
 import SearchOverlay from "./SearchOverlay";
+import { SearchHostContext, type SearchHost } from "./searchHost";
 
 const apiMock = vi.hoisted(() => ({
   indexStatus: vi.fn(),
@@ -60,15 +61,20 @@ const hit: SearchHit = {
   score: 1,
 };
 
-function renderOverlay() {
+function renderOverlay(host?: SearchHost) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const overlay = host ? (
+    <SearchHostContext.Provider value={host}>
+      <SearchOverlay />
+    </SearchHostContext.Provider>
+  ) : (
+    <SearchOverlay />
+  );
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <SearchOverlay />
-      </MemoryRouter>
+      <MemoryRouter>{overlay}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -566,5 +572,87 @@ describe("SearchOverlay", () => {
 
     fireEvent.keyDown(input, { key: "Enter" });
     expect(useAppStore.getState().searchOpen).toBe(false);
+  });
+});
+
+describe("SearchOverlay in the quick search panel", () => {
+  const indexHits = {
+    query: "photo",
+    hits: [hit],
+    total_matched: 1,
+    took_ms: 1,
+    truncated: false,
+  };
+
+  beforeEach(() => {
+    useAppStore.setState({ activeScanId: null, searchSourceHint: "index" });
+    apiMock.indexSearch.mockResolvedValue(indexHits);
+  });
+
+  it("searches only the Dust Index", async () => {
+    localStorage.setItem(
+      "dustbunny.recentSearches",
+      JSON.stringify([{ query: "photo", source: "scan" }]),
+    );
+    apiMock.historyList.mockResolvedValue([scanEntry("scan-9", true)]);
+    renderOverlay({ panel: true, handoff: vi.fn() });
+
+    fireEvent.click(await screen.findByRole("button", { name: "photo" }));
+
+    expect(await screen.findByText("photo.jpg")).toBeInTheDocument();
+    expect(apiMock.indexSearch).toHaveBeenCalled();
+    expect(apiMock.searchScan).not.toHaveBeenCalled();
+    expect(apiMock.historyList).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("hands quick actions to the main window", async () => {
+    const handoff = vi.fn();
+    renderOverlay({ panel: true, handoff });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cleanup" }));
+
+    expect(handoff).toHaveBeenCalledWith({ kind: "navigate", to: "/cleanup" });
+  });
+
+  it("hands the index settings to the main window", async () => {
+    const handoff = vi.fn();
+    renderOverlay({ panel: true, handoff });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+
+    expect(handoff).toHaveBeenCalledWith({
+      kind: "settings",
+      section: "index",
+    });
+  });
+
+  it("opens an indexed file in place and closes", async () => {
+    const handoff = vi.fn();
+    renderOverlay({ panel: true, handoff });
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "photo" },
+    });
+    fireEvent.click(await screen.findByText("photo.jpg"));
+
+    await waitFor(() =>
+      expect(apiMock.openPath).toHaveBeenCalledWith("/fixture/photo.jpg"),
+    );
+    await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(false));
+    expect(handoff).not.toHaveBeenCalled();
+  });
+
+  it("keeps the main window's overlay open after opening a file", async () => {
+    renderOverlay();
+    expect(await screen.findByRole("group")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "photo" },
+    });
+    fireEvent.click(await screen.findByText("photo.jpg"));
+
+    await waitFor(() => expect(apiMock.openPath).toHaveBeenCalled());
+    expect(useAppStore.getState().searchOpen).toBe(true);
   });
 });

@@ -11,6 +11,7 @@ mod live;
 mod open;
 #[cfg(target_os = "macos")]
 mod quick_look;
+mod quick_search;
 mod shell_integration;
 mod state;
 mod trash_watch;
@@ -53,6 +54,9 @@ fn main() {
         dustbunny_cli::reset_sigpipe();
         std::process::exit(dustbunny_cli::run_from_args(&args));
     }
+    if quick_search::is_requested(&args) {
+        quick_search::mark_launched_for_panel();
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -74,8 +78,21 @@ fn main() {
         ));
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.plugin(tauri_nspanel::init());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    }
+
     builder
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if quick_search::is_requested(&args) {
+                quick_search::request_toggle(app);
+                return;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
@@ -131,12 +148,17 @@ fn main() {
                 });
             }
 
+            if quick_search::launched_for_panel() {
+                quick_search::request_toggle(app.handle());
+            }
+
             // Fail-safe: never leave the app invisible if the frontend cannot
             // reach app_ready (for example during a broken dev-server reload).
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(3));
-                if let Some(window) = handle.get_webview_window("main")
+                if !quick_search::launched_for_panel()
+                    && let Some(window) = handle.get_webview_window("main")
                     && !window.is_visible().unwrap_or(true)
                 {
                     let _ = window.show();
@@ -290,6 +312,10 @@ fn main() {
             commands::path_open,
             commands::path_reveal,
             commands::quick_look,
+            quick_search::quick_search_state,
+            quick_search::quick_search_hide,
+            quick_search::quick_search_fit,
+            quick_search::quick_search_handoff,
             commands::trash_open,
             commands::trash_info,
             commands::trash_overview,

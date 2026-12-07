@@ -30,6 +30,7 @@ import {
   onScanProgress,
   onScanSaving,
   onScheduledScanFinished,
+  onSearchHandoff,
   onSmartDeleteApp,
   onTrayAction,
   onVolumesChanged,
@@ -69,6 +70,10 @@ import { IconContext, type IconProps } from "@phosphor-icons/react";
 import AppShell from "./AppShell";
 import HomePage from "@/features/home/HomePage";
 import { useStartScan } from "@/features/scan/useStartScan";
+import {
+  isSearchHandoff,
+  useApplySearchHandoff,
+} from "@/features/search/searchHost";
 import {
   appsChunk,
   cleanupChunk,
@@ -127,6 +132,21 @@ export default function App() {
   const menuChart = useScanActions((state) => state.chart);
   const menuLive = useScanActions((state) => state.live);
   const rescan = useRescan({ onError: appFeedback.notify });
+  const applySearchHandoff = useApplySearchHandoff();
+  const applySearchHandoffRef = useRef(applySearchHandoff);
+
+  useEffect(() => {
+    applySearchHandoffRef.current = applySearchHandoff;
+  }, [applySearchHandoff]);
+
+  useEffect(() => {
+    const unlisten = onSearchHandoff((payload) => {
+      if (isSearchHandoff(payload)) applySearchHandoffRef.current(payload);
+    });
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   const settingsQuery = useQuery({
     queryKey: ["settings"],

@@ -577,6 +577,8 @@ export interface ShortcutStatus {
   registered: boolean;
   chord: string | null;
   error: string | null;
+  /** The command to bind in the desktop's own shortcut settings instead. */
+  launch_command?: string | null;
 }
 
 export interface ShellIntegrationStatus {
@@ -1758,4 +1760,10 @@ export interface RuntimeExecuteResult {
   removed: number;
   failed: number;
   finished_at: string;
+}
+
+export interface QuickSearchState {
+  visible: boolean;
+  /** The tallest the panel may grow on its screen, in CSS pixels. */
+  max_height: number;
 }

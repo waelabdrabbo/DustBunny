@@ -1,10 +1,12 @@
-//! Opt-in system-wide shortcut that summons DustBunny straight into the Dust
-//! Index search overlay.
+//! Opt-in system-wide shortcut that summons the Dust Index search panel.
+//! macOS registers it through Carbon; Windows and X11 go through the global
+//! shortcut plugin. A Wayland session lets no app grab a key, so there the
+//! user binds the panel's launch command in their desktop settings instead.
 
 use dustbunny_core::settings::normalize_shortcut_chord;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShortcutStatus {
@@ -12,6 +14,38 @@ pub struct ShortcutStatus {
     pub registered: bool,
     pub chord: Option<String>,
     pub error: Option<String>,
+    /// The command to bind in the desktop's own shortcut settings when the
+    /// app cannot register a global key itself.
+    #[serde(default)]
+    pub launch_command: Option<String>,
+}
+
+fn supported() -> bool {
+    #[cfg(target_os = "linux")]
+    return !wayland_session();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"))
+}
+
+fn status(registered: bool, chord: Option<String>, error: Option<String>) -> ShortcutStatus {
+    let supported = supported();
+    ShortcutStatus {
+        supported,
+        registered,
+        chord,
+        error,
+        launch_command: if supported {
+            None
+        } else {
+            crate::quick_search::launch_command()
+        },
+    }
 }
 
 static CURRENT_STATUS: Mutex<Option<ShortcutStatus>> = Mutex::new(None);
@@ -22,12 +56,7 @@ pub fn current_status(configured: Option<String>) -> ShortcutStatus {
     {
         return status.clone();
     }
-    ShortcutStatus {
-        supported: cfg!(target_os = "macos"),
-        registered: false,
-        chord: configured,
-        error: None,
-    }
+    status(false, configured, None)
 }
 
 pub fn apply_shortcut(app: &AppHandle, raw_chord: Option<String>) -> ShortcutStatus {
@@ -37,35 +66,26 @@ pub fn apply_shortcut(app: &AppHandle, raw_chord: Option<String>) -> ShortcutSta
         Some(raw) => match normalize_shortcut_chord(&raw) {
             Ok(normalized) => Some(normalized),
             Err(err) => {
-                let status = ShortcutStatus {
-                    supported: cfg!(target_os = "macos"),
-                    registered: false,
-                    chord: None,
-                    error: Some(err.to_string()),
-                };
+                let status = status(false, None, Some(err.to_string()));
                 store_status(&status);
                 return status;
             }
         },
     };
 
-    #[cfg(target_os = "macos")]
-    let status = macos::register(app, chord);
-
-    #[cfg(not(target_os = "macos"))]
-    let status = {
-        let _ = app;
-        ShortcutStatus {
-            supported: false,
-            registered: false,
-            chord,
-            error: None,
-        }
+    let status = if !supported() {
+        status(false, chord, None)
+    } else {
+        native::register(app, chord)
     };
-
     store_status(&status);
     status
 }
+
+#[cfg(target_os = "macos")]
+use macos as native;
+#[cfg(not(target_os = "macos"))]
+use portable as native;
 
 fn store_status(status: &ShortcutStatus) {
     if let Ok(mut slot) = CURRENT_STATUS.lock() {
@@ -74,18 +94,8 @@ fn store_status(status: &ShortcutStatus) {
 }
 
 #[cfg(target_os = "macos")]
-fn trigger_global_search(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-    let _ = app.emit("open-global-search", ());
-}
-
-#[cfg(target_os = "macos")]
 mod macos {
-    use super::{ShortcutStatus, trigger_global_search};
+    use super::{ShortcutStatus, status};
     use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
     use tauri::AppHandle;
@@ -154,7 +164,7 @@ mod macos {
         _user_data: *mut c_void,
     ) -> OSStatus {
         if let Some(app) = APP_HANDLE.get() {
-            trigger_global_search(app);
+            crate::quick_search::request_toggle(app);
         }
         0
     }
@@ -244,22 +254,19 @@ mod macos {
                 }
 
                 let Some(chord_str) = chord_clone else {
-                    let _ = tx.send(ShortcutStatus {
-                        supported: true,
-                        registered: false,
-                        chord: None,
-                        error: None,
-                    });
+                    if let Some(app) = APP_HANDLE.get() {
+                        crate::quick_search::release(app);
+                    }
+                    let _ = tx.send(status(false, None, None));
                     return;
                 };
 
                 let Some((mods, key_code)) = parse_macos_chord(&chord_str) else {
-                    let _ = tx.send(ShortcutStatus {
-                        supported: true,
-                        registered: false,
-                        chord: None,
-                        error: Some(format!("unsupported key in shortcut: {chord_str}")),
-                    });
+                    let _ = tx.send(status(
+                        false,
+                        None,
+                        Some(format!("unsupported key in shortcut: {chord_str}")),
+                    ));
                     return;
                 };
 
@@ -296,40 +303,69 @@ mod macos {
                     if let Ok(mut slot) = REGISTERED_REF.lock() {
                         *slot = Some(HotkeySlot(hotkey_ref as usize));
                     }
-                    ShortcutStatus {
-                        supported: true,
-                        registered: true,
-                        chord: Some(chord_str),
-                        error: None,
+                    if let Some(app) = APP_HANDLE.get() {
+                        crate::quick_search::prepare(app);
                     }
+                    status(true, Some(chord_str), None)
                 } else {
-                    ShortcutStatus {
-                        supported: true,
-                        registered: false,
-                        chord: None,
-                        error: Some(
-                            "shortcut could not be registered (may already be in use)".to_owned(),
-                        ),
-                    }
+                    status(
+                        false,
+                        None,
+                        Some("shortcut could not be registered (may already be in use)".to_owned()),
+                    )
                 }
             };
             let _ = tx.send(result);
         });
 
         if dispatch.is_err() {
-            return ShortcutStatus {
-                supported: true,
-                registered: false,
+            return status(
+                false,
                 chord,
-                error: Some("cannot dispatch shortcut registration to main thread".to_owned()),
-            };
+                Some("cannot dispatch shortcut registration to main thread".to_owned()),
+            );
         }
         rx.recv_timeout(std::time::Duration::from_secs(2))
-            .unwrap_or(ShortcutStatus {
-                supported: true,
-                registered: false,
-                chord,
-                error: Some("timed out registering shortcut".to_owned()),
+            .unwrap_or_else(|_| {
+                status(
+                    false,
+                    chord,
+                    Some("timed out registering shortcut".to_owned()),
+                )
             })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod portable {
+    use super::{ShortcutStatus, status};
+    use tauri::AppHandle;
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+    pub fn register(app: &AppHandle, chord: Option<String>) -> ShortcutStatus {
+        let shortcuts = app.global_shortcut();
+        let _ = shortcuts.unregister_all();
+        let Some(chord) = chord else {
+            crate::quick_search::release(app);
+            return status(false, None, None);
+        };
+        let registered = shortcuts.on_shortcut(chord.as_str(), |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                crate::quick_search::request_toggle(app);
+            }
+        });
+        match registered {
+            Ok(()) => {
+                crate::quick_search::prepare(app);
+                status(true, Some(chord), None)
+            }
+            Err(err) => status(
+                false,
+                None,
+                Some(format!(
+                    "shortcut could not be registered (may already be in use): {err}"
+                )),
+            ),
+        }
     }
 }

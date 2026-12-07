@@ -991,7 +991,17 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                     hint={t("settings.globalShortcutHint")}
                     note={
                       <>
-                        {shortcutStatus.data?.supported === false ? (
+                        {shortcutStatus.data?.supported === false &&
+                        shortcutStatus.data.launch_command ? (
+                          <>
+                            <p className="field-hint">
+                              {t("settings.shortcutUseDesktop")}
+                            </p>
+                            <code dir="ltr" className="selectable">
+                              {shortcutStatus.data.launch_command}
+                            </code>
+                          </>
+                        ) : shortcutStatus.data?.supported === false ? (
                           <p className="field-hint">
                             {t("settings.shortcutUnsupported")}
                           </p>
