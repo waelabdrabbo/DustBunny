@@ -53,11 +53,13 @@ pub struct ReclaimResult {
 struct TreeInventory {
     files: u64,
     bytes: u64,
+    special: Vec<PathBuf>,
 }
 
 fn inventory_sources(sources: &[PathBuf]) -> Result<TreeInventory> {
     let mut files = 0u64;
     let mut bytes = 0u64;
+    let mut special = Vec::new();
     let mut stack: Vec<PathBuf> = sources.to_vec();
     while let Some(path) = stack.pop() {
         let meta = fs::symlink_metadata(&path)?;
@@ -70,12 +72,18 @@ fn inventory_sources(sources: &[PathBuf]) -> Result<TreeInventory> {
                 let entry = entry?;
                 stack.push(entry.path());
             }
-        } else {
+        } else if meta.is_file() {
             files += 1;
             bytes = bytes.saturating_add(meta.len());
+        } else {
+            special.push(path);
         }
     }
-    Ok(TreeInventory { files, bytes })
+    Ok(TreeInventory {
+        files,
+        bytes,
+        special,
+    })
 }
 
 fn is_same_or_descendant(candidate: &Path, ancestor: &Path) -> bool {
@@ -254,6 +262,9 @@ fn copy_and_verify_tree(
         return Ok((count, bytes));
     }
 
+    if !meta.is_file() {
+        return Ok((0, 0));
+    }
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -329,6 +340,19 @@ pub fn offload_paths(
     let mut final_destinations = Vec::with_capacity(sources.len());
     let mut staged_paths: Vec<PathBuf> = Vec::new();
     let mut warnings = Vec::new();
+    const SPECIAL_REPORTED: usize = 20;
+    for path in inventory.special.iter().take(SPECIAL_REPORTED) {
+        warnings.push(format!(
+            "Left {} in place: only regular files are offloaded.",
+            path.display()
+        ));
+    }
+    if inventory.special.len() > SPECIAL_REPORTED {
+        warnings.push(format!(
+            "Left {} more special files in place.",
+            inventory.special.len() - SPECIAL_REPORTED
+        ));
+    }
 
     for src in sources {
         let Some(name) = src.file_name() else {
@@ -1056,6 +1080,57 @@ mod tests {
         assert_eq!(fs::read(&copied).unwrap(), vec![42u8; 4096]);
         assert!(src.exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn offload_leaves_special_files_in_place_instead_of_blocking() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = temp_dir("offload-fifo");
+        let src = root.join("project");
+        let dest = root.join("external");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(src.join("clip.bin"), vec![9u8; 2048]).unwrap();
+        let fifo = src.join("pipe");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let thread_root = root.clone();
+        let thread_src = src.clone();
+        let thread_dest = dest.clone();
+        std::thread::spawn(move || {
+            let cancel = AtomicBool::new(false);
+            let result = offload_paths(
+                "op-fifo",
+                std::slice::from_ref(&thread_src),
+                &thread_dest,
+                std::slice::from_ref(&thread_root),
+                &thread_root.join("data"),
+                &[],
+                false,
+                &cancel,
+                |_| {},
+            );
+            let _ = done_tx.send(result.map(|result| result.warnings));
+        });
+
+        let warnings = done_rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .expect("offload blocked on a special file")
+            .unwrap();
+        assert!(
+            warnings.iter().any(|warning| warning.contains("pipe")),
+            "the skipped FIFO must be reported: {warnings:?}"
+        );
+        assert_eq!(
+            fs::read(dest.join("project/clip.bin")).unwrap(),
+            vec![9u8; 2048]
+        );
+        assert!(!dest.join("project/pipe").exists());
+        assert!(src.join("pipe").exists(), "the source must be untouched");
         let _ = fs::remove_dir_all(&root);
     }
 

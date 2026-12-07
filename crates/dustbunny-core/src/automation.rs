@@ -404,6 +404,20 @@ pub fn execute_hygiene_rule(
     })
 }
 
+const SYSTEM_ROOTS: &[&str] = &[
+    "/system",
+    "/library",
+    "/applications",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/var",
+    "c:\\windows",
+    "c:\\program files",
+    "c:\\program files (x86)",
+];
+
 fn is_disallowed_rule_root(path: &Path) -> bool {
     if path.parent().is_none() {
         return true;
@@ -413,21 +427,17 @@ fn is_disallowed_rule_root(path: &Path) -> bool {
     {
         return true;
     }
-    let text = path.to_string_lossy().to_ascii_lowercase();
-    matches!(
-        text.as_str(),
-        "/system"
-            | "/library"
-            | "/applications"
-            | "/usr"
-            | "/bin"
-            | "/sbin"
-            | "/etc"
-            | "/var"
-            | "c:\\windows"
-            | "c:\\program files"
-            | "c:\\program files (x86)"
-    )
+    // A rule may name the folder by another spelling (`/System/../etc`) or
+    // through a symlink (`/etc`), so compare what both names resolve to.
+    let key = resolved_key(path);
+    SYSTEM_ROOTS
+        .iter()
+        .any(|root| resolved_key(Path::new(root)) == key)
+}
+
+fn resolved_key(path: &Path) -> Vec<u8> {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::paths::path_key(&crate::paths::strip_verbatim(&resolved))
 }
 
 #[cfg(test)]
@@ -481,6 +491,17 @@ mod tests {
 
         let _ = fs::remove_dir_all(folder);
         let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn rejects_a_system_root_reached_by_another_name() {
+        assert!(is_disallowed_rule_root(Path::new("/etc")));
+        assert!(is_disallowed_rule_root(Path::new("/System/../etc")));
+        assert!(!is_disallowed_rule_root(Path::new("/usr/./bin")));
+        assert!(!is_disallowed_rule_root(Path::new("/usrlocal")));
+        let folder = temp_dir("not-system");
+        assert!(!is_disallowed_rule_root(&folder));
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[test]

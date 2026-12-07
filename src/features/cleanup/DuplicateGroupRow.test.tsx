@@ -12,7 +12,7 @@ import type {
   DuplicateScanResult,
   Settings,
 } from "@/lib/types";
-import DuplicateGroupList from "./DuplicateGroupRow";
+import DuplicateGroupList, { DuplicateThumbnail } from "./DuplicateGroupRow";
 import CleanupPanel from "./CleanupPanel";
 
 const apiMock = vi.hoisted(() => ({
@@ -339,6 +339,39 @@ describe("DuplicateGroupRow", () => {
     expect(document.querySelector(".duplicate-member")).toBeNull();
     await waitFor(() =>
       expect(apiMock.mediaThumbnail).toHaveBeenCalledWith("cHJlZmV0Y2g=", 160),
+    );
+  });
+
+  it("drops the previous thumbnail when the row shows another file", async () => {
+    const first = member({
+      node_id: 31,
+      path: "/fixture/dupes/first.jpg",
+      path_b64: "Zmlyc3QtdGh1bWI=",
+    });
+    const second = member({
+      node_id: 32,
+      path: "/fixture/dupes/second.jpg",
+      path_b64: "c2Vjb25kLXRodW1i",
+    });
+    apiMock.mediaThumbnail.mockImplementation((pathB64: string) =>
+      pathB64 === first.path_b64
+        ? Promise.resolve("data:image/png;base64,FIRST")
+        : new Promise(() => {}),
+    );
+
+    const { container, rerender } = render(
+      <DuplicateThumbnail member={first} />,
+    );
+    await waitFor(() =>
+      expect(container.querySelector("img")?.src ?? "").toContain("FIRST"),
+    );
+
+    rerender(<DuplicateThumbnail member={second} />);
+    await waitFor(() =>
+      expect(
+        container.querySelector("img"),
+        "the first file's image must not stand in for the second",
+      ).toBeNull(),
     );
   });
 

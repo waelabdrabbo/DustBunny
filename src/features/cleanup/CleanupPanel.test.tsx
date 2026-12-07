@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type {
   CleanupItem,
+  NodeRow,
   CleanupPlan,
   CleanupScan,
   DuplicateGroupDetail,
@@ -23,6 +24,7 @@ import type {
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { FeedbackProvider } from "@/lib/feedback";
 import CleanupPanel from "./CleanupPanel";
+import { useTrashQueue } from "../scan/trashQueue";
 
 const apiMock = vi.hoisted(() => ({
   cleanupScan: vi.fn(),
@@ -37,6 +39,7 @@ const apiMock = vi.hoisted(() => ({
   settingsSet: vi.fn(),
   duplicatesScan: vi.fn(),
   duplicatesApplyRule: vi.fn(),
+  duplicatesDeduplicateZeroLoss: vi.fn(),
   duplicatesCancel: vi.fn(),
   duplicatesCached: vi.fn().mockResolvedValue(null),
   cleanupIgnoreAdd: vi.fn(),
@@ -69,6 +72,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       settingsSet: apiMock.settingsSet,
       duplicatesScan: apiMock.duplicatesScan,
       duplicatesApplyRule: apiMock.duplicatesApplyRule,
+      duplicatesDeduplicateZeroLoss: apiMock.duplicatesDeduplicateZeroLoss,
       duplicatesCancel: apiMock.duplicatesCancel,
       duplicatesCached: apiMock.duplicatesCached,
       cleanupIgnoreAdd: apiMock.cleanupIgnoreAdd,
@@ -390,6 +394,7 @@ describe("CleanupPanel", () => {
     apiMock.settingsGet.mockResolvedValue(settings);
     apiMock.settingsSet.mockResolvedValue(settings);
     apiMock.setBusy.mockResolvedValue(undefined);
+    apiMock.onDuplicatesProgress.mockResolvedValue(() => {});
     apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesApplyRule.mockResolvedValue(dResult([dGroup()]));
     apiMock.duplicatesCancel.mockResolvedValue(undefined);
@@ -1376,6 +1381,40 @@ describe("CleanupPanel", () => {
     );
   });
 
+  it("puts an ignored path back when the undo fails", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupIgnoreAdd.mockResolvedValue(settings);
+    apiMock.cleanupIgnoreRemove.mockRejectedValue(
+      new Error("the protected list is read-only"),
+    );
+    renderPanel();
+
+    const checkbox = await screen.findByLabelText(
+      "Select for cleanup archive-a.mov",
+    );
+    expect(checkbox).toBeInTheDocument();
+    const row = checkbox.closest('[role="listitem"]')!;
+    fireEvent.contextMenu(row.firstElementChild!);
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Ignore this path" }),
+    );
+    const notice = await waitFor(() => {
+      const node = document.querySelector(".floating-callout");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+
+    fireEvent.click(within(notice).getByText("Undo"));
+
+    expect(
+      await screen.findByText(/the protected list is read-only/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Select for cleanup archive-a.mov"),
+      "the path is still ignored on disk, so it stays out of the list",
+    ).toBeNull();
+  });
+
   it("reports a failed cloud eviction in the ledger", async () => {
     const user = userEvent.setup();
     apiMock.cleanupScan.mockResolvedValue(
@@ -1505,6 +1544,10 @@ describe("CleanupPanel result", () => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(450);
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     await i18n.changeLanguage("en");
+    apiMock.setBusy.mockResolvedValue(undefined);
+    apiMock.onDuplicatesProgress.mockResolvedValue(() => {});
+    apiMock.duplicatesScan.mockResolvedValue(dResult([dGroup()]));
+    apiMock.duplicatesCached.mockResolvedValue(null);
     apiMock.cleanupScan.mockResolvedValue(
       scan({
         categories: [
@@ -1602,6 +1645,30 @@ describe("CleanupPanel result", () => {
     await screen.findByText("Cleanup finished");
   }
 
+  it("drops the executed rows from the trash tray", async () => {
+    apiMock.setBusy.mockResolvedValue(undefined);
+    const queued = (id: number, path: string): NodeRow => ({
+      id,
+      name: path.split("/").pop() ?? path,
+      path,
+      kind: "file",
+      size: 12,
+      allocated: 12,
+      mtime: 1_700_000_000,
+      file_count: 0,
+      flags: 0,
+      is_dir: false,
+    });
+    useTrashQueue.setState({
+      scanId: "scan-1",
+      rows: [queued(kept.node_id, kept.path), queued(99, "/fixture/other.mov")],
+    });
+
+    await execute("trash");
+
+    expect(useTrashQueue.getState().rows.map((row) => row.id)).toEqual([99]);
+  });
+
   it("never calls trashed bytes reclaimed and points at the Trash", async () => {
     await execute("trash");
 
@@ -1625,6 +1692,41 @@ describe("CleanupPanel result", () => {
 
     await userEvent.click(showTrashButton);
     expect(apiMock.openTrash).toHaveBeenCalled();
+  });
+
+  it("reloads the duplicate search after a failed zero-loss run", async () => {
+    const user = userEvent.setup();
+    apiMock.duplicatesDeduplicateZeroLoss.mockRejectedValue(
+      new Error("the clone could not be made"),
+    );
+    renderPanel();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Duplicate files/ }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Find duplicates" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Select all extras" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Deduplicate (zero-loss)" }),
+    );
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(
+      within(confirm).getByRole("button", { name: "Deduplicate (zero-loss)" }),
+    );
+
+    expect(
+      await screen.findByText(/the clone could not be made/),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        apiMock.duplicatesScan.mock.calls.length,
+        "a partial run must reload the duplicate data it changed",
+      ).toBeGreaterThan(1),
+    );
   });
 
   it("takes the pruned duplicate search after a cleanup instead of searching again", async () => {

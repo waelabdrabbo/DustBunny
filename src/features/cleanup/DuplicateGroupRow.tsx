@@ -143,7 +143,7 @@ export function applyKeptChoice(
   };
 }
 
-function DuplicateThumbnail({
+export function DuplicateThumbnail({
   member,
   size = 20,
   className,
@@ -153,10 +153,19 @@ function DuplicateThumbnail({
   className?: string;
 }) {
   const isImage = member.file_type === "image";
+  const thumbnailKey = member.path_b64 || member.path;
   const [url, setUrl] = useState<string | null>(() =>
     member.path_b64 ? (thumbnailCache.get(member.path_b64) ?? null) : null,
   );
   const [failed, setFailed] = useState(false);
+  const [shownKey, setShownKey] = useState(thumbnailKey);
+  if (shownKey !== thumbnailKey) {
+    setShownKey(thumbnailKey);
+    setUrl(
+      member.path_b64 ? (thumbnailCache.get(member.path_b64) ?? null) : null,
+    );
+    setFailed(false);
+  }
 
   useEffect(() => {
     if (!isImage || !member.path_b64) return;

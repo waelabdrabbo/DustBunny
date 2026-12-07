@@ -453,9 +453,12 @@ export default function ExtensionsPanel({
         errors: result.errors,
       });
       setResultOpen(true);
+      const failedPaths = new Set(result.errors.map((error) => error.path));
       removeQueued(
         scanId,
-        items.map((item) => item.id),
+        items
+          .filter((item) => !(item.path && failedPaths.has(item.path)))
+          .map((item) => item.id),
       );
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["layout", scanId] });

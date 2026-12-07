@@ -30,7 +30,8 @@ pub struct PhysicalExtent {
     pub shared: bool,
 }
 
-/// File identity used to deduplicate hard links without opening every file.
+/// A file's identity on its volume, used to deduplicate hard links and
+/// followed symlink targets without opening every file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileIdentity {
     pub device: u64,
@@ -113,7 +114,7 @@ pub fn sized_meta(metadata: &Metadata, _path: &Path) -> SizedMeta {
     SizedMeta {
         size: metadata.size(),
         allocated: blocks,
-        identity: (nlink > 1).then_some(FileIdentity {
+        identity: Some(FileIdentity {
             device: metadata.dev(),
             inode: metadata.ino(),
         }),
@@ -177,14 +178,11 @@ pub(crate) fn windows_file_accounting(
         let mut bhfi: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         if unsafe { GetFileInformationByHandle(handle, &raw mut bhfi) } != 0 {
             nlink = u64::from(bhfi.nNumberOfLinks).max(nlink);
-            if nlink > 1 {
-                let inode =
-                    ((u64::from(bhfi.nFileIndexHigh)) << 32) | u64::from(bhfi.nFileIndexLow);
-                identity = Some(FileIdentity {
-                    device: u64::from(bhfi.dwVolumeSerialNumber),
-                    inode,
-                });
-            }
+            let inode = ((u64::from(bhfi.nFileIndexHigh)) << 32) | u64::from(bhfi.nFileIndexLow);
+            identity = Some(FileIdentity {
+                device: u64::from(bhfi.dwVolumeSerialNumber),
+                inode,
+            });
         }
         unsafe {
             CloseHandle(handle);

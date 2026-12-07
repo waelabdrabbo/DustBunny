@@ -717,11 +717,12 @@ impl RuntimeEnvironment {
         } else if self.size_mode == SizeMode::Cached {
             return None;
         }
+        let stamp = SizeCache::mtime_stamp(path);
         let size = tree_allocated(path);
         if let Some(sizes) = self.sizes.as_ref()
             && let Ok(mut sizes) = sizes.lock()
         {
-            sizes.insert(path, size);
+            sizes.insert(path, stamp, size);
         }
         Some(size)
     }
@@ -1760,7 +1761,7 @@ mod tests {
         let store = dir.path().join("store");
         std::fs::create_dir_all(&store).expect("store");
         let mut cache = SizeCache::default();
-        cache.insert(&store, 12_345);
+        cache.insert(&store, SizeCache::mtime_stamp(&store), 12_345);
         let data = dir.path().join("data");
         cache.save(&data).expect("save");
         assert_eq!(SizeCache::load(&data).get(&store), Some(12_345));

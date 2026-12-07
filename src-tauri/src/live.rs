@@ -681,10 +681,9 @@ fn persist_live(store: &SnapshotStore, view: &ScanView, live: &LiveStateMeta) {
 
 pub(crate) fn is_under_roots(path: &Path, roots: &[(PathBuf, u64)]) -> bool {
     let key = path_key(path);
-    roots.iter().any(|(root, _)| {
-        let root_key = path_key(root);
-        key == root_key || key.starts_with(&root_key)
-    })
+    roots
+        .iter()
+        .any(|(root, _)| dustbunny_core::paths::key_is_under(&key, &path_key(root)))
 }
 
 pub(crate) fn is_ignored(
@@ -702,7 +701,7 @@ pub(crate) fn is_ignored(
     if let Some(app_data) = app_data {
         let app_key = path_key(app_data);
         let key = path_key(path);
-        if key == app_key || key.starts_with(&app_key) {
+        if dustbunny_core::paths::key_is_under(&key, &app_key) {
             return true;
         }
     }
@@ -1515,6 +1514,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn a_path_beside_a_root_is_not_under_it() {
+        let roots = vec![(PathBuf::from("/tmp/dustbunny-scan"), 0u64)];
+        assert!(is_under_roots(
+            Path::new("/tmp/dustbunny-scan/file.txt"),
+            &roots
+        ));
+        assert!(is_under_roots(Path::new("/tmp/dustbunny-scan"), &roots));
+        assert!(
+            !is_under_roots(Path::new("/tmp/dustbunny-scan-backup/file.txt"), &roots),
+            "a sibling whose name starts like the root is outside the scan"
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ import { FeedbackProvider } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
 import type { CleanupPlan, NodeRow } from "@/lib/types";
 import { useRowActions, type RowActions } from "./useRowActions";
+import { useTrashQueue } from "./trashQueue";
 
 const apiMock = vi.hoisted(() => ({
   cleanupPreview: vi.fn(),
@@ -106,6 +107,46 @@ beforeEach(async () => {
 });
 
 describe("useRowActions delete preview", () => {
+  it("keeps a failed row in the trash tray and drops the removed one", async () => {
+    const user = userEvent.setup();
+    useTrashQueue.setState({ scanId: "scan-1", rows: [rowA, rowB] });
+    apiMock.cleanupPreview.mockResolvedValue({
+      token: "plan-ab",
+      scan_id: "scan-1",
+      items: [
+        planFor(rowA, "plan-ab").items[0]!,
+        planFor(rowB, "plan-ab").items[0]!,
+      ],
+      total_allocated: rowA.allocated + rowB.allocated,
+      warnings: [],
+    });
+    apiMock.cleanupExecute.mockResolvedValue({
+      token: "plan-ab",
+      removed: 1,
+      failed: 1,
+      bytes: rowA.allocated,
+      errors: [{ path: rowB.path, message: "permission denied" }],
+      finished_at: "2026-12-07T00:00:00Z",
+    });
+
+    renderActions();
+    await act(async () => {
+      void actionsRef.current!.requestTrash([rowA, rowB]);
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    await user.click(
+      await within(dialog).findByRole("button", { name: /Move .* to Trash/ }),
+    );
+
+    await waitFor(() =>
+      expect(useTrashQueue.getState().rows.map((row) => row.id)).toEqual([
+        rowB.id,
+      ]),
+    );
+  });
+
   it("executes the plan from the latest preview when an older one resolves last", async () => {
     const user = userEvent.setup();
     const older = deferred<CleanupPlan>();

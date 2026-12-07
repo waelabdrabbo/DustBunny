@@ -87,8 +87,15 @@ impl SizeCache {
         (entry.mtime_secs == mtime_secs && fresh).then_some(entry.allocated)
     }
 
-    pub fn insert(&mut self, path: &Path, allocated: u64) {
-        let Some(mtime_secs) = path_mtime_secs(path) else {
+    /// The modification time to record with a size measured from now on. Read
+    /// it before walking the path: whatever changes the path also moves that
+    /// mtime, and a size measured before the change must not look fresh after it.
+    pub fn mtime_stamp(path: &Path) -> Option<i64> {
+        path_mtime_secs(path)
+    }
+
+    pub fn insert(&mut self, path: &Path, mtime_secs: Option<i64>, allocated: u64) {
+        let Some(mtime_secs) = mtime_secs else {
             return;
         };
         self.entries.insert(
@@ -101,11 +108,14 @@ impl SizeCache {
         );
     }
 
-    /// Drop sizes for paths this cleanup could change.
+    /// Drop sizes for paths this cleanup could change, and for their ancestors:
+    /// a parent's total no longer holds once a child is gone.
     pub fn remove_under(&mut self, roots: &[PathBuf]) {
         self.entries.retain(|key, _| {
             let path = Path::new(key);
-            !roots.iter().any(|root| path.starts_with(root))
+            !roots
+                .iter()
+                .any(|root| path.starts_with(root) || root.starts_with(path))
         });
     }
 }
@@ -138,7 +148,7 @@ mod tests {
         let target = root.join("sample");
         std::fs::create_dir_all(&target).unwrap();
         let mut cache = SizeCache::default();
-        cache.insert(&target, 1024);
+        cache.insert(&target, SizeCache::mtime_stamp(&target), 1024);
         cache.save(&root).unwrap();
 
         let path = root.join(SizeCache::RELATIVE_PATH);
@@ -156,6 +166,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
+    fn set_mtime_secs(path: &Path, secs: i64) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let times = [
+            libc::timespec {
+                tv_sec: secs,
+                tv_nsec: 0,
+            },
+            libc::timespec {
+                tv_sec: secs,
+                tv_nsec: 0,
+            },
+        ];
+        let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+        assert_eq!(rc, 0, "cannot set the mtime of {}", path.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_size_from_before_a_change_is_not_reused() {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-size-cache-stamp-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let store = root.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("payload.bin"), vec![0u8; 64]).unwrap();
+
+        let now = now_secs();
+        set_mtime_secs(&store, now - 10);
+        let stamp = SizeCache::mtime_stamp(&store);
+        // The walk is still running when the store changes.
+        set_mtime_secs(&store, now);
+
+        let mut cache = SizeCache::default();
+        cache.insert(&store, stamp, 1024);
+        assert_eq!(
+            cache.get(&store),
+            None,
+            "a size measured before the change must not outlive it"
+        );
+
+        cache.insert(&store, SizeCache::mtime_stamp(&store), 2048);
+        assert_eq!(cache.get(&store), Some(2048));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removing_a_nested_path_drops_its_ancestors_too() {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-size-cache-ancestor-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let store = root.join("store");
+        let nested = store.join("Cellar");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let mut cache = SizeCache::default();
+        cache.insert(&store, SizeCache::mtime_stamp(&store), 4096);
+        cache.insert(&nested, SizeCache::mtime_stamp(&nested), 1024);
+
+        cache.remove_under(std::slice::from_ref(&nested));
+
+        assert_eq!(cache.get(&nested), None);
+        assert_eq!(
+            cache.get(&store),
+            None,
+            "a parent's recorded size no longer holds once a child is removed"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn save_overwrites_existing_cache_file_cleanly() {
         let root =
@@ -165,9 +248,9 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
 
         let mut cache = SizeCache::default();
-        cache.insert(&target, 1024);
+        cache.insert(&target, SizeCache::mtime_stamp(&target), 1024);
         cache.save(&root).unwrap();
-        cache.insert(&target, 2048);
+        cache.insert(&target, SizeCache::mtime_stamp(&target), 2048);
         cache.save(&root).unwrap();
 
         let loaded = SizeCache::load(&root);

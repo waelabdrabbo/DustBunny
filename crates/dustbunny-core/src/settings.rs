@@ -148,11 +148,31 @@ impl Settings {
     pub fn load_or_default(path: &Path) -> Self {
         Self::load(path).unwrap_or_else(|err| {
             tracing::warn!(?err, "cannot read settings, using defaults");
+            // A file from a newer release is readable in principle, so it is
+            // kept in place for that release to read again.
+            if !matches!(err, Error::UnsupportedFormat(_)) {
+                match crate::paths::quarantine_corrupt(path) {
+                    Ok(moved) => {
+                        tracing::warn!(path = %moved.display(), "kept unreadable settings aside");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        tracing::warn!(?err, "cannot set unreadable settings aside");
+                    }
+                }
+            }
             Self::default()
         })
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(stored) = stored_format(path)
+            && stored > SETTINGS_FORMAT_VERSION
+        {
+            return Err(Error::UnsupportedFormat(format!(
+                "settings format {stored} is newer than supported ({SETTINGS_FORMAT_VERSION})"
+            )));
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -317,9 +337,23 @@ pub fn normalize_shortcut_chord(raw: &str) -> Result<String> {
     Ok(parts.join("+"))
 }
 
+fn stored_format(path: &Path) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Probe {
+        #[serde(default)]
+        format: u32,
+    }
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice::<Probe>(&bytes)
+        .ok()
+        .map(|probe| probe.format)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
     #[test]
     fn retires_the_content_search_setting_without_a_load_failure() {
         let path = std::env::temp_dir().join(format!(
@@ -336,6 +370,66 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("index_content"));
         let _ = fs::remove_file(path);
+    }
+
+    fn temp_settings_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-settings-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_kept_instead_of_overwritten() {
+        let dir = temp_settings_dir("corrupt");
+        let path = dir.join("settings.json");
+        fs::write(&path, b"{ not settings").unwrap();
+
+        let settings = Settings::load_or_default(&path);
+        assert_eq!(settings.chart_depth, Settings::default().chart_depth);
+        assert!(
+            !path.exists(),
+            "the unreadable file must move aside before the next save"
+        );
+        let kept: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("settings.json.corrupt-"))
+            })
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"{ not settings");
+
+        settings.save(&path).unwrap();
+        assert!(Settings::load(&path).is_ok());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refuses_to_overwrite_settings_from_a_newer_format() {
+        let dir = temp_settings_dir("newer-format");
+        let path = dir.join("settings.json");
+        let newer = format!(r#"{{"format":{}}}"#, SETTINGS_FORMAT_VERSION + 1);
+        fs::write(&path, &newer).unwrap();
+
+        let settings = Settings::load_or_default(&path);
+        assert_eq!(settings.chart_depth, Settings::default().chart_depth);
+        assert!(path.exists(), "a newer release's file must stay in place");
+        let err = settings
+            .save(&path)
+            .expect_err("a newer format must not be overwritten");
+        assert!(matches!(err, Error::UnsupportedFormat(_)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

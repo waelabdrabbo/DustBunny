@@ -268,18 +268,26 @@ fn windows_registry_installed() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(target_os = "windows")]
-fn set_windows_context_menu(enabled: bool, exe: &Path) -> Result<()> {
-    let keys = [
+/// The two Explorer entries: one for a folder, one for the empty background of
+/// an open folder. `%V` at a drive root expands to `D:\`, whose trailing
+/// backslash would escape the closing quote, so a `.` keeps the path intact.
+#[cfg(any(target_os = "windows", test))]
+fn windows_context_menu(exe: &Path) -> [(&'static str, String); 2] {
+    [
         (
             r"HKCU\Software\Classes\Directory\shell\DustBunnyScan",
             format!("\"{}\" --path \"%1\"", exe.display()),
         ),
         (
             r"HKCU\Software\Classes\Directory\Background\shell\DustBunnyScan",
-            format!("\"{}\" --path \"%V\"", exe.display()),
+            format!("\"{}\" --path \"%V.\"", exe.display()),
         ),
-    ];
+    ]
+}
+
+#[cfg(target_os = "windows")]
+fn set_windows_context_menu(enabled: bool, exe: &Path) -> Result<()> {
+    let keys = windows_context_menu(exe);
     for (key, cmd) in keys {
         if enabled {
             let _ = std::process::Command::new("reg")
@@ -376,5 +384,17 @@ mod tests {
         assert!(info.contains("Scan with DustBunny"));
         assert!(wflow.contains("--path"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_background_entry_keeps_a_drive_root_path_intact() {
+        let exe = Path::new("/Applications/DustBunny.app/Contents/MacOS/dustbunny");
+        let entries = windows_context_menu(exe);
+        assert!(entries[0].1.contains("--path \"%1\""));
+        assert!(
+            entries[1].1.contains("--path \"%V.\""),
+            "a drive root expands %V to D:\\, so the quote needs the dot: {}",
+            entries[1].1
+        );
     }
 }

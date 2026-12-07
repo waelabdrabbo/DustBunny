@@ -36,6 +36,7 @@ import {
   formatBytes,
   formatCount,
   formatRelative,
+  parentPath,
   shortName,
 } from "@/lib/format";
 import { canQuickLook } from "@/lib/quickLook";
@@ -303,9 +304,7 @@ function ArtifactRow({
   const { t } = useTranslation();
   const name = shortName(artifact.path);
   const grouped = (artifact.members?.length ?? 0) > 0;
-  const location = grouped
-    ? artifact.path.slice(0, artifact.path.lastIndexOf("/"))
-    : artifact.path;
+  const location = grouped ? parentPath(artifact.path) : artifact.path;
   return (
     <div
       className={cn(

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -113,6 +113,9 @@ export default function RemoteScanDialog({
   const [dirPath, setDirPath] = useState("");
   const [dirs, setDirs] = useState<Array<SshDir | CloudDir>>([]);
   const [dirMode, setDirMode] = useState<"ssh" | "cloud" | null>(null);
+  // Only the newest folder request may fill the listing: a slow answer for a
+  // folder the user already left must not replace the one they are looking at.
+  const dirRequest = useRef(0);
   const [cloudRemote, setCloudRemote] = useState<{
     name: string;
     provider?: string | null;
@@ -194,18 +197,21 @@ export default function RemoteScanDialog({
   };
 
   const loadSshDirs = async (path: string) => {
+    const request = ++dirRequest.current;
     setDirMode("ssh");
     setDirOpen(true);
     setDirLoading(true);
     setDirError(null);
     try {
       const response = await api.sshDirs(sshRequest(form), path);
+      if (dirRequest.current !== request) return;
       setDirPath(response.path);
       setDirs(response.dirs);
     } catch (err) {
+      if (dirRequest.current !== request) return;
       setDirError(errorMessage(err));
     } finally {
-      setDirLoading(false);
+      if (dirRequest.current === request) setDirLoading(false);
     }
   };
 
@@ -214,6 +220,7 @@ export default function RemoteScanDialog({
     path: string,
     provider?: string | null,
   ) => {
+    const request = ++dirRequest.current;
     setDirMode("cloud");
     setCloudRemote({ name: remote, provider });
     setDirOpen(true);
@@ -221,12 +228,14 @@ export default function RemoteScanDialog({
     setDirError(null);
     try {
       const response = await api.cloudBrowse(remote, path);
+      if (dirRequest.current !== request) return;
       setDirPath(path);
       setDirs(response);
     } catch (err) {
+      if (dirRequest.current !== request) return;
       setDirError(errorMessage(err));
     } finally {
-      setDirLoading(false);
+      if (dirRequest.current === request) setDirLoading(false);
     }
   };
 

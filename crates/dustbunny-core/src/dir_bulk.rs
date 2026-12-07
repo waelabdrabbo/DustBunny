@@ -272,7 +272,7 @@ fn parse_record(record: &[u8]) -> Option<BulkItem> {
         size,
         allocated,
         nlink,
-        identity: (nlink > 1).then_some(FileIdentity { device, inode }),
+        identity: (kind != EntryKind::Directory).then_some(FileIdentity { device, inode }),
         device,
         flags: hidden_flag_for_name(&name),
         placeholder: kind == EntryKind::File && st_flags & SF_DATALESS != 0,

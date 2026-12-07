@@ -437,7 +437,14 @@ export function OrphanedLeftoversView() {
                               <IconButton
                                 size="sm"
                                 label={revealLabel}
-                                onClick={() => void api.revealPath(item.path)}
+                                onClick={() =>
+                                  void api.revealPath(item.path).catch((err) =>
+                                    feedback.notifySection("apps.leftovers", {
+                                      tone: "error",
+                                      message: errorMessage(err),
+                                    }),
+                                  )
+                                }
                               >
                                 <FolderOpenIcon size={14} />
                               </IconButton>

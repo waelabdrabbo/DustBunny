@@ -7,7 +7,7 @@ use crate::cleanup::{
     delete_paths_permanently, trash_paths, validate_path_for_cleanup_with_protected,
 };
 use crate::error::{Error, Result};
-use crate::runtimes::SharedSizeCache;
+use crate::runtimes::{SharedSizeCache, SizeCache};
 use crate::settings::DeleteMode;
 use crate::store::encode_path;
 use serde::{Deserialize, Serialize};
@@ -294,13 +294,14 @@ pub fn sweep_project_artifacts_with_progress(
         let size = if let Some(cached) = sizes.and_then(|sizes| sizes.lock().ok()?.get(artifact)) {
             cached
         } else {
+            let stamp = SizeCache::mtime_stamp(artifact);
             let Some(measured) = super::tree_allocated_cancelable(artifact, cancel) else {
                 return 0;
             };
             if let Some(sizes) = sizes
                 && let Ok(mut sizes) = sizes.lock()
             {
-                sizes.insert(artifact, measured);
+                sizes.insert(artifact, stamp, measured);
             }
             measured
         };
@@ -648,7 +649,10 @@ mod tests {
         let target = rust_proj.join("target");
         let measured = cache.lock().unwrap().get(&target);
         assert!(measured.is_some_and(|bytes| bytes >= 16_384));
-        cache.lock().unwrap().insert(&target, 1);
+        cache
+            .lock()
+            .unwrap()
+            .insert(&target, SizeCache::mtime_stamp(&target), 1);
         let again = sweep_project_artifacts(std::slice::from_ref(&root), Some(&cache));
         let cached = again
             .artifacts

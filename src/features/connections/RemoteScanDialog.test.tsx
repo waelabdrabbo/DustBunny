@@ -14,6 +14,7 @@ const feed = vi.hoisted(() => ({
   sshTest: vi.fn(),
   sshTrust: vi.fn(),
   cloudConnect: vi.fn(),
+  cloudBrowse: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -30,7 +31,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       sshTrust: feed.sshTrust,
       cloudConnect: feed.cloudConnect,
       cloudConnectCancel: vi.fn(),
-      cloudBrowse: async () => [],
+      cloudBrowse: feed.cloudBrowse,
       sshDirs: async () => ({ path: "~", dirs: [] }),
       pickFile: async () => null,
     },
@@ -83,6 +84,8 @@ describe("RemoteScanDialog", () => {
     feed.sshTest.mockReset();
     feed.sshTrust.mockReset();
     feed.cloudConnect.mockReset();
+    feed.cloudBrowse.mockReset();
+    feed.cloudBrowse.mockResolvedValue([]);
   });
 
   it("puts the caret in the first field when it opens", async () => {
@@ -161,6 +164,42 @@ describe("RemoteScanDialog", () => {
     expect(alert).toHaveTextContent("The scan could not be started.");
     expect(alert).toHaveTextContent("could not reach server");
     expect(screen.getByRole("dialog")).toContainElement(alert);
+  });
+
+  it("keeps the newest folder listing when an older browse answers last", async () => {
+    feed.status = installed;
+    const answers: Array<(dirs: unknown[]) => void> = [];
+    feed.cloudBrowse.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    renderDialog();
+    const cloud = await openCloudTab();
+    await userEvent.click(
+      await within(cloud).findByRole("button", { name: /^browse$/i }),
+    );
+
+    const browsing = await screen.findByRole("dialog", {
+      name: /browse the cloud drive/i,
+    });
+    const pathField = within(browsing).getByLabelText("Folder path");
+    await userEvent.clear(pathField);
+    await userEvent.type(pathField, "/alpha");
+    await userEvent.click(within(browsing).getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    answers[1]!([{ name: "inside-alpha", path: "/alpha/x", is_bucket: false }]);
+    expect(
+      await within(browsing).findByText("inside-alpha"),
+    ).toBeInTheDocument();
+
+    answers[0]!([{ name: "stale-folder", path: "/stale", is_bucket: false }]);
+    await waitFor(() =>
+      expect(within(browsing).queryByText("stale-folder")).toBeNull(),
+    );
+    expect(within(browsing).getByText("inside-alpha")).toBeInTheDocument();
   });
 
   it("reuses an existing rclone remote instead of recreating it", async () => {

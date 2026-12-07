@@ -109,6 +109,8 @@ pub struct ScanView {
     pub search_generation: AtomicU64,
     /// Logical, allocated, files, dirs as last read from the tree.
     pub known_totals: Mutex<Option<(u64, u64, u32, u32)>>,
+    /// Whether the scan writes a snapshot record when it finishes.
+    save: AtomicBool,
     last_used: AtomicU64,
 }
 
@@ -145,6 +147,7 @@ impl ScanView {
             ext_files_cache: Mutex::new((0, HashMap::new())),
             search_generation: AtomicU64::new(0),
             known_totals: Mutex::new(None),
+            save: AtomicBool::new(true),
             last_used: AtomicU64::new(0),
         }
     }
@@ -175,8 +178,17 @@ impl ScanView {
             ext_files_cache: Mutex::new((0, HashMap::new())),
             search_generation: AtomicU64::new(0),
             known_totals: Mutex::new(None),
+            save: AtomicBool::new(true),
             last_used: AtomicU64::new(0),
         }
+    }
+
+    pub fn set_save(&self, save: bool) {
+        self.save.store(save, Ordering::Relaxed);
+    }
+
+    pub fn saves_record(&self) -> bool {
+        self.save.load(Ordering::Relaxed)
     }
 
     fn touch(&self, clock: u64) {
@@ -580,6 +592,19 @@ pub struct StartupLaunch {
     pub route: Option<String>,
 }
 
+/// The folder a shell integration asked to scan. Windows Explorer registers
+/// `"%V"`, and at a drive root `%V` expands to `D:\`, whose trailing
+/// backslash escapes the closing quote: the path arrives as `D:\"`.
+pub(crate) fn launch_path_argument(value: &str) -> String {
+    let Some(stripped) = value.strip_suffix('"') else {
+        return value.to_owned();
+    };
+    if !std::path::Path::new(value).is_dir() && std::path::Path::new(stripped).is_dir() {
+        return stripped.to_owned();
+    }
+    value.to_owned()
+}
+
 impl StartupLaunch {
     pub fn from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Self {
         let args: Vec<std::ffi::OsString> = args.into_iter().collect();
@@ -591,7 +616,7 @@ impl StartupLaunch {
         let search_query = value("--search-query");
         Self {
             scan: value("--scan"),
-            path: value("--path"),
+            path: value("--path").map(|path| launch_path_argument(&path)),
             tab: value("--tab"),
             search: args.iter().any(|arg| arg == "--search") || search_query.is_some(),
             search_query,
@@ -1289,6 +1314,39 @@ mod tests {
             "the other view keeps watching beside the new scan"
         );
         assert!(!other.live().enabled);
+    }
+
+    #[test]
+    fn the_launch_path_drops_an_escaped_closing_quote() {
+        let folder = std::env::temp_dir().join(format!(
+            "dustbunny-launch-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let quoted = format!("{}\"", folder.display());
+
+        let launch = StartupLaunch::from_args(
+            ["dustbunny", "--path", quoted.as_str()].map(std::ffi::OsString::from),
+        );
+        assert_eq!(
+            launch.path.as_deref(),
+            Some(folder.to_string_lossy().as_ref()),
+            "a drive root arrives as D:\\\" and must still name the folder"
+        );
+
+        let plain = StartupLaunch::from_args(
+            ["dustbunny", "--path", folder.to_string_lossy().as_ref()]
+                .map(std::ffi::OsString::from),
+        );
+        assert_eq!(
+            plain.path.as_deref(),
+            Some(folder.to_string_lossy().as_ref())
+        );
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

@@ -350,9 +350,12 @@ export function useRowActions({
         errors: result.errors,
       });
       setResultOpen(true);
+      // Only rows the execute actually removed leave the tray; a failed path
+      // is still on disk and stays queued for another try.
+      const failedPaths = new Set(result.errors.map((error) => error.path));
       removeQueued(
         scanId,
-        rows.map((row) => row.id),
+        rows.filter((row) => !failedPaths.has(row.path)).map((row) => row.id),
       );
       invalidateTree();
       void queryClient.invalidateQueries({ queryKey: ["scan", scanId] });

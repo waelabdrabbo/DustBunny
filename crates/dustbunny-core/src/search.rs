@@ -56,6 +56,27 @@ impl Term {
     }
 }
 
+#[derive(Clone, Debug)]
+enum NegatedFilter {
+    Extension(Vec<String>),
+    Type(Vec<String>),
+    Size(Option<u64>, Option<u64>),
+    Mtime(Option<u64>, Option<u64>),
+    Path(GlobMatcher),
+    In(String),
+}
+
+/// A negated filter with the query's "now" already applied.
+#[derive(Clone, Debug)]
+enum NegatedCheck {
+    Extension(Vec<String>),
+    Type(Vec<String>),
+    Size(Option<u64>, Option<u64>),
+    Mtime(Option<i64>, Option<i64>),
+    Path(GlobMatcher),
+    In(String),
+}
+
 #[derive(Clone, Debug, Default)]
 struct Filters {
     extensions: Vec<String>,
@@ -67,6 +88,7 @@ struct Filters {
     path_glob: Option<GlobMatcher>,
     in_path: Option<String>,
     negative_terms: Vec<Term>,
+    negated: Vec<NegatedFilter>,
     terms: Vec<Term>,
     case_sensitive: bool,
 }
@@ -86,33 +108,60 @@ impl Filters {
                 continue;
             }
             if let Some(value) = body.strip_prefix("ext:") {
-                filters.extensions.extend(
-                    value
-                        .split(',')
-                        .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
-                        .filter(|value| !value.is_empty()),
-                );
+                let extensions: Vec<String> = value
+                    .split(',')
+                    .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
+                    .filter(|value| !value.is_empty())
+                    .collect();
+                if negative {
+                    filters.negated.push(NegatedFilter::Extension(extensions));
+                } else {
+                    filters.extensions.extend(extensions);
+                }
             } else if let Some(value) = body.strip_prefix("type:") {
-                filters.types.extend(
-                    value
-                        .split(',')
-                        .map(|value| value.trim().to_ascii_lowercase())
-                        .filter(|value| !value.is_empty()),
-                );
+                let types: Vec<String> = value
+                    .split(',')
+                    .map(|value| value.trim().to_ascii_lowercase())
+                    .filter(|value| !value.is_empty())
+                    .collect();
+                if negative {
+                    filters.negated.push(NegatedFilter::Type(types));
+                } else {
+                    filters.types.extend(types);
+                }
             } else if let Some(value) = body.strip_prefix("size:") {
                 let (min, max) = parse_size_filter(value);
-                filters.min_size = min;
-                filters.max_size = max;
+                if negative {
+                    filters.negated.push(NegatedFilter::Size(min, max));
+                } else {
+                    filters.min_size = min;
+                    filters.max_size = max;
+                }
             } else if let Some(value) = body.strip_prefix("mtime:") {
                 let (within, before) = parse_mtime_filter(value);
-                filters.modified_within_days = within;
-                filters.modified_before_days = before;
+                if negative {
+                    filters.negated.push(NegatedFilter::Mtime(within, before));
+                } else {
+                    filters.modified_within_days = within;
+                    filters.modified_before_days = before;
+                }
             } else if let Some(value) = body.strip_prefix("path:") {
                 if let Ok(glob) = Glob::new(value) {
-                    filters.path_glob = Some(glob.compile_matcher());
+                    if negative {
+                        filters
+                            .negated
+                            .push(NegatedFilter::Path(glob.compile_matcher()));
+                    } else {
+                        filters.path_glob = Some(glob.compile_matcher());
+                    }
                 }
             } else if let Some(value) = body.strip_prefix("in:") {
-                filters.in_path = Some(value.trim_end_matches('/').to_owned());
+                let dir = value.trim_end_matches('/').to_owned();
+                if negative {
+                    filters.negated.push(NegatedFilter::In(dir));
+                } else {
+                    filters.in_path = Some(dir);
+                }
             } else if let Some(value) = body.strip_prefix("name:") {
                 let term = Term::new(value.to_owned(), false, false);
                 if negative {
@@ -138,27 +187,27 @@ impl Filters {
         if self.types.is_empty() {
             return true;
         }
-        let classified = crate::filetypes::classify_extension(extension);
-        self.types.iter().any(|wanted| match wanted.as_str() {
-            "file" => kind == EntryKind::File,
-            "dir" | "folder" => kind == EntryKind::Directory,
-            "symlink" => kind == EntryKind::Symlink,
-            "image" => classified == crate::filetypes::FileType::Image,
-            "video" => classified == crate::filetypes::FileType::Video,
-            "audio" => classified == crate::filetypes::FileType::Audio,
-            "document" | "doc" => classified == crate::filetypes::FileType::Document,
-            "archive" => classified == crate::filetypes::FileType::Archive,
-            "code" => classified == crate::filetypes::FileType::Code,
-            "binary" => classified == crate::filetypes::FileType::Binary,
-            "other" => classified == crate::filetypes::FileType::Other,
-            "text" => extension_in(
-                extension,
-                &[
-                    "txt", "md", "log", "csv", "json", "toml", "yaml", "yml", "html", "css",
-                ],
-            ),
-            _ => false,
-        })
+        self.types
+            .iter()
+            .any(|wanted| type_matches_one(wanted, kind, extension))
+    }
+
+    /// Resolve each negated filter against the query's reference time.
+    fn negated_checks(&self, now: i64) -> Vec<NegatedCheck> {
+        self.negated
+            .iter()
+            .map(|filter| match filter {
+                NegatedFilter::Extension(values) => NegatedCheck::Extension(values.clone()),
+                NegatedFilter::Type(values) => NegatedCheck::Type(values.clone()),
+                NegatedFilter::Size(min, max) => NegatedCheck::Size(*min, *max),
+                NegatedFilter::Mtime(within, before) => {
+                    let (min, max) = mtime_bounds_at(now, *within, *before);
+                    NegatedCheck::Mtime(min, max)
+                }
+                NegatedFilter::Path(glob) => NegatedCheck::Path(glob.clone()),
+                NegatedFilter::In(dir) => NegatedCheck::In(dir.clone()),
+            })
+            .collect()
     }
 
     fn size_matches(&self, size: u64) -> bool {
@@ -169,27 +218,11 @@ impl Filters {
         if self.modified_within_days.is_none() && self.modified_before_days.is_none() {
             return (None, None);
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs() as i64)
-            .unwrap_or(0) as i128;
-        let min_mtime = self.modified_within_days.map(|days| {
-            let span = (days as i128).saturating_mul(86_400).saturating_add(86_399);
-            now.saturating_sub(span)
-                .clamp(i64::MIN as i128, i64::MAX as i128) as i64
-        });
-        let max_mtime = self.modified_before_days.and_then(|days| {
-            if days == 0 {
-                None
-            } else {
-                let span = (days as i128).saturating_mul(86_400);
-                Some(
-                    now.saturating_sub(span)
-                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
-                )
-            }
-        });
-        (min_mtime, max_mtime)
+        mtime_bounds_at(
+            now_secs(),
+            self.modified_within_days,
+            self.modified_before_days,
+        )
     }
 
     fn pure_kind_mask(&self) -> Option<u8> {
@@ -207,6 +240,62 @@ impl Filters {
         }
         Some(mask)
     }
+}
+
+fn type_matches_one(wanted: &str, kind: EntryKind, extension: &str) -> bool {
+    let classified = crate::filetypes::classify_extension(extension);
+    match wanted {
+        "file" => kind == EntryKind::File,
+        "dir" | "folder" => kind == EntryKind::Directory,
+        "symlink" => kind == EntryKind::Symlink,
+        "image" => classified == crate::filetypes::FileType::Image,
+        "video" => classified == crate::filetypes::FileType::Video,
+        "audio" => classified == crate::filetypes::FileType::Audio,
+        "document" | "doc" => classified == crate::filetypes::FileType::Document,
+        "archive" => classified == crate::filetypes::FileType::Archive,
+        "code" => classified == crate::filetypes::FileType::Code,
+        "binary" => classified == crate::filetypes::FileType::Binary,
+        "other" => classified == crate::filetypes::FileType::Other,
+        "text" => extension_in(
+            extension,
+            &[
+                "txt", "md", "log", "csv", "json", "toml", "yaml", "yml", "html", "css",
+            ],
+        ),
+        _ => false,
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn mtime_bounds_at(
+    now: i64,
+    within_days: Option<u64>,
+    before_days: Option<u64>,
+) -> (Option<i64>, Option<i64>) {
+    let now = now as i128;
+    let min_mtime = within_days.map(|days| {
+        let span = (days as i128).saturating_mul(86_400).saturating_add(86_399);
+        now.saturating_sub(span)
+            .clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    });
+    let max_mtime = before_days.and_then(|days| {
+        if days == 0 {
+            None
+        } else {
+            let span = (days as i128).saturating_mul(86_400);
+            Some(
+                now.saturating_sub(span)
+                    .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+            )
+        }
+    });
+    (min_mtime, max_mtime)
 }
 
 fn kind_bit(kind: EntryKind) -> u8 {
@@ -286,6 +375,7 @@ pub fn search_tree_until(
         && filters.path_glob.is_none()
         && filters.in_path.is_none()
         && filters.negative_terms.is_empty()
+        && filters.negated.is_empty()
     {
         return Some(SearchResponse {
             query: query.to_owned(),
@@ -303,6 +393,13 @@ pub fn search_tree_until(
         .filter_map(|term| query_mask(&term.text))
         .try_fold(0u64, |acc, next| Some(acc | next));
     let (min_mtime, max_mtime) = filters.mtime_bounds();
+    let negated = filters.negated_checks(now_secs());
+    let negated_needs_path = negated
+        .iter()
+        .any(|check| matches!(check, NegatedCheck::Path(_) | NegatedCheck::In(_)));
+    let negated_needs_extension = negated
+        .iter()
+        .any(|check| matches!(check, NegatedCheck::Extension(_) | NegatedCheck::Type(_)));
     let pure_kind_mask = filters.pure_kind_mask();
     let scoped_root = filters
         .in_path
@@ -310,6 +407,7 @@ pub fn search_tree_until(
         .and_then(|in_path| scoped_subtree_root(tree, in_path, posix_paths));
     let needs_in_path_check = filters.in_path.is_some() && scoped_root.is_none();
     let needs_path = filters.path_glob.is_some()
+        || negated_needs_path
         || needs_in_path_check
         || filters.terms.iter().any(|term| term.path_only)
         || filters.negative_terms.iter().any(|term| term.path_only);
@@ -349,6 +447,20 @@ pub fn search_tree_until(
         {
             return;
         }
+        let inside_negated_range = negated.iter().any(|check| match check {
+            NegatedCheck::Size(min, max) => {
+                min.is_none_or(|bound| node.size >= bound)
+                    && max.is_none_or(|bound| node.size <= bound)
+            }
+            NegatedCheck::Mtime(min, max) => {
+                min.is_none_or(|bound| node.mtime >= bound)
+                    && max.is_none_or(|bound| node.mtime <= bound)
+            }
+            _ => false,
+        });
+        if inside_negated_range {
+            return;
+        }
         let lossy;
         let name = match std::str::from_utf8(tree.name_bytes(id)) {
             Ok(name) => name,
@@ -357,8 +469,20 @@ pub fn search_tree_until(
                 lossy.as_ref()
             }
         };
-        if wants_extension {
+        if wants_extension || negated_needs_extension {
             let extension = extension_of(name);
+            let negated_kind = negated.iter().any(|check| match check {
+                NegatedCheck::Extension(wanted) => wanted
+                    .iter()
+                    .any(|value| value.eq_ignore_ascii_case(extension)),
+                NegatedCheck::Type(wanted) => wanted
+                    .iter()
+                    .any(|value| type_matches_one(value, node.kind, extension)),
+                _ => false,
+            });
+            if negated_kind {
+                return;
+            }
             if pure_kind_mask.is_none() && !filters.type_matches(node.kind, extension) {
                 return;
             }
@@ -407,6 +531,14 @@ pub fn search_tree_until(
                 && let Some(in_path) = &filters.in_path
                 && !path.starts_with(in_path)
             {
+                return;
+            }
+            let negated_path = negated.iter().any(|check| match check {
+                NegatedCheck::Path(glob) => glob.is_match(&path),
+                NegatedCheck::In(dir) => path.starts_with(dir),
+                _ => false,
+            });
+            if negated_path {
                 return;
             }
             if has_path_terms {
@@ -791,6 +923,63 @@ mod tests {
         )
         .unwrap();
         tree
+    }
+
+    #[test]
+    fn negated_filters_exclude_instead_of_selecting() {
+        let tree = sample();
+        let names = |query: &str| {
+            let mut names: Vec<String> = search_tree(&tree, query, 50)
+                .hits
+                .into_iter()
+                .map(|hit| hit.name)
+                .filter(|name| name != "/tmp/project")
+                .collect();
+            names.sort();
+            names
+        };
+
+        assert_eq!(
+            names("!ext:pdf"),
+            vec![
+                "cover.png".to_owned(),
+                "docs".to_owned(),
+                "node_modules".to_owned(),
+                "notes.md".to_owned()
+            ],
+            "a negated extension must remove its matches, not narrow the result to them"
+        );
+        assert_eq!(
+            names("!type:image"),
+            vec![
+                "Report-Final.pdf".to_owned(),
+                "docs".to_owned(),
+                "node_modules".to_owned(),
+                "notes.md".to_owned()
+            ]
+        );
+        assert_eq!(
+            names("!size:>1m"),
+            vec![
+                "cover.png".to_owned(),
+                "node_modules".to_owned(),
+                "notes.md".to_owned()
+            ],
+            "a folder's size is its contents, so the folder is excluded too"
+        );
+        assert_eq!(
+            names("!path:**/docs/**"),
+            vec!["docs".to_owned(), "node_modules".to_owned()],
+            "a leading ** matches the parent components too"
+        );
+        assert_eq!(
+            names("!in:/tmp/project/docs"),
+            vec!["node_modules".to_owned()]
+        );
+        assert!(
+            names("report !ext:pdf").is_empty(),
+            "negating the extension must not turn a name term into its opposite"
+        );
     }
 
     #[test]

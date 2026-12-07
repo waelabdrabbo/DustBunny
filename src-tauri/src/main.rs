@@ -34,6 +34,19 @@ pub(crate) fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
+/// A folder forwarded from another process. Explorer can hand over the path
+/// with an escaped closing quote, and a Nautilus script runs in the folder it
+/// was opened on, so its argument is relative to the caller's working
+/// directory rather than ours.
+fn forwarded_launch_path(value: &str, cwd: &str) -> std::path::PathBuf {
+    let cleaned = state::launch_path_argument(value);
+    let path = std::path::PathBuf::from(cleaned);
+    if path.is_absolute() || cwd.is_empty() {
+        return path;
+    }
+    std::path::Path::new(cwd).join(path)
+}
+
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if dustbunny_cli::should_run_cli(&args) {
@@ -62,7 +75,7 @@ fn main() {
     }
 
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
@@ -76,9 +89,11 @@ fn main() {
                     }
                 } else if arg == "--path"
                     && let Some(path) = iter.next()
-                    && std::path::Path::new(path).is_dir()
                 {
-                    let _ = app.emit("open-path", path);
+                    let resolved = forwarded_launch_path(path, &cwd);
+                    if resolved.is_dir() {
+                        let _ = app.emit("open-path", resolved.display().to_string());
+                    }
                 }
             }
         }))
@@ -326,4 +341,32 @@ fn main() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_relative_path_joins_the_callers_directory() {
+        assert_eq!(
+            forwarded_launch_path("Photos", "/tmp/inbox"),
+            std::path::PathBuf::from("/tmp/inbox/Photos")
+        );
+        assert_eq!(
+            forwarded_launch_path("/tmp/inbox", "/tmp/elsewhere"),
+            std::path::PathBuf::from("/tmp/inbox")
+        );
+        let folder = std::env::temp_dir().join(format!(
+            "dustbunny-forwarded-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let quoted = format!("{}\"", folder.display());
+        assert_eq!(forwarded_launch_path(&quoted, "/"), folder);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }

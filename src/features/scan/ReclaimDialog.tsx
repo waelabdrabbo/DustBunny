@@ -5,7 +5,7 @@ import { WarningIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri, onReclaimProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { formatBytes, formatCount } from "@/lib/format";
+import { formatBytes, formatCount, isUnder } from "@/lib/format";
 import type {
   ArchiveFormat,
   ReclaimProgress,
@@ -58,13 +58,9 @@ function matchingVolumeForDest(
   if (!dest) return null;
   let best: VolumeInfo | null = null;
   for (const vol of volumes) {
-    if (
-      dest === vol.mount ||
-      dest.startsWith(vol.mount.endsWith("/") ? vol.mount : `${vol.mount}/`)
-    ) {
-      if (!best || vol.mount.length > best.mount.length) {
-        best = vol;
-      }
+    if (!isUnder(dest, vol.mount)) continue;
+    if (!best || vol.mount.length > best.mount.length) {
+      best = vol;
     }
   }
   return best;

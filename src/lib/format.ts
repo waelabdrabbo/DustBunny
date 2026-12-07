@@ -183,15 +183,31 @@ export function compactPath(path: string, max = 56): string {
   return `${absolute ? "/" : ""}${first}/…/${last}`;
 }
 
+function pathSegments(path: string): string[] {
+  return path.split(/[\\/]+/).filter(Boolean);
+}
+
+/**
+ * Whether `path` is `dir` itself or inside it. Whole segments are compared, so
+ * `…/Library Cache` is not inside `…/Library`, and either separator counts.
+ */
+export function isUnder(path: string, dir: string): boolean {
+  if (!path || !dir) return false;
+  const dirParts = pathSegments(dir);
+  const pathParts = pathSegments(path);
+  if (dirParts.length > pathParts.length) return false;
+  return dirParts.every((part, index) => part === pathParts[index]);
+}
+
 /** A path with the home directory folded to `~`, so a location stays short. */
 export function tildePath(
   path: string,
   home: string | null | undefined,
 ): string {
   if (!home || !path) return path;
-  if (path === home) return "~";
-  const prefix = home.endsWith("/") ? home : `${home}/`;
-  return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
+  if (!isUnder(path, home)) return path;
+  const rest = pathSegments(path).slice(pathSegments(home).length).join("/");
+  return rest ? `~/${rest}` : "~";
 }
 
 export function percentOf(value: number, total: number): number {

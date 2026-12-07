@@ -66,6 +66,7 @@ import CleanupResultDialog, {
 } from "@/components/CleanupResultDialog";
 import CleanupItemList, { type CleanupListRow } from "./CleanupItemList";
 import CleanupHistory from "./CleanupHistory";
+import { useTrashQueue } from "../scan/trashQueue";
 import CleanupFrame from "./CleanupFrame";
 import DuplicateGroupList, {
   applyKeptChoice,
@@ -816,6 +817,8 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
     setError(message);
   }, []);
 
+  const removeQueued = useTrashQueue((state) => state.remove);
+
   const reveal = useCallback(
     (path: string) => {
       void api.revealPath(path).catch(fail);
@@ -849,12 +852,20 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
               next.delete(path);
               return next;
             });
-            void api.cleanupIgnoreRemove(path).then(() => {
-              void queryClient.invalidateQueries({
-                queryKey: ["cleanupScan", scanId],
+            void api
+              .cleanupIgnoreRemove(path)
+              .then(() => {
+                void queryClient.invalidateQueries({
+                  queryKey: ["cleanupScan", scanId],
+                });
+                void queryClient.invalidateQueries({ queryKey: ["settings"] });
+              })
+              .catch((err) => {
+                // The path is ignored again on disk, so put it back in the list
+                // and say why the undo did not take.
+                setIgnoredPaths((current) => new Set(current).add(path));
+                fail(err);
               });
-              void queryClient.invalidateQueries({ queryKey: ["settings"] });
-            });
           },
         },
       });
@@ -1035,6 +1046,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
     let replaced = 0;
     let bytesReclaimed = 0;
     let failed = 0;
+    let changed = false;
     try {
       for (const entry of selectedExactGroups) {
         const res = await api.duplicatesDeduplicateZeroLoss(
@@ -1046,6 +1058,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
         replaced += res.replaced;
         bytesReclaimed += res.bytes_reclaimed;
         failed += res.failed;
+        changed ||= res.replaced > 0;
       }
       feedback.notifySection("cleanup-zero-loss", {
         tone: outcomeTone(replaced, failed),
@@ -1055,14 +1068,21 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
           size: formatBytes(bytesReclaimed, locale),
         }),
       });
-      setSelected(new Set());
-      setDuplicateData(null);
-      setDuplicateEpoch((v) => v + 1);
-      void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
-      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     } catch (err) {
+      // The call that threw may have replaced files before it failed, so the
+      // panel reloads its duplicate data instead of showing what is gone.
+      changed = true;
       fail(err);
     } finally {
+      if (changed) {
+        setSelected(new Set());
+        setDuplicateData(null);
+        setDuplicateEpoch((v) => v + 1);
+        void queryClient.invalidateQueries({
+          queryKey: ["cleanupScan", scanId],
+        });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      }
       setZeroLossBusy(false);
     }
   }, [
@@ -1478,12 +1498,20 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   const [executeError, setExecuteError] = useState<string | null>(null);
 
   const execute = useMutation({
-    mutationFn: () => api.cleanupExecute(plan!.token, mode, true),
+    mutationFn: (vars: { token: string; items: CleanupPlan["items"] }) =>
+      api.cleanupExecute(vars.token, mode, true),
     onMutate: () => {
       setExecuteError(null);
     },
-    onSuccess: (next) => {
+    onSuccess: (next, vars) => {
       setExecuteError(null);
+      const failedPaths = new Set(next.errors.map((error) => error.path));
+      removeQueued(
+        scanId,
+        vars.items
+          .filter((item) => !failedPaths.has(item.path))
+          .map((item) => item.node_id),
+      );
       setResultSummary({
         removed: next.removed,
         failed: next.failed,
@@ -1566,7 +1594,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
       });
       if (!confirmed) return;
     }
-    execute.mutate();
+    execute.mutate({ token: plan.token, items: plan.items });
   };
 
   if (cleanup.isLoading) {

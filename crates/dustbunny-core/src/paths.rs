@@ -75,6 +75,21 @@ pub fn path_key(path: &Path) -> Vec<u8> {
     }
 }
 
+/// Whether a normalized key is `parent` itself or inside it. A key is a path
+/// with its separators intact, so `…/Library Cache` is not inside `…/Library`.
+pub fn key_is_under(path: &[u8], parent: &[u8]) -> bool {
+    if parent.is_empty() {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix(parent) else {
+        return false;
+    };
+    if rest.is_empty() || parent.last().is_some_and(|byte| is_separator(*byte)) {
+        return true;
+    }
+    rest.first().is_some_and(|byte| is_separator(*byte))
+}
+
 pub fn path_key_from_bytes(raw: &[u8]) -> Vec<u8> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
@@ -115,6 +130,35 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
 
 fn is_separator(byte: u8) -> bool {
     byte == b'/' || byte == b'\\'
+}
+
+/// Move a file the app could not read to a sibling name, so the next write
+/// cannot destroy what it held. Returns the name it was moved to.
+pub fn quarantine_corrupt(path: &Path) -> std::io::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "state".to_owned());
+    for attempt in 0..100 {
+        let candidate = path.with_file_name(if attempt == 0 {
+            format!("{name}.corrupt-{stamp}")
+        } else {
+            format!("{name}.corrupt-{stamp}-{attempt}")
+        });
+        if candidate.exists() {
+            continue;
+        }
+        std::fs::rename(path, &candidate)?;
+        return Ok(candidate);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free name beside the unreadable file",
+    ))
 }
 
 /// Display a duration for friendly CLI output.
@@ -163,6 +207,24 @@ mod tests {
             strip_verbatim(Path::new("/tmp/dust")),
             PathBuf::from("/tmp/dust")
         );
+    }
+
+    #[test]
+    fn a_key_is_only_under_a_parent_at_a_component_boundary() {
+        assert!(key_is_under(b"/users/me/library", b"/users/me/library"));
+        assert!(key_is_under(
+            b"/users/me/library/caches",
+            b"/users/me/library"
+        ));
+        assert!(!key_is_under(
+            b"/users/me/library cache",
+            b"/users/me/library"
+        ));
+        assert!(!key_is_under(b"/users/me", b"/users/me/library"));
+        assert!(key_is_under(b"/users/me", b"/"));
+        assert!(key_is_under(br"c:\windows\system32", br"c:\windows"));
+        assert!(!key_is_under(br"c:\windows.old\system32", br"c:\windows"));
+        assert!(!key_is_under(b"/users/me", b""));
     }
 
     #[test]

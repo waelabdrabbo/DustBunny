@@ -706,7 +706,14 @@ export default function ProjectArtifactsPanel() {
                         type="button"
                         size="sm"
                         label={revealLabel}
-                        onClick={() => void api.revealPath(item.artifact_path)}
+                        onClick={() =>
+                          void api.revealPath(item.artifact_path).catch((err) =>
+                            notifySection("project-artifacts-refresh", {
+                              tone: "error",
+                              message: errorMessage(err),
+                            }),
+                          )
+                        }
                       >
                         <FolderOpenIcon size={14} />
                       </IconButton>

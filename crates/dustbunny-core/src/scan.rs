@@ -253,6 +253,7 @@ struct WorkerResult {
     excluded_entries: u64,
     mount_aliases: u64,
     current_path: String,
+    panicked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -265,13 +266,15 @@ struct Job {
 }
 
 fn dir_may_contain_app_data(dir_key: &[u8], app_key: Option<&[u8]>) -> bool {
-    app_key.is_some_and(|app| dir_key.starts_with(app) || app.starts_with(dir_key))
+    app_key.is_some_and(|app| {
+        crate::paths::key_is_under(dir_key, app) || crate::paths::key_is_under(app, dir_key)
+    })
 }
 
 fn dir_may_contain_mount(dir_key: &[u8], mounts: &HashSet<Vec<u8>>) -> bool {
     mounts
         .iter()
-        .any(|mount| mount.len() > dir_key.len() && mount.starts_with(dir_key))
+        .any(|mount| mount.len() > dir_key.len() && crate::paths::key_is_under(mount, dir_key))
 }
 
 const COW_MIN_ALLOCATED_BYTES: u64 = 4096;
@@ -473,7 +476,10 @@ pub fn prepare_remote_scan(
     crate::remote::prepare(origin, remote, options)
 }
 
-pub fn run_scan<F>(prepared: &PreparedScan, mut on_progress: F) -> crate::Result<ScanOutcome>
+pub fn run_scan<F>(
+    prepared: &PreparedScan,
+    #[allow(unused_mut)] mut on_progress: F,
+) -> crate::Result<ScanOutcome>
 where
     F: FnMut(&ScanProgress),
 {
@@ -486,6 +492,21 @@ where
     {
         return Ok(outcome);
     }
+    run_scan_inner(prepared, on_progress, read_directory)
+}
+
+/// The listing a worker runs for one job. A plain function pointer so tests can
+/// supply a failing listing without a runtime hook.
+type ListDir = fn(&Job, &WorkerContext, &mut DirListing, &mut Vec<u8>);
+
+fn run_scan_inner<F>(
+    prepared: &PreparedScan,
+    mut on_progress: F,
+    list: ListDir,
+) -> crate::Result<ScanOutcome>
+where
+    F: FnMut(&ScanProgress),
+{
     let started = Instant::now();
     let mut accumulator = ScanAccumulator::new();
     let root_paths: Vec<PathBuf> = prepared
@@ -539,7 +560,7 @@ where
         let handle = thread::Builder::new()
             .name(format!("dustbunny-scan-{index}"))
             .spawn(move || {
-                scan_worker(job_rx, result_tx, context);
+                scan_worker(job_rx, result_tx, context, list);
             })
             .map_err(crate::Error::Io)?;
         worker_handles.push(handle);
@@ -571,6 +592,7 @@ where
         .collect();
 
     let mut canceled = false;
+    let mut failed = false;
     while pending > 0 {
         accumulator.progress.dirs_pending = pending;
         if prepared.is_canceled() {
@@ -581,6 +603,14 @@ where
         let result = match result_rx.recv_timeout(Duration::from_millis(150)) {
             Ok(result) => result,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                // A worker that died without answering leaves its directory
+                // pending forever; with every worker gone no answer can arrive.
+                if !prepared.is_canceled()
+                    && worker_handles.iter().all(|handle| handle.is_finished())
+                {
+                    failed = true;
+                    break;
+                }
                 let progress = current_progress(prepared, &accumulator);
                 {
                     if let Ok(mut slot) = prepared.progress.lock() {
@@ -590,9 +620,13 @@ where
                 on_progress(&progress);
                 continue;
             }
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                failed = pending > 0;
+                break;
+            }
         };
         pending = pending.saturating_sub(1);
+        failed |= result.panicked;
         if prepared.is_canceled() {
             canceled = true;
             break;
@@ -643,15 +677,23 @@ where
                 let real_allocated = entry.allocated;
                 let mut allocated = real_allocated;
                 let mut flags = entry.flags;
+                // A followed symlink resolves to the very inode of its target,
+                // so both copies share one identity just as hardlinks do.
+                let shared_identity = entry.nlink > 1
+                    || (worker_context.follow_symlinks && entry.kind == EntryKind::File);
                 if entry.kind != EntryKind::Directory
-                    && entry.nlink > 1
+                    && shared_identity
                     && let Some(identity) = entry.identity
                 {
-                    hardlink_entries.push((batch.len(), identity, real_allocated));
+                    if entry.nlink > 1 {
+                        hardlink_entries.push((batch.len(), identity, real_allocated));
+                    }
                     if !accumulator.hardlinks_seen.insert(identity) {
                         allocated = 0;
-                        flags |= FLAG_HARDLINK_DUP;
-                        accumulator.progress.hardlinks += 1;
+                        if entry.nlink > 1 {
+                            flags |= FLAG_HARDLINK_DUP;
+                            accumulator.progress.hardlinks += 1;
+                        }
                     }
                 }
                 if (flags & FLAG_HARDLINK_DUP == 0)
@@ -761,7 +803,7 @@ where
         let _ = handle.join();
     }
 
-    if canceled {
+    if canceled || failed {
         let mut tree = prepared
             .tree
             .write()
@@ -774,6 +816,8 @@ where
     let duration_ms = started.elapsed().as_millis() as u64;
     let status = if canceled {
         ScanStatus::Canceled
+    } else if failed {
+        ScanStatus::Failed
     } else {
         ScanStatus::Complete
     };
@@ -848,7 +892,11 @@ where
         accumulator.progress.dirs_denied,
         accumulator.progress.dirs_errored,
     );
-    let confidence = compute_confidence(completeness, canceled, accumulator.progress.dirs_visited);
+    let confidence = compute_confidence(
+        completeness,
+        canceled || failed,
+        accumulator.progress.dirs_visited,
+    );
 
     let pool_totals: HashSet<u64> = prepared.volumes.iter().map(|v| v.total_bytes).collect();
     let mut hidden_mounts: Vec<(String, String, u64)> = Vec::new();
@@ -1073,14 +1121,34 @@ fn flush_jobs(tx: &Sender<Job>, backlog: &mut VecDeque<Job>) -> Result<(), crate
     Ok(())
 }
 
-fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: WorkerContext) {
+fn scan_worker(
+    job_rx: Receiver<Job>,
+    result_tx: Sender<WorkerResult>,
+    context: WorkerContext,
+    list: ListDir,
+) {
     let mut buffer = Vec::new();
     while let Ok(job) = job_rx.recv() {
         if context.cancel.load(Ordering::Relaxed) {
             break;
         }
         let mut listing = DirListing::default();
-        read_directory(&job, &context, &mut listing, &mut buffer);
+        // A listing that panics must still answer its job: the coordinator
+        // counts results, so silence would strand the directory forever.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            list(&job, &context, &mut listing, &mut buffer);
+        }))
+        .is_err();
+        if panicked {
+            buffer.clear();
+            listing.read_error = true;
+            listing.issues.push(WorkerIssue {
+                path: job.path.clone(),
+                kind: IssueKind::IoError,
+                message: Some("the scan worker failed while reading this folder".to_owned()),
+                is_dir_denied: false,
+            });
+        }
         let current_path = job.path.display().to_string();
         if result_tx
             .send(WorkerResult {
@@ -1091,6 +1159,7 @@ fn scan_worker(job_rx: Receiver<Job>, result_tx: Sender<WorkerResult>, context: 
                 excluded_entries: listing.excluded_entries,
                 mount_aliases: listing.mount_aliases,
                 current_path,
+                panicked,
             })
             .is_err()
         {
@@ -1294,6 +1363,9 @@ fn read_directory_bulk(
 fn read_directory_std(job: &Job, context: &WorkerContext, listing: &mut DirListing) {
     use os_str_bytes::OsStringBytes;
 
+    // The portable pass reads the whole directory again; entries a fast pass
+    // left behind would be listed twice.
+    *listing = DirListing::default();
     let reader = match fs::read_dir(&job.path) {
         Ok(reader) => reader,
         Err(err) => {
@@ -1345,7 +1417,7 @@ fn excluded(
     }
     if job.may_contain_app_data
         && let Some(app_key) = &context.app_key
-        && candidate.key().starts_with(app_key)
+        && crate::paths::key_is_under(candidate.key(), app_key)
     {
         listing.excluded_entries += 1;
         return true;
@@ -1894,6 +1966,123 @@ mod tests {
         let _ = fs::remove_dir_all(external);
     }
 
+    fn plain_context(follow_symlinks: bool) -> WorkerContext {
+        WorkerContext {
+            cancel: Arc::new(AtomicBool::new(false)),
+            globs: Arc::new(GlobSetBuilder::new().build().unwrap()),
+            mounts: Arc::new(HashSet::new()),
+            app_key: None,
+            include_hidden: true,
+            cross_filesystems: true,
+            follow_symlinks,
+            visited_dirs: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    fn fake_file_entry(name: &[u8]) -> WorkerEntry {
+        WorkerEntry {
+            name: name.to_vec(),
+            kind: EntryKind::File,
+            flags: 0,
+            size: 1,
+            allocated: 1,
+            mtime: 0,
+            device: 0,
+            identity: None,
+            nlink: 1,
+            shared: None,
+            child_path: None,
+            child_device: 0,
+            child_may_contain_app_data: false,
+            child_may_contain_mount: false,
+        }
+    }
+
+    #[test]
+    fn app_data_exclusion_stops_at_a_path_boundary() {
+        let parent = PathBuf::from("/tmp/dustbunny-app-data");
+        let app = parent.join("Library");
+        let context = WorkerContext {
+            app_key: Some(path_key(&app)),
+            ..plain_context(false)
+        };
+        let job = Job {
+            node_id: 0,
+            path: parent.clone(),
+            device: 0,
+            may_contain_app_data: true,
+            may_contain_mount: false,
+        };
+        let mut listing = DirListing::default();
+
+        let mut inside = Candidate::new(&parent, b"Library".to_vec());
+        assert!(
+            excluded(&job, &context, &mut listing, &mut inside),
+            "the app data folder itself is excluded"
+        );
+        let mut sibling = Candidate::new(&parent, b"Library Cache".to_vec());
+        assert!(
+            !excluded(&job, &context, &mut listing, &mut sibling),
+            "a sibling whose name starts like the app data folder must be scanned"
+        );
+    }
+
+    #[test]
+    fn the_portable_listing_replaces_a_partial_listing() {
+        let root = temp_root("partial-listing");
+        fs::write(root.join("a.txt"), b"hello").unwrap();
+        fs::write(root.join("b.txt"), b"world").unwrap();
+        let context = plain_context(false);
+        let job = Job {
+            node_id: 0,
+            path: root.clone(),
+            device: device_id(&fs::symlink_metadata(&root).unwrap()),
+            may_contain_app_data: false,
+            may_contain_mount: false,
+        };
+        let mut listing = DirListing::default();
+        listing.entries.push(fake_file_entry(b"a.txt"));
+        listing.excluded_entries = 3;
+
+        read_directory_std(&job, &context, &mut listing);
+
+        let listed = listing
+            .entries
+            .iter()
+            .filter(|entry| entry.name == b"a.txt")
+            .count();
+        assert_eq!(
+            listed, 1,
+            "an entry a partial listing recorded must not be listed again"
+        );
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.excluded_entries, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn following_symlinks_counts_a_linked_file_once() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("follow-symlink-file");
+        fs::write(root.join("real.bin"), vec![3u8; 4096]).unwrap();
+        symlink("real.bin", root.join("link.bin")).unwrap();
+
+        let mut req = ScanRequest::new(vec![root.clone()]);
+        req.options.follow_symlinks = true;
+        let prepared = prepare_scan(req).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.files, 2);
+        assert!(
+            outcome.progress.allocated >= 4096 && outcome.progress.allocated < 8192,
+            "allocated {} should count the linked file once",
+            outcome.progress.allocated
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn apfs_clone_does_not_double_count_allocated_bytes() {
@@ -2056,6 +2245,60 @@ mod tests {
         );
         let clutter = crate::duplicates::structural_clutter(&tree, ScanStatus::Canceled);
         assert!(clutter.empty_dirs.is_empty());
+        drop(tree);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn listing_panicking_on_marker(
+        job: &Job,
+        context: &WorkerContext,
+        listing: &mut DirListing,
+        buffer: &mut Vec<u8>,
+    ) {
+        if job
+            .path
+            .file_name()
+            .is_some_and(|name| name == "panic-here")
+        {
+            panic!("simulated scan worker panic");
+        }
+        read_directory(job, context, listing, buffer);
+    }
+
+    #[test]
+    fn a_panicking_worker_finishes_the_scan_as_failed() {
+        let root = temp_root("worker-panic");
+        let marker = root.join("panic-here");
+        fs::create_dir_all(&marker).unwrap();
+        fs::write(marker.join("stuck.bin"), vec![4u8; 4096]).unwrap();
+        let tail = root.join("tail");
+        fs::create_dir_all(&tail).unwrap();
+        fs::write(tail.join("reached.bin"), vec![2u8; 2048]).unwrap();
+        fs::write(root.join("top.bin"), vec![8u8; 1024]).unwrap();
+
+        let prepared = Arc::new(prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap());
+        let scanning = Arc::clone(&prepared);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let outcome =
+                run_scan_inner(&scanning, |_| {}, listing_panicking_on_marker).map(|o| o.status);
+            let _ = done_tx.send(outcome);
+        });
+
+        let status = done_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("the scan never finished after a worker panicked");
+        assert_eq!(status.unwrap(), ScanStatus::Failed);
+        worker.join().unwrap();
+
+        let progress = prepared.progress.lock().unwrap().clone();
+        assert!(
+            progress.files >= 2,
+            "the rest of the tree must still be scanned"
+        );
+        let tree = prepared.tree.read().unwrap();
+        assert!(tree.ensure_consistent());
         drop(tree);
 
         let _ = fs::remove_dir_all(root);

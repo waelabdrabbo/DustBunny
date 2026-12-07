@@ -22,6 +22,31 @@ const UNAME: &str = "uname";
 const ID: &str = "id";
 const JOURNALD_DROPIN_DIR: &str = "/etc/systemd/journald.conf.d";
 
+/// Write content a privileged command will read to a fresh owner-only
+/// directory. A predictable path in the shared temp directory lets another
+/// local user place the file first — or replace it between write and install.
+fn stage_private_file(content: &str) -> std::result::Result<(PathBuf, PathBuf), String> {
+    use std::io::Write as _;
+
+    let dir = std::env::temp_dir().join(format!("dustbunny-stage-{}", uuid::Uuid::now_v7()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|err| err.to_string())?;
+    let path = dir.join("journald.conf");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|err| err.to_string())?;
+    file.write_all(content.as_bytes())
+        .map_err(|err| err.to_string())?;
+    Ok((dir, path))
+}
+
 pub struct LinuxExecutor {
     runner: SharedRunner,
     os_release_override: Option<String>,
@@ -619,29 +644,22 @@ impl LinuxExecutor {
                 }
             } else {
                 match &desired_content {
-                    Some(content) => {
-                        let temp = std::env::temp_dir().join(format!(
-                            "dustbunny-journald-{}-{}",
-                            std::process::id(),
-                            op.name
-                        ));
-                        let staged = std::fs::write(&temp, content).map_err(|err| err.to_string());
-                        staged.and_then(|()| {
-                            let out = self.run_maybe_elevated(
-                                false,
-                                "install",
-                                &[
-                                    "-D".to_owned(),
-                                    "-m".to_owned(),
-                                    "644".to_owned(),
-                                    temp.to_string_lossy().into_owned(),
-                                    target.to_string_lossy().into_owned(),
-                                ],
-                            );
-                            let _ = std::fs::remove_file(&temp);
-                            out.map(|_| ())
-                        })
-                    }
+                    Some(content) => stage_private_file(content).and_then(|(dir, temp)| {
+                        let out = self.run_maybe_elevated(
+                            false,
+                            "install",
+                            &[
+                                "-D".to_owned(),
+                                "-m".to_owned(),
+                                "644".to_owned(),
+                                temp.to_string_lossy().into_owned(),
+                                target.to_string_lossy().into_owned(),
+                            ],
+                        );
+                        let _ = std::fs::remove_file(&temp);
+                        let _ = std::fs::remove_dir(&dir);
+                        out.map(|_| ())
+                    }),
                     None => self
                         .run_maybe_elevated(
                             false,
@@ -1073,6 +1091,35 @@ mod tests {
             stdout: stdout.to_owned(),
             stderr: String::new(),
         }
+    }
+
+    #[test]
+    fn journald_staging_is_private_and_unpredictable() {
+        let (first_dir, first) = stage_private_file("[Journal]\nSystemMaxUse=1G\n").unwrap();
+        let (second_dir, _) = stage_private_file("[Journal]\nSystemMaxUse=2G\n").unwrap();
+        assert_ne!(
+            first_dir, second_dir,
+            "each staged file needs its own directory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&first).unwrap(),
+            "[Journal]\nSystemMaxUse=1G\n"
+        );
+        assert_ne!(
+            first,
+            std::env::temp_dir().join(format!(
+                "dustbunny-journald-{}-journald.conf",
+                std::process::id()
+            ))
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "other users must not read the staged file");
+        }
+        let _ = std::fs::remove_dir_all(&first_dir);
+        let _ = std::fs::remove_dir_all(&second_dir);
     }
 
     #[test]

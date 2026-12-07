@@ -7,6 +7,7 @@ import {
   formatPercent,
   percentOf,
   shortName,
+  isUnder,
   tildePath,
 } from "./format";
 
@@ -143,6 +144,29 @@ describe("compactPath", () => {
   });
 });
 
+describe("isUnder", () => {
+  it("compares whole path segments", () => {
+    expect(isUnder("/Users/me/Docs/a.txt", "/Users/me/Docs")).toBe(true);
+    expect(isUnder("/Users/me/Docs", "/Users/me/Docs")).toBe(true);
+    expect(isUnder("/Users/me/Docs/", "/Users/me/Docs")).toBe(true);
+    expect(isUnder("/Users/me/DocsBackup/a.txt", "/Users/me/Docs")).toBe(false);
+    expect(isUnder("/Users/me", "/Users/me/Docs")).toBe(false);
+    expect(isUnder("/tmp/x", "/")).toBe(true);
+    expect(isUnder("/tmp/x", "")).toBe(false);
+  });
+
+  it("reads either separator, so Windows paths match their volume", () => {
+    expect(isUnder("C:\\Users\\me\\Docs\\a.txt", "C:\\Users\\me\\Docs")).toBe(
+      true,
+    );
+    expect(isUnder("C:\\Users\\me\\DocsBackup", "C:\\Users\\me\\Docs")).toBe(
+      false,
+    );
+    expect(isUnder("C:\\Users\\me", "C:\\")).toBe(true);
+    expect(isUnder("C:/Users/me/x", "C:\\Users\\me")).toBe(true);
+  });
+});
+
 describe("tildePath", () => {
   it("folds the home directory to a tilde", () => {
     expect(tildePath("/Users/me/Downloads", "/Users/me")).toBe("~/Downloads");
@@ -156,5 +180,11 @@ describe("tildePath", () => {
 
   it("has nothing to fold without a home", () => {
     expect(tildePath("/Users/me/Downloads", null)).toBe("/Users/me/Downloads");
+    expect(tildePath("C:\\Users\\me\\Downloads", "C:\\Users\\me")).toBe(
+      "~/Downloads",
+    );
+    expect(tildePath("C:\\Users\\meow\\x", "C:\\Users\\me")).toBe(
+      "C:\\Users\\meow\\x",
+    );
   });
 });

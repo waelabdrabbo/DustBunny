@@ -1633,11 +1633,12 @@ fn start_scan(
             Arc::new(prepare_scan(ScanRequest::new(roots).with_options(options))?)
         }
     };
-    if let Some(running) = running_scan_like(state, &prepared) {
+    if let Some(running) = running_scan_like(state, &prepared, request.save) {
         return Ok(summary_from_view(&running, false));
     }
     state.stop_all_live();
     let view = Arc::new(ScanView::active(Arc::clone(&prepared)));
+    view.set_save(request.save);
     state.remember(Arc::clone(&view));
     let scan_id = view.id.clone();
     let store = state.store.clone();
@@ -1750,34 +1751,35 @@ fn start_scan(
 fn running_scan_like(
     state: &AppState,
     prepared: &dustbunny_core::scan::PreparedScan,
+    save: bool,
 ) -> Option<Arc<ScanView>> {
-    let roots: Vec<&Path> = prepared
-        .roots
-        .iter()
-        .map(|root| root.path.as_path())
-        .collect();
     let scans = state.scans.lock().ok()?;
     scans
         .values()
-        .find(|view| {
-            if view.status() != ScanStatus::Scanning {
-                return false;
-            }
-            let Some(running) = view.prepared.lock().ok().and_then(|slot| slot.clone()) else {
-                return false;
-            };
-            running.origin == prepared.origin
-                && running.options.include_hidden == prepared.options.include_hidden
-                && running.options.cross_filesystems == prepared.options.cross_filesystems
-                && running.options.privileged == prepared.options.privileged
-                && running.options.exclude_patterns == prepared.options.exclude_patterns
-                && running
-                    .roots
-                    .iter()
-                    .map(|root| root.path.as_path())
-                    .eq(roots.iter().copied())
-        })
+        .find(|view| same_scan(view, prepared, save))
         .cloned()
+}
+
+/// Whether a running view walks the same source with the same listing options
+/// and the same recording intent.
+fn same_scan(view: &ScanView, prepared: &dustbunny_core::scan::PreparedScan, save: bool) -> bool {
+    if view.status() != ScanStatus::Scanning || view.saves_record() != save {
+        return false;
+    }
+    let Some(running) = view.prepared.lock().ok().and_then(|slot| slot.clone()) else {
+        return false;
+    };
+    running.origin == prepared.origin
+        && running.options.include_hidden == prepared.options.include_hidden
+        && running.options.cross_filesystems == prepared.options.cross_filesystems
+        && running.options.privileged == prepared.options.privileged
+        && running.options.live_updates == prepared.options.live_updates
+        && running.options.exclude_patterns == prepared.options.exclude_patterns
+        && running
+            .roots
+            .iter()
+            .map(|root| root.path.as_path())
+            .eq(prepared.roots.iter().map(|root| root.path.as_path()))
 }
 
 fn ssh_probe_error(probe: SshProbe) -> ApiError {
@@ -4627,6 +4629,21 @@ pub fn runtimes_cancel_project_sweep(state: State<'_, AppState>) -> bool {
     false
 }
 
+/// Drop the cached artifact sizes a cleanup removed. A rejected or failed
+/// cleanup leaves every measured folder in place, so the cache stays valid.
+fn invalidate_removed_project_sizes(
+    sizes: &dustbunny_core::runtimes::SharedSizeCache,
+    removed: usize,
+    targets: &[PathBuf],
+) {
+    if removed == 0 {
+        return;
+    }
+    if let Ok(mut sizes) = sizes.lock() {
+        sizes.remove_under(targets);
+    }
+}
+
 #[tauri::command]
 pub async fn runtimes_clean_project_artifacts(
     app: AppHandle,
@@ -4645,9 +4662,6 @@ pub async fn runtimes_clean_project_artifacts(
             .map(PathBuf::from)
             .collect();
         let target_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        if let Ok(mut sizes) = state.runtime_sizes.lock() {
-            sizes.remove_under(&target_paths);
-        }
         let result = clean_project_artifacts(
             &target_paths,
             &[home],
@@ -4658,6 +4672,7 @@ pub async fn runtimes_clean_project_artifacts(
         )
         .map_err(ApiError::from)?;
         if result.removed > 0 {
+            invalidate_removed_project_sizes(&state.runtime_sizes, result.removed, &target_paths);
             let mode_str = if mode == DeleteMode::Permanent {
                 "permanent"
             } else {
@@ -4924,42 +4939,55 @@ pub async fn hygiene_rule_run(
 ) -> ApiResult<HygieneRuleRunResult> {
     off_thread("hygiene rule run", move || {
         let state = app.state::<AppState>();
-        let user_protected: Vec<PathBuf> = state
-            .settings()
-            .protect_user_paths
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
-        let now = dustbunny_core::automation::now_unix();
-        let result = execute_hygiene_rule(
-            &rule,
-            &state.store.paths.root,
-            &user_protected,
-            dry_run,
-            now,
-        )
-        .map_err(ApiError::from)?;
-        if !dry_run && result.trashed > 0 {
-            let _ = append_pro_cleanup_journal(
-                &state.store.paths.root,
-                "trash",
-                &format!("rule:{}", rule.id),
-                result.trashed,
-                result.failed,
-                result.bytes,
-                &result.ran_at,
-            );
-            let _ = state.update_settings(|settings| {
-                if let Some(existing) = settings.hygiene_rules.iter_mut().find(|r| r.id == rule.id)
-                {
-                    existing.last_run_at = Some(now);
-                }
-            });
-            state.invalidate_cleanup_caches();
-        }
-        Ok(result)
+        run_hygiene_rule_now(&state, &rule, dry_run)
     })
     .await
+}
+
+fn run_hygiene_rule_now(
+    state: &AppState,
+    rule: &HygieneRule,
+    dry_run: bool,
+) -> ApiResult<HygieneRuleRunResult> {
+    // The manual run and the scheduled pass share one rule set; both walking
+    // the same folder would trash one set of files twice.
+    let _running = if dry_run {
+        None
+    } else {
+        Some(
+            InFlight::claim(&state.hygiene_running).ok_or_else(|| ApiError {
+                code: "busy".to_owned(),
+                message: "a hygiene rule run is already in progress".to_owned(),
+            })?,
+        )
+    };
+    let user_protected: Vec<PathBuf> = state
+        .settings()
+        .protect_user_paths
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let now = dustbunny_core::automation::now_unix();
+    let result = execute_hygiene_rule(rule, &state.store.paths.root, &user_protected, dry_run, now)
+        .map_err(ApiError::from)?;
+    if !dry_run && result.trashed > 0 {
+        let _ = append_pro_cleanup_journal(
+            &state.store.paths.root,
+            "trash",
+            &format!("rule:{}", rule.id),
+            result.trashed,
+            result.failed,
+            result.bytes,
+            &result.ran_at,
+        );
+        let _ = state.update_settings(|settings| {
+            if let Some(existing) = settings.hygiene_rules.iter_mut().find(|r| r.id == rule.id) {
+                existing.last_run_at = Some(now);
+            }
+        });
+        state.invalidate_cleanup_caches();
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -5043,10 +5071,6 @@ pub(crate) fn append_pro_cleanup_journal(
     bytes: u64,
     at: &str,
 ) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = data_root.join("cleanup");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("journal.jsonl");
     let entry = json!({
         "at": at,
         "scan_id": scan_id,
@@ -5058,19 +5082,10 @@ pub(crate) fn append_pro_cleanup_journal(
         "bytes": bytes,
         "errors": [],
     });
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    writeln!(file, "{entry}")?;
-    Ok(())
+    append_journal_line(data_root, &entry)
 }
 
 fn append_trash_empty_journal(data_root: &Path, result: &TrashEmptyResult) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = data_root.join("cleanup");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("journal.jsonl");
     let entry = json!({
         "at": result.finished_at,
         "scan_id": "",
@@ -5082,12 +5097,32 @@ fn append_trash_empty_journal(data_root: &Path, result: &TrashEmptyResult) -> st
         "bytes": result.bytes,
         "errors": [],
     });
+    append_journal_line(data_root, &entry)
+}
+
+/// Serialises journal appends within the process.
+static CLEANUP_JOURNAL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Append one journal entry as a single write. A formatted write can reach the
+/// file in several pieces, which interleave with another cleanup's entry.
+pub(crate) fn append_journal_line(
+    data_root: &Path,
+    entry: &serde_json::Value,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let dir = data_root.join("cleanup");
+    std::fs::create_dir_all(&dir)?;
+    let mut line = entry.to_string();
+    line.push('\n');
+    let _guard = CLEANUP_JOURNAL_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)?;
-    writeln!(file, "{entry}")?;
-    Ok(())
+        .open(dir.join("journal.jsonl"))?;
+    file.write_all(line.as_bytes())
 }
 
 /// A stop is not a failure: a scan canceled before it produced a result ends
@@ -5642,10 +5677,6 @@ fn append_cleanup_journal(
     plan: &CleanupPlan,
     result: &CleanupResult,
 ) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = data_root.join("cleanup");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("journal.jsonl");
     let entry = json!({
         "at": dustbunny_core::now_rfc3339(),
         "scan_id": plan.scan_id,
@@ -5657,12 +5688,7 @@ fn append_cleanup_journal(
         "bytes": result.bytes,
         "errors": result.errors,
     });
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    writeln!(file, "{entry}")?;
-    Ok(())
+    append_journal_line(data_root, &entry)
 }
 
 #[derive(Debug, Serialize)]
@@ -5897,6 +5923,158 @@ mod tests {
             .unwrap();
         }
         (tree, root)
+    }
+
+    #[test]
+    fn a_rejected_project_cleanup_keeps_the_size_cache() {
+        let cache = dustbunny_core::runtimes::shared_size_cache();
+        let folder = std::env::temp_dir().join(format!(
+            "dustbunny-project-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("artifact.bin"), vec![1u8; 64]).unwrap();
+        let stamp = dustbunny_core::runtimes::SizeCache::mtime_stamp(&folder);
+        cache.lock().unwrap().insert(&folder, stamp, 4096);
+        assert_eq!(cache.lock().unwrap().get(&folder), Some(4096));
+
+        invalidate_removed_project_sizes(&cache, 0, std::slice::from_ref(&folder));
+        assert_eq!(
+            cache.lock().unwrap().get(&folder),
+            Some(4096),
+            "a cleanup that removed nothing leaves the measured size valid"
+        );
+
+        invalidate_removed_project_sizes(&cache, 1, std::slice::from_ref(&folder));
+        assert_eq!(cache.lock().unwrap().get(&folder), None);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn joining_a_running_scan_respects_save_and_live_updates() {
+        let root = std::env::temp_dir().join(format!(
+            "dustbunny-join-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"hello").unwrap();
+
+        let first = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let view = Arc::new(ScanView::active(Arc::new(first.clone())));
+        let with_live = {
+            let mut options = first.options.clone();
+            options.live_updates = !options.live_updates;
+            prepare_scan(ScanRequest::new(vec![root.clone()]).with_options(options)).unwrap()
+        };
+        let same = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+
+        assert!(
+            same_scan(&view, &same, true),
+            "the same source and options join the running scan"
+        );
+        assert!(
+            !same_scan(&view, &same, false),
+            "a request that wants a record does not join one that skips it"
+        );
+        assert!(
+            !same_scan(&view, &with_live, true),
+            "a request that wants live updates does not join a run without them"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_manual_hygiene_run_takes_the_scheduled_guard() {
+        let data = std::env::temp_dir().join(format!(
+            "dustbunny-hygiene-claim-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&data).unwrap();
+        let state = AppState::from_store(
+            dustbunny_core::store::SnapshotStore::open(Some(data.clone())).unwrap(),
+        );
+        let folder = data.join("inbox");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("old.log"), vec![1u8; 4096]).unwrap();
+        let rule = HygieneRule {
+            id: "manual".to_owned(),
+            name: "Old logs".to_owned(),
+            enabled: true,
+            folder: folder.display().to_string(),
+            min_age_days: 0,
+            extensions: vec!["log".to_owned()],
+            action: dustbunny_core::automation::RuleAction::PreviewOnly,
+            ..HygieneRule::default()
+        };
+
+        state.hygiene_running.store(true, Ordering::SeqCst);
+        let err = run_hygiene_rule_now(&state, &rule, false)
+            .expect_err("a manual run must wait for the scheduled pass");
+        assert_eq!(err.code, "busy");
+        assert!(
+            run_hygiene_rule_now(&state, &rule, true).is_ok(),
+            "a dry run changes nothing, so it does not need the guard"
+        );
+        state.hygiene_running.store(false, Ordering::SeqCst);
+
+        run_hygiene_rule_now(&state, &rule, false).unwrap();
+        assert!(
+            !state.hygiene_running.load(Ordering::SeqCst),
+            "the guard must be released when the run ends"
+        );
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn concurrent_journal_appends_write_whole_lines() {
+        let data_root = std::env::temp_dir().join(format!(
+            "dustbunny-journal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let workers = 8;
+        let per_worker = 60;
+        std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let data_root = &data_root;
+                scope.spawn(move || {
+                    for line in 0..per_worker {
+                        let entry = json!({
+                            "at": "2026-01-01T00:00:00Z",
+                            "worker": worker,
+                            "line": line,
+                            "mode": "cleanup",
+                            "errors": [],
+                        });
+                        append_journal_line(data_root, &entry).unwrap();
+                    }
+                });
+            }
+        });
+
+        let journal = std::fs::read_to_string(data_root.join("cleanup/journal.jsonl")).unwrap();
+        let lines: Vec<&str> = journal.lines().collect();
+        assert_eq!(lines.len(), workers * per_worker);
+        for line in lines {
+            serde_json::from_str::<serde_json::Value>(line)
+                .unwrap_or_else(|err| panic!("torn journal line {line:?}: {err}"));
+        }
+        let _ = std::fs::remove_dir_all(data_root);
     }
 
     #[test]

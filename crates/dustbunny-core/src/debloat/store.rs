@@ -43,6 +43,15 @@ impl DebloatStore {
                 ?err,
                 "could not read debloat desired state; treating as empty"
             );
+            match crate::paths::quarantine_corrupt(&self.desired_file) {
+                Ok(moved) => {
+                    tracing::warn!(path = %moved.display(), "kept unreadable desired state aside");
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    tracing::warn!(?err, "cannot set unreadable desired state aside");
+                }
+            }
             Ok(DesiredMap::new())
         })
     }
@@ -255,6 +264,35 @@ mod tests {
             std::env::temp_dir().join(format!("dustbunny-debloat-{name}-{}", uuid::Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn an_unreadable_desired_file_is_kept_beside_the_new_state() {
+        let root = temp_root("desired-corrupt");
+        let store = DebloatStore::open(&root).unwrap();
+        fs::write(&store.desired_file, b"{ not desired state").unwrap();
+
+        let loaded = store.load_desired().unwrap();
+        assert!(loaded.is_empty());
+        assert!(
+            !store.desired_file.exists(),
+            "the unreadable file must move aside before the next save"
+        );
+        let kept: Vec<PathBuf> = fs::read_dir(&store.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("desired.json.corrupt-"))
+            })
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"{ not desired state");
+
+        store.save_desired(&DesiredMap::new()).unwrap();
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"{ not desired state");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
