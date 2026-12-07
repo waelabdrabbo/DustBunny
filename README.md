@@ -125,7 +125,7 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 - On Wayland no app can register a global shortcut; bind `dustbunny --quick-search` in the desktop environment instead.
 - System Optimization on Linux needs systemd; other init systems get no tweaks.
 - Only English and Arabic are translated; the localization pipeline and full RTL layout are ready for more.
-- Bundle signing/notarization is a release-ops task; CI wiring is provided but secrets are required.
+- Releases are signed and notarized in CI once the repository secrets are set; see [docs/releasing.md](docs/releasing.md).
 - The native UI audit harness is macOS-only. Windows and Linux are covered by CI builds and the Rust and frontend test suites, not by GUI automation.
 
 ## License

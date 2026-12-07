@@ -1,0 +1,90 @@
+name: Homebrew cask
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish to the tap (for example v0.1.0)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-cask
+  cancel-in-progress: false
+
+jobs:
+  cask:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Resolve the DMG
+        id: dmg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${TAG#v}"
+          asset="DustBunny_${version}_universal.dmg"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$asset" -D "$RUNNER_TEMP"
+          sha=$(sha256sum "$RUNNER_TEMP/$asset" | cut -d' ' -f1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: waelabdrabbo/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Write the cask
+        env:
+          VERSION: ${{ steps.dmg.outputs.version }}
+          SHA256: ${{ steps.dmg.outputs.sha256 }}
+        run: |
+          mkdir -p tap/Casks
+          cat > tap/Casks/dustbunny.rb <<EOF
+          cask "dustbunny" do
+            version "$VERSION"
+            sha256 "$SHA256"
+
+            url "https://github.com/$GITHUB_REPOSITORY/releases/download/v#{version}/DustBunny_#{version}_universal.dmg"
+            name "DustBunny"
+            desc "Disk usage analyzer and safe cleaner"
+            homepage "https://github.com/$GITHUB_REPOSITORY"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            auto_updates true
+            depends_on macos: ">= :monterey"
+
+            app "DustBunny.app"
+
+            zap trash: [
+              "~/Library/Application Support/DustBunny",
+              "~/Library/Application Support/app.dustbunny.desktop",
+              "~/Library/Caches/app.dustbunny.desktop",
+              "~/Library/HTTPStorages/app.dustbunny.desktop",
+              "~/Library/Preferences/app.dustbunny.desktop.plist",
+              "~/Library/Saved Application State/app.dustbunny.desktop.savedState",
+              "~/Library/WebKit/app.dustbunny.desktop",
+            ]
+          end
+          EOF
+      - name: Push to the tap
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/dustbunny.rb
+          if git diff --cached --quiet; then
+            echo "Cask already at ${TAG}"
+            exit 0
+          fi
+          git commit -m "dustbunny ${TAG#v}"
+          git push

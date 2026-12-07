@@ -8,15 +8,11 @@ DustBunny uses `tauri-plugin-updater`. Every update artifact is signed with a mi
 - Endpoint: `plugins.updater.endpoints` (currently `https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json`).
 - Updater artifacts: `bundle.createUpdaterArtifacts = true`.
 - The private key for this workspace was generated at `~/.tauri/dustbunny-updater.key` (no password) and must never be committed. Add its contents to the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you set one).
-- Release workflow: `.github/workflows/release.yml` builds signed bundles, lets `tauri-action` upload `.sig` files and `latest.json`, and publishes a GitHub Release.
+- Release workflow: `.github/workflows/release.yml` builds signed bundles into a draft GitHub Release and lets `tauri-action` upload `.sig` files and `latest.json`. See [releasing.md](releasing.md).
 
 ## Publishing a release
 
-1. Bump the version in `package.json`, `Cargo.toml` workspace, `src-tauri/Cargo.toml` (inherited), and `src-tauri/tauri.conf.json`.
-2. Add the signing key to repository secrets if not present.
-3. Tag and push: `git tag v0.1.1 && git push origin v0.1.1`.
-4. The release workflow changes the updater endpoint to the repository's release feed, builds macOS/Windows/Linux artifacts, signs them, and uploads `latest.json`.
-5. Existing installations check at most once per day (or manually in Settings → Updates), download, verify, install, and relaunch.
+Follow [releasing.md](releasing.md): bump the version, push a `v*` tag, then publish the draft. Existing installations check at most once per day (or manually in Settings → Updates), download, verify, install, and relaunch.
 
 ## Platform notes
 
