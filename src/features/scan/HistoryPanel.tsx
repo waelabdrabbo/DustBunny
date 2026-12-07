@@ -183,7 +183,6 @@ export default function HistoryPanel({
 }
 
 function RowBody({ scan, locale }: { scan: HistoryEntry; locale: string }) {
-  const { t } = useTranslation();
   return (
     <>
       <span className="history-date">
@@ -199,12 +198,6 @@ function RowBody({ scan, locale }: { scan: HistoryEntry; locale: string }) {
             minute: "2-digit",
           })}
         </small>
-      </span>
-      <span className="history-tags history-tags-cell">
-        {scan.pinned ? <Tag>{t("history.pinned")}</Tag> : null}
-        {scan.coverage.confidence !== "high" ? (
-          <Tag tone="warning">{t(`coverage.${scan.coverage.confidence}`)}</Tag>
-        ) : null}
       </span>
       <SizeFigure
         className="history-figures"

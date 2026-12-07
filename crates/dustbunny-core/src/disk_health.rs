@@ -34,6 +34,10 @@ pub struct DiskHealth {
     pub status: HealthStatus,
     pub temperature_c: Option<i16>,
     pub wear_used_pct: Option<u8>,
+    #[serde(default)]
+    pub available_spare_pct: Option<u8>,
+    #[serde(default)]
+    pub data_written_bytes: Option<u64>,
     pub power_on_hours: Option<u64>,
     pub critical_warning: bool,
     pub source: String,
@@ -51,6 +55,8 @@ impl DiskHealth {
             status: HealthStatus::Unavailable,
             temperature_c: None,
             wear_used_pct: None,
+            available_spare_pct: None,
+            data_written_bytes: None,
             power_on_hours: None,
             critical_warning: false,
             source: source.into(),
@@ -175,11 +181,62 @@ pub fn parse_diskutil_smart_plist(bytes: &[u8], disk_id: &str, checked_at: &str)
         status: classify_health(smart_passed, None, None, critical_warning),
         temperature_c: None,
         wear_used_pct: None,
+        available_spare_pct: None,
+        data_written_bytes: None,
         power_on_hours: None,
         critical_warning,
         source: "diskutil".to_owned(),
         checked_at: checked_at.to_owned(),
     }
+}
+
+pub fn parse_nvme_smart_log(
+    raw: &[u8; 512],
+    disk_id: &str,
+    source: &str,
+    checked_at: &str,
+) -> Option<DiskHealth> {
+    const NVME_DATA_UNIT_BYTES: u128 = 512_000;
+
+    let critical_warning = raw[0] != 0;
+    let temp_kelvin = u16::from_le_bytes([raw[1], raw[2]]);
+    let temperature_c = (200..500)
+        .contains(&temp_kelvin)
+        .then(|| (temp_kelvin as i32 - 273) as i16);
+    let available_spare_pct = (raw[3] <= 100).then_some(raw[3]);
+    let wear_used_pct = Some(raw[5]);
+
+    let mut written_buf = [0u8; 16];
+    written_buf.copy_from_slice(&raw[48..64]);
+    let written_units = u128::from_le_bytes(written_buf);
+    let data_written_bytes = (written_units > 0).then(|| {
+        written_units
+            .saturating_mul(NVME_DATA_UNIT_BYTES)
+            .min(u64::MAX as u128) as u64
+    });
+
+    let mut hours_buf = [0u8; 16];
+    hours_buf.copy_from_slice(&raw[128..144]);
+    let hours = u128::from_le_bytes(hours_buf);
+    let power_on_hours = (hours > 0).then(|| hours.min(u64::MAX as u128) as u64);
+
+    let smart_passed = Some(!critical_warning);
+    let status = classify_health(smart_passed, temperature_c, wear_used_pct, critical_warning);
+    if status == HealthStatus::Unavailable {
+        return None;
+    }
+    Some(DiskHealth {
+        disk_id: disk_id.to_owned(),
+        status,
+        temperature_c,
+        wear_used_pct,
+        available_spare_pct,
+        data_written_bytes,
+        power_on_hours,
+        critical_warning,
+        source: source.to_owned(),
+        checked_at: checked_at.to_owned(),
+    })
 }
 
 pub fn parse_smartctl_json(raw: &str, disk_id: &str, checked_at: &str) -> Option<DiskHealth> {
@@ -194,6 +251,16 @@ pub fn parse_smartctl_json(raw: &str, disk_id: &str, checked_at: &str) -> Option
         .and_then(|n| n.get("percentage_used"))
         .and_then(serde_json::Value::as_u64)
         .map(|v| v.min(u8::MAX as u64) as u8);
+    let available_spare_pct = nvme
+        .and_then(|n| n.get("available_spare"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&v| v <= 100)
+        .map(|v| v as u8);
+    let data_written_bytes = nvme
+        .and_then(|n| n.get("data_units_written"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&v| v > 0)
+        .map(|units| units.saturating_mul(512_000));
     let temperature_c = nvme
         .and_then(|n| n.get("temperature"))
         .and_then(serde_json::Value::as_i64)
@@ -227,6 +294,8 @@ pub fn parse_smartctl_json(raw: &str, disk_id: &str, checked_at: &str) -> Option
         status,
         temperature_c,
         wear_used_pct,
+        available_spare_pct,
+        data_written_bytes,
         power_on_hours,
         critical_warning,
         source: "smartctl".to_owned(),
@@ -279,6 +348,8 @@ pub fn parse_windows_storage_json(
         status,
         temperature_c,
         wear_used_pct,
+        available_spare_pct: None,
+        data_written_bytes: None,
         power_on_hours,
         critical_warning,
         source: "win_storage".to_owned(),
@@ -287,15 +358,227 @@ pub fn parse_windows_storage_json(
 }
 
 fn try_smartctl(device: &str, disk_id: &str, checked_at: &str) -> Option<DiskHealth> {
-    let output = Command::new("smartctl")
-        .args(["-H", "-A", "-j", device])
-        .output()
-        .ok()?;
-    if output.stdout.is_empty() {
-        return None;
+    let candidates: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "smartctl",
+            "/opt/homebrew/bin/smartctl",
+            "/usr/local/bin/smartctl",
+        ]
+    } else {
+        &["smartctl"]
+    };
+    for bin in candidates {
+        let Ok(output) = Command::new(bin).args(["-H", "-A", "-j", device]).output() else {
+            continue;
+        };
+        if output.stdout.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(parsed) = parse_smartctl_json(&text, disk_id, checked_at) {
+            return Some(parsed);
+        }
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_smartctl_json(&text, disk_id, checked_at)
+    None
+}
+
+#[cfg(target_os = "macos")]
+mod macos_nvme {
+    use super::{DiskHealth, parse_nvme_smart_log};
+    use std::ffi::{CString, c_char, c_void};
+
+    type IoObject = u32;
+    type IoService = IoObject;
+    type KernReturn = i32;
+    type IoReturn = i32;
+    type HResult = i32;
+    type CfUuidRef = *const c_void;
+
+    const KERN_SUCCESS: KernReturn = 0;
+    const IO_RETURN_SUCCESS: IoReturn = 0;
+    const S_OK: HResult = 0;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CfUuidBytes {
+        bytes: [u8; 16],
+    }
+
+    #[repr(C)]
+    struct IoCfPlugInInterface {
+        _reserved: *mut c_void,
+        query_interface: unsafe extern "C" fn(
+            this: *mut c_void,
+            iid: CfUuidBytes,
+            ppv: *mut *mut c_void,
+        ) -> HResult,
+        add_ref: unsafe extern "C" fn(this: *mut c_void) -> u32,
+        release: unsafe extern "C" fn(this: *mut c_void) -> u32,
+    }
+
+    #[repr(C)]
+    struct IoNvmeSmartInterface {
+        _reserved: *mut c_void,
+        query_interface: unsafe extern "C" fn(
+            this: *mut c_void,
+            iid: CfUuidBytes,
+            ppv: *mut *mut c_void,
+        ) -> HResult,
+        add_ref: unsafe extern "C" fn(this: *mut c_void) -> u32,
+        release: unsafe extern "C" fn(this: *mut c_void) -> u32,
+        version: u16,
+        revision: u16,
+        smart_read_data: unsafe extern "C" fn(this: *mut c_void, data: *mut u8) -> IoReturn,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFUUIDGetConstantUUIDWithBytes(
+            alloc: *const c_void,
+            b0: u8,
+            b1: u8,
+            b2: u8,
+            b3: u8,
+            b4: u8,
+            b5: u8,
+            b6: u8,
+            b7: u8,
+            b8: u8,
+            b9: u8,
+            b10: u8,
+            b11: u8,
+            b12: u8,
+            b13: u8,
+            b14: u8,
+            b15: u8,
+        ) -> CfUuidRef;
+    }
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOBSDNameMatching(main_port: u32, options: u32, bsd_name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> IoService;
+        fn IORegistryEntryGetParentEntry(
+            entry: IoObject,
+            plane: *const c_char,
+            parent: *mut IoObject,
+        ) -> KernReturn;
+        fn IOObjectRelease(object: IoObject) -> KernReturn;
+        fn IOCreatePlugInInterfaceForService(
+            service: IoService,
+            plugin_type: CfUuidRef,
+            interface_type: CfUuidRef,
+            the_interface: *mut *mut *mut IoCfPlugInInterface,
+            the_score: *mut i32,
+        ) -> KernReturn;
+        fn IODestroyPlugInInterface(interface: *mut *mut IoCfPlugInInterface) -> KernReturn;
+    }
+
+    pub(super) fn try_read_nvme_smart(disk_id: &str, checked_at: &str) -> Option<DiskHealth> {
+        let bsd_name = disk_id.strip_prefix("/dev/").unwrap_or(disk_id);
+        let c_name = CString::new(bsd_name).ok()?;
+
+        // SAFETY: CoreFoundation and IOKit C APIs; every acquired io_object_t,
+        // IOCFPlugInInterface, and IONVMeSMARTInterface is released before return.
+        unsafe {
+            let matching = IOBSDNameMatching(0, 0, c_name.as_ptr());
+            if matching.is_null() {
+                return None;
+            }
+            let mut current = IOServiceGetMatchingService(0, matching);
+            if current == 0 {
+                return None;
+            }
+
+            let plugin_type = CFUUIDGetConstantUUIDWithBytes(
+                std::ptr::null(),
+                0xAA,
+                0x0F,
+                0xA6,
+                0xF9,
+                0xC2,
+                0xD6,
+                0x45,
+                0x7F,
+                0xB1,
+                0x0B,
+                0x59,
+                0xA1,
+                0x32,
+                0x53,
+                0x29,
+                0x2F,
+            );
+            let cf_plugin_iface = CFUUIDGetConstantUUIDWithBytes(
+                std::ptr::null(),
+                0xC2,
+                0x44,
+                0xE8,
+                0x58,
+                0x10,
+                0x9C,
+                0x11,
+                0xD4,
+                0x91,
+                0xD4,
+                0x00,
+                0x50,
+                0xE4,
+                0xC6,
+                0x42,
+                0x6F,
+            );
+            let smart_iid = CfUuidBytes {
+                bytes: [
+                    0xCC, 0xD1, 0xDB, 0x19, 0xFD, 0x9A, 0x4D, 0xAF, 0xBF, 0x95, 0x12, 0x45, 0x4B,
+                    0x23, 0x0A, 0xB6,
+                ],
+            };
+
+            let mut result = None;
+            for _ in 0..8 {
+                let mut plugin: *mut *mut IoCfPlugInInterface = std::ptr::null_mut();
+                let mut score: i32 = 0;
+                let kr = IOCreatePlugInInterfaceForService(
+                    current,
+                    plugin_type,
+                    cf_plugin_iface,
+                    &mut plugin,
+                    &mut score,
+                );
+                if kr == KERN_SUCCESS && !plugin.is_null() {
+                    let mut raw_smart: *mut c_void = std::ptr::null_mut();
+                    let query = (**plugin).query_interface;
+                    let hr = query(plugin.cast(), smart_iid, &mut raw_smart);
+                    if hr == S_OK && !raw_smart.is_null() {
+                        let smart = raw_smart as *mut *mut IoNvmeSmartInterface;
+                        let mut buf = [0u8; 512];
+                        let read_fn = (**smart).smart_read_data;
+                        let status = read_fn(smart.cast(), buf.as_mut_ptr());
+                        let release_fn = (**smart).release;
+                        release_fn(smart.cast());
+                        if status == IO_RETURN_SUCCESS {
+                            result = parse_nvme_smart_log(&buf, disk_id, "iokit", checked_at);
+                        }
+                    }
+                    IODestroyPlugInInterface(plugin);
+                    IOObjectRelease(current);
+                    return result;
+                }
+
+                let mut parent: IoObject = 0;
+                let parent_kr =
+                    IORegistryEntryGetParentEntry(current, c"IOService".as_ptr(), &mut parent);
+                IOObjectRelease(current);
+                if parent_kr != KERN_SUCCESS || parent == 0 {
+                    return None;
+                }
+                current = parent;
+            }
+            IOObjectRelease(current);
+            None
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -308,12 +591,15 @@ fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
         .map(|out| parse_diskutil_smart_plist(&out.stdout, disk_id, checked_at))
         .unwrap_or_else(|| DiskHealth::unavailable(disk_id, "diskutil", checked_at.to_owned()));
 
-    let dev = if disk_id.starts_with("/dev/") {
-        disk_id.to_owned()
-    } else {
-        format!("/dev/{disk_id}")
-    };
-    if let Some(mut rich) = try_smartctl(&dev, disk_id, checked_at) {
+    let rich = macos_nvme::try_read_nvme_smart(disk_id, checked_at).or_else(|| {
+        let dev = if disk_id.starts_with("/dev/") {
+            disk_id.to_owned()
+        } else {
+            format!("/dev/{disk_id}")
+        };
+        try_smartctl(&dev, disk_id, checked_at)
+    });
+    if let Some(mut rich) = rich {
         if base.status == HealthStatus::Failing {
             rich.status = HealthStatus::Failing;
             rich.critical_warning = true;
@@ -410,6 +696,8 @@ fn probe_linux_sysfs(dev_name: &str, disk_id: &str, checked_at: &str) -> DiskHea
         status,
         temperature_c,
         wear_used_pct: None,
+        available_spare_pct: None,
+        data_written_bytes: None,
         power_on_hours: None,
         critical_warning: smart_passed == Some(false),
         source: "sysfs".to_owned(),
@@ -541,5 +829,25 @@ mod tests {
                 .status,
             HealthStatus::Warning
         );
+    }
+
+    #[test]
+    fn parses_raw_nvme_smart_log() {
+        let mut raw = [0u8; 512];
+        raw[0] = 0;
+        raw[1..3].copy_from_slice(&311u16.to_le_bytes());
+        raw[3] = 100;
+        raw[5] = 7;
+        raw[48..56].copy_from_slice(&20_000u64.to_le_bytes());
+        raw[128..136].copy_from_slice(&1_234u64.to_le_bytes());
+
+        let health = parse_nvme_smart_log(&raw, "disk0", "iokit", "2026-12-07T00:00:00Z").unwrap();
+        assert_eq!(health.status, HealthStatus::Verified);
+        assert_eq!(health.temperature_c, Some(38));
+        assert_eq!(health.available_spare_pct, Some(100));
+        assert_eq!(health.wear_used_pct, Some(7));
+        assert_eq!(health.data_written_bytes, Some(20_000 * 512_000));
+        assert_eq!(health.power_on_hours, Some(1_234));
+        assert!(!health.critical_warning);
     }
 }

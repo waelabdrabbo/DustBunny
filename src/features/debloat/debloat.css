@@ -361,6 +361,19 @@
   box-shadow: var(--shadow-card);
 }
 
+.debloat-ledger .notice.debloat-drift-notice {
+  align-items: center;
+  margin: var(--space-3) var(--space-4) var(--space-0-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning-mark) 8%, transparent);
+  box-shadow: none;
+}
+
+.debloat-ledger .notice.debloat-drift-notice .notice-icon {
+  margin-block-start: 0;
+}
+
 .debloat-preset-strip {
   display: flex;
   flex: 0 0 auto;

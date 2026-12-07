@@ -1376,7 +1376,9 @@ export default function DebloatPage() {
                 <section className="debloat-ledger">
                   {driftedTweaks.length > 0 ? (
                     <Notice
+                      className="debloat-drift-notice"
                       tone="warning"
+                      icon={WarningIcon}
                       actions={
                         <Button
                           type="button"

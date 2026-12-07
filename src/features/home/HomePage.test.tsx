@@ -526,7 +526,7 @@ describe("HomePage disks", () => {
     expect(sizes).toEqual(["100 GB", "200 GB"]);
   });
 
-  it("starts the volume scan from anywhere on the card body", async () => {
+  it("ignores clicks on the card body and scans only from the action button", async () => {
     feed.volumes = [
       volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
         id: "disk0",
@@ -539,7 +539,11 @@ describe("HomePage disks", () => {
 
     const disks = await screen.findByRole("region", { name: "Disks" });
     await userEvent.click(await within(disks).findByText("Macintosh HD"));
+    expect(feed.startScan).not.toHaveBeenCalled();
 
+    await userEvent.click(
+      within(disks).getByRole("button", { name: "Scan Macintosh HD" }),
+    );
     await waitFor(() =>
       expect(feed.startScan).toHaveBeenCalledWith(
         expect.objectContaining({ roots: ["/"], save: true }),
@@ -548,7 +552,7 @@ describe("HomePage disks", () => {
     expect(feed.startScan).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the recorded run from the card body", async () => {
+  it("ignores clicks on the card body and opens a recorded run from the action button", async () => {
     feed.volumes = [
       volume("system", "Macintosh HD", "/", 500 * GB, 300 * GB, {
         id: "disk0",
@@ -568,7 +572,11 @@ describe("HomePage disks", () => {
 
     const disks = await screen.findByRole("region", { name: "Disks" });
     await userEvent.click(await within(disks).findByText("Macintosh HD"));
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
 
+    await userEvent.click(
+      within(disks).getByRole("button", { name: "Open Macintosh HD" }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/scan/volume-run",
@@ -1226,9 +1234,11 @@ describe("HomePage S.M.A.R.T. health badges", () => {
         status: "verified",
         temperature_c: 36,
         wear_used_pct: 5,
+        available_spare_pct: 100,
+        data_written_bytes: 12_000_000_000_000,
         power_on_hours: 800,
         critical_warning: false,
-        source: "diskutil",
+        source: "iokit",
         checked_at: "2026-11-29T00:00:00Z",
       },
       {
@@ -1269,6 +1279,29 @@ describe("HomePage S.M.A.R.T. health badges", () => {
     expect(await screen.findByText("Health warning")).toBeInTheDocument();
     expect(await screen.findByText("Drive failing")).toBeInTheDocument();
     expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Healthy — view S.M.A.R.T. details" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "S.M.A.R.T. health",
+    });
+    expect(feed.startScan).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/36.*°C/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/5.*% used/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/100%/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/12 TB/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/800.*h/)).toBeInTheDocument();
+    expect(within(dialog).getByText("disk0")).toBeInTheDocument();
+
+    const closeButtons = within(dialog).getAllByRole("button", {
+      name: "Close",
+    });
+    await user.click(closeButtons[closeButtons.length - 1]!);
+    expect(
+      screen.queryByRole("dialog", { name: "S.M.A.R.T. health" }),
+    ).not.toBeInTheDocument();
   });
 });
 

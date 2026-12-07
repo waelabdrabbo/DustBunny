@@ -109,8 +109,10 @@ describe("HistoryPanel", () => {
         allocated: 5 * GB,
       }),
     ];
-    // A live run stays quiet here: the tag is not part of this list.
+    // A live, pinned, or low-confidence run stays quiet here: no badges in this list.
     feed.history[1]!.live.enabled = true;
+    feed.history[1]!.pinned = true;
+    feed.history[1]!.coverage.confidence = "low";
     renderPanel({ currentId: "run-3" });
 
     const rows = await screen.findAllByRole("button", { name: /GB/ });
@@ -120,6 +122,8 @@ describe("HistoryPanel", () => {
       document.querySelector('[aria-current="true"]')?.textContent,
     ).toContain("3 GB");
     expect(screen.queryByText("Live")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
+    expect(screen.queryByText("Low")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /2 GB/ })).toHaveAttribute(
       "aria-pressed",
       "true",

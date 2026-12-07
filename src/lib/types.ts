@@ -558,6 +558,8 @@ export interface DiskHealth {
   status: HealthStatus;
   temperature_c: number | null;
   wear_used_pct: number | null;
+  available_spare_pct?: number | null;
+  data_written_bytes?: number | null;
   power_on_hours: number | null;
   critical_warning: boolean;
   source: string;

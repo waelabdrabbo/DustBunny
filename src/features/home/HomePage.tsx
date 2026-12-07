@@ -1,23 +1,28 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
+  CheckCircleIcon,
   FolderOpenIcon,
   HandGrabbingIcon,
   HardDriveIcon,
   ScanIcon,
   SlidersHorizontalIcon,
+  WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
+  cn,
   compactPath,
   formatBytes,
   formatCount,
   formatDate,
+  formatPercent,
   formatRelative,
   signedText,
 } from "@/lib/format";
@@ -57,9 +62,14 @@ import HistoryDialog from "@/features/history/HistoryDialog";
 import Page from "@/app/Page";
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
+import { ChipButton } from "@/components/Chip";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import DialogActions from "@/components/DialogActions";
+import DialogShell from "@/components/DialogShell";
 import EmptyState from "@/components/EmptyState";
 import { LiveMark } from "@/components/LiveMark";
+import Notice from "@/components/Notice";
+import StatList, { type Stat } from "@/components/StatList";
 import { StartPanel } from "./HomeHero";
 import "./home.css";
 import type {
@@ -462,13 +472,6 @@ function healthVitals(
 ): string[] {
   if (!health || health.status === "unavailable") return [];
   const details: string[] = [];
-  if (health.wear_used_pct != null) {
-    details.push(
-      t("home.healthWear", {
-        percent: formatCount(health.wear_used_pct, locale),
-      }),
-    );
-  }
   if (health.temperature_c != null) {
     details.push(
       t("home.healthTemp", {
@@ -481,20 +484,18 @@ function healthVitals(
 
 function DiskHealthBadge({
   health,
+  diskName,
+  showVitals = false,
   locale,
 }: {
   health?: DiskHealth;
+  diskName?: string;
+  showVitals?: boolean;
   locale: string;
 }) {
   const { t } = useTranslation();
   if (!health || health.status === "unavailable") return null;
 
-  const tone =
-    health.status === "failing"
-      ? "danger"
-      : health.status === "warning"
-        ? "warning"
-        : "quiet";
   const label =
     health.status === "failing"
       ? t("home.healthFailing")
@@ -502,28 +503,115 @@ function DiskHealthBadge({
         ? t("home.healthWarning")
         : t("home.healthVerified");
 
-  const details = healthVitals(health, t, locale);
-  if (health.power_on_hours != null) {
-    details.push(
-      t("home.healthHours", {
-        hours: formatCount(health.power_on_hours, locale),
-      }),
-    );
-  }
-  const warningHint =
+  const noticeTone =
+    health.status === "failing"
+      ? "danger"
+      : health.status === "warning"
+        ? "warning"
+        : "positive";
+  const noticeBody =
     health.status === "warning" || health.status === "failing"
       ? t("home.healthBackupHint")
-      : null;
-  const hint = [details.join(" · "), warningHint, health.source]
-    .filter(Boolean)
-    .join(" — ");
+      : t("home.healthVerifiedHint");
+
+  const inlineVitals = showVitals ? healthVitals(health, t, locale) : [];
+
+  const stats: Stat[] = [];
+  if (health.temperature_c != null) {
+    stats.push({
+      label: t("home.healthTempLabel"),
+      value: t("home.healthTemp", {
+        temp: formatCount(health.temperature_c, locale),
+      }),
+    });
+  }
+  if (health.wear_used_pct != null) {
+    stats.push({
+      label: t("home.healthWearLabel"),
+      value: t("home.healthWearValue", {
+        percent: formatCount(health.wear_used_pct, locale),
+      }),
+    });
+  }
+  if (health.available_spare_pct != null) {
+    stats.push({
+      label: t("home.healthSpareLabel"),
+      value: formatPercent(health.available_spare_pct / 100, locale, 0),
+    });
+  }
+  if (health.data_written_bytes != null && health.data_written_bytes > 0) {
+    stats.push({
+      label: t("home.healthWrittenLabel"),
+      value: formatBytes(health.data_written_bytes, locale),
+    });
+  }
+  if (health.power_on_hours != null) {
+    stats.push({
+      label: t("home.healthHoursLabel"),
+      value: t("home.healthHoursValue", {
+        hours: formatCount(health.power_on_hours, locale),
+      }),
+    });
+  }
+  if (health.disk_id) {
+    stats.push({
+      label: t("home.healthDeviceLabel"),
+      value: health.disk_id,
+      ltr: true,
+    });
+  }
+  if (health.checked_at) {
+    stats.push({
+      label: t("home.healthCheckedLabel"),
+      value: formatRelative(health.checked_at, locale),
+    });
+  }
 
   return (
-    <Tooltip label={t("home.healthTitle")} value={label} hint={hint}>
-      <Tag tone={tone} tabIndex={0}>
-        {label}
-      </Tag>
-    </Tooltip>
+    <Dialog.Root>
+      <Dialog.Trigger asChild>
+        <ChipButton
+          className={cn("disk-health-chip", `is-${health.status}`)}
+          aria-label={t("home.healthDetailsAction", { status: label })}
+        >
+          <span className="disk-health-dot" aria-hidden="true" />
+          <span>{label}</span>
+          {inlineVitals.length > 0 ? (
+            <span className="disk-health-vitals">
+              {"· "}
+              {inlineVitals.join(" · ")}
+            </span>
+          ) : null}
+        </ChipButton>
+      </Dialog.Trigger>
+      <DialogShell
+        title={t("home.healthTitle")}
+        description={diskName || health.disk_id}
+        returnFocus={false}
+        className="disk-health-dialog"
+      >
+        <div className="dialog-body disk-health-body">
+          <Notice
+            className="disk-health-summary"
+            tone={noticeTone}
+            icon={
+              health.status === "verified" ? CheckCircleIcon : WarningCircleIcon
+            }
+            title={label}
+          >
+            {noticeBody}
+          </Notice>
+          <StatList variant="rows" items={stats} />
+        </div>
+        <DialogActions>
+          <Dialog.Close asChild>
+            <Button type="button" variant="primary">
+              {t("common.close")}
+            </Button>
+          </Dialog.Close>
+        </DialogActions>
+      </DialogShell>
+    </Dialog.Root>
   );
 }
 
@@ -595,7 +683,7 @@ function DiskCard({
           />
           <span className="disk-head-name">{label}</span>
           <span className="disk-head-meta">{meta}</span>
-          <DiskHealthBadge health={health} locale={locale} />
+          <DiskHealthBadge health={health} diskName={label} locale={locale} />
         </header>
       ) : null}
       <ul className="disk-volumes">
@@ -807,17 +895,9 @@ function VolumeRow({
       </div>
     );
 
-  const vitals = primary ? healthVitals(health, t, locale) : [];
-
   if (primary) {
     return (
-      <li
-        className="disk-volume is-primary"
-        onClick={(event) => {
-          if ((event.target as HTMLElement).closest("button, a")) return;
-          runPrimary();
-        }}
-      >
+      <li className="disk-volume is-primary">
         <div className="disk-primary-top">
           <span className={`disk-glyph is-${tone}`} aria-hidden="true">
             <HardDriveIcon size={20} weight="duotone" />
@@ -865,12 +945,12 @@ function VolumeRow({
                 ) : null}
                 {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
                 {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
-                <DiskHealthBadge health={health} locale={locale} />
-                {vitals.length > 0 ? (
-                  <span className="disk-health-vitals">
-                    {vitals.join(" · ")}
-                  </span>
-                ) : null}
+                <DiskHealthBadge
+                  health={health}
+                  diskName={diskName || name}
+                  showVitals
+                  locale={locale}
+                />
               </span>
             </div>
           </div>
@@ -956,13 +1036,7 @@ function VolumeRow({
   }
 
   return (
-    <li
-      className="disk-volume"
-      onClick={(event) => {
-        if ((event.target as HTMLElement).closest("button, a")) return;
-        runPrimary();
-      }}
-    >
+    <li className="disk-volume">
       <span className={`disk-glyph is-${tone}`} aria-hidden="true">
         <HardDriveIcon size={18} />
       </span>
@@ -1006,7 +1080,11 @@ function VolumeRow({
             {volume.is_home ? <Tag tone="quiet">{t("home.home")}</Tag> : null}
             {volume.removable ? <Tag>{t("home.removable")}</Tag> : null}
             {volume.network ? <Tag>{t("home.networkVolume")}</Tag> : null}
-            <DiskHealthBadge health={health} locale={locale} />
+            <DiskHealthBadge
+              health={health}
+              diskName={diskName || name}
+              locale={locale}
+            />
           </span>
         </div>
       </div>
