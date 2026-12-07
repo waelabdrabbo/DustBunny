@@ -41,6 +41,7 @@
   --shadow-raised:
     0 2px 6px rgba(2, 6, 16, 0.5), 0 22px 48px -24px rgba(2, 6, 16, 0.94);
   --shadow-head: 0 12px 26px -24px rgba(2, 6, 16, 0.92);
+  --scroll-edge: 12px;
   --shadow-control:
     0 1px 2px rgba(2, 6, 16, 0.45), 0 6px 16px -12px rgba(2, 6, 16, 0.65);
   --shadow-thumb: 0 1px 2px rgba(2, 6, 16, 0.5);
@@ -773,6 +774,20 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 }
 
 .page[data-scrolled="true"] :is(.page-head, .scan-head) {
+  box-shadow: var(--shadow-head);
+}
+
+[data-scroll-edge]:not(.page-scroll, .history-table) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 min(var(--scroll-top, 0px), var(--scroll-edge)),
+    #000 calc(100% - min(var(--scroll-bottom, 0px), var(--scroll-edge))),
+    transparent
+  );
+}
+
+.history-table[data-scroll-edge] .history-table-head {
   box-shadow: var(--shadow-head);
 }
 

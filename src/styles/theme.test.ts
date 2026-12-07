@@ -111,6 +111,8 @@ describe("theme palette", () => {
       "--inspector-width",
       "--quick-search-max",
       "--row-swatch",
+      "--scroll-bottom",
+      "--scroll-top",
       "--radix-select-trigger-width",
       "--radix-select-content-available-height",
       "--radix-select-content-transform-origin",

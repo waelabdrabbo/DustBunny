@@ -9,6 +9,7 @@ import { HashRouter } from "react-router-dom";
 import App from "./app/App";
 import AppErrorBoundary from "./app/AppErrorBoundary";
 import installInputModality from "./lib/inputModality";
+import installScrollEdges from "./lib/scrollEdges";
 import { installWebviewGuards } from "./lib/webviewGuards";
 import { installInteractionOrigin } from "./lib/interactionOrigin";
 import { adoptStartupQueries } from "./lib/startupQueries";
@@ -16,6 +17,7 @@ import "./i18n";
 
 installWebviewGuards();
 installInputModality();
+installScrollEdges();
 installInteractionOrigin();
 
 const queryClient = new QueryClient({

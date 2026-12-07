@@ -9,11 +9,13 @@ import { HashRouter } from "react-router-dom";
 import AppErrorBoundary from "./app/AppErrorBoundary";
 import QuickSearchPanel from "./features/search/QuickSearchPanel";
 import installInputModality from "./lib/inputModality";
+import installScrollEdges from "./lib/scrollEdges";
 import { installWebviewGuards } from "./lib/webviewGuards";
 import "./i18n";
 
 installWebviewGuards();
 installInputModality();
+installScrollEdges();
 
 const queryClient = new QueryClient({
   defaultOptions: {

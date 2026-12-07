@@ -4867,6 +4867,112 @@ export async function densitySuite(page) {
     ),
   );
 
+  const scrollEdges = [];
+  for (const target of [
+    { hash: "#/apps", selector: ".apps-page", list: ".apps-list", bar: true },
+    {
+      hash: "#/debloat",
+      selector: ".debloat-page",
+      list: ".debloat-ledger-scroll",
+      bar: false,
+    },
+  ]) {
+    const reached = await goRoute(page, target.hash, target.selector, 20000)
+      .then(() => true)
+      .catch(() => false);
+    if (!reached) {
+      scrollEdges.push({ list: target.list, reached: false });
+      continue;
+    }
+    await page.waitForSelector(target.list, 20000).catch(() => {});
+    await sleep(400);
+    const readEdge = `(function(selector){
+      var list = document.querySelector(selector);
+      if (!list) return null;
+      var style = getComputedStyle(list);
+      return {
+        overflow: list.scrollHeight - list.clientHeight,
+        top: list.scrollTop,
+        marked: list.hasAttribute('data-scroll-edge'),
+        offset: list.style.getPropertyValue('--scroll-top'),
+        bottom: list.style.getPropertyValue('--scroll-bottom'),
+        foot: list.hasAttribute('data-scroll-foot'),
+        mask: style.maskImage || style.webkitMaskImage || 'none'
+      };
+    }(${JSON.stringify(target.list)}))`;
+    const scrollList = (top) =>
+      page.evaluate(
+        `(function(selector, top){ var list = document.querySelector(selector); if (list) list.scrollTop = top; }(${JSON.stringify(target.list)}, ${top}))`,
+      );
+    await scrollList(0);
+    await sleep(150);
+    const rest = await page.evaluate(readEdge);
+    await scrollList(8);
+    await sleep(150);
+    const nudged = await page.evaluate(readEdge);
+    await scrollList(240);
+    await sleep(150);
+    const scrolled = await page.evaluate(readEdge);
+    await scrollList(1000000);
+    await sleep(150);
+    const end = await page.evaluate(readEdge);
+    await scrollList(0);
+    await sleep(150);
+    const back = await page.evaluate(readEdge);
+    scrollEdges.push({
+      list: target.list,
+      bar: target.bar,
+      rest,
+      nudged,
+      scrolled,
+      end,
+      back,
+    });
+  }
+  checks.push(
+    check(
+      "density.scroll-edge",
+      scrollEdges.length > 0 &&
+        scrollEdges.every(
+          (entry) =>
+            entry.reached !== false &&
+            entry.rest != null &&
+            entry.rest.overflow > 240 &&
+            entry.rest.foot === entry.bar &&
+            entry.rest.offset === "" &&
+            entry.nudged.offset === "8px" &&
+            entry.scrolled.offset === "64px" &&
+            /gradient/.test(entry.scrolled.mask) &&
+            entry.end.offset === "64px" &&
+            entry.back.offset === "" &&
+            [entry.rest, entry.scrolled, entry.end, entry.back].every(
+              (state) =>
+                state.bottom ===
+                (entry.bar
+                  ? (() => {
+                      const left = Math.min(
+                        Math.max(0, state.overflow - state.top),
+                        64,
+                      );
+                      return left > 0 ? `${left}px` : "";
+                    })()
+                  : ""),
+            ) &&
+            (entry.bar
+              ? /gradient/.test(entry.rest.mask)
+              : entry.rest.mask === "none"),
+        ),
+      {
+        phase: 5,
+        expected:
+          "a list under a fixed toolbar fades its top edge only once scrolled; when a selection bar closes it, its bottom edge fades while more content lies below; each fade clears at its end",
+        actual: scrollEdges,
+        selector: "[data-scroll-edge]",
+        target: "src/lib/scrollEdges.ts",
+      },
+    ),
+  );
+
   const documentPages = [];
   for (const route of [{ hash: "#/", selector: ".home-page" }]) {
     await goRoute(page, route.hash, route.selector);

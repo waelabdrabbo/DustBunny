@@ -1,6 +1,7 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn, formatCount } from "@/lib/format";
+import { findFootScroller, watchScrollFoot } from "@/lib/scrollEdges";
 
 export interface SelectionSummaryItem {
   id: string;
@@ -91,11 +92,35 @@ export default function SelectionBar({
   className,
 }: Props) {
   const compact = density === "compact";
+  const barRef = useRef<HTMLDivElement>(null);
+  const footRef = useRef<{ scroller: HTMLElement; stop: () => void } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const scroller =
+      !sticky && barRef.current ? findFootScroller(barRef.current) : null;
+    if (footRef.current?.scroller === scroller) return;
+    footRef.current?.stop();
+    footRef.current = scroller
+      ? { scroller, stop: watchScrollFoot(scroller) }
+      : null;
+  });
+
+  useEffect(
+    () => () => {
+      footRef.current?.stop();
+      footRef.current = null;
+    },
+    [],
+  );
+
   const count = label ? <span aria-live="polite">{label}</span> : null;
   const figure = value ? <strong>{value}</strong> : null;
 
   return (
     <div
+      ref={barRef}
       className={cn(
         "selection-bar",
         sticky && "is-sticky",

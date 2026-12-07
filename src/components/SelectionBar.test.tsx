@@ -8,6 +8,30 @@ import SelectionBar, {
 } from "./SelectionBar";
 
 describe("SelectionBar", () => {
+  it("marks the list it closes for a bottom fade, and only while mounted", () => {
+    const { unmount } = render(
+      <section>
+        <div data-testid="list" style={{ overflowY: "auto" }} />
+        <SelectionBar label="3 selected" />
+      </section>,
+    );
+    const list = screen.getByTestId("list");
+    expect(list).toHaveAttribute("data-scroll-foot");
+
+    unmount();
+    expect(list).not.toHaveAttribute("data-scroll-foot");
+  });
+
+  it("leaves the page alone when it floats as a sticky bar", () => {
+    render(
+      <section>
+        <div data-testid="list" style={{ overflowY: "auto" }} />
+        <SelectionBar sticky label="3 selected" />
+      </section>,
+    );
+    expect(screen.getByTestId("list")).not.toHaveAttribute("data-scroll-foot");
+  });
+
   it("shows a live count, figure and actions", () => {
     render(
       <SelectionBar label="3 selected" value="1.2 GB">
