@@ -139,7 +139,26 @@ pub struct SnapshotMeta {
     pub catalog: Option<crate::catalog::ScanCatalog>,
 }
 
+/// Where a run looked: its roots as a set with trailing separators dropped, so
+/// `A, B` and `B, A` are one location. `None` when a run has no roots, which
+/// leaves it a location of its own. The interface's `locationKey` matches this.
+pub fn location_key<'a>(roots: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut keys: Vec<&str> = roots
+        .into_iter()
+        .map(|root| root.trim_end_matches(['/', '\\']))
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    keys.sort_unstable();
+    Some(keys.join("\n"))
+}
+
 impl SnapshotMeta {
+    pub fn location_key(&self) -> Option<String> {
+        location_key(self.roots.iter().map(|root| root.display_path.as_str()))
+    }
+
     pub fn display_roots(&self) -> String {
         self.roots
             .iter()
@@ -1037,6 +1056,18 @@ mod tests {
         assert!(store.list().unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn location_key_treats_roots_as_a_set() {
+        assert_eq!(location_key(["/b", "/a/"]), location_key(["/a", "/b"]));
+        assert_eq!(
+            location_key(["/Users/me/Downloads//"]).as_deref(),
+            Some("/Users/me/Downloads")
+        );
+        assert_eq!(location_key([r"C:\Data\"]).as_deref(), Some(r"C:\Data"));
+        assert_ne!(location_key(["/a"]), location_key(["/a", "/b"]));
+        assert_eq!(location_key(std::iter::empty()), None);
     }
 
     fn sample_tree(files: usize) -> Tree {

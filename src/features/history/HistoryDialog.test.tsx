@@ -19,7 +19,8 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   historyError: null as Error | null,
-  keepTree: vi.fn(),
+  running: [] as HistoryEntry[],
+  deleteLocation: vi.fn(),
   revealPath: vi.fn(),
 }));
 
@@ -35,7 +36,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return feed.history;
       },
       volumes: async () => feed.volumes,
-      historyKeepTree: feed.keepTree,
+      scansRunning: async () => feed.running,
+      historyDeleteLocation: feed.deleteLocation,
       revealPath: feed.revealPath,
     },
   };
@@ -122,7 +124,8 @@ describe("HistoryDialog", () => {
     feed.history = [];
     feed.volumes = [];
     feed.historyError = null;
-    feed.keepTree.mockReset();
+    feed.running = [];
+    feed.deleteLocation.mockReset();
     feed.revealPath.mockReset();
   });
 
@@ -320,47 +323,92 @@ describe("HistoryDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("asks in the app before deleting a record and keeps focus recoverable", async () => {
+  it("offers location actions only, never one run's pin, tree or deletion", async () => {
     feed.history = twoLocations();
     renderHistory();
     const rows = await historyRows();
-    const more = moreButton(rows[0]!);
+
+    fireEvent.pointerDown(moreButton(rows[0]!), { button: 0 });
+    await screen.findByRole("menuitem", { name: "Delete location" });
+    const labels = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(labels).not.toContain("Pin");
+    expect(labels).not.toContain("Keep tree for exact diff");
+    expect(labels).not.toContain("Delete scan");
+  });
+
+  it("deletes every run of a location after confirming, naming the count and pins", async () => {
+    feed.history = [
+      ...twoLocations(),
+      {
+        ...historyEntry({
+          id: "downloads-old",
+          created_at: "2026-10-20T12:00:00+00:00",
+          roots: ["/Users/me/Downloads/"],
+          allocated: 2 * GB,
+        }),
+        pinned: true,
+      },
+    ];
+    feed.deleteLocation.mockResolvedValue(2);
+    renderHistory();
+    const rows = await historyRows();
+    const downloads = rows.find((row) =>
+      row.textContent?.includes("/Users/me/Downloads"),
+    )!;
+    const more = moreButton(downloads);
     more.focus();
 
     fireEvent.pointerDown(more, { button: 0 });
-    await screen.findByRole("menuitem", { name: "Delete scan" });
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete scan" }));
-
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete location" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Delete scan");
-    expect(dialog).toHaveTextContent("The files on disk are not affected.");
+    expect(plain(dialog)).toContain(
+      "This removes all 2 scans of /Users/me/Downloads from history. That includes 1 pinned scan. The files on disk are not affected.",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
-    expect(rows[0]).toHaveTextContent("/Users/me/Downloads");
+    expect(feed.deleteLocation).not.toHaveBeenCalled();
     expect(more).toHaveFocus();
+
+    fireEvent.pointerDown(more, { button: 0 });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete location" }),
+    );
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(feed.deleteLocation).toHaveBeenCalledWith(["/Users/me/Downloads"]),
+    );
   });
 
-  it("reports a retained tree on the row it was kept for", async () => {
+  it("keeps a location that is being scanned", async () => {
     feed.history = twoLocations();
-    feed.keepTree.mockResolvedValue({ keep_tree: true, tree_bytes: 5 * GB });
+    feed.running = [
+      historyEntry({
+        id: "scanning-now",
+        created_at: "2026-10-30T12:00:00+00:00",
+        roots: ["/Users/me/Pictures"],
+      }),
+    ];
     renderHistory();
     const rows = await historyRows();
+    const pictures = rows.find((row) =>
+      row.textContent?.includes("/Users/me/Pictures"),
+    )!;
 
-    fireEvent.pointerDown(moreButton(rows[1]!), { button: 0 });
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Keep tree for exact diff" }),
-    );
-
-    const title = await screen.findByText("Tree retained for exact diffs", {
-      ignore: false,
+    await waitFor(async () => {
+      fireEvent.contextMenu(pictures);
+      const item = await screen.findByRole("menuitem", {
+        name: "Delete location",
+      });
+      expect(item).toHaveAttribute("data-disabled");
     });
-    const feedback = title.closest(".floating-callout");
-    expect(feedback).not.toBeNull();
-    expect(plain(feedback as HTMLElement)).toContain("5 GB");
   });
 
   it("reports a failed reveal on the row's own line", async () => {

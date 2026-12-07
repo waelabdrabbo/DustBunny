@@ -10,6 +10,7 @@ import {
   HardDriveIcon,
   ScanIcon,
   SlidersHorizontalIcon,
+  TrashIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -48,6 +49,7 @@ import {
 } from "@/lib/volumes";
 import { liveLabelKey, liveState, type LiveStateKey } from "@/lib/live";
 import { useRescan } from "@/features/history/useRescan";
+import { useDeleteLocation } from "@/features/history/useDeleteLocation";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import {
@@ -165,6 +167,7 @@ export default function HomePage() {
   const { openOrigin } = useRemoteScan();
   const { scan, choose, choosing } = useStartScan();
   const rows = useRowFeedback<string>();
+  const { deleteLocation, isScanning } = useDeleteLocation(rows.report);
   const [remoteOpen, setRemoteOpen] = useState(false);
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
@@ -183,6 +186,7 @@ export default function HomePage() {
         .map(([, runs]) => ({
           scan: runs[0]!,
           previous: runs[1],
+          runs,
         })),
     [byLocation, volumeKeys],
   );
@@ -340,7 +344,7 @@ export default function HomePage() {
             ref={recentRef}
             onKeyDown={onRecentKeyDown}
           >
-            {recent.map(({ scan, previous }) => {
+            {recent.map(({ scan, previous, runs }) => {
               const path = scan.roots
                 .map((root) => root.display_path)
                 .join(", ");
@@ -362,6 +366,14 @@ export default function HomePage() {
                   label: t("shortcuts.copyPath"),
                   disabled: !path,
                   onSelect: () => void copyPath(path),
+                },
+                { separator: true },
+                {
+                  label: t("history.deleteLocation"),
+                  icon: <TrashIcon size={14} aria-hidden="true" />,
+                  danger: true,
+                  disabled: scan.roots.length === 0 || isScanning(scan),
+                  onSelect: () => deleteLocation(runs),
                 },
               ];
               return (

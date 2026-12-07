@@ -1,8 +1,51 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { afterEach, describe, expect, it } from "vitest";
+import IconButton from "./IconButton";
 import Tooltip from "./Tooltip";
 
 describe("Tooltip", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.input;
+  });
+
+  it("stays closed when a closing menu hands focus back to its button", async () => {
+    document.documentElement.dataset.input = "pointer";
+    render(
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <IconButton label="More scan actions">⋯</IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content>
+            <DropdownMenu.Item>Rescan</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>,
+    );
+    const trigger = screen.getByRole("button", { name: "More scan actions" });
+
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Rescan" }), {
+      key: "Escape",
+    });
+
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("still names a button the keyboard tabs to", async () => {
+    document.documentElement.dataset.input = "keyboard";
+    render(<IconButton label="More scan actions">⋯</IconButton>);
+
+    screen.getByRole("button", { name: "More scan actions" }).focus();
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "More scan actions",
+    );
+  });
+
   it("names what the value is once the trigger takes focus", async () => {
     render(
       <Tooltip label="Scan root" value="/Users/me">

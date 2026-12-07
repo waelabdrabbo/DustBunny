@@ -1,8 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { DotsThreeIcon, PushPinIcon, TrashIcon } from "@phosphor-icons/react";
+import { PushPinIcon, TrashIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -22,10 +21,10 @@ import { liveLabelKey, liveState } from "@/lib/live";
 import { useHeldValue } from "@/lib/useHeldValue";
 import { useRowFeedback } from "@/lib/useRowFeedback";
 import { useListNavigation } from "@/hooks/useListNavigation";
-import { confirmDestructive } from "@/lib/confirm";
 import { copyPath } from "@/lib/clipboard";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useRescan } from "./useRescan";
+import { useDeleteLocation } from "./useDeleteLocation";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
 import { isRemoteSummary, rootLabel, sourceLabel } from "@/lib/remote";
 import TrendSparkline from "./TrendSparkline";
@@ -35,12 +34,9 @@ import DialogCloseButton from "@/components/DialogCloseButton";
 import DialogHeader from "@/components/DialogHeader";
 import DialogShell from "@/components/DialogShell";
 import EmptyState from "@/components/EmptyState";
-import ContextMenu, {
-  MenuEntries,
-  type ContextMenuEntry,
-} from "@/components/ContextMenu";
+import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu";
+import RowMenu from "@/components/RowMenu";
 import { LiveMark } from "@/components/LiveMark";
-import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
 import RowFeedback from "@/components/RowFeedback";
@@ -71,7 +67,6 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
   const locale = i18n.language;
   const navigate = useNavigate();
   const { choose, choosing } = useStartScan();
-  const queryClient = useQueryClient();
   const rows = useRowFeedback<string>();
   const revealLabel = useRevealLabel();
   const history = useQuery({ queryKey: ["history"], queryFn: api.historyList });
@@ -81,52 +76,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
     enabled: isTauri(),
   });
 
-  const pin = useMutation({
-    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) =>
-      api.historyPin(id, pinned),
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error, variables) =>
-      rows.report(variables.id, {
-        tone: "error",
-        title: t("errors.history"),
-        message: errorMessage(error),
-      }),
-  });
-  const keepTree = useMutation({
-    mutationFn: ({ id, keep }: { id: string; keep: boolean }) =>
-      api.historyKeepTree(id, keep),
-    onSuccess: (meta, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["history"] });
-      rows.report(variables.id, {
-        tone: "success",
-        title: meta.keep_tree
-          ? t("history.keepTreeSaved")
-          : t("history.keepTreeRemoved"),
-        message:
-          meta.keep_tree && meta.tree_bytes
-            ? formatBytes(meta.tree_bytes, locale)
-            : "",
-      });
-    },
-    onError: (error, variables) =>
-      rows.report(variables.id, {
-        tone: "error",
-        title: t("errors.history"),
-        message: errorMessage(error),
-      }),
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api.historyDelete(id),
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: ["history"] }),
-    onError: (error, id) =>
-      rows.report(id, {
-        tone: "error",
-        title: t("errors.history"),
-        message: errorMessage(error),
-      }),
-  });
+  const { deleteLocation, isScanning } = useDeleteLocation(rows.report);
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
   const locations = useMemo(() => [...runsByLocation(scans).values()], [scans]);
@@ -165,18 +115,6 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
         message: errorMessage(error),
       }),
     );
-  };
-
-  const deleteScan = (scanId: string) => {
-    void confirmDestructive({
-      title: t("history.delete"),
-      message: t("history.deleteConfirm"),
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-      returnFocus: rowActionRefs.current.get(scanId),
-    }).then((confirmed) => {
-      if (confirmed) remove.mutate(scanId);
-    });
   };
 
   const { containerRef, onKeyDown } = useListNavigation<HTMLDivElement>({
@@ -298,23 +236,12 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                 },
                 { separator: true },
                 {
-                  label: scan.pinned ? t("history.unpin") : t("history.pin"),
-                  onSelect: () =>
-                    pin.mutate({ id: scan.id, pinned: !scan.pinned }),
-                },
-                {
-                  label: scan.keep_tree
-                    ? t("history.dropTree")
-                    : t("history.keepTree"),
-                  disabled: !scan.keep_tree && !scan.available,
-                  onSelect: () =>
-                    keepTree.mutate({ id: scan.id, keep: !scan.keep_tree }),
-                },
-                {
-                  label: t("history.delete"),
+                  label: t("history.deleteLocation"),
                   icon: <TrashIcon size={14} aria-hidden="true" />,
                   danger: true,
-                  onSelect: () => deleteScan(scan.id),
+                  disabled: scan.roots.length === 0 || isScanning(scan),
+                  onSelect: () =>
+                    deleteLocation(runs, rowActionRefs.current.get(scan.id)),
                 },
               ];
               const menuKind =
@@ -339,7 +266,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                       />
                       <span className="history-table-cell history-table-identity">
                         <span className="history-table-path">
-                          {scan.pinned ? (
+                          {runs.some((run) => run.pinned) ? (
                             <>
                               <PushPinIcon
                                 size={12}
@@ -430,6 +357,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                           {action}
                         </TextButton>
                         <RowMenu
+                          label={t("history.rowActions")}
                           items={menuItems}
                           open={menuKind === "row"}
                           onOpenChange={(open) =>
@@ -455,45 +383,5 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
         ) : null}
       </div>
     </div>
-  );
-}
-
-function RowMenu({
-  items,
-  open,
-  onOpenChange,
-  triggerRef,
-}: {
-  items: ContextMenuEntry[];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  triggerRef: (element: HTMLButtonElement | null) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
-      <DropdownMenu.Trigger asChild>
-        <IconButton
-          ref={triggerRef}
-          type="button"
-          label={t("history.rowActions")}
-        >
-          <DotsThreeIcon size={16} />
-        </IconButton>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className="menu-content"
-          align="end"
-          sideOffset={6}
-        >
-          <MenuEntries
-            items={items}
-            item={DropdownMenu.Item}
-            separator={DropdownMenu.Separator}
-          />
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
   );
 }

@@ -36,6 +36,20 @@ function showsWholeValue(trigger: HTMLElement | null, value: string): boolean {
   );
 }
 
+/**
+ * Focus alone opens a hint only when the keyboard moved it there. A menu or
+ * dialog hands focus back to its opener on close, and that restore is not a
+ * request to read the opener's name.
+ */
+function focusedWithoutNavigation(trigger: HTMLElement | null): boolean {
+  return (
+    !!trigger &&
+    document.activeElement === trigger &&
+    !trigger.matches(":hover") &&
+    document.documentElement.dataset.input === "pointer"
+  );
+}
+
 /** Shares one open timer across every hint in the app. */
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
@@ -73,6 +87,7 @@ export default function Tooltip({
         ) {
           return;
         }
+        if (next && focusedWithoutNavigation(triggerRef.current)) return;
         setOpen(next);
       }}
     >

@@ -1,4 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useConfirmStore } from "@/lib/confirm";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -15,6 +23,7 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   compare: vi.fn(),
   gate: null as Promise<void> | null,
+  remove: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -29,6 +38,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       },
       historyCompare: async (baseId: string, targetId: string) =>
         feed.compare(baseId, targetId),
+      historyDelete: feed.remove,
     },
   };
 });
@@ -52,6 +62,7 @@ function renderPanel({
   render(
     <QueryClientProvider client={client}>
       <HistoryPanel currentId={currentId} roots={roots} locale="en" />
+      <ConfirmDialog />
     </QueryClientProvider>,
   );
 }
@@ -78,6 +89,76 @@ describe("HistoryPanel", () => {
     await i18n.changeLanguage("en");
     feed.history = [];
     feed.gate = null;
+    feed.remove.mockReset();
+    useConfirmStore.setState({ request: null, resolve: null });
+  });
+
+  const runOf = (size: string) =>
+    waitFor(() => {
+      const found = [
+        ...document.querySelectorAll<HTMLElement>(".history-run"),
+      ].find((run) => plain(run).includes(size));
+      if (!found) throw new Error(`no run of ${size}`);
+      return found;
+    });
+
+  it("deletes one run of the location after confirming", async () => {
+    feed.history = downloadsRuns();
+    feed.remove.mockResolvedValue(undefined);
+    renderPanel({ currentId: "run-3" });
+
+    const run = await runOf("1 GB");
+    const remove = within(run).getByRole("button", { name: "Delete scan" });
+    fireEvent.click(remove);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("The files on disk are not affected.");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(feed.remove).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("keeps the open run from being deleted under itself", async () => {
+    feed.history = downloadsRuns();
+    renderPanel({ currentId: "run-3" });
+
+    const run = await runOf("3 GB");
+    expect(
+      within(run).getByRole("button", { name: "Delete scan" }),
+    ).toBeDisabled();
+    expect(within(run).getByRole("button", { name: "Pin" })).toBeEnabled();
+  });
+
+  it("explains a pinned run on its pin mark, not on the pin button", async () => {
+    feed.history = downloadsRuns();
+    feed.history[1]!.pinned = true;
+    renderPanel({ currentId: "run-3" });
+
+    const run = await runOf("2 GB");
+    fireEvent.focus(within(run).getByRole("button", { name: "Unpin" }));
+    expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
+      "removed automatically",
+    );
+    fireEvent.blur(within(run).getByRole("button", { name: "Unpin" }));
+
+    fireEvent.pointerMove(run.querySelector(".history-run-pin")!, {
+      pointerType: "mouse",
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Pinned scans stay in history when older scans are removed automatically.",
+      ),
+    );
+  });
+
+  it("offers the same run actions from the row's context menu", async () => {
+    feed.history = downloadsRuns();
+    renderPanel({ currentId: "run-3" });
+
+    fireEvent.contextMenu(await runOf("2 GB"));
+    const labels = (await screen.findAllByRole("menuitem")).map(
+      (item) => item.textContent,
+    );
+    expect(labels).toEqual(["Pin", "Delete scan"]);
   });
 
   it("shows loading rather than a verdict while the runs arrive", async () => {
@@ -109,7 +190,8 @@ describe("HistoryPanel", () => {
         allocated: 5 * GB,
       }),
     ];
-    // A live, pinned, or low-confidence run stays quiet here: no badges in this list.
+    // A live or low-confidence run stays quiet here: no badges in this list.
+    // A pinned run carries only a small pin mark, since pinning happens here.
     feed.history[1]!.live.enabled = true;
     feed.history[1]!.pinned = true;
     feed.history[1]!.coverage.confidence = "low";
@@ -122,8 +204,14 @@ describe("HistoryPanel", () => {
       document.querySelector('[aria-current="true"]')?.textContent,
     ).toContain("3 GB");
     expect(screen.queryByText("Live")).not.toBeInTheDocument();
-    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
     expect(screen.queryByText("Low")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /2 GB/ })).toHaveAccessibleName(
+      expect.stringContaining("Pinned"),
+    );
+    expect(
+      (await runOf("2 GB")).querySelector(".history-run-pin"),
+    ).not.toBeNull();
+    expect((await runOf("1 GB")).querySelector(".history-run-pin")).toBeNull();
     expect(screen.getByRole("button", { name: /2 GB/ })).toHaveAttribute(
       "aria-pressed",
       "true",

@@ -4944,6 +4944,74 @@ export async function densitySuite(page) {
         },
       ),
     );
+
+    const runActions = await page.evaluate(`(function(){
+      var list = document.querySelector('.history-panel-list .history-list');
+      var runs = Array.prototype.slice.call(document.querySelectorAll('.history-panel-list .history-run'));
+      var firstActions = runs[0] ? runs[0].querySelector('.history-run-actions') : null;
+      return {
+        runs: runs.length,
+        restingOpacity: firstActions ? getComputedStyle(firstActions).opacity : null,
+        listOverflowX: list ? list.scrollWidth - list.clientWidth : null,
+        bad: runs.map(function(run){
+          var actions = run.querySelector('.history-run-actions');
+          var date = run.querySelector('.history-date');
+          var figures = run.querySelector('.history-figures');
+          if (!actions || !date || !figures) return { missing: true };
+          var labels = Array.prototype.map.call(actions.querySelectorAll('button'), function(b){ return b.getAttribute('aria-label'); });
+          var box = run.getBoundingClientRect();
+          var a = actions.getBoundingClientRect();
+          var d = date.getBoundingClientRect();
+          var f = figures.getBoundingClientRect();
+          return {
+            labels: labels,
+            between: a.left >= d.right && a.right <= f.left - 2,
+            figuresAtEnd: box.right - f.right <= 12,
+            nested: !!actions.closest('.history-row')
+          };
+        }).filter(function(item){
+          return item.missing || item.labels.length !== 2 || item.labels.indexOf(null) >= 0 || !item.between || !item.figuresAtEnd || item.nested;
+        })
+      };
+    })()`);
+    await page.evaluate(
+      `(function(){ var b = document.querySelector('.history-panel-list .history-run .history-run-actions button'); if (b) b.focus(); })()`,
+    );
+    await sleep(400);
+    runActions.focusedOpacity = await page.evaluate(`(function(){
+      var b = document.querySelector('.history-panel-list .history-run .history-run-actions button');
+      var actions = b ? b.closest('.history-run-actions') : null;
+      // A background window neither matches :focus-within nor advances
+      // transitions, so focus is only observable while the window is key.
+      if (!document.hasFocus()) {
+        if (b) b.blur();
+        return 'unfocused-window';
+      }
+      if (actions) actions.style.transition = 'none';
+      var value = actions ? getComputedStyle(actions).opacity : null;
+      if (actions) actions.style.transition = '';
+      if (b) b.blur();
+      return value;
+    })()`);
+    checks.push(
+      check(
+        "density.history-run-actions",
+        runActions.runs >= 2 &&
+          runActions.bad.length === 0 &&
+          runActions.restingOpacity === "0" &&
+          (runActions.focusedOpacity === "1" ||
+            runActions.focusedOpacity === "unfocused-window") &&
+          runActions.listOverflowX === 0,
+        {
+          phase: 5,
+          expected:
+            "each run's two named actions (pin, delete) sit between its date and size, outside the row button, with the size at the row's end; they rest hidden and show on focus",
+          actual: runActions,
+          selector: ".history-panel-list .history-run",
+          target: "src/features/scan/HistoryPanel.tsx",
+        },
+      ),
+    );
   }
 
   // ---------- Settings, cleanup, help, search ----------

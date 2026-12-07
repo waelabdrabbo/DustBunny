@@ -315,7 +315,7 @@ describe("HomePage access notice", () => {
     const banner = await screen.findByRole("region", {
       name: "DustBunny can see only part of this computer",
     });
-    const start = screen.getByRole("region", { name: "Start with a scan" });
+    const start = screen.getByRole("region", { name: "Places to scan" });
     expect(
       banner.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -333,7 +333,7 @@ describe("HomePage access notice", () => {
     });
     renderHome();
 
-    await screen.findByRole("region", { name: "Start with a scan" });
+    await screen.findByRole("region", { name: "Places to scan" });
     expect(
       screen.queryByRole("region", {
         name: "DustBunny can see only part of this computer",
@@ -345,7 +345,7 @@ describe("HomePage access notice", () => {
     useAppStore.setState({ platform: "linux" });
     renderHome();
 
-    await screen.findByRole("region", { name: "Start with a scan" });
+    await screen.findByRole("region", { name: "Places to scan" });
     expect(
       screen.queryByRole("region", {
         name: "DustBunny can see only part of this computer",
@@ -367,7 +367,7 @@ describe("HomePage drop hint", () => {
 
     const hint = await screen.findByText(/Drag a folder onto this window/i);
     const start = await screen.findByRole("region", {
-      name: "Start with a scan",
+      name: "Places to scan",
     });
     expect(
       start.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1343,7 +1343,7 @@ describe("HomePage fill layout", () => {
     expect(document.querySelector(".home-index-card")).toBeNull();
 
     const start = await screen.findByRole("region", {
-      name: "Start with a scan",
+      name: "Places to scan",
     });
     await waitFor(() => expect(plain(start)).toContain("18 GB"));
   });

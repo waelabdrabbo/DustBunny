@@ -521,11 +521,11 @@ export const api = {
     invoke<VolumeSpaceDetails>("snapshots_thin", { mount, targetBytes }),
   historyList: () => invoke<import("./types").HistoryEntry[]>("history_list"),
   historyDelete: (scanId: string) => invoke<void>("history_delete", { scanId }),
+  historyDeleteLocation: (roots: string[]) =>
+    invoke<number>("history_delete_location", { roots }),
   historyClear: () => invoke<number>("history_clear"),
   historyPin: (scanId: string, pinned: boolean) =>
     invoke<SnapshotMeta>("history_pin", { scanId, pinned }),
-  historyKeepTree: (scanId: string, keep: boolean) =>
-    invoke<SnapshotMeta>("history_keep_tree", { scanId, keep }),
   historyCompare: (baseId: string, targetId: string) =>
     invoke<import("./types").HistoryComparison>("history_compare", {
       baseId,

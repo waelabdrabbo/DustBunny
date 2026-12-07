@@ -4288,6 +4288,50 @@ pub async fn history_delete(app: AppHandle, scan_id: String) -> ApiResult<()> {
 }
 
 #[tauri::command]
+pub async fn history_delete_location(app: AppHandle, roots: Vec<String>) -> ApiResult<usize> {
+    off_thread("history delete location", move || {
+        let state = app.state::<AppState>();
+        let key = dustbunny_core::store::location_key(roots.iter().map(String::as_str))
+            .ok_or_else(|| ApiError::from("a location needs at least one path".to_owned()))?;
+        let scanning = state
+            .scans
+            .lock()
+            .map(|scans| {
+                scans.values().any(|view| {
+                    view.status() == ScanStatus::Scanning
+                        && dustbunny_core::store::location_key(
+                            summary_from_view(view, false)
+                                .roots
+                                .iter()
+                                .map(|root| root.display_path.as_str()),
+                        )
+                        .as_deref()
+                            == Some(key.as_str())
+                })
+            })
+            .unwrap_or(false);
+        if scanning {
+            return Err(ApiError::from(
+                "cannot delete a location while it is being scanned".to_owned(),
+            ));
+        }
+        let ids: Vec<String> = state
+            .store
+            .list()?
+            .into_iter()
+            .filter(|meta| meta.location_key().as_deref() == Some(key.as_str()))
+            .map(|meta| meta.id)
+            .collect();
+        for id in &ids {
+            state.store.delete(id)?;
+            state.remove(id);
+        }
+        Ok(ids.len())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn history_clear(app: AppHandle) -> ApiResult<usize> {
     off_thread("history clear", move || {
         let state = app.state::<AppState>();
@@ -4318,39 +4362,6 @@ pub async fn history_pin(app: AppHandle, scan_id: String, pinned: bool) -> ApiRe
         let state = app.state::<AppState>();
         let meta = state.store.set_pinned(&scan_id, pinned)?;
         if let Some(view) = state.get_loaded(&scan_id) {
-            view.set_meta(meta.clone());
-        }
-        Ok(meta)
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn history_keep_tree(
-    app: AppHandle,
-    scan_id: String,
-    keep: bool,
-) -> ApiResult<SnapshotMeta> {
-    off_thread("history keep tree", move || {
-        let state = app.state::<AppState>();
-        let view = state.get_loaded(&scan_id);
-        let meta = if keep {
-            if let Some(view) = &view {
-                let encoded = {
-                    let tree = view
-                        .tree
-                        .read()
-                        .map_err(|_| ApiError::from("scan tree lock poisoned".to_owned()))?;
-                    dustbunny_core::store::encode_tree(&tree)?
-                };
-                state.store.set_keep_tree(&scan_id, true, Some(&encoded))?
-            } else {
-                state.store.set_keep_tree(&scan_id, true, None)?
-            }
-        } else {
-            state.store.set_keep_tree(&scan_id, false, None)?
-        };
-        if let Some(view) = view {
             view.set_meta(meta.clone());
         }
         Ok(meta)

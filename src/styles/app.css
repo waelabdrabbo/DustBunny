@@ -4634,6 +4634,54 @@ input[type="radio"]:active:not(:disabled) {
   flex: 0 0 auto;
 }
 
+.history-run {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  padding: var(--space-2-5) var(--space-2);
+}
+
+.history-run > .history-row {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+}
+
+.history-run:hover
+  > .history-row:not(.history-row-current, [aria-pressed="true"]) {
+  background: var(--row-hover);
+}
+
+.history-run > .history-date,
+.history-run > .history-figures {
+  position: relative;
+  pointer-events: none;
+}
+
+.history-run-actions {
+  position: relative;
+  display: flex;
+  gap: var(--space-0-5);
+  margin-inline-start: auto;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.history-run:hover .history-run-actions,
+.history-run:focus-within .history-run-actions {
+  opacity: 1;
+}
+
+.history-run-pin {
+  pointer-events: auto;
+  display: inline-flex;
+  margin-inline-start: var(--space-1);
+  color: var(--muted);
+  vertical-align: -1px;
+}
+
 /* ---------- Settings ---------- */
 
 .settings-dialog,
