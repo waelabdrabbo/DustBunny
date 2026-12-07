@@ -54,6 +54,13 @@ describe("HelpDialog", () => {
     expect(screen.queryByRole("button", { name: /^Shortcuts/ })).toBeNull();
   });
 
+  it("opens on the dialog itself, not the topic filter", () => {
+    renderPage();
+
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    expect(screen.getByLabelText("Filter help topics")).not.toHaveFocus();
+  });
+
   it("shows one group at a time and switches from the side list", () => {
     renderPage();
     expect(screen.getByRole("tab", { name: "Basics" })).toHaveAttribute(

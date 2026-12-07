@@ -105,7 +105,6 @@ export default function SearchOverlay() {
 function SearchOverlayContent({ open }: { open: boolean }) {
   const { t, i18n } = useTranslation();
   const setOpen = useAppStore((state) => state.setSearchOpen);
-  const entry = useAppStore((state) => state.searchEntry);
   const activeScanId = useAppStore((state) => state.activeScanId);
   const searchSeed = useAppStore((state) => state.searchSeed);
   const searchSourceHint = useAppStore((state) => state.searchSourceHint);
@@ -542,9 +541,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         onKeyDown={onKeyDown}
       >
         <Dialog.Title className="sr-only">{t("search.launcher")}</Dialog.Title>
-        <div
-          className={cn("search-bar", entry === "keyboard" && "is-keyboard")}
-        >
+        <div className="search-bar">
           <SearchField
             variant="bar"
             inputRef={inputRef}

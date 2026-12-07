@@ -639,10 +639,10 @@ export async function shellSuite(page) {
     }),
     check(
       "titlebar.drag-strip-height",
-      data.dragRect != null && Math.abs(data.dragRect.height - 38) <= 2,
+      data.dragRect != null && Math.abs(data.dragRect.height - 52) <= 2,
       {
         phase: 3,
-        expected: "38px",
+        expected: "52px",
         actual: data.dragRect?.height ?? null,
         selector: "[data-tauri-drag-region]",
         target: "src/styles/app.css",
@@ -2707,11 +2707,11 @@ export async function densitySuite(page) {
       "density.page-padding",
       home.headPaddingTop != null &&
         home.headPaddingTop <= 36 &&
-        Math.abs(home.mainPaddingTop - home.titlebarHeight) <= 1,
+        home.mainPaddingTop === 0,
       {
         phase: 5,
         expected:
-          "header inset <= 36px, content frame below the overlay title bar",
+          "header inset <= 36px, the page frame starts at the window top so its header shares the title bar row",
         actual: {
           headPaddingTop: home.headPaddingTop,
           mainPaddingTop: home.mainPaddingTop,
@@ -3407,12 +3407,14 @@ export async function densitySuite(page) {
       frame.head != null &&
         frame.body != null &&
         frame.card != null &&
-        frame.head.top >= frame.titlebar - 1 &&
+        Math.abs(frame.head.top) <= 1 &&
+        Math.abs(frame.head.bottom - frame.titlebar) <= 1 &&
         frame.body.top >= frame.titlebar - 1 &&
         frame.card.top >= frame.head.bottom - 1,
       {
         phase: 5,
-        expected: "header and body start below the 38px title bar strip",
+        expected:
+          "the header fills the title bar row and the body starts below it",
         actual: {
           titlebar: frame.titlebar,
           head: frame.head,
@@ -3424,6 +3426,95 @@ export async function densitySuite(page) {
       },
     ),
   );
+
+  const toolbarRow = `(function(headSelector){
+    var head = document.querySelector(headSelector);
+    var title = head ? head.querySelector('.display-title') : null;
+    var toggle = document.querySelector('.rail-toggle');
+    var action = head ? head.querySelector('button, [role="radio"], [role="tab"]') : null;
+    var titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-height')) || 0;
+    function box(el){ if(!el) return null; var r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, cy: (r.top + r.bottom) / 2 }; }
+    var actionBox = box(action);
+    var hit = actionBox ? document.elementFromPoint((actionBox.left + actionBox.right) / 2, actionBox.cy) : null;
+    var region = head ? head.closest('[data-tauri-drag-region]') : null;
+    return {
+      titlebar: titlebar,
+      head: box(head),
+      title: box(title),
+      toggle: box(toggle),
+      dragRegion: region ? region.getAttribute('data-tauri-drag-region') : null,
+      actionReachable: action ? !!hit && action.contains(hit) : null
+    };
+  })`;
+  const toolbarRoutes = [
+    { hash: "#/", selector: ".home-page", head: ".home-page .page-head" },
+  ];
+  const toolbarScan = firstScanId();
+  if (toolbarScan) {
+    toolbarRoutes.push({
+      hash: `#/scan/${toolbarScan}?tab=results`,
+      selector: ".scan-tabs",
+      head: ".scan-page .scan-head",
+    });
+  }
+  const railWidth = (collapsed) =>
+    page.evaluate(
+      `(function(){ var r = document.querySelector('.rail'); return r ? Math.round(r.getBoundingClientRect().width) ${collapsed ? "<= 64" : ">= 200"} : false; })()`,
+    );
+  const settleRail = async (collapsed) => {
+    for (let i = 0; i < 20 && !(await railWidth(collapsed)); i += 1) {
+      await sleep(100);
+    }
+  };
+  const toolbarResults = [];
+  await closeDialogs(page);
+  for (const route of toolbarRoutes) {
+    await goRoute(page, route.hash, route.selector);
+    await sleep(300);
+    const expanded = await page.evaluate(
+      `${toolbarRow}(${JSON.stringify(route.head)})`,
+    );
+    await page.click(".rail-toggle");
+    await settleRail(true);
+    await sleep(350);
+    const collapsed = await page.evaluate(
+      `${toolbarRow}(${JSON.stringify(route.head)})`,
+    );
+    await page.click(".rail-toggle");
+    await settleRail(false);
+    toolbarResults.push({ route: route.hash, expanded, collapsed });
+  }
+  const inRow = (m) =>
+    m.head != null &&
+    m.title != null &&
+    m.toggle != null &&
+    Math.abs(m.head.top) <= 1 &&
+    Math.abs(m.head.bottom - m.titlebar) <= 1 &&
+    Math.abs(m.title.cy - m.toggle.cy) <= 2 &&
+    m.dragRegion === "deep" &&
+    m.actionReachable !== false;
+  checks.push(
+    check(
+      "density.toolbar-row",
+      toolbarResults.length > 0 &&
+        toolbarResults.every(
+          (r) =>
+            inRow(r.expanded) &&
+            inRow(r.collapsed) &&
+            r.collapsed.title.left >= r.collapsed.toggle.right + 8,
+        ),
+      {
+        phase: 5,
+        expected:
+          "the page title sits in the title bar row, level with the sidebar toggle and clear of it when the rail collapses; the row drags the window and its controls stay clickable",
+        actual: toolbarResults,
+        selector: ".page-toolbar",
+        target: "src/styles/app.css",
+      },
+    ),
+  );
+  await goRoute(page, "#/", ".home-page");
+  await sleep(300);
 
   await page.evaluate(`(function(){
     var scroller = document.querySelector('.home-page .page-scroll');
@@ -6396,10 +6487,10 @@ export async function nativeSuite(page) {
     }),
     check(
       "native.drag-strip",
-      attrs.strip != null && Math.abs(attrs.strip.height - 38) <= 2,
+      attrs.strip != null && Math.abs(attrs.strip.height - 52) <= 2,
       {
         phase: 3,
-        expected: "38px drag strip",
+        expected: "52px drag strip",
         actual: attrs.strip,
         selector: "[data-tauri-drag-region]",
         target: "src/components/WindowDragStrip.tsx",

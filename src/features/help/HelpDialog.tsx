@@ -88,6 +88,7 @@ export default function HelpDialog() {
       <DialogShell
         className="help-dialog"
         aria-describedby={undefined}
+        focusField={false}
         feedback={feedback}
       >
         {showBody ? <HelpBody /> : null}
@@ -333,7 +334,7 @@ function HelpBody() {
 
   const trySearchExample = (example: string) => {
     setSearchSeed(example);
-    setSearchOpen(true, "pointer");
+    setSearchOpen(true);
   };
 
   const openPrivacySettings = () => {

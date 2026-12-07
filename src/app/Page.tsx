@@ -14,6 +14,7 @@ import {
   type FeedbackApi,
 } from "@/lib/feedback";
 import InlineFeedback from "@/components/InlineFeedback";
+import { useAppStore } from "@/lib/store";
 
 /** Each route keeps where it was scrolled to, like its own window would. */
 const scrollPositions = new Map<string, number>();
@@ -47,6 +48,7 @@ function PageFrame({ className, header, mode = "scroll", children }: Props) {
   const appFeedback = useAppFeedback();
   const pageFeedback = useFeedback();
   const location = useLocation();
+  const macos = useAppStore((state) => state.platform === "macos");
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -100,7 +102,13 @@ function PageFrame({ className, header, mode = "scroll", children }: Props) {
       data-scrolled={scrolled}
       data-has-more={hasMore}
     >
-      {header}
+      {macos && header ? (
+        <div className="page-toolbar" data-tauri-drag-region="deep">
+          {header}
+        </div>
+      ) : (
+        header
+      )}
       <div className="page-main">
         <div className="page-feedback-layer">
           <InlineFeedback

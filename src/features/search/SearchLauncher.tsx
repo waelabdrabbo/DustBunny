@@ -17,9 +17,7 @@ export default function SearchLauncher() {
       aria-label={t("search.launcher")}
       aria-haspopup="dialog"
       aria-keyshortcuts={platform === "macos" ? "Meta+K" : "Control+K"}
-      onClick={(event) =>
-        setSearchOpen(true, event.detail > 0 ? "pointer" : "keyboard")
-      }
+      onClick={() => setSearchOpen(true)}
     >
       <MagnifyingGlassIcon size={16} aria-hidden="true" />
       <span className="search-launcher-label" dir="auto">

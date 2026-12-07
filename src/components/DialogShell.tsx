@@ -31,6 +31,8 @@ interface Props extends ContentProps {
   busy?: boolean;
   /** A dialog opened by a `Dialog.Trigger` gets Radix's own focus restore. */
   returnFocus?: boolean;
+  /** Opening focuses the first text field; `false` focuses the dialog itself. */
+  focusField?: boolean;
   /**
    * The dialog's own slot, for a component that defines its mutations beside
    * this shell; the shell clears it whenever the dialog closes.
@@ -49,6 +51,7 @@ export default function DialogShell({
   headerActions,
   busy = false,
   returnFocus = true,
+  focusField = true,
   feedback,
   className,
   onOpenAutoFocus,
@@ -58,7 +61,7 @@ export default function DialogShell({
   children,
   ...rest
 }: Props) {
-  const focus = useReturnFocus();
+  const focus = useReturnFocus({ focusField });
   const owned = useFeedbackState();
   const scope = feedback ?? owned;
   const describedBy =

@@ -254,7 +254,7 @@ export default function App() {
 
   useEffect(() => {
     installCommands({
-      search: () => useAppStore.getState().setSearchOpen(true, "keyboard"),
+      search: () => useAppStore.getState().setSearchOpen(true),
       "new-scan": () => void choose(),
       "open-folder": () => void choose(t("menu.openFolder")),
       settings: () => useAppStore.getState().openSettings(),
@@ -417,7 +417,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       const store = useAppStore.getState();
       store.setSearchSeed(query ?? "");
-      store.setSearchOpen(true, "keyboard");
+      store.setSearchOpen(true);
     }, 800);
     return () => window.clearTimeout(timer);
   }, [launch?.search, launch?.search_query]);
@@ -559,7 +559,7 @@ export default function App() {
         if (disposed) return;
         const store = useAppStore.getState();
         store.setSearchSeed("", "index");
-        store.setSearchOpen(true, "keyboard");
+        store.setSearchOpen(true);
       }),
       onTrayAction((payload) => {
         if (disposed) return;
@@ -583,7 +583,7 @@ export default function App() {
           case "open-search": {
             const store = useAppStore.getState();
             store.setSearchSeed("", "index");
-            store.setSearchOpen(true, "keyboard");
+            store.setSearchOpen(true);
             return;
           }
         }

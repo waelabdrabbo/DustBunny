@@ -105,6 +105,7 @@
   --fs-body: 13px;
   --fs-read: 14px;
   --fs-card: 16px;
+  --fs-toolbar-title: 17px;
   --fs-section: 19px;
   --fs-title: 24px;
   --fs-figure: 32px;
@@ -287,6 +288,10 @@ html[data-input="pointer"] :focus-visible {
   outline: none;
 }
 
+.dialog-content:focus-visible {
+  outline: none;
+}
+
 ::selection {
   background: var(--accent);
   color: var(--accent-ink);
@@ -337,8 +342,7 @@ pre {
 }
 
 html[data-platform="macos"] {
-  --titlebar-height: 38px;
-  --page-start-pad: var(--space-1-5);
+  --titlebar-height: 52px;
 }
 
 .window-drag-strip {
@@ -349,8 +353,59 @@ html[data-platform="macos"] {
   z-index: var(--z-drag-strip);
 }
 
+.app-shell > .window-drag-strip {
+  inset-inline-end: auto;
+  inline-size: var(--rail-width);
+  transition: inline-size var(--motion-layout) var(--ease-out);
+}
+
+.app-shell.rail-collapsed > .window-drag-strip {
+  inline-size: 64px;
+}
+
 html[data-platform="macos"] .rail {
-  padding-block-start: calc(var(--titlebar-height) + 10px);
+  padding-block-start: var(--titlebar-height);
+}
+
+html[data-platform="macos"] .rail-toggle {
+  inset-block-start: calc((var(--titlebar-height) - var(--control-sm)) / 2);
+}
+
+html[data-platform="macos"] .app-main {
+  padding-block-start: 0;
+}
+
+html[data-platform="macos"] :is(.page-head, .scan-head) {
+  display: flex;
+  align-items: center;
+  block-size: var(--titlebar-height);
+  padding-block: 0;
+  transition: padding-inline-start var(--motion-layout) var(--ease-out);
+}
+
+.page-toolbar {
+  display: contents;
+}
+
+html[data-platform="macos"] .scan-head-top {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+html[data-platform="macos"] :is(.page-head, .scan-head) .display-title {
+  font-size: var(--fs-toolbar-title);
+  letter-spacing: -0.01em;
+}
+
+html[data-platform="macos"] .page-body {
+  padding-block-start: var(--space-2);
+}
+
+html[data-platform="macos"] .rail-collapsed :is(.page-head, .scan-head) {
+  padding-inline-start: max(
+    calc(24px + var(--control-sm) + var(--space-3)),
+    calc((100% - var(--content-max)) / 2 + var(--page-pad))
+  );
 }
 
 html[data-material="vibrancy"] body {
@@ -1207,11 +1262,6 @@ html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
 .search-field:not(.is-bar) .search-field-input,
 .search-field.is-bar .search-field-input {
   outline: none;
-}
-
-.search-bar.is-keyboard .search-field-input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
 }
 
 .search-field-input::placeholder,

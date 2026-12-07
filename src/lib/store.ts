@@ -40,7 +40,6 @@ interface AppUiState {
   settingsSection: SettingsSection | null;
   helpOpen: boolean;
   searchOpen: boolean;
-  searchEntry: "pointer" | "keyboard";
   searchSeed: string;
   searchSourceHint: SearchSource | null;
   searchFolder: string | null;
@@ -69,7 +68,7 @@ interface AppUiState {
   closeSettings: () => void;
   openHelp: () => void;
   closeHelp: () => void;
-  setSearchOpen: (open: boolean, entry?: "pointer" | "keyboard") => void;
+  setSearchOpen: (open: boolean) => void;
   setSearchSeed: (seed: string, sourceHint?: SearchSource | null) => void;
   openSearchInFolder: (folder: string) => void;
   setActiveScanId: (scanId: string | null) => void;
@@ -128,7 +127,6 @@ export const useAppStore = create<AppUiState>((set, get) => ({
   settingsSection: null,
   helpOpen: false,
   searchOpen: false,
-  searchEntry: "pointer",
   searchSeed: "",
   searchSourceHint: null,
   searchFolder: null,
@@ -195,10 +193,9 @@ export const useAppStore = create<AppUiState>((set, get) => ({
       shortcutsOpen: false,
     }),
   closeHelp: () => set({ helpOpen: false }),
-  setSearchOpen: (searchOpen, entry) =>
+  setSearchOpen: (searchOpen) =>
     set({
       searchOpen,
-      ...(entry ? { searchEntry: entry } : {}),
       ...(searchOpen
         ? { settingsSection: null, helpOpen: false, shortcutsOpen: false }
         : {}),
