@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
@@ -135,30 +135,35 @@ export function useExtensionFileRows(
   sortKey: "size" | "name" | "mtime",
   metric: ChartMetric,
 ) {
-  const results = useQueries({
-    queries: exts.map((ext) => ({
-      queryKey: [
-        "extensionFiles",
-        scanId,
-        focusId,
-        ext,
-        sortKey,
-        metric,
-        "all",
-      ],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        listExtensionFiles(scanId, focusId, ext, sortKey, metric, signal),
-      staleTime: 3_000,
-      placeholderData: keepPreviousData,
-    })),
-  });
-  const files = useMemo(() => {
-    const map = new Map<string, NodeRow[]>();
-    exts.forEach((ext, index) => {
-      const rows = results[index]?.data;
-      if (rows) map.set(ext, rows.map(extensionFileRow));
-    });
-    return map;
-  }, [exts, results]);
-  return files;
+  const queries = useMemo(
+    () =>
+      exts.map((ext) => ({
+        queryKey: [
+          "extensionFiles",
+          scanId,
+          focusId,
+          ext,
+          sortKey,
+          metric,
+          "all",
+        ] as const,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          listExtensionFiles(scanId, focusId, ext, sortKey, metric, signal),
+        staleTime: 3_000,
+        placeholderData: keepPreviousData,
+      })),
+    [exts, focusId, metric, scanId, sortKey],
+  );
+  const combine = useCallback(
+    (results: readonly { data?: ExtensionFileRow[] }[]) => {
+      const map = new Map<string, NodeRow[]>();
+      exts.forEach((ext, index) => {
+        const rows = results[index]?.data;
+        if (rows) map.set(ext, rows.map(extensionFileRow));
+      });
+      return map;
+    },
+    [exts],
+  );
+  return useQueries({ queries, combine });
 }

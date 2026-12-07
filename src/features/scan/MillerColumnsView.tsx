@@ -1,10 +1,15 @@
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import {
   CaretRightIcon,
@@ -15,6 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { useListNavigation } from "@/hooks/useListNavigation";
 import RowFeedback from "@/components/RowFeedback";
+import type { FeedbackItem } from "@/lib/feedback";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import { cn, formatBytes, percentOf } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
@@ -34,7 +40,16 @@ import type { ListKit } from "./ScanListView";
 import { layoutRow, rowBytes } from "./useRowActions";
 
 type RowItem = ListItem & { kind: "row" };
+type HiddenItem = ListItem & { kind: "hidden" };
 const ITEM_SELECTOR = ".miller-item";
+const ROW_HEIGHT = 28;
+const ROW_GAP = 2;
+
+function measureRow(element: Element, entry: ResizeObserverEntry | undefined) {
+  const box = entry?.borderBoxSize?.[0];
+  const size = box ? box.blockSize : element.getBoundingClientRect().height;
+  return size ? Math.round(size) : ROW_HEIGHT;
+}
 
 export interface MillerColumnsViewProps {
   scanId: string;
@@ -42,8 +57,8 @@ export interface MillerColumnsViewProps {
   metric: ChartMetric;
   locale: string;
   filterActive: boolean;
-  hoveredId: number | null;
-  onHoverId: (id: number | null) => void;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
   onSelectionIdsChange: (ids: number[]) => void;
   onFocus: (id: number) => void;
   kit: ListKit;
@@ -70,7 +85,7 @@ export default function MillerColumnsView({
   metric,
   locale,
   filterActive,
-  hoveredId,
+  hoveredId = null,
   onHoverId,
   onSelectionIdsChange,
   onFocus,
@@ -83,7 +98,7 @@ export default function MillerColumnsView({
   const [selectionColumn, setSelectionColumn] = useState(0);
   const [focusedId, setFocusedId] = useState<number | undefined>(undefined);
   const pendingFocusColumn = useRef<number | null>(null);
-  const { sort } = kit;
+  const { sort, setActed, actions, readOnly, grab, menuFor, queue } = kit;
   const { pages, load } = useFolderPages(
     scanId,
     metric,
@@ -179,30 +194,129 @@ export default function MillerColumnsView({
         .filter((row): row is NodeRow => Boolean(row)),
     [focusedId, order, rowsById, selection],
   );
-  const { setActed } = kit;
+  const actedRowsRef = useRef(actedRows);
+  const selectionRef = useRef(selection);
+  const selectedRef = useRef(selected);
+  const selectionColumnRef = useRef(selectionColumn);
+  useEffect(() => {
+    actedRowsRef.current = actedRows;
+    selectionRef.current = selection;
+    selectedRef.current = selected;
+    selectionColumnRef.current = selectionColumn;
+  }, [actedRows, selection, selected, selectionColumn]);
+
   useEffect(() => {
     setActed(() => actedRows);
   }, [actedRows, setActed]);
 
-  const open = (columnIndex: number, item: RowItem) => {
-    setTrail((current) => [...current.slice(0, columnIndex), item]);
-    if (item.expandable) load(item.row.id);
-  };
+  const open = useCallback(
+    (columnIndex: number, item: RowItem) => {
+      setTrail((current) => [...current.slice(0, columnIndex), item]);
+      if (item.expandable) load(item.row.id);
+    },
+    [load],
+  );
 
-  const choose = (columnIndex: number, item: RowItem, mode: SelectMode) => {
-    const sameColumn = columnIndex === selectionColumn;
-    setSelectionColumn(columnIndex);
-    const effective = sameColumn ? mode : "replace";
-    if (item.actionable) select(item.row.id, effective);
-    if (effective === "replace") open(columnIndex, item);
-    else setTrail((current) => current.slice(0, columnIndex));
-  };
+  const choose = useCallback(
+    (columnIndex: number, item: RowItem, mode: SelectMode) => {
+      const sameColumn = columnIndex === selectionColumnRef.current;
+      setSelectionColumn(columnIndex);
+      const effective = sameColumn ? mode : "replace";
+      if (item.actionable) select(item.row.id, effective);
+      if (effective === "replace") open(columnIndex, item);
+      else setTrail((current) => current.slice(0, columnIndex));
+    },
+    [open, select],
+  );
 
-  const activate = (item: ListItem) => {
-    if (item.kind === "hidden") onFocus(HIDDEN_NODE_ID);
-    else if (item.actionable) kit.actions.activate(item.row);
-    else onFocus(item.row.id);
-  };
+  const activate = useCallback(
+    (item: ListItem) => {
+      if (item.kind === "hidden") onFocus(HIDDEN_NODE_ID);
+      else if (item.actionable) actions.activate(item.row);
+      else onFocus(item.row.id);
+    },
+    [actions, onFocus],
+  );
+
+  const onGrabRow = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>, row: NodeRow) => {
+      if (readOnly) return;
+      const current = actedRowsRef.current;
+      grab(
+        event,
+        current.some((acted) => acted.id === row.id) ? current : [row],
+      );
+    },
+    [grab, readOnly],
+  );
+
+  const onContextRow = useCallback(
+    (columnIndex: number, item: RowItem) => {
+      const inSelection =
+        columnIndex === selectionColumnRef.current &&
+        selectedRef.current.has(item.row.id);
+      if (!inSelection) {
+        choose(columnIndex, item, "replace");
+      }
+      menuFor(item.row, inSelection ? actedRowsRef.current : [item.row]);
+    },
+    [choose, menuFor],
+  );
+
+  const onColumnKey = useCallback(
+    (
+      columnIndex: number,
+      event: ReactKeyboardEvent<HTMLDivElement>,
+      item: ListItem | undefined,
+    ) => {
+      const mod = matchesModifier(event, useAppStore.getState().platform);
+      if (event.key === "Escape" && selectionRef.current.ids.length > 0) {
+        event.preventDefault();
+        clear();
+        return;
+      }
+      if (!item) return;
+      if (event.key === "Enter" && !mod && !event.altKey) {
+        event.preventDefault();
+        activate(item);
+        return;
+      }
+      const rtl = document.documentElement.dir === "rtl";
+      const forward = rtl ? "ArrowLeft" : "ArrowRight";
+      const back = rtl ? "ArrowRight" : "ArrowLeft";
+      if (event.key === back && columnIndex > 0) {
+        event.preventDefault();
+        setSelectionColumn(columnIndex - 1);
+        const parent = columnElement(
+          scrollerRef.current,
+          columnIndex - 1,
+        )?.querySelector<HTMLElement>(`${ITEM_SELECTOR}.is-active`);
+        parent?.focus();
+        return;
+      }
+      if (item.kind !== "row") return;
+      if (event.key === forward && item.expandable) {
+        event.preventDefault();
+        choose(columnIndex, item, "replace");
+        pendingFocusColumn.current = columnIndex + 1;
+        return;
+      }
+      if (!item.actionable || readOnly) return;
+      const currentActed = actedRowsRef.current;
+      if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
+        event.preventDefault();
+        void actions.preview(
+          currentActed.length > 0 ? currentActed : [item.row],
+        );
+        return;
+      }
+      if (event.key === "Delete" && currentActed.length > 0) {
+        event.preventDefault();
+        queue(currentActed);
+      }
+    },
+    [actions, activate, choose, clear, queue, readOnly],
+  );
 
   return (
     <div
@@ -214,6 +328,7 @@ export default function MillerColumnsView({
       {columns.map((column, columnIndex) => (
         <MillerColumn
           key={column.key}
+          columnIndex={columnIndex}
           column={column}
           activeId={trail[columnIndex]?.row.id ?? null}
           selected={columnIndex === selectionColumn ? selected : undefined}
@@ -221,72 +336,204 @@ export default function MillerColumnsView({
           locale={locale}
           metric={metric}
           kit={kit}
-          actedRows={actedRows}
           onHoverId={onHoverId}
           onFocusItem={setFocusedId}
-          onChoose={(item, mode) => choose(columnIndex, item, mode)}
+          onGrabRow={onGrabRow}
+          onChoose={choose}
           onActivate={activate}
-          onContextRow={(item) => {
-            const inSelection =
-              columnIndex === selectionColumn && selected.has(item.row.id);
-            if (!inSelection) {
-              choose(columnIndex, item, "replace");
-            }
-            kit.menuFor(item.row, inSelection ? actedRows : [item.row]);
-          }}
-          onKey={(event, item) => {
-            const mod = matchesModifier(event, useAppStore.getState().platform);
-            if (event.key === "Escape" && selection.ids.length > 0) {
-              event.preventDefault();
-              clear();
-              return;
-            }
-            if (!item) return;
-            if (event.key === "Enter" && !mod && !event.altKey) {
-              event.preventDefault();
-              activate(item);
-              return;
-            }
-            const rtl = document.documentElement.dir === "rtl";
-            const forward = rtl ? "ArrowLeft" : "ArrowRight";
-            const back = rtl ? "ArrowRight" : "ArrowLeft";
-            if (event.key === back && columnIndex > 0) {
-              event.preventDefault();
-              setSelectionColumn(columnIndex - 1);
-              const parent = columnElement(
-                scrollerRef.current,
-                columnIndex - 1,
-              )?.querySelector<HTMLElement>(`${ITEM_SELECTOR}.is-active`);
-              parent?.focus();
-              return;
-            }
-            if (item.kind !== "row") return;
-            if (event.key === forward && item.expandable) {
-              event.preventDefault();
-              choose(columnIndex, item, "replace");
-              pendingFocusColumn.current = columnIndex + 1;
-              return;
-            }
-            if (!item.actionable || kit.readOnly) return;
-            if (event.key === " " && !mod && !event.altKey && canQuickLook()) {
-              event.preventDefault();
-              void kit.actions.preview(
-                actedRows.length > 0 ? actedRows : [item.row],
-              );
-              return;
-            }
-            if (event.key === "Delete" && actedRows.length > 0) {
-              event.preventDefault();
-              kit.queue(actedRows);
-            }
-          }}
+          onContextRow={onContextRow}
+          onKey={onColumnKey}
         />
       ))}
     </div>
   );
 }
 
+interface MillerHiddenRowProps {
+  item: HiddenItem;
+  index: number;
+  start: number;
+  tabIndex: number;
+  locale: string;
+  label: string;
+  onActivate: (item: ListItem) => void;
+  onFocusIndex: (index: number) => void;
+  onFocusItem: (id: number | undefined) => void;
+}
+
+const MillerHiddenRow = memo(function MillerHiddenRow({
+  item,
+  index,
+  start,
+  tabIndex,
+  locale,
+  label,
+  onActivate,
+  onFocusIndex,
+  onFocusItem,
+}: MillerHiddenRowProps) {
+  return (
+    <div
+      role="listitem"
+      className="miller-item-slot"
+      style={{ transform: `translateY(${start}px)` }}
+    >
+      <button
+        type="button"
+        className="miller-item is-summary is-hidden-space"
+        data-index={index}
+        data-name={label}
+        tabIndex={tabIndex}
+        onClick={() => onActivate(item)}
+        onFocus={() => {
+          onFocusIndex(index);
+          onFocusItem(undefined);
+        }}
+      >
+        <WarningCircleIcon size={14} className="miller-item-icon" />
+        <span className="miller-item-name">{label}</span>
+        <span className="miller-item-size">
+          {formatBytes(item.bytes, locale)}
+        </span>
+      </button>
+    </div>
+  );
+});
+
+interface MillerRowProps {
+  columnIndex: number;
+  item: RowItem;
+  index: number;
+  start: number;
+  tabIndex: number;
+  parentBytes: number;
+  metric: ChartMetric;
+  locale: string;
+  isActive: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isQueued: boolean;
+  isCarried: boolean;
+  readOnly: boolean;
+  feedback: FeedbackItem | null;
+  measureRef?: (node: Element | null) => void;
+  onHoverId?: (id: number | null) => void;
+  onFocusIndex: (index: number) => void;
+  onFocusItem: (id: number | undefined) => void;
+  onGrabRow: (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    row: NodeRow,
+  ) => void;
+  onChoose: (columnIndex: number, item: RowItem, mode: SelectMode) => void;
+  onActivate: (item: ListItem) => void;
+  onContextRow: (columnIndex: number, item: RowItem) => void;
+  onClearFeedback: (id: number) => void;
+}
+
+const MillerRow = memo(function MillerRow({
+  columnIndex,
+  item,
+  index,
+  start,
+  tabIndex,
+  parentBytes,
+  metric,
+  locale,
+  isActive,
+  isSelected,
+  isHovered,
+  isQueued,
+  isCarried,
+  readOnly,
+  feedback,
+  measureRef,
+  onHoverId,
+  onFocusIndex,
+  onFocusItem,
+  onGrabRow,
+  onChoose,
+  onActivate,
+  onContextRow,
+  onClearFeedback,
+}: MillerRowProps) {
+  const { row, actionable } = item;
+  const bytes = rowBytes(row, metric);
+  const share = percentOf(bytes, parentBytes);
+  const Icon = row.is_dir
+    ? FolderIcon
+    : row.kind === "symlink"
+      ? LinkIcon
+      : FileIcon;
+
+  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.focus({ preventScroll: true });
+    onChoose(columnIndex, item, selectModeFor(event));
+  };
+
+  return (
+    <div
+      role="listitem"
+      data-index={index}
+      ref={measureRef}
+      className="miller-item-slot"
+      style={{ transform: `translateY(${start}px)` }}
+    >
+      <button
+        type="button"
+        className={cn(
+          "miller-item",
+          (isActive || isSelected) && "is-active",
+          isHovered && "is-hovered",
+          isQueued && "is-queued",
+          isCarried && "is-carried",
+        )}
+        data-index={index}
+        data-name={row.name}
+        tabIndex={tabIndex}
+        aria-pressed={isSelected}
+        aria-keyshortcuts={actionable && !readOnly ? "Delete" : undefined}
+        onMouseEnter={onHoverId ? () => onHoverId(row.id) : undefined}
+        onMouseLeave={onHoverId ? () => onHoverId(null) : undefined}
+        onPointerDown={(event) => {
+          if (actionable) onGrabRow(event, row);
+        }}
+        onClick={handleClick}
+        onDoubleClick={() => onActivate(item)}
+        onContextMenu={() => {
+          if (actionable) onContextRow(columnIndex, item);
+        }}
+        onDragStart={(event) => event.preventDefault()}
+        onFocus={() => {
+          onFocusIndex(index);
+          onFocusItem(actionable ? row.id : undefined);
+        }}
+      >
+        <span
+          className="miller-item-bar"
+          style={{ inlineSize: `${Math.max(2, share * 100)}%` }}
+          aria-hidden="true"
+        />
+        <Icon size={14} className="miller-item-icon" />
+        <span className="miller-item-name" dir="auto">
+          {row.name}
+        </span>
+        <span className="miller-item-size">{formatBytes(bytes, locale)}</span>
+        {item.expandable ? (
+          <CaretRightIcon size={12} className="miller-item-chevron rtl-flip" />
+        ) : null}
+      </button>
+      {feedback ? (
+        <RowFeedback
+          feedback={feedback}
+          onDismiss={() => onClearFeedback(row.id)}
+        />
+      ) : null}
+    </div>
+  );
+});
+
 interface MillerColumnProps {
+  columnIndex: number;
   column: Column;
   activeId: number | null;
   selected: ReadonlySet<number> | undefined;
@@ -294,19 +541,24 @@ interface MillerColumnProps {
   locale: string;
   metric: ChartMetric;
   kit: ListKit;
-  actedRows: NodeRow[];
-  onHoverId: (id: number | null) => void;
+  onHoverId?: (id: number | null) => void;
   onFocusItem: (id: number | undefined) => void;
-  onChoose: (item: RowItem, mode: SelectMode) => void;
+  onGrabRow: (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    row: NodeRow,
+  ) => void;
+  onChoose: (columnIndex: number, item: RowItem, mode: SelectMode) => void;
   onActivate: (item: ListItem) => void;
-  onContextRow: (item: RowItem) => void;
+  onContextRow: (columnIndex: number, item: RowItem) => void;
   onKey: (
-    event: ReactKeyboardEvent<HTMLUListElement>,
+    columnIndex: number,
+    event: ReactKeyboardEvent<HTMLDivElement>,
     item: ListItem | undefined,
   ) => void;
 }
 
-function MillerColumn({
+const MillerColumn = memo(function MillerColumn({
+  columnIndex,
   column,
   activeId,
   selected,
@@ -314,21 +566,41 @@ function MillerColumn({
   locale,
   metric,
   kit,
-  actedRows,
   onHoverId,
   onFocusItem,
+  onGrabRow,
   onChoose,
   onActivate,
   onContextRow,
   onKey,
 }: MillerColumnProps) {
   const { t } = useTranslation();
-  const { containerRef, onKeyDown, getItemProps } =
-    useListNavigation<HTMLUListElement>({
+  const { containerRef, onKeyDown, activeIndex, setActiveIndex } =
+    useListNavigation<HTMLDivElement>({
       itemSelector: ITEM_SELECTOR,
       roving: true,
+      count: column.items.length,
+      onActivate: (index) => virtualizer.scrollToIndex(index),
     });
-  const rowCount = column.items.filter((item) => item.kind === "row").length;
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: column.items.length,
+    getScrollElement: () => containerRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    gap: ROW_GAP,
+    paddingStart: 4,
+    paddingEnd: 4,
+    overscan: 6,
+    getItemKey: (index) => column.items[index]?.key ?? index,
+    measureElement: measureRow,
+  });
+
+  const rowCount = useMemo(
+    () => column.items.filter((item) => item.kind === "row").length,
+    [column.items],
+  );
+  const hiddenLabel = t("coverage.hiddenTitle");
 
   return (
     <section className="miller-column" aria-label={column.title}>
@@ -338,8 +610,9 @@ function MillerColumn({
         </span>
         <span className="miller-column-count">{rowCount}</span>
       </header>
-      <ul
+      <div
         className="miller-column-list"
+        role="list"
         ref={containerRef}
         onKeyDown={(event) => {
           onKeyDown(event);
@@ -349,117 +622,76 @@ function MillerColumn({
               ? Number(event.target.dataset.index)
               : Number.NaN;
           onKey(
+            columnIndex,
             event,
             Number.isInteger(index) ? column.items[index] : undefined,
           );
         }}
       >
         {column.items.length === 0 ? (
-          <li className="miller-column-empty">{t("chart.empty")}</li>
+          <div className="miller-column-empty">{t("chart.empty")}</div>
         ) : (
-          column.items.map((item, index) => {
-            const itemProps = getItemProps(index);
-            if (item.kind !== "row") {
-              const label = t("coverage.hiddenTitle");
-              return (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    className="miller-item is-summary is-hidden-space"
-                    data-index={index}
-                    data-name={label}
-                    onClick={() => onActivate(item)}
-                    {...itemProps}
-                  >
-                    <WarningCircleIcon size={14} className="miller-item-icon" />
-                    <span className="miller-item-name">{label}</span>
-                    <span className="miller-item-size">
-                      {formatBytes(item.bytes, locale)}
-                    </span>
-                  </button>
-                </li>
-              );
-            }
-            const { row, actionable } = item;
-            const bytes = rowBytes(row, metric);
-            const share = percentOf(bytes, column.parentBytes);
-            const isSelected = selected?.has(row.id) ?? false;
-            const Icon = row.is_dir
-              ? FolderIcon
-              : row.kind === "symlink"
-                ? LinkIcon
-                : FileIcon;
-            return (
-              <li key={item.key}>
-                <button
-                  type="button"
-                  className={cn(
-                    "miller-item",
-                    (activeId === row.id || isSelected) && "is-active",
-                    hoveredId === row.id && "is-hovered",
-                    kit.queuedIds.has(row.id) && "is-queued",
-                    kit.carriedIds.has(row.id) && "is-carried",
-                  )}
-                  data-index={index}
-                  data-name={row.name}
-                  aria-pressed={isSelected}
-                  aria-keyshortcuts={
-                    actionable && !kit.readOnly ? "Delete" : undefined
-                  }
-                  onMouseEnter={() => onHoverId(row.id)}
-                  onMouseLeave={() => onHoverId(null)}
-                  onPointerDown={(event) => {
-                    if (!actionable || kit.readOnly) return;
-                    kit.grab(
-                      event,
-                      actedRows.some((acted) => acted.id === row.id)
-                        ? actedRows
-                        : [row],
-                    );
-                  }}
-                  onClick={(event) => {
-                    event.currentTarget.focus({ preventScroll: true });
-                    onChoose(item, selectModeFor(event));
-                  }}
-                  onDoubleClick={() => onActivate(item)}
-                  onContextMenu={() => {
-                    if (actionable) onContextRow(item);
-                  }}
-                  onDragStart={(event) => event.preventDefault()}
-                  {...itemProps}
-                  onFocus={() => {
-                    itemProps.onFocus?.();
-                    onFocusItem(actionable ? row.id : undefined);
-                  }}
-                >
-                  <span
-                    className="miller-item-bar"
-                    style={{ inlineSize: `${Math.max(2, share * 100)}%` }}
-                    aria-hidden="true"
+          <div
+            className="miller-column-body"
+            style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
+          >
+            {virtualizer.getVirtualItems().map((vRow) => {
+              const item = column.items[vRow.index];
+              if (!item) return null;
+              const tabIndex = vRow.index === activeIndex ? 0 : -1;
+              if (item.kind !== "row") {
+                return (
+                  <MillerHiddenRow
+                    key={item.key}
+                    item={item}
+                    index={vRow.index}
+                    start={vRow.start}
+                    tabIndex={tabIndex}
+                    locale={locale}
+                    label={hiddenLabel}
+                    onActivate={onActivate}
+                    onFocusIndex={setActiveIndex}
+                    onFocusItem={onFocusItem}
                   />
-                  <Icon size={14} className="miller-item-icon" />
-                  <span className="miller-item-name" dir="auto">
-                    {row.name}
-                  </span>
-                  <span className="miller-item-size">
-                    {formatBytes(bytes, locale)}
-                  </span>
-                  {item.expandable ? (
-                    <CaretRightIcon
-                      size={12}
-                      className="miller-item-chevron rtl-flip"
-                    />
-                  ) : null}
-                </button>
-                <RowFeedback
-                  feedback={kit.feedback.get(row.id) ?? null}
-                  onDismiss={() => kit.clearRowFeedback(row.id)}
+                );
+              }
+              const { row } = item;
+              const rowFeedback = kit.feedback.get(row.id) ?? null;
+              return (
+                <MillerRow
+                  key={item.key}
+                  columnIndex={columnIndex}
+                  item={item}
+                  index={vRow.index}
+                  start={vRow.start}
+                  tabIndex={tabIndex}
+                  parentBytes={column.parentBytes}
+                  metric={metric}
+                  locale={locale}
+                  isActive={activeId === row.id}
+                  isSelected={selected?.has(row.id) ?? false}
+                  isHovered={hoveredId === row.id}
+                  isQueued={kit.queuedIds.has(row.id)}
+                  isCarried={kit.carriedIds.has(row.id)}
+                  readOnly={kit.readOnly}
+                  feedback={rowFeedback}
+                  measureRef={
+                    rowFeedback ? virtualizer.measureElement : undefined
+                  }
+                  onHoverId={onHoverId}
+                  onFocusIndex={setActiveIndex}
+                  onFocusItem={onFocusItem}
+                  onGrabRow={onGrabRow}
+                  onChoose={onChoose}
+                  onActivate={onActivate}
+                  onContextRow={onContextRow}
+                  onClearFeedback={kit.clearRowFeedback}
                 />
-              </li>
-            );
-          })
+              );
+            })}
+          </div>
         )}
-      </ul>
+      </div>
     </section>
   );
-}
+});

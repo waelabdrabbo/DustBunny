@@ -1,9 +1,13 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import RowFeedback from "@/components/RowFeedback";
@@ -16,13 +20,14 @@ import {
 } from "@phosphor-icons/react";
 import { DisclosureChevron } from "@/components/Disclosure";
 import { useListNavigation } from "@/hooks/useListNavigation";
+import type { FeedbackItem } from "@/lib/feedback";
 import { HIDDEN_NODE_ID } from "@/lib/hidden";
 import {
   cn,
   formatBytes,
   formatCount,
   formatPercent,
-  formatRelative,
+  formatRelativeEpoch,
   percentOf,
 } from "@/lib/format";
 import { matchesModifier } from "@/lib/platform";
@@ -43,6 +48,9 @@ import {
 import type { ListKit } from "./ScanListView";
 import { layoutRow, rowBytes } from "./useRowActions";
 
+type RowItem = ListItem & { kind: "row" };
+type HiddenItem = ListItem & { kind: "hidden" };
+
 interface FlatItem {
   item: ListItem;
   depth: number;
@@ -54,8 +62,8 @@ export interface ScanTableViewProps {
   metric: ChartMetric;
   locale: string;
   filterActive: boolean;
-  hoveredId: number | null;
-  onHoverId: (id: number | null) => void;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
   onSelectionIdsChange: (ids: number[]) => void;
   onFocus: (id: number) => void;
   kit: ListKit;
@@ -64,6 +72,247 @@ export interface ScanTableViewProps {
 }
 
 const ROW_SELECTOR = ".pro-table-row";
+const ROW_HEIGHT = 36;
+
+function measureRow(element: Element, entry: ResizeObserverEntry | undefined) {
+  const box = entry?.borderBoxSize?.[0];
+  const size = box ? box.blockSize : element.getBoundingClientRect().height;
+  return size ? Math.round(size) : ROW_HEIGHT;
+}
+
+interface HiddenTableRowProps {
+  item: HiddenItem;
+  index: number;
+  depth: number;
+  start: number;
+  tabIndex: number;
+  rootTotal: number;
+  locale: string;
+  hasExpandable: boolean;
+  label: string;
+  onActivate: (item: ListItem) => void;
+  onFocusIndex: (index: number) => void;
+}
+
+const HiddenTableRow = memo(function HiddenTableRow({
+  item,
+  index,
+  depth,
+  start,
+  tabIndex,
+  rootTotal,
+  locale,
+  hasExpandable,
+  label,
+  onActivate,
+  onFocusIndex,
+}: HiddenTableRowProps) {
+  const indent =
+    depth > 0 ? { paddingInlineStart: `${depth * 18}px` } : undefined;
+  return (
+    <div
+      role="row"
+      aria-level={depth + 1}
+      data-index={index}
+      data-name={label}
+      tabIndex={tabIndex}
+      className="pro-table-row is-summary is-hidden-space"
+      style={{ transform: `translateY(${start}px)` }}
+      onClick={() => onActivate(item)}
+      onFocus={() => onFocusIndex(index)}
+    >
+      <div className="pro-table-cell is-name" style={indent}>
+        {hasExpandable ? (
+          <span className="pro-table-twist-spacer" aria-hidden="true" />
+        ) : null}
+        <WarningCircleIcon size={14} className="pro-table-icon" />
+        <span className="pro-table-name">{label}</span>
+      </div>
+      <div className="pro-table-cell is-size">
+        <strong>{formatBytes(item.bytes, locale)}</strong>
+      </div>
+      <div className="pro-table-cell is-share">
+        {formatPercent(percentOf(item.bytes, rootTotal), locale)}
+      </div>
+      <div className="pro-table-cell is-items" />
+      <div className="pro-table-cell is-mtime" />
+    </div>
+  );
+});
+
+interface TableRowProps {
+  item: RowItem;
+  index: number;
+  depth: number;
+  start: number;
+  tabIndex: number;
+  metric: ChartMetric;
+  rootTotal: number;
+  locale: string;
+  showLocation: boolean;
+  hasExpandable: boolean;
+  isExpanded: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isQueued: boolean;
+  isCarried: boolean;
+  readOnly: boolean;
+  feedback: FeedbackItem | null;
+  measureRef?: (node: Element | null) => void;
+  collapseLabel: string;
+  expandLabel: string;
+  onHoverId?: (id: number | null) => void;
+  onToggleOpen: (item: RowItem, open: boolean) => void;
+  onRowPointerDown: (
+    event: ReactPointerEvent<HTMLDivElement>,
+    row: NodeRow,
+    actionable: boolean,
+  ) => void;
+  onRowClick: (
+    event: ReactMouseEvent<HTMLDivElement>,
+    row: NodeRow,
+    actionable: boolean,
+  ) => void;
+  onActivate: (item: ListItem) => void;
+  onRowContextMenu: (
+    row: NodeRow,
+    actionable: boolean,
+    isSelected: boolean,
+  ) => void;
+  onFocusIndex: (index: number) => void;
+  onClearFeedback: (id: number) => void;
+}
+
+const TableRow = memo(function TableRow({
+  item,
+  index,
+  depth,
+  start,
+  tabIndex,
+  metric,
+  rootTotal,
+  locale,
+  showLocation,
+  hasExpandable,
+  isExpanded,
+  isSelected,
+  isHovered,
+  isQueued,
+  isCarried,
+  readOnly,
+  feedback,
+  measureRef,
+  collapseLabel,
+  expandLabel,
+  onHoverId,
+  onToggleOpen,
+  onRowPointerDown,
+  onRowClick,
+  onActivate,
+  onRowContextMenu,
+  onFocusIndex,
+  onClearFeedback,
+}: TableRowProps) {
+  const { row, expandable, actionable } = item;
+  const bytes = rowBytes(row, metric);
+  const share = percentOf(bytes, rootTotal);
+  const indent =
+    depth > 0 ? { paddingInlineStart: `${depth * 18}px` } : undefined;
+  const Icon = row.is_dir
+    ? FolderIcon
+    : row.kind === "symlink"
+      ? LinkIcon
+      : FileIcon;
+
+  return (
+    <div
+      role="row"
+      aria-level={depth + 1}
+      aria-expanded={expandable ? isExpanded : undefined}
+      aria-selected={isSelected}
+      aria-keyshortcuts={actionable && !readOnly ? "Delete" : undefined}
+      data-index={index}
+      data-name={row.name}
+      tabIndex={tabIndex}
+      ref={measureRef}
+      className={cn(
+        "pro-table-row",
+        isSelected && "is-selected",
+        isHovered && "is-hovered",
+        isQueued && "is-queued",
+        isCarried && "is-carried",
+      )}
+      style={{ transform: `translateY(${start}px)` }}
+      onMouseEnter={onHoverId ? () => onHoverId(row.id) : undefined}
+      onMouseLeave={onHoverId ? () => onHoverId(null) : undefined}
+      onPointerDown={(event) => onRowPointerDown(event, row, actionable)}
+      onClick={(event) => onRowClick(event, row, actionable)}
+      onDoubleClick={() => onActivate(item)}
+      onContextMenu={() => onRowContextMenu(row, actionable, isSelected)}
+      onDragStart={(event) => event.preventDefault()}
+      onFocus={() => onFocusIndex(index)}
+    >
+      <div className="pro-table-cell is-name" style={indent}>
+        {expandable ? (
+          <button
+            type="button"
+            className="pro-table-twist"
+            tabIndex={-1}
+            aria-label={isExpanded ? collapseLabel : expandLabel}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleOpen(item, !isExpanded);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <DisclosureChevron
+              open={isExpanded}
+              placement="leading"
+              size={12}
+            />
+          </button>
+        ) : hasExpandable ? (
+          <span className="pro-table-twist-spacer" aria-hidden="true" />
+        ) : null}
+        <Icon size={14} className="pro-table-icon" />
+        <span className="pro-table-name" dir="auto">
+          {row.name}
+        </span>
+      </div>
+      {showLocation ? (
+        <div className="pro-table-cell is-location">
+          <span className="pro-table-name" dir="auto">
+            {parentPath(row.path)}
+          </span>
+        </div>
+      ) : null}
+      <div className="pro-table-cell is-size">
+        <span className="pro-table-bar-wrap">
+          <span
+            className="pro-table-bar"
+            style={{ inlineSize: `${Math.max(2, share * 100)}%` }}
+          />
+        </span>
+        <strong>{formatBytes(bytes, locale)}</strong>
+      </div>
+      <div className="pro-table-cell is-share">
+        {formatPercent(share, locale)}
+      </div>
+      <div className="pro-table-cell is-items">
+        {row.is_dir ? formatCount(row.file_count, locale) : "—"}
+      </div>
+      <div className="pro-table-cell is-mtime">
+        {formatRelativeEpoch(row.mtime, locale)}
+      </div>
+      {feedback ? (
+        <RowFeedback
+          feedback={feedback}
+          onDismiss={() => onClearFeedback(row.id)}
+        />
+      ) : null}
+    </div>
+  );
+});
 
 export default function ScanTableView({
   scanId,
@@ -71,7 +320,7 @@ export default function ScanTableView({
   metric,
   locale,
   filterActive,
-  hoveredId,
+  hoveredId = null,
   onHoverId,
   onSelectionIdsChange,
   onFocus,
@@ -138,7 +387,7 @@ export default function ScanTableView({
   );
 
   const rowsById = useMemo(() => {
-    const map = new Map<number, ListItem & { kind: "row" }>();
+    const map = new Map<number, RowItem>();
     for (const { item } of flat) {
       if (item.kind === "row") map.set(item.row.id, item);
     }
@@ -157,7 +406,7 @@ export default function ScanTableView({
     onSelectionIdsChange,
   );
 
-  const { containerRef, onKeyDown, getItemProps, activeIndex } =
+  const { containerRef, onKeyDown, activeIndex, setActiveIndex } =
     useListNavigation<HTMLDivElement>({
       itemSelector: ROW_SELECTOR,
       roving: true,
@@ -169,8 +418,10 @@ export default function ScanTableView({
   const virtualizer = useVirtualizer({
     count: flat.length,
     getScrollElement: () => containerRef.current,
-    estimateSize: () => 36,
-    overscan: 12,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 6,
+    getItemKey: (index) => flat[index]?.item.key ?? index,
+    measureElement: measureRow,
   });
 
   const focused = flat[Math.min(activeIndex, flat.length - 1)]?.item;
@@ -183,13 +434,17 @@ export default function ScanTableView({
         .filter((row): row is NodeRow => Boolean(row)),
     [focusedRowId, order, rowsById, selection],
   );
-  const { setActed } = kit;
+  const actedRowsRef = useRef(actedRows);
+  useEffect(() => {
+    actedRowsRef.current = actedRows;
+  }, [actedRows]);
+  const { setActed, actions, readOnly, grab, menuFor, clearRowFeedback } = kit;
   useEffect(() => {
     setActed(() => actedRows);
   }, [actedRows, setActed]);
 
   const setOpen = useCallback(
-    (item: ListItem & { kind: "row" }, open: boolean) => {
+    (item: RowItem, open: boolean) => {
       if (open) load(item.row.id);
       setExpanded((prev) => {
         if (prev.has(item.row.id) === open) return prev;
@@ -202,11 +457,50 @@ export default function ScanTableView({
     [load],
   );
 
-  const activate = (item: ListItem) => {
-    if (item.kind === "hidden") onFocus(HIDDEN_NODE_ID);
-    else if (item.actionable) kit.actions.activate(item.row);
-    else onFocus(item.row.id);
-  };
+  const activate = useCallback(
+    (item: ListItem) => {
+      if (item.kind === "hidden") onFocus(HIDDEN_NODE_ID);
+      else if (item.actionable) actions.activate(item.row);
+      else onFocus(item.row.id);
+    },
+    [actions, onFocus],
+  );
+
+  const onRowPointerDown = useCallback(
+    (
+      event: ReactPointerEvent<HTMLDivElement>,
+      row: NodeRow,
+      actionable: boolean,
+    ) => {
+      if (!actionable || readOnly) return;
+      const current = actedRowsRef.current;
+      grab(
+        event,
+        current.some((acted) => acted.id === row.id) ? current : [row],
+      );
+    },
+    [grab, readOnly],
+  );
+
+  const onRowClick = useCallback(
+    (
+      event: ReactMouseEvent<HTMLDivElement>,
+      row: NodeRow,
+      actionable: boolean,
+    ) => {
+      if (actionable) select(row.id, selectModeFor(event));
+    },
+    [select],
+  );
+
+  const onRowContextMenu = useCallback(
+    (row: NodeRow, actionable: boolean, isSelected: boolean) => {
+      if (!actionable) return;
+      if (!isSelected) select(row.id, "replace");
+      menuFor(row, isSelected ? actedRowsRef.current : [row]);
+    },
+    [menuFor, select],
+  );
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     onKeyDown(event);
@@ -254,6 +548,10 @@ export default function ScanTableView({
     sort.field === field ? (sort.desc ? " ↓" : " ↑") : "";
   const ariaSort = (field: ListSortField) =>
     sort.field === field ? (sort.desc ? "descending" : "ascending") : "none";
+  const hiddenLabel = t("coverage.hiddenTitle");
+  const collapseLabel = t("common.collapse");
+  const expandLabel = t("common.expand");
+  const showLocation = Boolean(matches);
 
   return (
     <div
@@ -322,171 +620,67 @@ export default function ScanTableView({
           style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
         >
           {virtualizer.getVirtualItems().map((vRow) => {
-            const { item, depth } = flat[vRow.index]!;
-            const itemProps = getItemProps(vRow.index);
-            const indent =
-              depth > 0 ? { paddingInlineStart: `${depth * 18}px` } : undefined;
-            const position = { transform: `translateY(${vRow.start}px)` };
+            const entry = flat[vRow.index];
+            if (!entry) return null;
+            const { item, depth } = entry;
+            const tabIndex = vRow.index === activeIndex ? 0 : -1;
 
             if (item.kind !== "row") {
-              const label = t("coverage.hiddenTitle");
               return (
-                <div
+                <HiddenTableRow
                   key={item.key}
-                  role="row"
-                  aria-level={depth + 1}
-                  data-index={vRow.index}
-                  data-name={label}
-                  ref={virtualizer.measureElement}
-                  className="pro-table-row is-summary is-hidden-space"
-                  style={position}
-                  onClick={() => activate(item)}
-                  {...itemProps}
-                >
-                  <div className="pro-table-cell is-name" style={indent}>
-                    {hasExpandable ? (
-                      <span
-                        className="pro-table-twist-spacer"
-                        aria-hidden="true"
-                      />
-                    ) : null}
-                    <WarningCircleIcon size={14} className="pro-table-icon" />
-                    <span className="pro-table-name">{label}</span>
-                  </div>
-                  <div className="pro-table-cell is-size">
-                    <strong>{formatBytes(item.bytes, locale)}</strong>
-                  </div>
-                  <div className="pro-table-cell is-share">
-                    {formatPercent(percentOf(item.bytes, rootTotal), locale)}
-                  </div>
-                  <div className="pro-table-cell is-items" />
-                  <div className="pro-table-cell is-mtime" />
-                </div>
+                  item={item}
+                  index={vRow.index}
+                  depth={depth}
+                  start={vRow.start}
+                  tabIndex={tabIndex}
+                  rootTotal={rootTotal}
+                  locale={locale}
+                  hasExpandable={hasExpandable}
+                  label={hiddenLabel}
+                  onActivate={activate}
+                  onFocusIndex={setActiveIndex}
+                />
               );
             }
 
-            const { row, expandable, actionable } = item;
-            const bytes = rowBytes(row, metric);
-            const share = percentOf(bytes, rootTotal);
-            const isExpanded = expandable && expanded.has(row.id);
-            const isSelected = selected.has(row.id);
-            const Icon = row.is_dir
-              ? FolderIcon
-              : row.kind === "symlink"
-                ? LinkIcon
-                : FileIcon;
+            const { row, expandable } = item;
+            const rowFeedback = kit.feedback.get(row.id) ?? null;
 
             return (
-              <div
+              <TableRow
                 key={item.key}
-                role="row"
-                aria-level={depth + 1}
-                aria-expanded={expandable ? isExpanded : undefined}
-                aria-selected={isSelected}
-                aria-keyshortcuts={
-                  actionable && !kit.readOnly ? "Delete" : undefined
+                item={item}
+                index={vRow.index}
+                depth={depth}
+                start={vRow.start}
+                tabIndex={tabIndex}
+                metric={metric}
+                rootTotal={rootTotal}
+                locale={locale}
+                showLocation={showLocation}
+                hasExpandable={hasExpandable}
+                isExpanded={expandable && expanded.has(row.id)}
+                isSelected={selected.has(row.id)}
+                isHovered={hoveredId === row.id}
+                isQueued={kit.queuedIds.has(row.id)}
+                isCarried={kit.carriedIds.has(row.id)}
+                readOnly={readOnly}
+                feedback={rowFeedback}
+                measureRef={
+                  rowFeedback ? virtualizer.measureElement : undefined
                 }
-                data-index={vRow.index}
-                data-name={row.name}
-                ref={virtualizer.measureElement}
-                className={cn(
-                  "pro-table-row",
-                  isSelected && "is-selected",
-                  hoveredId === row.id && "is-hovered",
-                  kit.queuedIds.has(row.id) && "is-queued",
-                  kit.carriedIds.has(row.id) && "is-carried",
-                )}
-                style={position}
-                onMouseEnter={() => onHoverId(row.id)}
-                onMouseLeave={() => onHoverId(null)}
-                onPointerDown={(event) => {
-                  if (!actionable || kit.readOnly) return;
-                  kit.grab(
-                    event,
-                    actedRows.some((acted) => acted.id === row.id)
-                      ? actedRows
-                      : [row],
-                  );
-                }}
-                onClick={(event) => {
-                  if (actionable) select(row.id, selectModeFor(event));
-                }}
-                onDoubleClick={() => activate(item)}
-                onContextMenu={() => {
-                  if (!actionable) return;
-                  if (!isSelected) select(row.id, "replace");
-                  kit.menuFor(row, isSelected ? actedRows : [row]);
-                }}
-                onDragStart={(event) => event.preventDefault()}
-                {...itemProps}
-              >
-                <div className="pro-table-cell is-name" style={indent}>
-                  {expandable ? (
-                    <button
-                      type="button"
-                      className="pro-table-twist"
-                      tabIndex={-1}
-                      aria-label={
-                        isExpanded ? t("common.collapse") : t("common.expand")
-                      }
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setOpen(item, !isExpanded);
-                      }}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                    >
-                      <DisclosureChevron
-                        open={isExpanded}
-                        placement="leading"
-                        size={12}
-                      />
-                    </button>
-                  ) : hasExpandable ? (
-                    <span
-                      className="pro-table-twist-spacer"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  <Icon size={14} className="pro-table-icon" />
-                  <span className="pro-table-name" dir="auto">
-                    {row.name}
-                  </span>
-                </div>
-                {matches ? (
-                  <div className="pro-table-cell is-location">
-                    <span className="pro-table-name" dir="auto">
-                      {parentPath(row.path)}
-                    </span>
-                  </div>
-                ) : null}
-                <div className="pro-table-cell is-size">
-                  <span className="pro-table-bar-wrap">
-                    <span
-                      className="pro-table-bar"
-                      style={{ inlineSize: `${Math.max(2, share * 100)}%` }}
-                    />
-                  </span>
-                  <strong>{formatBytes(bytes, locale)}</strong>
-                </div>
-                <div className="pro-table-cell is-share">
-                  {formatPercent(share, locale)}
-                </div>
-                <div className="pro-table-cell is-items">
-                  {row.is_dir ? formatCount(row.file_count, locale) : "—"}
-                </div>
-                <div className="pro-table-cell is-mtime">
-                  {row.mtime > 0
-                    ? formatRelative(
-                        new Date(row.mtime * 1000).toISOString(),
-                        locale,
-                      )
-                    : "—"}
-                </div>
-                <RowFeedback
-                  feedback={kit.feedback.get(row.id) ?? null}
-                  onDismiss={() => kit.clearRowFeedback(row.id)}
-                />
-              </div>
+                collapseLabel={collapseLabel}
+                expandLabel={expandLabel}
+                onHoverId={onHoverId}
+                onToggleOpen={setOpen}
+                onRowPointerDown={onRowPointerDown}
+                onRowClick={onRowClick}
+                onActivate={activate}
+                onRowContextMenu={onRowContextMenu}
+                onFocusIndex={setActiveIndex}
+                onClearFeedback={clearRowFeedback}
+              />
             );
           })}
         </div>

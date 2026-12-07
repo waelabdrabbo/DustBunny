@@ -53,6 +53,96 @@ fn apply_material<R: Runtime>(_window: &WebviewWindow<R>) -> &'static str {
     "none"
 }
 
+#[cfg(target_os = "macos")]
+pub fn unlock_high_refresh_rate<R: Runtime>(window: &WebviewWindow<R>) {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, sel};
+    use objc2_foundation::NSString;
+
+    const FEATURE_KEY: &str = "PreferPageRenderingUpdatesNear60FPSEnabled";
+
+    unsafe fn disable_feature(
+        prefs: *mut AnyObject,
+        prefs_cls: &AnyClass,
+        list_sel: objc2::runtime::Sel,
+        experimental: bool,
+    ) -> bool {
+        let cls_responds: bool = unsafe { msg_send![prefs_cls, respondsToSelector: list_sel] };
+        let set_sel = if experimental {
+            sel!(_setEnabled:forExperimentalFeature:)
+        } else {
+            sel!(_setEnabled:forFeature:)
+        };
+        let prefs_responds: bool = unsafe { msg_send![prefs, respondsToSelector: set_sel] };
+        if !cls_responds || !prefs_responds {
+            return false;
+        }
+
+        let features: *mut AnyObject = if experimental {
+            unsafe { msg_send![prefs_cls, _experimentalFeatures] }
+        } else {
+            unsafe { msg_send![prefs_cls, _features] }
+        };
+        if features.is_null() {
+            return false;
+        }
+
+        let target = NSString::from_str(FEATURE_KEY);
+        let count: usize = unsafe { msg_send![features, count] };
+        for index in 0..count {
+            let feature: *mut AnyObject = unsafe { msg_send![features, objectAtIndex: index] };
+            if feature.is_null() {
+                continue;
+            }
+            let has_key: bool = unsafe { msg_send![feature, respondsToSelector: sel!(key)] };
+            if !has_key {
+                continue;
+            }
+            let key: *mut AnyObject = unsafe { msg_send![feature, key] };
+            if key.is_null() {
+                continue;
+            }
+            let matches: bool = unsafe { msg_send![key, isEqualToString: &*target] };
+            if matches {
+                if experimental {
+                    let _: () = unsafe {
+                        msg_send![prefs, _setEnabled: false, forExperimentalFeature: feature]
+                    };
+                } else {
+                    let _: () =
+                        unsafe { msg_send![prefs, _setEnabled: false, forFeature: feature] };
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    let _ = window.with_webview(|webview| unsafe {
+        let wk_webview = webview.inner().cast::<AnyObject>();
+        if wk_webview.is_null() {
+            return;
+        }
+        let config: *mut AnyObject = msg_send![wk_webview, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let Some(prefs_cls) = AnyClass::get(c"WKPreferences") else {
+            return;
+        };
+        if !disable_feature(prefs, prefs_cls, sel!(_features), false) {
+            let _ = disable_feature(prefs, prefs_cls, sel!(_experimentalFeatures), true);
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn unlock_high_refresh_rate<R: Runtime>(_window: &WebviewWindow<R>) {}
+
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -67,6 +157,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         restore_geometry(&window, &dir);
     }
     apply_theme(&window, theme);
+    unlock_high_refresh_rate(&window);
     let _ = MATERIAL.set(apply_material(&window));
 }
 

@@ -1870,8 +1870,6 @@ export default function ScanPage() {
                     locale={locale}
                     readOnly={remote || readOnlyVolume}
                     filterActive={Boolean(filteredChart?.active)}
-                    hoveredId={hoveredNodeId}
-                    onHoverId={setHoveredNodeId}
                     onSelectionIdsChange={setSelectedIds}
                     onFocus={focusChartNode}
                     sort={listSort.sort}

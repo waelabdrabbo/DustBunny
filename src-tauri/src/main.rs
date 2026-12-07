@@ -17,6 +17,8 @@ mod state;
 mod trash_watch;
 mod tray;
 mod volumes;
+#[cfg(target_os = "macos")]
+mod wheel_device;
 mod window_chrome;
 
 use state::AppState;
@@ -137,6 +139,8 @@ fn main() {
             }
             #[cfg(all(target_os = "macos", debug_assertions))]
             app_icon::install();
+            #[cfg(target_os = "macos")]
+            wheel_device::install(app.handle());
             window_chrome::init(app.handle());
             volumes::start(app.handle().clone());
             index_live::start_on_launch(app.handle().clone());

@@ -64,8 +64,8 @@ interface Props {
   locale: string;
   readOnly: boolean;
   filterActive: boolean;
-  hoveredId: number | null;
-  onHoverId: (id: number | null) => void;
+  hoveredId?: number | null;
+  onHoverId?: (id: number | null) => void;
   onSelectionIdsChange: (ids: number[]) => void;
   onFocus: (id: number) => void;
   sort: ListSort;
@@ -199,21 +199,38 @@ export default function ScanListView({
     pendingMenu.current = false;
   };
 
-  const kit: ListKit = {
-    actions,
-    readOnly,
-    queuedIds,
-    carriedIds: carry.carriedIds,
-    queue,
-    grab: carry.grab,
-    menuFor,
-    setActed,
-    sort,
-    toggleSort: onToggleSort,
-    complete,
-    feedback: rowFeedback.items,
-    clearRowFeedback: rowFeedback.clear,
-  };
+  const kit = useMemo<ListKit>(
+    () => ({
+      actions,
+      readOnly,
+      queuedIds,
+      carriedIds: carry.carriedIds,
+      queue,
+      grab: carry.grab,
+      menuFor,
+      setActed,
+      sort,
+      toggleSort: onToggleSort,
+      complete,
+      feedback: rowFeedback.items,
+      clearRowFeedback: rowFeedback.clear,
+    }),
+    [
+      actions,
+      carry.carriedIds,
+      carry.grab,
+      complete,
+      menuFor,
+      onToggleSort,
+      queue,
+      queuedIds,
+      readOnly,
+      rowFeedback.clear,
+      rowFeedback.items,
+      setActed,
+      sort,
+    ],
+  );
 
   return (
     <>

@@ -84,6 +84,11 @@ export class SunburstAnimator {
     return this.output;
   }
 
+  /** Number of leading entries in `drawn` that are fading out underneath. */
+  get fadingCount(): number {
+    return this.fading.length;
+  }
+
   /** The wedge drawn for `key`, whether it is live or still fading. */
   wedgeForKey(key: string): SunburstAnimatedWedge | undefined {
     return (

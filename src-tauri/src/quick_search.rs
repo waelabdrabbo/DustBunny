@@ -276,6 +276,7 @@ mod macos {
             .skip_taskbar(true)
             .build()?;
         hide_window_buttons(&window);
+        crate::window_chrome::unlock_high_refresh_rate(&window);
 
         let panel = window.to_panel::<QuickSearchPanel>()?;
         panel

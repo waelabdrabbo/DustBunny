@@ -219,22 +219,28 @@ export function useFolderPages(
     [ids, rootId],
   );
   const sortKey = metric === "logical" ? "size" : "allocated";
-  const results = useQueries({
-    queries: loaded.map((id) => ({
-      queryKey: ["children", scanId, id, sortKey, "all"],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        listAll(scanId, id, sortKey, signal),
-      staleTime: 3_000,
-    })),
-  });
-  const pages = useMemo(() => {
-    const map = new Map<number, FolderPage>();
-    loaded.forEach((id, index) => {
-      const rows = results[index]?.data;
-      if (rows) map.set(id, { rows });
-    });
-    return map;
-  }, [loaded, results]);
+  const queries = useMemo(
+    () =>
+      loaded.map((id) => ({
+        queryKey: ["children", scanId, id, sortKey, "all"] as const,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          listAll(scanId, id, sortKey, signal),
+        staleTime: 3_000,
+      })),
+    [loaded, scanId, sortKey],
+  );
+  const combine = useCallback(
+    (results: readonly { data?: NodeRow[] }[]) => {
+      const map = new Map<number, FolderPage>();
+      loaded.forEach((id, index) => {
+        const rows = results[index]?.data;
+        if (rows) map.set(id, { rows });
+      });
+      return map;
+    },
+    [loaded],
+  );
+  const pages = useQueries({ queries, combine });
   const load = useCallback((id: number) => {
     if (id < 0) return;
     setIds((current) => (current.includes(id) ? current : [...current, id]));

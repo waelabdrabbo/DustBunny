@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -63,6 +63,7 @@ function stubCanvasContext() {
     createPattern: vi.fn(() => ({})),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
+    drawImage: vi.fn(),
     globalAlpha: 1,
     fillStyle: "",
     strokeStyle: "",
@@ -194,6 +195,60 @@ describe("chart drill animation across container resizes", () => {
     emitResize(600, 524);
     const idleResizeFrames = flushFrames(10);
     expect(idleResizeFrames).toBe(0);
+  });
+
+  it("blits the cached settled Sunburst bitmap on hover without rebuilding conic gradients", () => {
+    const { root } = makeFixture();
+    const { container } = render(
+      <TooltipPrimitive.Provider>
+        <SunburstCanvas
+          focus={root}
+          metric="allocated"
+          locale="en"
+          theme="dark"
+          onFocus={vi.fn()}
+        />
+      </TooltipPrimitive.Provider>,
+    );
+
+    emitResize(640, 524);
+    flushFrames(240);
+
+    const canvas = container.querySelector("canvas")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 524,
+      width: 640,
+      height: 524,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const ctx = canvas.getContext("2d") as unknown as {
+      createConicGradient: ReturnType<typeof vi.fn>;
+      drawImage: ReturnType<typeof vi.fn>;
+    };
+    ctx.createConicGradient.mockClear();
+    ctx.drawImage.mockClear();
+
+    // Move across the right (Applications) and left (Users) slices.
+    fireEvent.pointerMove(canvas, { clientX: 430, clientY: 262 });
+    flushFrames(5);
+    expect(container.querySelector(".chart-tooltip strong")?.textContent).toBe(
+      "Applications",
+    );
+
+    fireEvent.pointerMove(canvas, { clientX: 210, clientY: 262 });
+    flushFrames(5);
+    expect(container.querySelector(".chart-tooltip strong")?.textContent).toBe(
+      "Users",
+    );
+
+    expect(ctx.createConicGradient).not.toHaveBeenCalled();
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
   });
 
   it("keeps TreemapCanvas animating when container resizes right after drilling between levels 1 and 2", () => {

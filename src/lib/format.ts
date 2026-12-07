@@ -145,7 +145,15 @@ export function formatRelative(
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+  return formatRelativeEpoch(date.getTime() / 1000, locale);
+}
+
+export function formatRelativeEpoch(
+  epochSeconds: number,
+  locale = "en",
+): string {
+  if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) return "—";
+  const diffSeconds = Math.round(epochSeconds - Date.now() / 1000);
   const rtf = relativeFormat(locale);
   const abs = Math.abs(diffSeconds);
   if (abs < 60) return rtf.format(diffSeconds, "second");

@@ -10,12 +10,14 @@ import AppErrorBoundary from "./app/AppErrorBoundary";
 import QuickSearchPanel from "./features/search/QuickSearchPanel";
 import installInputModality from "./lib/inputModality";
 import installScrollEdges from "./lib/scrollEdges";
+import installSmoothScroll from "./lib/smoothScroll";
 import { installWebviewGuards } from "./lib/webviewGuards";
 import "./i18n";
 
 installWebviewGuards();
 installInputModality();
 installScrollEdges();
+installSmoothScroll();
 
 const queryClient = new QueryClient({
   defaultOptions: {
