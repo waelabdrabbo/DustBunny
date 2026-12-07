@@ -564,6 +564,7 @@ export const api = {
   quickSearchHide: () => invoke<void>("quick_search_hide"),
   quickSearchFit: (height: number) =>
     invoke<void>("quick_search_fit", { height }),
+  quickSearchReveal: () => invoke<void>("quick_search_reveal"),
   quickSearchHandoff: (
     handoff: import("@/features/search/searchHost").SearchHandoff,
   ) => invoke<void>("quick_search_handoff", { handoff }),

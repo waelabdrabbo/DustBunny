@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,7 +31,7 @@ import { scanShare, useSteadyShare } from "@/lib/progress";
 import { useSearchHost } from "./searchHost";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isSupersededError } from "@/lib/errors";
 import {
   cn,
   formatBytes,
@@ -63,6 +70,7 @@ import type {
   HistoryEntry,
   IndexStatus,
   SearchHit,
+  SearchResponse,
   SearchSource,
 } from "@/lib/types";
 
@@ -96,8 +104,9 @@ function useDebounced<T>(value: T, delay: number): T {
 
 export default function SearchOverlay() {
   const open = useAppStore((state) => state.searchOpen);
-  const { present } = usePresence(open);
-  if (!present) return null;
+  const host = useSearchHost();
+  const { present } = usePresence(open, host.panel ? 0 : 180);
+  if (host.panel ? !open : !present) return null;
   return <SearchOverlayContent open={open} />;
 }
 
@@ -318,20 +327,59 @@ function SearchOverlayContent({ open }: { open: boolean }) {
     !isCommandMode && debounced.length >= 2 && sourceAvailable;
   const enabled = open && queryActive;
 
+  const searchSourceId = source === "scan" ? scanId : "index";
+  const searchKey = `${source}:${searchSourceId ?? ""}:${searchQuery}`;
+  const latestSearchKeyRef = useRef(searchKey);
+  useLayoutEffect(() => {
+    latestSearchKeyRef.current = searchKey;
+  }, [searchKey]);
+
   const search = useQuery({
-    queryKey: [
-      "search",
-      source,
-      source === "scan" ? scanId : "index",
-      searchQuery,
-    ],
-    queryFn: () =>
-      source === "scan"
-        ? api.searchScan(scanId!, searchQuery, 80)
-        : api.indexSearch(searchQuery, 80),
+    queryKey: ["search", source, searchSourceId, searchQuery],
+    queryFn: async ({ queryKey }) => {
+      const run = () =>
+        source === "scan"
+          ? api.searchScan(scanId!, searchQuery, 80)
+          : api.indexSearch(searchQuery, 80);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          return await run();
+        } catch (error) {
+          if (!isSupersededError(error)) throw error;
+          if (latestSearchKeyRef.current === searchKey && attempt === 0) {
+            continue;
+          }
+          const cached = queryClient.getQueryData<SearchResponse>(queryKey);
+          if (cached !== undefined) {
+            queueMicrotask(() => {
+              void queryClient.invalidateQueries({
+                queryKey,
+                exact: true,
+                refetchType: "none",
+              });
+            });
+            return cached;
+          }
+          queueMicrotask(() => {
+            if (queryClient.getQueryData(queryKey) === undefined) {
+              queryClient.removeQueries({ queryKey, exact: true });
+            }
+          });
+          throw error;
+        }
+      }
+      return await run();
+    },
     enabled,
+    retry: false,
     staleTime: 10_000,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === source &&
+      previousQuery?.queryKey[2] === searchSourceId
+        ? previousData
+        : undefined,
   });
+  const searchError = search.isError && !isSupersededError(search.error);
 
   const buildIndex = useMutation({
     mutationFn: () => api.indexBuild(),
@@ -511,10 +559,10 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             onChange={setQuery}
             placeholder={
               source === "scan"
-                ? scanId
+                ? scanId || history.isLoading
                   ? t("search.placeholderScan")
                   : t("search.placeholderNoScan")
-                : indexReady
+                : indexReady || index.isLoading
                   ? t("search.placeholderIndex")
                   : t("search.placeholderNoIndex")
             }
@@ -588,7 +636,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           {t("search.description")}
         </Dialog.Description>
 
-        {source === "index" && !indexReady ? (
+        {source === "index" && !indexReady && !index.isLoading ? (
           <div className="index-cta">
             <div className="index-cta-icon">
               <DatabaseIcon size={21} />
@@ -882,7 +930,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           <InlineLoading label={t("search.searching")} layout="row" />
         ) : null}
 
-        {queryActive && search.isError ? (
+        {queryActive && searchError ? (
           <EmptyState
             className="search-empty compact"
             role="alert"
@@ -895,7 +943,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           />
         ) : null}
 
-        {queryActive && search.data ? (
+        {queryActive && !searchError && search.data ? (
           <div
             id="search-results"
             className="search-results"

@@ -234,6 +234,14 @@
   pointer-events: none;
 }
 
+/* ---------- Deferred loading placeholders ---------- */
+
+.skeleton-block,
+.toolbar-skeleton,
+.inline-loading {
+  animation: motion-fade-in var(--motion-fast) var(--ease-standard) 180ms both;
+}
+
 /* ---------- Cleanup sweep illustration ---------- */
 
 @keyframes brand-sweep-float {

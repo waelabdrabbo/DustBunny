@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   ArrowsClockwiseIcon,
@@ -25,7 +25,6 @@ import {
   formatDate,
   formatPercent,
   formatRelative,
-  signedText,
 } from "@/lib/format";
 import { useFeedback } from "@/lib/feedback";
 import { useAppStore } from "@/lib/store";
@@ -52,12 +51,7 @@ import { useRescan } from "@/features/history/useRescan";
 import { useDeleteLocation } from "@/features/history/useDeleteLocation";
 import { useAccessStatus } from "@/features/access/useAccessStatus";
 import { useRemoteScan } from "@/features/connections/useRemoteScan";
-import {
-  isReadOnlyVolumeSummary,
-  isRemoteSummary,
-  rootLabel,
-  sourceLabel,
-} from "@/lib/remote";
+import { isRemoteSummary, rootLabel, sourceLabel } from "@/lib/remote";
 import { useStartScan } from "@/features/scan/useStartScan";
 import AccessNotice from "@/features/access/AccessNotice";
 import ScanSettingsDialog from "@/features/scan/ScanSettingsDialog";
@@ -77,7 +71,6 @@ import StatList, { type Stat } from "@/components/StatList";
 import { StartPanel } from "./HomeHero";
 import "./home.css";
 import type {
-  CleanupScan,
   DiskHealth,
   HistoryEntry,
   ScanSummary,
@@ -114,7 +107,6 @@ type UsageSegment = {
 export default function HomePage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const startupPath = useAppStore((state) => state.startupPath);
   const [launchPath, setLaunchPath] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -146,12 +138,6 @@ export default function HomePage() {
     queryKey: ["runningScans"],
     queryFn: api.scansRunning,
     enabled: isTauri(),
-  });
-  const summary = useQuery({
-    queryKey: ["cleanupSummary"],
-    queryFn: api.cleanupLastSummary,
-    enabled: isTauri(),
-    staleTime: 5 * 60_000,
   });
 
   const access = useAccessStatus();
@@ -185,12 +171,10 @@ export default function HomePage() {
         .slice(0, RECENT_LOCATIONS)
         .map(([, runs]) => ({
           scan: runs[0]!,
-          previous: runs[1],
           runs,
         })),
     [byLocation, volumeKeys],
   );
-  const latestRuns = useMemo(() => byLocation[0]?.[1] ?? [], [byLocation]);
 
   const groups = useMemo(() => groupVolumes(allVolumes), [allVolumes]);
   const healthByDisk = useMemo(() => {
@@ -201,24 +185,6 @@ export default function HomePage() {
     return map;
   }, [disksHealth.data]);
   const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
-  const latest = latestRuns[0] ?? null;
-  const newestCleanup = latest?.available
-    ? queryClient.getQueryData<CleanupScan>(["cleanupScan", latest.id])
-    : undefined;
-  const newestCached =
-    newestCleanup?.categories.reduce(
-      (sum, category) => sum + category.bytes,
-      0,
-    ) ?? 0;
-  const summaryRecord = summary.data ?? null;
-  const latestReadOnly = isReadOnlyVolumeSummary(latest);
-  const newestReclaimable = latestReadOnly
-    ? 0
-    : newestCached > 0
-      ? newestCached
-      : summaryRecord && latest && summaryRecord.scan_id === latest.id
-        ? summaryRecord.bytes
-        : 0;
 
   const homeVolume = useMemo(
     () => allVolumes.find((volume) => volume.is_home) ?? allVolumes[0] ?? null,
@@ -345,7 +311,7 @@ export default function HomePage() {
             ref={recentRef}
             onKeyDown={onRecentKeyDown}
           >
-            {recent.map(({ scan, previous, runs }) => {
+            {recent.map(({ scan, runs }) => {
               const path = scan.roots
                 .map((root) => root.display_path)
                 .join(", ");
@@ -381,10 +347,8 @@ export default function HomePage() {
                 <Fragment key={scan.id}>
                   <RecentRow
                     scan={scan}
-                    previous={previous}
                     locale={locale}
                     volumes={volumes.data}
-                    reclaimable={scan.id === latest?.id ? newestReclaimable : 0}
                     menuItems={menuItems}
                     onOpen={() => openScan(scan)}
                   />
@@ -1150,18 +1114,14 @@ function VolumeRow({
 
 function RecentRow({
   scan,
-  previous,
   locale,
   volumes,
-  reclaimable,
   onOpen,
   menuItems,
 }: {
   scan: HistoryEntry;
-  previous?: HistoryEntry;
   locale: string;
   volumes: readonly VolumeInfo[] | undefined;
-  reclaimable: number;
   onOpen: () => void;
   menuItems: ContextMenuEntry[];
 }) {
@@ -1193,9 +1153,6 @@ function RecentRow({
       ? t("connections.reconnectTitle")
       : t("scan.rescan");
   const live = liveState(scan.live, scan.available);
-  const delta = previous
-    ? scan.totals.allocated - previous.totals.allocated
-    : 0;
 
   return (
     <ContextMenu items={menuItems}>
@@ -1221,27 +1178,6 @@ function RecentRow({
               <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
             ) : null}
             <LiveBadge state={live} />
-            {previous && delta !== 0 ? (
-              <span className={delta > 0 ? "growth" : "shrink"}>
-                {signedText(
-                  delta > 0 ? "+" : "−",
-                  formatBytes(Math.abs(delta), locale),
-                )}{" "}
-                {t("home.changeVsPrevious")}
-              </span>
-            ) : null}
-            {scan.coverage.issue_count > 0 ? (
-              <span className="coverage-warn">
-                {t("scan.errors", { count: scan.coverage.issue_count })}
-              </span>
-            ) : null}
-            {reclaimable > 0 ? (
-              <span>
-                {t("scan.reclaimable", {
-                  size: formatBytes(reclaimable, locale),
-                })}
-              </span>
-            ) : null}
           </span>
         </span>
         <SizeFigure

@@ -295,17 +295,4 @@ describe("HistoryPanel", () => {
     ).toBeInTheDocument();
     expect(feed.compare).not.toHaveBeenCalled();
   });
-
-  it("marks an exact tree diff beside the compared dates", async () => {
-    feed.history = downloadsRuns();
-    renderPanel({ currentId: "run-3" });
-    const compare = feed.compare;
-    feed.compare = vi.fn(async (baseId: string, targetId: string) => ({
-      ...(await compare(baseId, targetId)),
-      exact_tree_diff: true,
-    }));
-
-    const tag = await screen.findByText("Exact tree diff");
-    expect(tag.closest(".history-compare-head")).not.toBeNull();
-  });
 });

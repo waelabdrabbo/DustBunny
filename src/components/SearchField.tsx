@@ -83,6 +83,7 @@ export default function SearchField({
         autoComplete={autoComplete}
         spellCheck={spellCheck}
       />
+      {trailing}
       {value ? (
         <IconButton
           type="button"
@@ -97,7 +98,6 @@ export default function SearchField({
           <XIcon size={13} aria-hidden="true" />
         </IconButton>
       ) : null}
-      {trailing}
     </div>
   );
 }

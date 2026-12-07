@@ -319,6 +319,7 @@ fn main() {
             quick_search::quick_search_state,
             quick_search::quick_search_hide,
             quick_search::quick_search_fit,
+            quick_search::quick_search_reveal,
             quick_search::quick_search_handoff,
             commands::trash_open,
             commands::trash_info,

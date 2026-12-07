@@ -1,3 +1,15 @@
+export function errorCode(error: unknown): string | null {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return null;
+}
+
+export function isSupersededError(error: unknown): boolean {
+  return errorCode(error) === "superseded";
+}
+
 /**
  * A readable message for anything caught from the backend. Tauri rejects with
  * the serialized `{ code, message }` error, so `String(error)` would print

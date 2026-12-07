@@ -66,10 +66,13 @@ describe("SearchField", () => {
 
     const box = screen.getByRole("textbox", { name: "Search" }).parentElement;
     expect(box).toHaveClass("search-field", "is-bar");
-    expect(screen.getByRole("button", { name: "Close" })).toHaveAttribute(
-      "type",
-      "button",
-    );
+    const trailingButton = screen.getByRole("button", { name: "Close" });
+    const clearButton = screen.getByRole("button", { name: "Clear" });
+    expect(trailingButton).toHaveAttribute("type", "button");
+    expect(
+      trailingButton.compareDocumentPosition(clearButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("hands the caller the same input ref it focuses", () => {

@@ -7,7 +7,8 @@
 use crate::commands::{ApiError, ApiResult};
 use serde::Serialize;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
 
 #[cfg(target_os = "macos")]
@@ -30,6 +31,7 @@ const MAX_HEIGHT: f64 = 640.0;
 
 static LAUNCHED_FOR_PANEL: AtomicBool = AtomicBool::new(false);
 static SHOWN: AtomicBool = AtomicBool::new(false);
+static SHOW_GEN: AtomicU64 = AtomicU64::new(0);
 static MAX: Mutex<f64> = Mutex::new(MAX_HEIGHT);
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -100,10 +102,26 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
     if let Ok(mut slot) = MAX.lock() {
         *slot = max;
     }
-    SHOWN.store(true, Ordering::SeqCst);
-    if let Err(err) = native::show(app, position, max) {
+    let was_shown = SHOWN.swap(true, Ordering::SeqCst);
+    let generation = SHOW_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    if let Err(err) = native::show(app, position, max, !was_shown) {
         SHOWN.store(false, Ordering::SeqCst);
         return Err(err);
+    }
+    if !was_shown {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            if SHOWN.load(Ordering::SeqCst) && SHOW_GEN.load(Ordering::SeqCst) == generation {
+                let reveal_handle = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if SHOWN.load(Ordering::SeqCst) && SHOW_GEN.load(Ordering::SeqCst) == generation
+                    {
+                        native::reveal(&reveal_handle);
+                    }
+                });
+            }
+        });
     }
     let _ = app.emit_to(
         LABEL,
@@ -117,6 +135,7 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn hide(app: &AppHandle) {
+    SHOW_GEN.fetch_add(1, Ordering::SeqCst);
     if !SHOWN.swap(false, Ordering::SeqCst) {
         return;
     }
@@ -140,6 +159,19 @@ pub fn request_toggle(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Err(err) = toggle(&handle) {
+            tracing::warn!(?err, "cannot show the quick search panel");
+            focus_main(&handle);
+            let _ = handle.emit("open-global-search", ());
+        }
+    });
+}
+
+/// Shows the panel from any thread without hiding it when it is already up;
+/// without a panel the main window opens its own search instead.
+pub fn request_show(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(err) = show(&handle) {
             tracing::warn!(?err, "cannot show the quick search panel");
             focus_main(&handle);
             let _ = handle.emit("open-global-search", ());
@@ -183,6 +215,13 @@ pub fn quick_search_hide(app: AppHandle) {
 #[tauri::command]
 pub fn quick_search_fit(app: AppHandle, height: f64) {
     native::set_height(&app, height.clamp(MIN_HEIGHT, max_height()));
+}
+
+#[tauri::command]
+pub fn quick_search_reveal(app: AppHandle) {
+    if SHOWN.load(Ordering::SeqCst) {
+        native::reveal(&app);
+    }
 }
 
 #[tauri::command]
@@ -317,10 +356,23 @@ mod macos {
         }
     }
 
+    fn set_alpha(app: &AppHandle, alpha: f64) {
+        if let Some(panel) = panel(app) {
+            unsafe {
+                let _: () = msg_send![panel.as_panel(), setAlphaValue: alpha];
+            }
+        }
+    }
+
+    pub fn reveal(app: &AppHandle) {
+        set_alpha(app, 1.0);
+    }
+
     pub fn show(
         app: &AppHandle,
         position: Option<PhysicalPosition<i32>>,
         max: f64,
+        hidden_until_ready: bool,
     ) -> tauri::Result<()> {
         let panel = panel(app).ok_or(tauri::Error::WindowNotFound)?;
         if let Some(position) = position
@@ -330,6 +382,9 @@ mod macos {
         }
         let current: NSRect = unsafe { msg_send![panel.as_panel(), frame] };
         set_height(app, current.size.height.min(max));
+        if hidden_until_ready {
+            set_alpha(app, 0.0);
+        }
         panel.show_and_make_key();
         Ok(())
     }
@@ -394,10 +449,13 @@ mod portable {
         }
     }
 
+    pub fn reveal(_app: &AppHandle) {}
+
     pub fn show(
         app: &AppHandle,
         position: Option<PhysicalPosition<i32>>,
         max: f64,
+        _hidden_until_ready: bool,
     ) -> tauri::Result<()> {
         let window = window(app).ok_or(tauri::Error::WindowNotFound)?;
         if let Some(position) = position {

@@ -1024,16 +1024,33 @@ describe("HomePage recent scans", () => {
     expect(feedback?.previousElementSibling).toBe(rows[0]);
   });
 
-  it("shows the cached reclaimable total for the newest in-memory run", async () => {
+  it("omits previous-scan deltas, issue counts, and reclaimable figures from recent rows", async () => {
+    const newest = historyEntry({
+      id: "newest",
+      created_at: "2026-10-29T12:00:00+00:00",
+      roots: ["/Users/me/Downloads"],
+      allocated: 3 * GB,
+      available: true,
+    });
     feed.history = [
+      { ...newest, coverage: { ...newest.coverage, issue_count: 2 } },
       historyEntry({
-        id: "newest",
-        created_at: "2026-10-29T12:00:00+00:00",
+        id: "previous",
+        created_at: "2026-10-28T12:00:00+00:00",
         roots: ["/Users/me/Downloads"],
-        available: true,
+        allocated: GB,
+        available: false,
       }),
-      scan("older", "2026-10-28T12:00:00+00:00", "/Users/me/Pictures", GB),
     ];
+    feed.cleanup = {
+      scan_id: "newest",
+      scope: ["/Users/me/Downloads"],
+      computed_at: "2026-10-29T12:00:00+00:00",
+      bytes: 32 * GB,
+      items: 1,
+      categories: [],
+      duplicates_included: false,
+    };
     const cleanup: CleanupScan = {
       scan_id: "newest",
       categories: [
@@ -1051,8 +1068,10 @@ describe("HomePage recent scans", () => {
     };
     const rows = await renderRecentRows(cleanup);
 
-    expect(plain(rows[0]!)).toContain("32 GB reclaimable");
-    expect(plain(rows[1]!)).not.toContain("reclaimable");
+    expect(rows).toHaveLength(1);
+    expect(plain(rows[0]!)).not.toContain("previous");
+    expect(plain(rows[0]!)).not.toContain("issues");
+    expect(plain(rows[0]!)).not.toContain("reclaimable");
   });
 
   it("shows one row per location and keeps the newest run of each", async () => {

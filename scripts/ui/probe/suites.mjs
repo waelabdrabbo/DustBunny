@@ -221,19 +221,6 @@ function historyRunsByLocation(history) {
   return groups;
 }
 
-/**
- * Each location's change against the run before it, in the order the record
- * screens list locations. `null` means there is no earlier run to compare with.
- */
-function expectedLocationChanges(history, mounts = []) {
-  const owned = new Set(mounts.map(locationPathKey));
-  return [...historyRunsByLocation(history).entries()]
-    .filter(([key]) => !owned.has(key))
-    .map(([, runs]) =>
-      runs[1] ? runs[0].totals.allocated - runs[1].totals.allocated : null,
-    );
-}
-
 async function scanPaneMetrics(page) {
   return page.evaluate(`(function(){
     var doc = document.documentElement;
@@ -2927,11 +2914,6 @@ export async function densitySuite(page) {
   );
 
   const homeVolumes = (await appCommand(page, "volumes_list")) || [];
-  const homeHistory = (await appCommand(page, "history_list")) || [];
-  const homeChanges = expectedLocationChanges(
-    homeHistory,
-    homeVolumes.map((volume) => volume.mount),
-  ).slice(0, 3);
   const homeLayout = await page.evaluate(`(function(volumes){
     var section = document.querySelector('.home-disks');
     if (!section) return null;
@@ -2999,11 +2981,6 @@ export async function densitySuite(page) {
     });
     var groupedExpected = Object.keys(diskCounts).filter(function (key) { return diskCounts[key] > 1; }).length;
     var grouped = cards.filter(function (card) { return card.querySelectorAll('.disk-volume').length > 1; }).length;
-    var deltas = Array.prototype.slice.call(document.querySelectorAll('.recent-meta .growth, .recent-meta .shrink'));
-    var recentRows = Array.prototype.map.call(document.querySelectorAll('.recent-row'), function (row) {
-      var delta = row.querySelector('.recent-meta .growth, .recent-meta .shrink');
-      return delta ? delta.textContent.trim() : null;
-    });
     var voids = [];
     if (body) {
       Array.prototype.slice.call(body.children).forEach(function (el) {
@@ -3031,8 +3008,6 @@ export async function densitySuite(page) {
       recentTop: recent ? Math.round(recent.getBoundingClientRect().top) : null,
       hasVolumeName: volumes.length ? section.textContent.indexOf(volumes[0].name || volumes[0].mount) !== -1 : false,
       totalLabel: totalLabel ? totalLabel.textContent.trim() : null,
-      deltas: deltas.map(function (d) { return { text: d.textContent.trim() }; }),
-      recentRows: recentRows,
       voids: voids,
       primaries: primaries.map(function (button) { return button.textContent.trim(); }),
       headActions: head ? head.querySelectorAll('.head-actions .icon-button').length : 0,
@@ -3239,31 +3214,6 @@ export async function densitySuite(page) {
           headerPrimaries: homeLayout?.headPrimaries,
         },
         selector: ".home-page .head-actions",
-        target: "src/features/home/HomePage.tsx",
-      },
-    ),
-    check(
-      "home.recent-delta",
-      homeLayout != null &&
-        homeLayout.recentRows.length > 0 &&
-        homeLayout.recentRows.length <= homeChanges.length &&
-        homeLayout.deltas.every((delta) => /previous/i.test(delta.text)) &&
-        homeChanges
-          .slice(0, homeLayout.recentRows.length)
-          .every(
-            (change, index) =>
-              (change != null && change !== 0) ===
-              (homeLayout.recentRows[index] != null),
-          ),
-      {
-        phase: 5,
-        expected:
-          "a run that differs from the previous run at its location shows a change that names its baseline, and a run that does not shows none",
-        actual: {
-          expected: homeChanges,
-          rendered: homeLayout?.recentRows ?? null,
-        },
-        selector: ".recent-meta .growth, .recent-meta .shrink",
         target: "src/features/home/HomePage.tsx",
       },
     ),

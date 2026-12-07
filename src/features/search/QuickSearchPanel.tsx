@@ -1,13 +1,19 @@
 import { useEffect, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { IconContext, type IconProps } from "@phosphor-icons/react";
-import { api, onQuickSearchHidden, onQuickSearchShown } from "@/lib/api";
+import {
+  api,
+  onIndexStatus,
+  onQuickSearchHidden,
+  onQuickSearchShown,
+} from "@/lib/api";
 import { dirForLocale } from "@/lib/format";
 import { AppFeedbackProvider, useFeedbackState } from "@/lib/feedback";
 import { applyTheme, useAppStore } from "@/lib/store";
 import { setWindowTheme } from "@/lib/window";
 import { TooltipProvider } from "@/components/Tooltip";
-import type { QuickSearchState, Theme } from "@/lib/types";
+import type { IndexStatus, QuickSearchState, Theme } from "@/lib/types";
 import SearchOverlay from "./SearchOverlay";
 import {
   SearchHostContext,
@@ -40,13 +46,26 @@ function present(state: QuickSearchState) {
   store.setSearchOpen(true);
 }
 
-/** Keeps the panel's height on its content, top edge fixed. */
+/** Keeps the panel's height on its content, top edge fixed, and reveals once painted. */
 function useFitToDialog(open: boolean) {
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     let observer: ResizeObserver | null = null;
     let frame = 0;
+    let revealFrame1 = 0;
+    let revealFrame2 = 0;
+    let revealed = false;
     let last = 0;
+    const revealAfterPaint = () => {
+      if (revealed || cancelled) return;
+      revealed = true;
+      revealFrame1 = window.requestAnimationFrame(() => {
+        revealFrame2 = window.requestAnimationFrame(() => {
+          if (!cancelled) void api.quickSearchReveal().catch(() => {});
+        });
+      });
+    };
     const attach = () => {
       const dialog = document.querySelector<HTMLElement>(".search-dialog");
       if (!dialog) {
@@ -57,7 +76,8 @@ function useFitToDialog(open: boolean) {
         const height = dialog.offsetHeight;
         if (height <= 0 || height === last) return;
         last = height;
-        void api.quickSearchFit(height).catch(() => {});
+        const fitted = api.quickSearchFit(height).catch(() => {});
+        if (!revealed) void fitted.then(revealAfterPaint);
       };
       observer = new ResizeObserver(fit);
       observer.observe(dialog);
@@ -65,7 +85,10 @@ function useFitToDialog(open: boolean) {
     };
     attach();
     return () => {
+      cancelled = true;
       window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(revealFrame1);
+      window.cancelAnimationFrame(revealFrame2);
       observer?.disconnect();
     };
   }, [open]);
@@ -76,6 +99,7 @@ function useFitToDialog(open: boolean) {
  * summons; anything that needs the app is handed to the main window.
  */
 export default function QuickSearchPanel() {
+  const queryClient = useQueryClient();
   const locale = useAppStore((state) => state.locale);
   const open = useAppStore((state) => state.searchOpen);
   const feedback = useFeedbackState();
@@ -92,22 +116,78 @@ export default function QuickSearchPanel() {
   );
 
   useEffect(() => {
+    let disposed = false;
+    let pendingShow: QuickSearchState | null = null;
+    const statusReady = queryClient
+      .prefetchQuery({
+        queryKey: ["indexStatus"],
+        queryFn: api.indexStatus,
+        staleTime: 5_000,
+      })
+      .catch(() => {});
+
+    const presentWhenReady = (state: QuickSearchState) => {
+      if (
+        queryClient.getQueryData<IndexStatus>(["indexStatus"]) !== undefined
+      ) {
+        pendingShow = null;
+        present(state);
+        return;
+      }
+      pendingShow = state;
+      void statusReady.then(() => {
+        if (disposed || !pendingShow) return;
+        const next = pendingShow;
+        pendingShow = null;
+        present(next);
+      });
+    };
+
     const subscriptions = [
-      onQuickSearchShown(present),
-      onQuickSearchHidden(() => useAppStore.getState().setSearchOpen(false)),
+      onQuickSearchShown(presentWhenReady),
+      onQuickSearchHidden(() => {
+        pendingShow = null;
+        useAppStore.getState().setSearchOpen(false);
+      }),
+      onIndexStatus((status) => {
+        if (disposed) return;
+        const previous = queryClient.getQueryData<IndexStatus>(["indexStatus"]);
+        queryClient.setQueryData(["indexStatus"], status);
+        const transitioned =
+          status.state !== previous?.state ||
+          status.built_at !== previous?.built_at;
+        if (
+          transitioned &&
+          (status.state === "ready" || status.state === "empty")
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["search", "index"],
+          });
+        } else if (
+          status.state === "ready" &&
+          status.updated_at !== previous?.updated_at
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["search", "index"],
+            refetchType: "inactive",
+          });
+        }
+      }),
     ];
-    void api
-      .quickSearchState()
-      .then((state) => {
-        if (state.visible) present(state);
+    void Promise.all([api.quickSearchState(), statusReady])
+      .then(([state]) => {
+        if (disposed || !state.visible) return;
+        pendingShow = null;
+        present(state);
       })
       .catch(() => {});
     return () => {
+      disposed = true;
       for (const subscription of subscriptions) {
         void subscription.then((stop) => stop());
       }
     };
-  }, []);
+  }, [queryClient]);
 
   useEffect(
     () =>

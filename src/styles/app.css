@@ -1634,7 +1634,6 @@ input[type="radio"]:active:not(:disabled) {
 
 .notice.is-warning .notice-icon,
 .disk-usage-free.is-tight,
-.coverage-warn,
 .scan-progress-figures .warn,
 .chart-total.tone-warn strong,
 .history-table-confidence {
@@ -1646,7 +1645,6 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .notice.is-positive .notice-icon,
-.recent-meta .shrink,
 .history-table-change.shrink,
 .settings-save-state.saved,
 .compare-bars .shrink,
@@ -2356,7 +2354,6 @@ input[type="radio"]:active:not(:disabled) {
   font-size: var(--fs-meta);
 }
 
-.recent-meta .growth,
 .scan-status[data-tone="failed"],
 .chart-loading.error,
 .tab-placeholder.danger,
@@ -4599,6 +4596,7 @@ input[type="radio"]:active:not(:disabled) {
 .history-compare-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   margin-block-end: var(--space-3);
 }

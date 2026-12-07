@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
 import {
   ExportIcon,
@@ -22,7 +27,6 @@ import RowFeedback from "@/components/RowFeedback";
 import EmptyState from "@/components/EmptyState";
 import ExportDialog from "@/components/ExportDialog";
 import IconButton from "@/components/IconButton";
-import Tag from "@/components/Tag";
 import Tooltip from "@/components/Tooltip";
 import LoadingState from "@/components/LoadingState";
 import SizeFigure from "@/components/SizeFigure";
@@ -92,6 +96,7 @@ export default function HistoryPanel({
     queryKey: ["compare", ordered?.baseline.id, ordered?.target.id],
     queryFn: () => api.historyCompare(ordered!.baseline.id, ordered!.target.id),
     enabled: Boolean(ordered),
+    placeholderData: keepPreviousData,
   });
 
   return (
@@ -186,9 +191,6 @@ export default function HistoryPanel({
                   {formatDate(ordered.baseline.created_at, locale)} →{" "}
                   {formatDate(ordered.target.created_at, locale)}
                 </strong>
-                {comparison.data?.exact_tree_diff ? (
-                  <Tag tone="live">{t("history.exactTreeDiff")}</Tag>
-                ) : null}
                 {comparison.data ? (
                   <IconButton
                     label={t("export.menuAction")}

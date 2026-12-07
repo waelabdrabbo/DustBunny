@@ -12,7 +12,12 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
   CaretRightIcon,
@@ -769,6 +774,7 @@ function ExtensionsList({
     queryKey: ["extensions", scanId, focusId, metric, revision],
     queryFn: () => api.scanExtensions(scanId, focusId, metric, 500),
     enabled: Boolean(scanId),
+    placeholderData: keepPreviousData,
   });
 
   const data = query.data;
@@ -1168,6 +1174,7 @@ function ExtensionFilesInspector({
         settledFilter,
       ),
     enabled: Boolean(scanId),
+    placeholderData: keepPreviousData,
   });
 
   const data = query.data;

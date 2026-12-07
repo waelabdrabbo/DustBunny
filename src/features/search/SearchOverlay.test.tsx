@@ -643,6 +643,106 @@ describe("SearchOverlay in the quick search panel", () => {
     expect(handoff).not.toHaveBeenCalled();
   });
 
+  it("does not flash the no-index state while index status is still loading", async () => {
+    let resolveStatus!: (value: unknown) => void;
+    apiMock.indexStatus.mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    renderOverlay({ panel: true, handoff: vi.fn() });
+
+    const input = await screen.findByRole("combobox");
+    expect(input).toHaveAttribute(
+      "placeholder",
+      i18n.t("search.placeholderIndex"),
+    );
+    expect(screen.queryByText("Build index")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Search beyond the current scan"),
+    ).not.toBeInTheDocument();
+
+    resolveStatus({
+      state: "empty",
+      totals: null,
+      built_at: null,
+      roots: [],
+      progress: null,
+      error: null,
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Build index" }),
+    ).toBeInTheDocument();
+    expect(input).toHaveAttribute(
+      "placeholder",
+      i18n.t("search.placeholderNoIndex"),
+    );
+  });
+
+  it("unmounts immediately when hidden so reopening never flashes previous results", async () => {
+    const handoff = vi.fn();
+    renderOverlay({ panel: true, handoff });
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "photo" },
+    });
+    expect(await screen.findByText("photo.jpg")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("photo.jpg"));
+    await waitFor(() => expect(useAppStore.getState().searchOpen).toBe(false));
+    expect(screen.queryByText("photo.jpg")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("ignores superseded search rejections when typing and backspacing", async () => {
+    let rejectFirst!: (reason: unknown) => void;
+    let calls = 0;
+    apiMock.indexSearch.mockImplementation((query: string) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return Promise.resolve({
+        query,
+        hits: [{ ...hit, name: `${query}.txt` }],
+        total_matched: 1,
+        took_ms: 2,
+        truncated: false,
+      });
+    });
+
+    renderOverlay({ panel: true, handoff: vi.fn() });
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.change(input, { target: { value: "wae" } });
+    await waitFor(() =>
+      expect(apiMock.indexSearch).toHaveBeenCalledWith("wae", 80),
+    );
+
+    fireEvent.change(input, { target: { value: "wael" } });
+    await waitFor(() =>
+      expect(apiMock.indexSearch).toHaveBeenCalledWith("wael", 80),
+    );
+    rejectFirst({
+      code: "superseded",
+      message: "a newer request replaced this one",
+    });
+
+    expect(await screen.findByText("wael.txt")).toBeInTheDocument();
+    expect(
+      screen.queryByText("a newer request replaced this one"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "wae" } });
+    expect(await screen.findByText("wae.txt")).toBeInTheDocument();
+    expect(
+      screen.queryByText("a newer request replaced this one"),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps the main window's overlay open after opening a file", async () => {
     renderOverlay();
     expect(await screen.findByRole("group")).toBeInTheDocument();

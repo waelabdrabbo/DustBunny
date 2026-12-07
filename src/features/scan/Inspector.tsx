@@ -10,7 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { FILTER_SETTLE_MS, toScanFilterClauses } from "@/lib/chartFilter";
 import {
   ArrowUpRightIcon,
@@ -259,6 +259,7 @@ export default function Inspector({
             queryLimit,
           ),
     staleTime: 3_000,
+    placeholderData: keepPreviousData,
   });
   const total =
     (sliced

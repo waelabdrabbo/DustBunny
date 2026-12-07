@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -77,6 +77,7 @@ export default function CleanupHistory({ open, onOpenChange, locale }: Props) {
     queryKey: ["cleanupJournal", limit],
     queryFn: () => api.cleanupJournal(0, limit),
     enabled: open,
+    placeholderData: keepPreviousData,
   });
 
   const exportJournal = useMutation({

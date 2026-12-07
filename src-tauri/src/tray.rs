@@ -29,7 +29,6 @@ const VOLUME_ID_PREFIX: &str = "tray-volume:";
 
 const ACTION_SCAN_HOME_EVENT: &str = "scan-home";
 const ACTION_CLEANUP_EVENT: &str = "open-cleanup";
-const ACTION_SEARCH_EVENT: &str = "open-search";
 const ACTION_TRASH_EVENT: &str = "open-trash";
 
 #[cfg(target_os = "macos")]
@@ -189,10 +188,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             show_main_window(app);
             emit_tray_action(app, ACTION_CLEANUP_EVENT);
         }
-        ACTION_SEARCH => {
-            show_main_window(app);
-            emit_tray_action(app, ACTION_SEARCH_EVENT);
-        }
+        ACTION_SEARCH => crate::quick_search::request_show(app),
         ACTION_TRASH => {
             if let Err(err) = open::open_trash() {
                 tracing::warn!(?err, "cannot open the Trash from the tray");
