@@ -2670,7 +2670,6 @@ input[type="radio"]:active:not(:disabled) {
 
 .scan-status[data-tone="scanning"] .status-dot {
   background: var(--accent);
-  animation: pulse 1.4s ease-in-out infinite;
 }
 
 .status-dot {
@@ -2678,12 +2677,6 @@ input[type="radio"]:active:not(:disabled) {
   height: 5px;
   border-radius: 50%;
   background: currentColor;
-}
-
-@keyframes pulse {
-  50% {
-    opacity: 0.25;
-  }
 }
 
 .scan-saving {
@@ -2699,15 +2692,6 @@ input[type="radio"]:active:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-}
-
-.scan-live-state[data-state="watching"] {
-  color: var(--positive);
-}
-
-.scan-live-state .status-dot {
-  background: var(--positive);
-  animation: pulse 1.4s ease-in-out infinite;
 }
 
 .scan-live-switch {

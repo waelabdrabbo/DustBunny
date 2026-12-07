@@ -105,6 +105,7 @@
   cursor: pointer;
   border-radius: var(--radius-sm);
   contain: layout style;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .pro-table-row:hover,
@@ -333,6 +334,7 @@
   text-align: start;
   cursor: pointer;
   overflow: hidden;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .compare-controls-row {

@@ -1240,7 +1240,7 @@ describe("ScanPage header", () => {
 
     expect(document.querySelector(".scan-rail")).toBeNull();
     expect(heading).toContainElement(status);
-    expect(row).toHaveTextContent("Live");
+    expect(row).not.toHaveTextContent("Live");
     expect(row.querySelector("button, [role='switch']")).toBeNull();
     expect(live).toBeChecked();
     expect(live.closest(".scan-head-actions")).not.toBeNull();
@@ -1283,6 +1283,32 @@ describe("ScanPage header", () => {
     expect(document.querySelector(".scan-head-status")).toHaveTextContent(
       "Live updates paused",
     );
+
+    fireEvent.click(live);
+    await waitFor(() =>
+      expect(nodeMock.scanSetLive).toHaveBeenCalledWith("scan-1", true),
+    );
+  });
+
+  it("keeps the live switch visible and off after live updates are turned off", async () => {
+    nodeMock.scanSetLive.mockReset().mockResolvedValue(undefined);
+    feed.summary = {
+      ...makeSummary("complete"),
+      live: {
+        enabled: false,
+        state: "off",
+        added: 0,
+        removed: 0,
+        modified: 0,
+        net_allocated: 0,
+        updated_at: null,
+      },
+    };
+    feed.layout = makeLayout("complete");
+    renderScanPage();
+
+    const live = await screen.findByRole("switch", { name: "Live updates" });
+    expect(live).not.toBeChecked();
 
     fireEvent.click(live);
     await waitFor(() =>

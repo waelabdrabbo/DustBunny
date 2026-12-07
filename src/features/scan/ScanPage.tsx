@@ -408,9 +408,13 @@ export default function ScanPage() {
   }, [remote, readOnlyVolume, tab]);
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
   const live = data?.live;
-  const livePaused = live != null && liveState(live, true) === "paused";
-  const liveEnabled =
-    !remote && Boolean(live?.enabled) && data?.status === "complete";
+  const liveKey = live ? liveState(live, true) : "off";
+  const liveOn =
+    liveKey === "watching" ||
+    liveKey === "degraded" ||
+    liveKey === "out_of_sync";
+  const liveCanToggle =
+    !remote && !readOnlyVolume && data?.status === "complete";
   const hasScan = Boolean(data);
 
   const remoteScan = useRemoteScan();
@@ -456,7 +460,7 @@ export default function ScanPage() {
 
   const scanning = data?.status === "scanning";
   const publishChart = useScanActions((state) => state.setChart);
-  const liveAvailable = hasScan && !scanning && liveEnabled;
+  const liveAvailable = hasScan && !scanning && liveCanToggle;
 
   useEffect(() => {
     publishChart(hasScan, liveAvailable);
@@ -478,11 +482,11 @@ export default function ScanPage() {
         setTab("results");
       }),
       registerCommand("live", () => {
-        if (liveAvailable) toggleLiveMutate(livePaused);
+        if (liveAvailable) toggleLiveMutate(!liveOn);
       }),
     ];
     return () => disposers.forEach((dispose) => dispose());
-  }, [liveAvailable, livePaused, setChart, toggleLiveMutate]);
+  }, [liveAvailable, liveOn, setChart, toggleLiveMutate]);
   const progress = data?.progress;
   const focus = layout.data?.focus;
   const biggest = layout.data?.focus.children?.[0] ?? null;
@@ -699,10 +703,10 @@ export default function ScanPage() {
         event.key.toLowerCase() === "l" &&
         hasScan &&
         !scanning &&
-        liveEnabled
+        liveCanToggle
       ) {
         event.preventDefault();
-        toggleLiveMutate(livePaused);
+        toggleLiveMutate(!liveOn);
       } else if (event.key === "Backspace") {
         event.preventDefault();
         if (hiddenFocus) setHiddenFocus(false);
@@ -726,8 +730,8 @@ export default function ScanPage() {
     setChart,
     hasScan,
     feedback,
-    liveEnabled,
-    livePaused,
+    liveCanToggle,
+    liveOn,
     t,
     toggleLiveMutate,
   ]);
@@ -1079,19 +1083,16 @@ export default function ScanPage() {
         ? listMatches.rows.length === 0
         : displayChartNode.children.length === 0),
     );
-  const liveKey = live ? liveState(live, true) : "off";
   const liveWord =
-    !liveEnabled || scanning
+    !liveCanToggle || recordOnly || scanning
       ? null
-      : liveKey === "watching"
-        ? t("history.live")
-        : liveKey === "degraded"
-          ? t("scan.liveDegraded")
-          : liveKey === "paused"
-            ? t("scan.livePausedStatus")
-            : liveKey === "out_of_sync"
-              ? t("scan.outOfSync")
-              : null;
+      : liveKey === "degraded"
+        ? t("scan.liveDegraded")
+        : liveKey === "paused"
+          ? t("scan.livePausedStatus")
+          : liveKey === "out_of_sync"
+            ? t("scan.outOfSync")
+            : null;
 
   type BreadcrumbEntry = {
     key: string;
@@ -1233,9 +1234,6 @@ export default function ScanPage() {
                   ) : null}
                   {liveWord ? (
                     <span className="scan-live-state" data-state={liveKey}>
-                      {liveKey === "watching" ? (
-                        <span className="status-dot" aria-hidden="true" />
-                      ) : null}
                       {liveWord}
                     </span>
                   ) : null}
@@ -1258,7 +1256,7 @@ export default function ScanPage() {
               </div>
             </div>
             <div className="scan-head-actions">
-              {liveEnabled && !scanning ? (
+              {liveCanToggle && !recordOnly && !scanning ? (
                 <Tooltip hint={t("scan.liveUpdatesHint")}>
                   <span className="scan-live-switch">
                     <label htmlFor={liveSwitchId}>
@@ -1266,7 +1264,7 @@ export default function ScanPage() {
                     </label>
                     <Switch
                       id={liveSwitchId}
-                      checked={!livePaused}
+                      checked={liveOn}
                       disabled={toggleLive.isPending}
                       onCheckedChange={(checked) => toggleLive.mutate(checked)}
                     />
