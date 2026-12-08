@@ -19,8 +19,8 @@ pub mod windows;
 
 pub use catalog::{catalog_for, validate};
 pub use plan::{
-    ApplyResult, DebloatExecutor, apply_selection, build_plan, empty_overview, overview,
-    overview_with_desired, restore_all, restore_from_history,
+    ApplyResult, DebloatExecutor, ProbeSnapshot, apply_selection, build_plan, empty_overview,
+    overview, overview_with_desired, restore_all, restore_from_history,
 };
 pub use store::DebloatStore;
 pub use types::*;

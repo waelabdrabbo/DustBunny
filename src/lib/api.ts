@@ -590,8 +590,11 @@ export const api = {
       volumeMount,
       confirmed,
     }),
-  debloatOverview: () =>
-    invoke<import("./types").DebloatOverview>("debloat_overview"),
+  debloatOverview: (refresh?: string[]) =>
+    invoke<import("./types").DebloatOverview>(
+      "debloat_overview",
+      refresh ? { refresh } : {},
+    ),
   debloatPlan: (selection: import("./types").DebloatChangeRequest[]) =>
     invoke<import("./types").DebloatPlan>("debloat_plan", {
       request: { selection },

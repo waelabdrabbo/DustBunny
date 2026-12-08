@@ -747,6 +747,7 @@ pub fn apply_selection(
 ) -> Result<ApplyResult> {
     let mut catalog = catalog_for(executor.platform());
     super::safety::validate_catalog(&catalog)?;
+    catalog.retain_requested(selection);
     let probe = executor.probe(&mut catalog)?;
     if !probe.os.supported {
         return Err(Error::safety(
@@ -823,8 +824,72 @@ pub fn apply_selection(
     })
 }
 
-fn probe_for_restore(executor: &dyn DebloatExecutor) -> Result<ProbeResult> {
+/// The last full read of the system, kept so that a change can re-read only
+/// the tweaks it touched and still answer for the whole catalog.
+#[derive(Clone, Debug)]
+pub struct ProbeSnapshot {
+    pub catalog: super::types::Catalog,
+    pub probe: ProbeResult,
+}
+
+impl ProbeSnapshot {
+    pub fn read(executor: &dyn DebloatExecutor) -> Result<Self> {
+        let mut catalog = catalog_for(executor.platform());
+        super::safety::validate_catalog(&catalog)?;
+        let probe = executor.probe(&mut catalog)?;
+        Ok(Self { catalog, probe })
+    }
+
+    /// Re-reads `ids` and replaces their entries. Discovered entries the read
+    /// finds (startup items, third-party agents) are refreshed as well, and a
+    /// requested discovered entry that is gone is dropped, as a full read would.
+    pub fn refresh(&mut self, executor: &dyn DebloatExecutor, ids: &[String]) -> Result<()> {
+        let mut fresh = catalog_for(executor.platform());
+        let built_in: HashSet<String> = fresh.tweaks.iter().map(|t| t.id.clone()).collect();
+        fresh.retain_ids(ids.iter().map(String::as_str));
+        let probe = executor.probe(&mut fresh)?;
+        let found: HashSet<&str> = fresh.tweaks.iter().map(|t| t.id.as_str()).collect();
+        let gone: Vec<&String> = ids
+            .iter()
+            .filter(|id| !found.contains(id.as_str()) && !built_in.contains(id.as_str()))
+            .collect();
+        for id in gone {
+            self.catalog.tweaks.retain(|tweak| &tweak.id != id);
+            self.probe.states.remove(id);
+            self.probe.availability.remove(id);
+        }
+        for tweak in fresh.tweaks {
+            match probe.states.get(&tweak.id) {
+                Some(state) => {
+                    self.probe.states.insert(tweak.id.clone(), state.clone());
+                }
+                None => {
+                    self.probe.states.remove(&tweak.id);
+                }
+            }
+            match probe.availability.get(&tweak.id) {
+                Some(availability) => {
+                    self.probe
+                        .availability
+                        .insert(tweak.id.clone(), availability.clone());
+                }
+                None => {
+                    self.probe.availability.remove(&tweak.id);
+                }
+            }
+            self.catalog.upsert(tweak);
+        }
+        self.probe.os = probe.os;
+        Ok(())
+    }
+}
+
+fn probe_for_restore<'a>(
+    executor: &dyn DebloatExecutor,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<ProbeResult> {
     let mut catalog = catalog_for(executor.platform());
+    catalog.retain_ids(ids);
     executor.probe(&mut catalog)
 }
 
@@ -853,7 +918,7 @@ pub fn restore_from_history(
             "that history entry has no restoreable changes".to_owned(),
         ));
     }
-    let probe = probe_for_restore(executor)?;
+    let probe = probe_for_restore(executor, selected.iter().map(|item| item.tweak_id.as_str()))?;
     let baseline = store.load_baseline()?;
     let mut items = Vec::new();
     let mut skipped = Vec::new();
@@ -966,7 +1031,7 @@ pub fn restore_all(
             "there are no saved original states to restore".to_owned(),
         ));
     }
-    let probe = probe_for_restore(executor)?;
+    let probe = probe_for_restore(executor, baseline.keys().map(String::as_str))?;
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     for entry in baseline.values() {
@@ -1612,6 +1677,157 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    struct RecordingExecutor {
+        inner: FakeExecutor,
+        probed: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl DebloatExecutor for RecordingExecutor {
+        fn platform(&self) -> TargetPlatform {
+            self.inner.platform()
+        }
+
+        fn probe(&self, catalog: &mut super::super::types::Catalog) -> Result<ProbeResult> {
+            let mut ids: Vec<String> = catalog.tweaks.iter().map(|t| t.id.clone()).collect();
+            ids.sort();
+            self.probed.lock().unwrap().push(ids);
+            self.inner.probe(catalog)
+        }
+
+        fn execute(
+            &self,
+            items: &[ExecutionItem],
+            dry_run: bool,
+            progress: &mut dyn FnMut(PlatformProgress),
+        ) -> Result<Vec<StepResult>> {
+            self.inner.execute(items, dry_run, progress)
+        }
+    }
+
+    #[test]
+    fn a_snapshot_refresh_rereads_only_the_requested_tweaks() {
+        let executor = RecordingExecutor {
+            inner: FakeExecutor::new(TargetPlatform::Windows),
+            probed: Mutex::new(Vec::new()),
+        };
+        let mut snapshot = ProbeSnapshot::read(&executor).unwrap();
+        let full_len = snapshot.catalog.tweaks.len();
+        let pick = |id: &str| {
+            snapshot
+                .catalog
+                .tweaks
+                .iter()
+                .find(|tweak| tweak.id == id)
+                .unwrap()
+                .clone()
+        };
+        let taskview = pick("win.start.hide-taskview");
+        let taskbar = pick("win.start.taskbar-left");
+        let hidden = |name: &str| CapturedState::WinRegistry {
+            values: vec![RegistryValueState {
+                hive: RegistryHive::CurrentUser,
+                key: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced".to_owned(),
+                name: name.to_owned(),
+                exists: true,
+                data: Some(RegistryData::Dword { value: 0 }),
+            }],
+        };
+        executor.inner.set(&taskview, hidden("ShowTaskViewButton"));
+        executor.inner.set(&taskbar, hidden("TaskbarAl"));
+
+        let mut discovered = taskview.clone();
+        discovered.id = "win.startup.gone".to_owned();
+        snapshot.catalog.tweaks.push(discovered);
+        snapshot
+            .probe
+            .availability
+            .insert("win.startup.gone".to_owned(), Availability::yes());
+
+        executor.probed.lock().unwrap().clear();
+        snapshot
+            .refresh(
+                &executor,
+                &[taskview.id.clone(), "win.startup.gone".to_owned()],
+            )
+            .unwrap();
+
+        assert_eq!(
+            executor.probed.lock().unwrap().as_slice(),
+            &[vec![taskview.id.clone()]]
+        );
+        assert_eq!(snapshot.catalog.tweaks.len(), full_len);
+        assert!(snapshot.catalog.tweak("win.startup.gone").is_none());
+        assert!(!snapshot.probe.availability.contains_key("win.startup.gone"));
+        assert_eq!(
+            snapshot.probe.states[&taskview.id].enabled(&taskview),
+            Some(false)
+        );
+        assert_ne!(
+            snapshot.probe.states[&taskbar.id],
+            hidden("TaskbarAl"),
+            "an untouched tweak keeps its cached state"
+        );
+    }
+
+    #[test]
+    fn restores_read_only_the_tweaks_they_restore() {
+        let root = temp_root("narrowed-restore");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = RecordingExecutor {
+            inner: FakeExecutor::new(TargetPlatform::MacOs),
+            probed: Mutex::new(Vec::new()),
+        };
+        let selection = vec![
+            ChangeRequest {
+                id: mac_telemetry_id(),
+                enabled: false,
+            },
+            ChangeRequest {
+                id: mac_defaults_id(),
+                enabled: false,
+            },
+        ];
+        let mut progress = |_update: ProgressUpdate| {};
+        let applied = apply_selection(
+            &executor,
+            &store,
+            &selection,
+            false,
+            false,
+            "run-one",
+            &mut progress,
+        )
+        .unwrap();
+        assert_eq!(applied.record.changed(), 2);
+
+        executor.probed.lock().unwrap().clear();
+        let restored = restore_from_history(
+            &executor,
+            &store,
+            &applied.record.id,
+            &[mac_defaults_id()],
+            false,
+            false,
+            "run-two",
+            &mut progress,
+        )
+        .unwrap();
+        assert_eq!(restored.record.changed(), 1);
+        assert_eq!(
+            executor.probed.lock().unwrap().first().unwrap(),
+            &vec![mac_defaults_id()]
+        );
+
+        executor.probed.lock().unwrap().clear();
+        let all = restore_all(&executor, &store, false, false, "run-three", &mut progress).unwrap();
+        assert_eq!(all.record.changed(), 1);
+        assert_eq!(
+            executor.probed.lock().unwrap().first().unwrap(),
+            &vec![mac_telemetry_id()]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn high_risk_requires_explicit_consent() {
         let root = temp_root("consent");
@@ -1695,6 +1911,57 @@ mod tests {
                 .unwrap_or_default()
                 .contains("No original Windows state")
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_plan_probes_only_the_requested_tweaks() {
+        let root = temp_root("narrowed-plan");
+        let store = DebloatStore::open(&root).unwrap();
+        let executor = FakeExecutor::new(TargetPlatform::Windows);
+        let full = catalog_for(TargetPlatform::Windows);
+        let tweak = full
+            .tweaks
+            .iter()
+            .find(|tweak| tweak.id == "win.start.hide-taskview")
+            .unwrap()
+            .clone();
+        executor.set(
+            &tweak,
+            CapturedState::WinRegistry {
+                values: vec![RegistryValueState {
+                    hive: RegistryHive::CurrentUser,
+                    key: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+                        .to_owned(),
+                    name: "ShowTaskViewButton".to_owned(),
+                    exists: true,
+                    data: Some(RegistryData::Dword { value: 1 }),
+                }],
+            },
+        );
+        let selection = [ChangeRequest {
+            id: tweak.id.clone(),
+            enabled: false,
+        }];
+        let baseline = store.load_baseline().unwrap();
+
+        let mut whole = full.clone();
+        let whole_probe = executor.probe(&mut whole).unwrap();
+        let expected = build_plan(&whole, &whole_probe, &baseline, &selection, "t").unwrap();
+
+        let mut narrowed = full;
+        narrowed.retain_requested(&selection);
+        assert_eq!(narrowed.tweaks.len(), 1);
+        let probe = executor.probe(&mut narrowed).unwrap();
+        let plan = build_plan(&narrowed, &probe, &baseline, &selection, "t").unwrap();
+
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&plan.changes).unwrap(),
+            serde_json::to_value(&expected.changes).unwrap()
+        );
+        assert_eq!(plan.requires_admin, expected.requires_admin);
+        assert_eq!(plan.warnings, expected.warnings);
         let _ = std::fs::remove_dir_all(root);
     }
 

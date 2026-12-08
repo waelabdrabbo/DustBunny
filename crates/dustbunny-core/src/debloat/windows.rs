@@ -641,12 +641,7 @@ impl DebloatExecutor for WindowsExecutor {
             outputs.push((admin_represented, output));
         }
 
-        let mut catalog = catalog_for(TargetPlatform::Windows);
-        for item in items {
-            if item.tweak.platform == TargetPlatform::Windows {
-                catalog.upsert(item.tweak.clone());
-            }
-        }
+        let mut catalog = verification_catalog(items);
         let mut results: Vec<Option<StepResult>> = vec![None; items.len()];
         let probe = match self.probe(&mut catalog) {
             Ok(probe) => probe,
@@ -1238,6 +1233,19 @@ fn apply_script_filtered(
     (lines.join("\n"), represented)
 }
 
+fn verification_catalog(items: &[ExecutionItem]) -> super::types::Catalog {
+    let mut catalog = super::types::Catalog {
+        tweaks: Vec::new(),
+        ..catalog_for(TargetPlatform::Windows)
+    };
+    for item in items {
+        if item.tweak.platform == TargetPlatform::Windows {
+            catalog.upsert(item.tweak.clone());
+        }
+    }
+    catalog
+}
+
 fn probe_script(catalog: &super::types::Catalog) -> String {
     let mut registry_specs = Vec::new();
     let mut appx_names = BTreeSet::new();
@@ -1290,7 +1298,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             .collect::<Vec<_>>()
             .join(","),
     );
-    script.push_str(")\n$appxMap = @{}\nforeach ($p in (Get-AppxPackage -ErrorAction SilentlyContinue)) {\n  if ($null -ne $p -and $null -ne $p.Name -and -not $appxMap.ContainsKey($p.Name.ToLowerInvariant())) {\n    $appxMap[$p.Name.ToLowerInvariant()] = $p\n  }\n}\n$appx = [System.Collections.Generic.List[object]]::new()\nforeach ($name in $appxNames) {\n  $p = $appxMap[$name.ToLowerInvariant()]\n  if ($null -eq $p) { $appx.Add(@{ name=$name; installed=$false; location=$null; full=$null }) } else { $appx.Add(@{ name=$name; installed=$true; location=[string]$p.InstallLocation; full=[string]$p.PackageFullName }) }\n}\n");
+    script.push_str(")\n$appxMap = @{}\n$appxSource = if ($appxNames.Count -eq 0) { @() } elseif ($appxNames.Count -le 8) { foreach ($name in $appxNames) { Get-AppxPackage -Name $name -ErrorAction SilentlyContinue } } else { Get-AppxPackage -ErrorAction SilentlyContinue }\nforeach ($p in $appxSource) {\n  if ($null -ne $p -and $null -ne $p.Name -and -not $appxMap.ContainsKey($p.Name.ToLowerInvariant())) {\n    $appxMap[$p.Name.ToLowerInvariant()] = $p\n  }\n}\n$appx = [System.Collections.Generic.List[object]]::new()\nforeach ($name in $appxNames) {\n  $p = $appxMap[$name.ToLowerInvariant()]\n  if ($null -eq $p) { $appx.Add(@{ name=$name; installed=$false; location=$null; full=$null }) } else { $appx.Add(@{ name=$name; installed=$true; location=[string]$p.InstallLocation; full=[string]$p.PackageFullName }) }\n}\n");
     script.push_str("$serviceNames = @(");
     script.push_str(
         &services
@@ -1310,7 +1318,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
             .collect::<Vec<_>>()
             .join(",\n"),
     );
-    script.push_str("\n)\n$taskMap = @{}\nforeach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
+    script.push_str("\n)\n$taskMap = @{}\n$taskSource = if ($taskSpecs.Count -eq 0) { @() } elseif ($taskSpecs.Count -le 8) { foreach ($spec in $taskSpecs) { Get-ScheduledTask -TaskPath $spec.path -TaskName $spec.name -ErrorAction SilentlyContinue } } else { Get-ScheduledTask -ErrorAction SilentlyContinue }\nforeach ($t in $taskSource) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
     script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $approvedMap = @{}\n  $approvedKey = Get-Item -Path ($hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run') -ErrorAction SilentlyContinue\n  if ($null -ne $approvedKey) {\n    foreach ($v in $approvedKey.GetValueNames()) {\n      $b = $approvedKey.GetValue($v, $null)\n      if ($b -is [byte[]] -and $b.Length -gt 0 -and ($b[0] -eq 3 -or $b[0] -eq 7)) { $approvedMap[$v.ToLowerInvariant()] = $true }\n    }\n  }\n  foreach ($sub in @('Software\\Microsoft\\Windows\\CurrentVersion\\Run','Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce')) {\n    $key = $hive + ':\\' + $sub\n    $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n    if ($null -ne $regKey) {\n      foreach ($valueName in $regKey.GetValueNames()) {\n        if ([string]::IsNullOrEmpty($valueName)) { continue }\n        $kind = [string]$regKey.GetValueKind($valueName)\n        $disabled = $approvedMap.ContainsKey($valueName.ToLowerInvariant())\n        $startup.Add(@{ hive=$hive; key=$sub; source='registry'; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind; disabled_by_approved=$disabled })\n      }\n    }\n  }\n}\nforeach ($pair in @(@('HKCU',[Environment]::GetFolderPath('Startup')), @('HKLM',[Environment]::GetFolderPath('CommonStartup')))) {\n  $dir = $pair[1]\n  if ($dir -and (Test-Path $dir)) {\n    foreach ($file in (Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {\n      if ($file.Name -like '*.dustbunny-disabled' -or $file.Name -ieq 'desktop.ini') { continue }\n      $startup.Add(@{ hive=$pair[0]; key='StartupFolder'; source='folder'; name=[string]$file.BaseName; value=[string]$file.FullName; kind='Folder'; disabled_by_approved=$false })\n    }\n  }\n}\n$activeScheme = $null\n$schemeOut = (& powercfg.exe /getactivescheme 2>$null | Out-String)\nif ($schemeOut -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { $activeScheme = $Matches[1] }\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
     script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; active_power_scheme=$activeScheme; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
@@ -1890,6 +1898,38 @@ mod tests {
         assert_eq!(results[0].status, ItemStatus::Preview);
         assert!(runner.calls().is_empty());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn verification_reads_only_the_executed_tweaks() {
+        let full = catalog_for(TargetPlatform::Windows);
+        let tweak = full
+            .tweaks
+            .iter()
+            .find(|tweak| tweak.id == "win.telemetry.diagnostic-data")
+            .unwrap()
+            .clone();
+        let items = vec![ExecutionItem {
+            tweak,
+            before_state: CapturedState::WinRegistry { values: Vec::new() },
+            restore_state: CapturedState::WinRegistry { values: Vec::new() },
+            desired_enabled: false,
+            restore: false,
+        }];
+        let catalog = verification_catalog(&items);
+        assert_eq!(
+            catalog
+                .tweaks
+                .iter()
+                .map(|tweak| tweak.id.as_str())
+                .collect::<Vec<_>>(),
+            ["win.telemetry.diagnostic-data"]
+        );
+        assert_eq!(catalog.categories.len(), full.categories.len());
+        let script = probe_script(&catalog);
+        assert!(script.contains("AllowTelemetry"));
+        assert!(!script.contains("Clipchamp.Clipchamp"));
+        crate::debloat::safety::validate_catalog(&catalog).unwrap();
     }
 
     #[test]

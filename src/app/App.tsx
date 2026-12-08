@@ -234,7 +234,7 @@ export default function App() {
     const warm = () => {
       void queryClient.prefetchQuery({
         ...debloatOverviewQuery,
-        queryFn: api.debloatOverview,
+        queryFn: () => api.debloatOverview(),
       });
       void queryClient.prefetchQuery({
         queryKey: ["apps"],
