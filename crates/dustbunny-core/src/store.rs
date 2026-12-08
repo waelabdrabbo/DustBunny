@@ -1237,7 +1237,7 @@ mod tests {
         assert!(matches!(store.load(&meta.id), Err(Error::NotFound(_))));
         // The record keeps enough to name what a comparison changed.
         let catalog = meta.catalog.as_ref().expect("catalog");
-        assert!(catalog.files[0].path.ends_with("/a.txt"));
+        assert!(Path::new(&catalog.files[0].path).ends_with("a.txt"));
         assert_eq!(
             catalog.types[0].file_type,
             crate::filetypes::FileType::Document
@@ -1264,7 +1264,7 @@ mod tests {
     #[test]
     fn tree_snapshots_keep_the_tree_and_numbers_together() {
         let (prepared, outcome, root) = prepared_fixture("snapshot-update");
-        let root = fs::canonicalize(&root).unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
         let data = temp_root("snapshot-update-data");
         let store = SnapshotStore::open(Some(data.clone())).unwrap();
         let meta = store
@@ -1355,7 +1355,7 @@ mod tests {
         let root = temp_root("cleanup-compare");
         fs::write(root.join("big.iso"), vec![9u8; 8192]).unwrap();
         fs::write(root.join("keep.txt"), b"keep").unwrap();
-        let root = fs::canonicalize(&root).unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
         let big = root.join("big.iso");
         let data = temp_root("cleanup-compare-data");
         let store = SnapshotStore::open(Some(data.clone())).unwrap();

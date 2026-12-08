@@ -1445,7 +1445,7 @@ mod tests {
             }
             fs::write(root.join("swap"), b"before").unwrap();
             // Scan roots are canonicalized, and on macOS /var is a symlink.
-            let root = fs::canonicalize(&root).unwrap();
+            let root = dustbunny_core::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
             let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
             run_scan(&prepared, |_| {}).unwrap();
             let roots = vec![(root.clone(), 0)];

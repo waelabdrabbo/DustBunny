@@ -1130,10 +1130,8 @@ Host *
         assert_eq!(matched.hostname.as_deref(), Some("10.0.0.42"));
         assert_eq!(matched.user.as_deref(), Some("deploy"));
         assert_eq!(matched.port, Some(2222));
-        assert_eq!(
-            matched.identity_file.as_deref(),
-            Some("/Users/tester/.ssh/id_prod")
-        );
+        let expected = home.join(".ssh/id_prod").display().to_string();
+        assert_eq!(matched.identity_file.as_deref(), Some(expected.as_str()));
 
         let negated = parse_ssh_config("prod-staging", config, Some(home));
         assert_eq!(negated.hostname, None);

@@ -306,11 +306,18 @@ mod tests {
     fn keeps_the_largest_entries_and_skips_scan_roots() {
         let catalog = build(&tree());
         assert_eq!(catalog.files.len(), 5);
-        assert_eq!(catalog.files[0].path, "/tmp/root/Pictures/holiday.jpg");
+        let expected = Path::new("/tmp/root").join("Pictures").join("holiday.jpg");
+        assert_eq!(catalog.files[0].path, expected.display().to_string());
         assert_eq!(catalog.files[0].allocated, 300);
         // The root stands for the whole run, so it is not a folder row.
         assert_eq!(catalog.dirs.len(), 1);
-        assert_eq!(catalog.dirs[0].path, "/tmp/root/Pictures");
+        assert_eq!(
+            catalog.dirs[0].path,
+            Path::new("/tmp/root")
+                .join("Pictures")
+                .display()
+                .to_string()
+        );
     }
 
     #[test]

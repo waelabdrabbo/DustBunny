@@ -2819,7 +2819,19 @@ mod tests {
     }
 
     fn temp_root(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
+        // The Windows temp dir sits under AppData, which the protected-path
+        // rules skip, so fixtures there would never be grouped.
+        let base = if cfg!(windows) {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .unwrap()
+                .join("target")
+                .join("dustbunny-test-tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        base.join(format!(
             "dustbunny-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()

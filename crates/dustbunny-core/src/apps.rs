@@ -5135,9 +5135,7 @@ mod tests {
         assert!(!records.iter().any(|record| record.id == "com.acme.toodeep"));
 
         assert!(mail.artifacts.iter().any(|artifact| {
-            artifact
-                .path
-                .ends_with("Application Support/com.apple.mail")
+            Path::new(&artifact.path).ends_with("Application Support/com.apple.mail")
         }));
         assert!(
             !mail
@@ -5149,12 +5147,12 @@ mod tests {
             !mail
                 .artifacts
                 .iter()
-                .any(|artifact| artifact.path.ends_with("Logs/MailMate"))
+                .any(|artifact| Path::new(&artifact.path).ends_with("Logs/MailMate"))
         );
         assert!(
             mail.artifacts
                 .iter()
-                .any(|artifact| artifact.path.ends_with("Logs/Mail"))
+                .any(|artifact| Path::new(&artifact.path).ends_with("Logs/Mail"))
         );
         assert!(
             !mailmate
@@ -5166,7 +5164,7 @@ mod tests {
             !mailmate
                 .artifacts
                 .iter()
-                .any(|artifact| artifact.path.ends_with("Logs/Mail"))
+                .any(|artifact| Path::new(&artifact.path).ends_with("Logs/Mail"))
         );
         assert!(
             mailmate
@@ -5500,7 +5498,8 @@ mod tests {
             assert_eq!(selection(&absent), None, "{}", absent.display());
         }
         assert!(lite.artifacts.iter().any(|artifact| {
-            artifact.path.ends_with("Caches/com.acme.vectorlite") && artifact.default_selected
+            Path::new(&artifact.path).ends_with("Caches/com.acme.vectorlite")
+                && artifact.default_selected
         }));
 
         let plan = plan_app_action(vector, AppActionMode::Uninstall, &select_all(vector)).unwrap();
@@ -5746,7 +5745,7 @@ mod tests {
             canary
                 .artifacts
                 .iter()
-                .any(|a| a.path.ends_with("Acme/Browser Canary"))
+                .any(|a| Path::new(&a.path).ends_with("Acme/Browser Canary"))
         );
 
         let clone = artifact(&clones.join("com.acme.Browser.code_sign_clone")).expect("clone");
@@ -6363,21 +6362,21 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.kind == AppArtifactKind::Cache
-                    && artifact.path.ends_with(".cache/org.example.App"))
+                    && Path::new(&artifact.path).ends_with(".cache/org.example.App"))
         );
         assert!(
             example
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.kind == AppArtifactKind::Preferences
-                    && artifact.path.ends_with(".config/org.example.App"))
+                    && Path::new(&artifact.path).ends_with(".config/org.example.App"))
         );
         assert!(
             example
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.kind == AppArtifactKind::SavedState
-                    && artifact.path.ends_with(".local/state/org.example.App"))
+                    && Path::new(&artifact.path).ends_with(".local/state/org.example.App"))
         );
         assert!(
             !example
@@ -6392,12 +6391,12 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
             flat.artifacts
                 .iter()
                 .any(|artifact| artifact.kind == AppArtifactKind::Bundle
-                    && artifact.path.ends_with("flatpak/app/org.example.Flat"))
+                    && Path::new(&artifact.path).ends_with("flatpak/app/org.example.Flat"))
         );
         assert!(
             flat.artifacts
                 .iter()
-                .any(|artifact| artifact.path.ends_with(".var/app/org.example.Flat"))
+                .any(|artifact| Path::new(&artifact.path).ends_with(".var/app/org.example.Flat"))
         );
 
         let firefox = find(&records, "firefox");
@@ -6408,7 +6407,7 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.kind == AppArtifactKind::Support
-                    && artifact.path.ends_with("snap/firefox"))
+                    && Path::new(&artifact.path).ends_with("snap/firefox"))
         );
     }
 

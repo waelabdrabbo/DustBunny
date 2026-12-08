@@ -509,7 +509,7 @@ pub fn parse_xdg_trashinfo(
         let trimmed = line.trim();
         if let Some(raw) = trimmed.strip_prefix("Path=") {
             let decoded = percent_decode(raw);
-            let candidate = PathBuf::from(&decoded);
+            let candidate: PathBuf = Path::new(&decoded).components().collect();
             let escapes = candidate
                 .components()
                 .any(|component| component == Component::ParentDir);
@@ -918,7 +918,7 @@ mod tests {
         let volume = root.join("ExtDrive");
         std::fs::create_dir_all(volume.join("Documents")).unwrap();
         let info = root.join("item.trashinfo");
-        let inside = volume.join("Documents/a.txt");
+        let inside = volume.join("Documents").join("a.txt");
         let inside_text = inside.to_string_lossy().into_owned();
         let parse = |body: &str| {
             std::fs::write(&info, body).unwrap();

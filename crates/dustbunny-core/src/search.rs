@@ -972,8 +972,12 @@ mod tests {
             vec!["docs".to_owned(), "node_modules".to_owned()],
             "a leading ** matches the parent components too"
         );
+        let docs = std::path::Path::new("/tmp/project").join("docs");
         assert_eq!(
-            names("!in:/tmp/project/docs"),
+            names(&format!(
+                "!in:{}",
+                docs.display().to_string().replace('\\', "\\\\")
+            )),
             vec!["node_modules".to_owned()]
         );
         assert!(

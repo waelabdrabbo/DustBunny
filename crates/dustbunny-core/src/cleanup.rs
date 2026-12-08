@@ -3536,7 +3536,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
-        let dir = fs::canonicalize(&dir).unwrap();
+        let dir = crate::paths::strip_verbatim(&fs::canonicalize(&dir).unwrap());
         let paths: Vec<String> = (0..64)
             .map(|index| {
                 let path = dir.join(format!("item-{index:02}"));

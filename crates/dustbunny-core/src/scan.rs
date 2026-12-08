@@ -1834,6 +1834,7 @@ mod tests {
         fs::create_dir_all(&docs).unwrap();
         let mut file = fs::File::create(docs.join("a.txt")).unwrap();
         file.write_all(b"hello").unwrap();
+        drop(file);
         fs::write(root.join("top.bin"), vec![0u8; 2048]).unwrap();
         let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
         let outcome = run_scan(&prepared, |_| {}).unwrap();
@@ -1905,7 +1906,7 @@ mod tests {
 
     #[test]
     fn skips_mount_aliases_of_the_walked_device() {
-        let root = fs::canonicalize(temp_root("alias")).unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(temp_root("alias")).unwrap());
         let mirror = root.join("mirror");
         fs::create_dir_all(&mirror).unwrap();
         fs::write(mirror.join("payload.bin"), vec![0u8; 8192]).unwrap();
