@@ -1316,7 +1316,10 @@ fn update_existing(
     let hardlink_dup = entry.kind == EntryKind::File
         && !placeholder
         && sized.nlink > 1
-        && (existing_node.flags & FLAG_HARDLINK_DUP != 0);
+        && (existing_node.flags & FLAG_HARDLINK_DUP != 0
+            || sized.identity.is_some_and(|id| {
+                tree.has_other_counted_hardlink((id.device, id.inode), existing_id)
+            }));
     // A clone the scan counted once elsewhere keeps contributing nothing until
     // it is written to, when it stops sharing its blocks.
     let clone = entry.kind == EntryKind::File
@@ -1625,12 +1628,17 @@ mod tests {
         assert!(tree.ensure_consistent());
     }
 
-    #[cfg(unix)]
     #[test]
     fn hardlinks_stay_deduplicated_across_live_reconciliation() {
+        for link_name in ["a-link.bin", "z-link.bin"] {
+            hardlink_reconciliation_counts_once(link_name);
+        }
+    }
+
+    fn hardlink_reconciliation_counts_once(link_name: &str) {
         let fixture = Fixture::new("hardlinks");
         let original = fixture.root.join("orig.bin");
-        let link = fixture.root.join("link.bin");
+        let link = fixture.root.join(link_name);
         fs::write(&original, vec![9u8; 64 * 1024]).unwrap();
         fixture.refresh();
         let after_orig = fixture.tree.read().unwrap().total_allocated;

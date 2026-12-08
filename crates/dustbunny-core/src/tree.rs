@@ -530,6 +530,20 @@ impl Tree {
             })
     }
 
+    /// Whether a live link of `identity` other than `except` already carries
+    /// the group's bytes.
+    pub fn has_other_counted_hardlink(&self, identity: (u64, u64), except: NodeId) -> bool {
+        self.hardlinks
+            .by_identity
+            .get(&identity)
+            .is_some_and(|group| {
+                group.nodes.iter().any(|&node_id| {
+                    let node = &self.nodes[node_id as usize];
+                    node_id != except && !node.dead && node.flags & FLAG_HARDLINK_DUP == 0
+                })
+            })
+    }
+
     pub fn register_hardlink(&mut self, identity: (u64, u64), id: NodeId, allocated: u64) {
         self.hardlinks.by_node.insert(id, identity);
         let group = self.hardlinks.by_identity.entry(identity).or_default();
