@@ -9,7 +9,7 @@ use crate::debloat::runner::CommandOutput;
 use crate::{Error, Result};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,18 +24,12 @@ pub struct SystemTimedRunner;
 
 impl TimedRunner for SystemTimedRunner {
     fn run(&self, program: &Path, args: &[String], timeout: Duration) -> Result<CommandOutput> {
-        let mut command = Command::new(program);
+        let mut command = crate::process::command(program);
         command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
         let mut child = command.spawn().map_err(|err| {
             Error::Io(std::io::Error::new(
                 err.kind(),

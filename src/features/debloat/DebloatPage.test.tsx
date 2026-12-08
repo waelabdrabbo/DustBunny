@@ -325,6 +325,28 @@ describe("DebloatPage", () => {
     expect(screen.getByText("Nothing is off")).toBeInTheDocument();
   });
 
+  it("draws the page's shape while a slow system read finishes", async () => {
+    let finish: (value: DebloatOverview) => void = () => {};
+    feed.overview = new Promise<DebloatOverview>((resolve) => {
+      finish = resolve;
+    }) as unknown as DebloatOverview;
+    const { container } = renderPage();
+
+    expect(container.querySelector(".debloat-skeleton")).toBeNull();
+    await waitFor(
+      () => expect(container.querySelector(".debloat-skeleton")).not.toBeNull(),
+      { timeout: 1000 },
+    );
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+
+    await act(async () => finish(overview));
+    expect(
+      await screen.findByText("macOS 27.2", undefined, { timeout: 1500 }),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".debloat-skeleton")).toBeNull();
+  });
+
   it("states what stays on inside the detected system popover", async () => {
     const user = userEvent.setup();
     renderPage();

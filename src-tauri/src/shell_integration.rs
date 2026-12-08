@@ -262,7 +262,7 @@ fn xml_escape(input: &str) -> String {
 
 #[cfg(target_os = "windows")]
 fn windows_registry_installed() -> bool {
-    std::process::Command::new("reg")
+    dustbunny_core::process::command("reg")
         .args([
             "query",
             r"HKCU\Software\Classes\Directory\shell\DustBunnyScan",
@@ -294,10 +294,10 @@ fn set_windows_context_menu(enabled: bool, exe: &Path) -> Result<()> {
     let keys = windows_context_menu(exe);
     for (key, cmd) in keys {
         if enabled {
-            let _ = std::process::Command::new("reg")
+            let _ = dustbunny_core::process::command("reg")
                 .args(["add", key, "/ve", "/d", "Scan with DustBunny", "/f"])
                 .output();
-            let _ = std::process::Command::new("reg")
+            let _ = dustbunny_core::process::command("reg")
                 .args([
                     "add",
                     key,
@@ -309,7 +309,7 @@ fn set_windows_context_menu(enabled: bool, exe: &Path) -> Result<()> {
                 ])
                 .output();
             let cmd_key = format!("{key}\\command");
-            let status = std::process::Command::new("reg")
+            let status = dustbunny_core::process::command("reg")
                 .args(["add", &cmd_key, "/ve", "/d", &cmd, "/f"])
                 .status()
                 .map_err(|err| Error::internal(format!("reg add failed: {err}")))?;
@@ -319,7 +319,7 @@ fn set_windows_context_menu(enabled: bool, exe: &Path) -> Result<()> {
                 ));
             }
         } else {
-            let _ = std::process::Command::new("reg")
+            let _ = dustbunny_core::process::command("reg")
                 .args(["delete", key, "/f"])
                 .output();
         }

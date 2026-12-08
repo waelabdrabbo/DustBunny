@@ -449,7 +449,7 @@ pub fn empty_trash_volume(volume_mount: Option<&str>) -> Result<TrashEmptyResult
     let before = inspect_trash();
     #[cfg(target_os = "macos")]
     {
-        let output = std::process::Command::new("osascript")
+        let output = crate::process::command("osascript")
             .arg("-e")
             .arg("tell application \"Finder\" to empty trash")
             .output()
@@ -474,7 +474,7 @@ pub fn empty_trash_volume(volume_mount: Option<&str>) -> Result<TrashEmptyResult
     }
     #[cfg(target_os = "windows")]
     {
-        let output = std::process::Command::new("powershell")
+        let output = crate::process::command("powershell")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -711,7 +711,7 @@ foreach ($it in $items) {
 }
 $out | ConvertTo-Json -Compress -Depth 3
 "#;
-    let Ok(output) = std::process::Command::new("powershell")
+    let Ok(output) = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
     else {
@@ -811,7 +811,7 @@ fn restore_windows_recycle_entry(
     let script = format!(
         "$s = New-Object -ComObject Shell.Application; $b = $s.NameSpace(0xa); $it = @($b.Items()) | Where-Object {{ $_.Path -eq '{escaped}' }} | Select-Object -First 1; if (-not $it) {{ exit 2 }}; $it.InvokeVerb('undelete')"
     );
-    let output = std::process::Command::new("powershell")
+    let output = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .map_err(|err| Error::internal(format!("cannot restore Recycle Bin item: {err}")))?;

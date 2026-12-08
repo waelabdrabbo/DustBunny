@@ -19,7 +19,6 @@ use plist::Value as PlistValue;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -963,7 +962,7 @@ fn macos_uid() -> u32 {
 
 #[cfg(target_os = "macos")]
 fn read_launchctl_disabled(domain: &str) -> HashMap<String, bool> {
-    Command::new("/bin/launchctl")
+    crate::process::command("/bin/launchctl")
         .args(["print-disabled", domain])
         .output()
         .ok()
@@ -1096,7 +1095,7 @@ foreach ($entry in @(
 }
 $out | ConvertTo-Json -Compress
 "#;
-    let Ok(output) = Command::new("powershell")
+    let Ok(output) = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
     else {
@@ -1181,7 +1180,7 @@ fn probe_windows_startup_folder() -> Vec<StartupItem> {
 #[cfg(target_os = "windows")]
 fn probe_windows_scheduled_tasks() -> Vec<StartupItem> {
     let script = "Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\Windows\\*' } | ForEach-Object { $a = $_.Actions | Select-Object -First 1; [PSCustomObject]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = [string]$_.State; Execute = if ($a) { [string]$a.Execute } else { '' } } } | ConvertTo-Json -Compress";
-    let Ok(output) = Command::new("powershell")
+    let Ok(output) = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
     else {
@@ -1237,7 +1236,7 @@ fn discover_linux_startup_items() -> Vec<StartupItem> {
                     continue;
                 };
                 let unit = entry.file_name().to_string_lossy().into_owned();
-                let enabled = Command::new("systemctl")
+                let enabled = crate::process::command("systemctl")
                     .args(["--user", "is-enabled", &unit])
                     .output()
                     .ok()
@@ -1301,7 +1300,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                 if item.requires_admin {
                     let command = launchctl_command(verb, &target);
                     let script = administrator_shell_script(&command);
-                    let out = Command::new("/usr/bin/osascript")
+                    let out = crate::process::command("/usr/bin/osascript")
                         .args(["-e", &script])
                         .output()?;
                     if !out.status.success() {
@@ -1310,7 +1309,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                         ));
                     }
                 } else {
-                    let out = Command::new("/bin/launchctl")
+                    let out = crate::process::command("/bin/launchctl")
                         .args([verb, &target])
                         .output()?;
                     if !out.status.success() {
@@ -1319,11 +1318,11 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                         ));
                     }
                     if !enabled {
-                        let _ = Command::new("/bin/launchctl")
+                        let _ = crate::process::command("/bin/launchctl")
                             .args(["bootout", &domain, &item.definition_path])
                             .output();
                     } else {
-                        let _ = Command::new("/bin/launchctl")
+                        let _ = crate::process::command("/bin/launchctl")
                             .args(["bootstrap", &domain, &item.definition_path])
                             .output();
                     }
@@ -1347,7 +1346,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
         }
         StartupKind::LinuxUserSystemd => {
             let action = if enabled { "enable" } else { "disable" };
-            let out = Command::new("systemctl")
+            let out = crate::process::command("systemctl")
                 .args(["--user", action, "--now", &item.label])
                 .output()?;
             if !out.status.success() {
@@ -1375,7 +1374,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                      if (-not (Test-Path $p)) {{ New-Item -Path $p -Force | Out-Null }}; \
                      Set-ItemProperty -Path $p -Name '{escaped}' -Type Binary -Value ([byte[]]({bytes}))"
                 );
-                let out = Command::new("powershell")
+                let out = crate::process::command("powershell")
                     .args(["-NoProfile", "-NonInteractive", "-Command", &script])
                     .output()?;
                 if !out.status.success() {
@@ -1402,7 +1401,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                     "Disable-ScheduledTask"
                 };
                 let escaped = item.label.replace('\'', "''");
-                let out = Command::new("powershell")
+                let out = crate::process::command("powershell")
                     .args([
                         "-NoProfile",
                         "-NonInteractive",

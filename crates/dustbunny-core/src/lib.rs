@@ -28,6 +28,7 @@ pub mod macos_extensions;
 pub mod mount_table;
 pub mod paths;
 pub mod platform;
+pub mod process;
 pub mod reclaim;
 pub mod remote;
 pub mod runtimes;

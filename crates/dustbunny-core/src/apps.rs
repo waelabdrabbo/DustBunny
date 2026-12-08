@@ -1200,9 +1200,6 @@ pub fn windows_registry_remnant_keys(app: &InstalledAppRecord) -> Vec<String> {
 
 #[cfg(windows)]
 fn run_windows_native_uninstall(app: &InstalledAppRecord) -> bool {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     if app.source == "msix" {
         let family = app.id.trim();
         if family.is_empty()
@@ -1216,9 +1213,8 @@ fn run_windows_native_uninstall(app: &InstalledAppRecord) -> bool {
         let script = format!(
             "Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object {{ $_.PackageFamilyName -eq '{escaped}' -or $_.Name -eq '{escaped}' }} | Remove-AppxPackage -ErrorAction SilentlyContinue"
         );
-        let mut command = std::process::Command::new("powershell.exe");
+        let mut command = crate::process::command("powershell.exe");
         command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-        command.creation_flags(CREATE_NO_WINDOW);
         return command
             .status()
             .map(|status| status.success())
@@ -1231,7 +1227,7 @@ fn run_windows_native_uninstall(app: &InstalledAppRecord) -> bool {
         ) else {
             return false;
         };
-        let mut command = std::process::Command::new(&cmd.program);
+        let mut command = crate::process::command(&cmd.program);
         command.args(&cmd.args);
         return command
             .status()
@@ -1243,17 +1239,12 @@ fn run_windows_native_uninstall(app: &InstalledAppRecord) -> bool {
 
 #[cfg(windows)]
 fn cleanup_windows_registry_remnants(app: &InstalledAppRecord) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     for key in windows_registry_remnant_keys(app) {
-        let mut query = std::process::Command::new("reg.exe");
+        let mut query = crate::process::command("reg.exe");
         query.args(["query", &key]);
-        query.creation_flags(CREATE_NO_WINDOW);
         if query.output().is_ok_and(|out| out.status.success()) {
-            let mut del = std::process::Command::new("reg.exe");
+            let mut del = crate::process::command("reg.exe");
             del.args(["delete", &key, "/f"]);
-            del.creation_flags(CREATE_NO_WINDOW);
             let _ = del.status();
         }
     }
@@ -1439,7 +1430,7 @@ pub fn parse_pacman_owner(output: &str) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn run_linux_native_uninstall(cmd: &LinuxUninstallCommand) -> Result<()> {
-    let output = std::process::Command::new(&cmd.program)
+    let output = crate::process::command(&cmd.program)
         .args(&cmd.args)
         .output()
         .map_err(|err| {
@@ -1475,7 +1466,7 @@ fn detect_linux_distro_package(binary: &str) -> Option<(String, String)> {
     if binary.is_empty() || !binary.starts_with('/') {
         return None;
     }
-    if let Ok(out) = std::process::Command::new("dpkg")
+    if let Ok(out) = crate::process::command("dpkg")
         .args(["-S", binary])
         .output()
         && out.status.success()
@@ -1483,7 +1474,7 @@ fn detect_linux_distro_package(binary: &str) -> Option<(String, String)> {
     {
         return Some(("dpkg".to_owned(), pkg));
     }
-    if let Ok(out) = std::process::Command::new("rpm")
+    if let Ok(out) = crate::process::command("rpm")
         .args(["-qf", "--qf", "%{NAME}\n", binary])
         .output()
         && out.status.success()
@@ -1491,7 +1482,7 @@ fn detect_linux_distro_package(binary: &str) -> Option<(String, String)> {
     {
         return Some(("rpm".to_owned(), pkg));
     }
-    if let Ok(out) = std::process::Command::new("pacman")
+    if let Ok(out) = crate::process::command("pacman")
         .args(["-Qo", binary])
         .output()
         && out.status.success()
@@ -1544,7 +1535,7 @@ fn bootout_launch_agents(plan: &AppActionPlan) {
             if path.extension().and_then(OsStr::to_str) != Some("plist") {
                 continue;
             }
-            let _ = std::process::Command::new("/bin/launchctl")
+            let _ = crate::process::command("/bin/launchctl")
                 .args(["bootout", &target_domain])
                 .arg(&path)
                 .status();
@@ -1563,7 +1554,7 @@ fn flush_cfprefsd(domains: &[String]) {
             if domain.is_empty() || domain.starts_with('-') {
                 continue;
             }
-            let _ = std::process::Command::new("/usr/bin/defaults")
+            let _ = crate::process::command("/usr/bin/defaults")
                 .args(["delete", domain])
                 .status();
         }
@@ -1587,7 +1578,7 @@ pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
     #[cfg(target_os = "macos")]
     {
         let escaped_id = app.id.replace('\\', "\\\\").replace('"', "\\\"");
-        let by_id = std::process::Command::new("/usr/bin/osascript")
+        let by_id = crate::process::command("/usr/bin/osascript")
             .args([
                 "-e",
                 &format!("tell application id \"{escaped_id}\" to quit"),
@@ -1595,7 +1586,7 @@ pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
             .status();
         if !by_id.is_ok_and(|status| status.success()) {
             let escaped_name = app.name.replace('\\', "\\\\").replace('"', "\\\"");
-            let _ = std::process::Command::new("/usr/bin/osascript")
+            let _ = crate::process::command("/usr/bin/osascript")
                 .args([
                     "-e",
                     &format!("tell application \"{escaped_name}\" to quit"),
@@ -1609,13 +1600,13 @@ pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
             .file_name()
             .and_then(OsStr::to_str)
             .unwrap_or(&app.name);
-        let _ = std::process::Command::new("taskkill")
+        let _ = crate::process::command("taskkill")
             .args(["/IM", exe_name])
             .status();
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("pkill")
+        let _ = crate::process::command("pkill")
             .args(["-TERM", "-f", &app.install_path])
             .status();
     }
@@ -1697,7 +1688,7 @@ pub fn uninstall_homebrew_cask(cask: &str) -> Result<String> {
     .into_iter()
     .find(|path| path.is_file())
     .unwrap_or_else(|| PathBuf::from("brew"));
-    let output = std::process::Command::new(brew)
+    let output = crate::process::command(brew)
         .args(["uninstall", "--cask", cask])
         .output()
         .map_err(|err| Error::internal(format!("cannot run brew: {err}")))?;
@@ -2318,7 +2309,7 @@ fn remove_macos_elevated_items(token: &str, items: &[CleanupPlanItem]) -> Cleanu
             "do shell script \"{}\" with administrator privileges",
             script.replace('\\', "\\\\").replace('"', "\\\"")
         );
-        let status = std::process::Command::new("/usr/bin/osascript")
+        let status = crate::process::command("/usr/bin/osascript")
             .args(["-e", &apple_script])
             .output();
         let message = match &status {
@@ -2815,7 +2806,7 @@ pub fn thin_app_binaries(
                 .unwrap_or("bin"),
             uuid::Uuid::now_v7()
         ));
-        let status = std::process::Command::new("/usr/bin/lipo")
+        let status = crate::process::command("/usr/bin/lipo")
             .arg(&bin_path)
             .args(["-thin", keep_arch, "-output"])
             .arg(&temp)
@@ -3911,7 +3902,7 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
     let mut records = Vec::with_capacity(apps.len());
     #[cfg(target_os = "linux")]
     let flatpak_versions: HashMap<String, (String, Option<String>)> =
-        std::process::Command::new("flatpak")
+        crate::process::command("flatpak")
             .args(["list", "--app", "--columns=application,name,version"])
             .output()
             .ok()
@@ -3924,7 +3915,7 @@ fn collect_linux_records(environment: &AppEnvironment) -> Vec<InstalledAppRecord
             })
             .unwrap_or_default();
     #[cfg(target_os = "linux")]
-    let snap_versions: HashMap<String, Option<String>> = std::process::Command::new("snap")
+    let snap_versions: HashMap<String, Option<String>> = crate::process::command("snap")
         .arg("list")
         .output()
         .ok()
@@ -4720,7 +4711,7 @@ fn windows_registry_catalog() -> Vec<AppCatalogEntry> {
     ];
     let mut catalog = Vec::new();
     for root in roots {
-        let Ok(output) = std::process::Command::new("reg")
+        let Ok(output) = crate::process::command("reg")
             .args(["query", root, "/s"])
             .output()
         else {

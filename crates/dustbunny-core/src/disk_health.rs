@@ -11,7 +11,6 @@ use plist::Value as PlistValue;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Cursor;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -369,7 +368,10 @@ fn try_smartctl(device: &str, disk_id: &str, checked_at: &str) -> Option<DiskHea
         &["smartctl"]
     };
     for bin in candidates {
-        let Ok(output) = Command::new(bin).args(["-H", "-A", "-j", device]).output() else {
+        let Ok(output) = crate::process::command(bin)
+            .args(["-H", "-A", "-j", device])
+            .output()
+        else {
             continue;
         };
         if output.stdout.is_empty() {
@@ -584,7 +586,7 @@ mod macos_nvme {
 
 #[cfg(target_os = "macos")]
 fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
-    let base = Command::new("/usr/sbin/diskutil")
+    let base = crate::process::command("/usr/sbin/diskutil")
         .args(["info", "-plist", disk_id])
         .output()
         .ok()
@@ -629,7 +631,7 @@ fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
          $r = $null; try {{ $r = $d | Get-StorageReliabilityCounter -ErrorAction Stop }} catch {{}}; \
          [PSCustomObject]@{{ HealthStatus = [string]$d.HealthStatus; Temperature = if ($r) {{ $r.Temperature }} else {{ $null }}; Wear = if ($r) {{ $r.Wear }} else {{ $null }}; PowerOnHours = if ($r) {{ $r.PowerOnHours }} else {{ $null }} }} | ConvertTo-Json -Compress"
     );
-    let output = Command::new("powershell")
+    let output = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .ok();

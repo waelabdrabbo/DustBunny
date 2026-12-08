@@ -352,7 +352,7 @@ impl SnapshotStore {
             )));
         }
         let tree = read_tree(&tree_path)?;
-        let coverage: CoverageReport = read_json(&dir.join(COVERAGE_FILE))?;
+        let coverage = read_coverage(&dir.join(COVERAGE_FILE))?;
         Ok(LoadedSnapshot {
             meta,
             tree,
@@ -367,7 +367,7 @@ impl SnapshotStore {
 
     pub fn load_coverage(&self, id: &str) -> Result<CoverageReport> {
         let path = self.checked_snapshot_dir(id)?.join(COVERAGE_FILE);
-        read_json(&path)
+        read_coverage(&path)
     }
 
     pub fn list(&self) -> Result<Vec<SnapshotMeta>> {
@@ -709,7 +709,16 @@ fn read_snapshot_meta(dir: &Path) -> Result<SnapshotMeta> {
     if let Some(name) = dir.file_name() {
         meta.id = name.to_string_lossy().into_owned();
     }
+    for root in meta.roots.iter_mut().chain(meta.scope.roots.iter_mut()) {
+        root.strip_verbatim();
+    }
     Ok(meta)
+}
+
+fn read_coverage(path: &Path) -> Result<CoverageReport> {
+    let mut coverage: CoverageReport = read_json(path)?;
+    coverage.strip_verbatim();
+    Ok(coverage)
 }
 
 /// Remove a record's tree and live journal. Returns the bytes freed, or `None`

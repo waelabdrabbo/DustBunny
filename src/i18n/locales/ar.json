@@ -39,6 +39,12 @@
     "debloat": "تحسين النظام",
     "runtimes": "التطوير والذكاء"
   },
+  "window": {
+    "minimize": "تصغير",
+    "maximize": "تكبير",
+    "restore": "استعادة",
+    "close": "إغلاق"
+  },
   "common": {
     "loading": "جارٍ التحميل…",
     "retry": "إعادة المحاولة",

@@ -642,13 +642,8 @@ fn sync_provider(name: &str) -> &'static str {
 }
 
 pub fn command(bin: &Path) -> Command {
-    let mut command = Command::new(bin);
+    let mut command = crate::process::command(bin);
     command.stdin(Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     command
 }
 

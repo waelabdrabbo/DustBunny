@@ -22,6 +22,7 @@ import SettingsDialog from "@/features/settings/SettingsDialog";
 import RemoteReconnectDialog from "@/features/connections/RemoteReconnectDialog";
 import IconButton from "@/components/IconButton";
 import Tooltip from "@/components/Tooltip";
+import WindowCaptionButtons from "@/components/WindowCaptionButtons";
 import WindowDragStrip from "@/components/WindowDragStrip";
 import DropOverlay from "@/components/DropOverlay";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -215,6 +216,7 @@ export default function AppShell({ version }: Props) {
       <HelpDialog />
       <SettingsDialog />
       <DropOverlay active={dragging} />
+      <WindowCaptionButtons />
     </div>
   );
 }

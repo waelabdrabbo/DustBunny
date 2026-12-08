@@ -1216,7 +1216,7 @@ fn run_trash_paths_batch(
         }
         let start = combined_items.len();
         let validated = (|| -> Result<()> {
-            let root = std::fs::canonicalize(root)?;
+            let root = crate::paths::canonicalize(root)?;
             let roots = [root];
             for path in paths {
                 validate_path_for_cleanup(path, &roots, data_dir)?;
@@ -1399,7 +1399,7 @@ pub(crate) fn remove_validated(
     if mode == DeleteMode::Permanent && !confirmed {
         return Err(Error::safety("permanent deletion was not confirmed"));
     }
-    let root = std::fs::canonicalize(root)?;
+    let root = crate::paths::canonicalize(root)?;
     let roots = [root];
     let mut items = Vec::with_capacity(paths.len());
     for path in paths {

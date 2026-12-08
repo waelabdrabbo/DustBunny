@@ -931,7 +931,7 @@ fn check_cloud_file_uploaded(_path: &Path) -> std::result::Result<bool, String> 
 fn evict_single_cloud_path(path: &Path) -> std::result::Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("/usr/bin/brctl")
+        let out = crate::process::command("/usr/bin/brctl")
             .arg("evict")
             .arg(path)
             .output()
@@ -943,7 +943,7 @@ fn evict_single_cloud_path(path: &Path) -> std::result::Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let out = std::process::Command::new("attrib")
+        let out = crate::process::command("attrib")
             .args(["+U", "-P"])
             .arg(path)
             .output()

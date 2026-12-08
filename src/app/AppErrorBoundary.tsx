@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import i18n from "@/i18n";
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
+import WindowCaptionButtons from "@/components/WindowCaptionButtons";
 import WindowDragStrip from "@/components/WindowDragStrip";
 
 interface Props {
@@ -32,6 +33,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
     return (
       <div className="crash-page">
         <WindowDragStrip />
+        <WindowCaptionButtons />
         <div className="crash-panel" role="alert">
           <span className="empty-state-illustration" aria-hidden="true">
             <BrandIllustration kind="error" />

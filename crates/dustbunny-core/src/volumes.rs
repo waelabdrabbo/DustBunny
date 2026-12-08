@@ -1069,8 +1069,7 @@ pub fn whole_disk_root() -> Option<PathBuf> {
 /// Canonicalize a root without requiring it to be a directory yet. Missing
 /// paths are reported as normal I/O errors by the caller.
 pub fn canonical_root(path: &Path) -> std::io::Result<PathBuf> {
-    let canonical = std::fs::canonicalize(path)?;
-    Ok(canonical)
+    crate::paths::canonicalize(path)
 }
 
 pub fn display_path(path: &Path) -> String {

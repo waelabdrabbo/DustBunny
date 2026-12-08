@@ -6919,13 +6919,13 @@ fn privileged_scan_command(
 ) -> std::io::Result<std::process::Command> {
     #[cfg(target_os = "macos")]
     {
-        let mut command = std::process::Command::new("/usr/bin/osascript");
+        let mut command = dustbunny_core::process::command("/usr/bin/osascript");
         command.args(["-e", &macos_privileged_script(exe, args, staging)]);
         Ok(command)
     }
     #[cfg(target_os = "linux")]
     {
-        let mut command = std::process::Command::new("pkexec");
+        let mut command = dustbunny_core::process::command("pkexec");
         command
             .arg("/bin/sh")
             .arg("-c")
@@ -6935,7 +6935,7 @@ fn privileged_scan_command(
     #[cfg(windows)]
     {
         let _ = staging;
-        let mut command = std::process::Command::new("powershell.exe");
+        let mut command = dustbunny_core::process::command("powershell.exe");
         command.args([
             "-NoProfile",
             "-NonInteractive",
@@ -7494,7 +7494,7 @@ mod privileged_scan_tests {
         let staging = staging_dir("marker-stop");
         let command =
             unix_privileged_command(Path::new("/bin/sleep"), &["30".to_owned()], &staging);
-        let mut shell = std::process::Command::new("/bin/sh")
+        let mut shell = dustbunny_core::process::command("/bin/sh")
             .arg("-c")
             .arg(&command)
             .spawn()
@@ -7526,7 +7526,7 @@ mod privileged_scan_tests {
             &staging,
         );
 
-        let status = std::process::Command::new("/bin/sh")
+        let status = dustbunny_core::process::command("/bin/sh")
             .arg("-c")
             .arg(&command)
             .status()
@@ -7541,13 +7541,13 @@ mod privileged_scan_tests {
     fn a_cancelled_admin_scan_returns_without_waiting_for_the_child() {
         #[cfg(unix)]
         let mut command = {
-            let mut command = std::process::Command::new("/bin/sleep");
+            let mut command = dustbunny_core::process::command("/bin/sleep");
             command.arg("30");
             command
         };
         #[cfg(windows)]
         let mut command = {
-            let mut command = std::process::Command::new("cmd.exe");
+            let mut command = dustbunny_core::process::command("cmd.exe");
             command.args(["/C", "ping -n 30 127.0.0.1"]);
             command
         };
@@ -7578,10 +7578,10 @@ mod privileged_scan_tests {
     #[test]
     fn a_finished_admin_scan_reports_its_status() {
         #[cfg(unix)]
-        let mut command = std::process::Command::new("true");
+        let mut command = dustbunny_core::process::command("true");
         #[cfg(windows)]
         let mut command = {
-            let mut command = std::process::Command::new("cmd.exe");
+            let mut command = dustbunny_core::process::command("cmd.exe");
             command.args(["/C", "exit", "0"]);
             command
         };

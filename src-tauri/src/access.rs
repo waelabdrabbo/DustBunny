@@ -8,7 +8,6 @@ use crate::commands::{ApiError, ApiResult, off_thread};
 use dustbunny_core::volumes::home_dir;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tauri::AppHandle;
 
 const PRIVACY_ALL_FILES: &str =
@@ -143,7 +142,7 @@ fn e2e_override() -> Option<Option<bool>> {
 }
 
 fn open_settings_url(url: &str) -> std::io::Result<()> {
-    let status = Command::new("open").arg(url).status()?;
+    let status = dustbunny_core::process::command("open").arg(url).status()?;
     if status.success() {
         Ok(())
     } else {

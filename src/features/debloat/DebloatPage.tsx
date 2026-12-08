@@ -76,10 +76,12 @@ import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
 import DebloatReviewDialog from "./DebloatReviewDialog";
+import DebloatSkeleton from "./DebloatSkeleton";
 import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
 import StartupItemsView from "./StartupItemsView";
 import "./debloat.css";
+import { useDelayedBusy } from "@/lib/useDelayedBusy";
 import Rail, { RailFooter, RailHead } from "@/components/Rail";
 import SegmentedControl from "@/components/SegmentedControl";
 import Toolbar from "@/components/Toolbar";
@@ -212,6 +214,7 @@ export default function DebloatPage() {
     enabled: desktop,
   });
   const data = overviewQuery.data;
+  const showSkeleton = useDelayedBusy(desktop && overviewQuery.isPending);
   const tweaks = useMemo(() => data?.tweaks ?? [], [data?.tweaks]);
   const tweaksById = useMemo(
     () => new Map(tweaks.map((tweak) => [tweak.id, tweak])),
@@ -842,7 +845,8 @@ export default function DebloatPage() {
   const pageRunProgress =
     busy && progress && !reviewOpen && !historyOpen ? progress : null;
   const supported = Boolean(desktop && data?.os.supported);
-  const fillMode = desktop && (overviewQuery.isPending || supported);
+  const fillMode =
+    desktop && (overviewQuery.isPending || showSkeleton || supported);
 
   const headerActions =
     data && data.os.supported ? (
@@ -980,13 +984,15 @@ export default function DebloatPage() {
         />
       ) : null}
 
-      {desktop && overviewQuery.isPending ? (
+      {showSkeleton ? (
+        <DebloatSkeleton label={t("debloat.loading")} />
+      ) : desktop && overviewQuery.isPending ? (
         <span className="sr-only" role="status">
           {t("debloat.loading")}
         </span>
       ) : null}
 
-      {desktop && overviewQuery.isError ? (
+      {desktop && overviewQuery.isError && !showSkeleton ? (
         <EmptyState
           size="large"
           illustration={<BrandIllustration kind="error" />}
@@ -1001,7 +1007,7 @@ export default function DebloatPage() {
         />
       ) : null}
 
-      {desktop && data ? (
+      {desktop && data && !showSkeleton ? (
         <>
           {!data.os.supported ? (
             <section

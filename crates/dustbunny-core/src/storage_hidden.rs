@@ -522,7 +522,6 @@ mod macos {
         parse_tmutil_names, sum_snapshot_bytes,
     };
     use crate::{Error, Result};
-    use std::process::Command;
 
     const DISKUTIL: &str = "/usr/sbin/diskutil";
     const TMUTIL: &str = "/usr/bin/tmutil";
@@ -544,7 +543,7 @@ mod macos {
     }
 
     fn diskutil_snapshots(mount: &str) -> Vec<LocalSnapshotInfo> {
-        let output = Command::new(DISKUTIL)
+        let output = crate::process::command(DISKUTIL)
             .args(["apfs", "listSnapshots", mount, "-plist"])
             .output();
         match output {
@@ -556,7 +555,7 @@ mod macos {
     }
 
     fn tmutil_names(mount: &str) -> Vec<String> {
-        let output = Command::new(TMUTIL)
+        let output = crate::process::command(TMUTIL)
             .args(["listlocalsnapshots", mount])
             .output();
         match output {
@@ -624,7 +623,7 @@ mod macos {
     }
 
     fn run_tmutil(args: &[&str], context: &str) -> Result<()> {
-        let output = Command::new(TMUTIL)
+        let output = crate::process::command(TMUTIL)
             .args(args)
             .output()
             .map_err(|err| Error::internal(format!("{context}: {err}")))?;
@@ -646,7 +645,6 @@ mod linux {
         LocalSnapshotInfo, SnapshotProbe, fs_type_for_mount, parse_btrfs_subvolumes,
         parse_zfs_snapshots, sum_snapshot_bytes,
     };
-    use std::process::Command;
 
     pub(super) fn snapshots(mount: &str) -> SnapshotProbe {
         let items = match fs_type_for_mount(mount).as_deref() {
@@ -661,7 +659,7 @@ mod linux {
     }
 
     fn btrfs_snapshots(mount: &str) -> Vec<LocalSnapshotInfo> {
-        let output = Command::new("btrfs")
+        let output = crate::process::command("btrfs")
             .args(["subvolume", "list", "-r", mount])
             .output();
         match output {
@@ -673,7 +671,7 @@ mod linux {
     }
 
     fn zfs_snapshots(mount: &str) -> Vec<LocalSnapshotInfo> {
-        let output = Command::new("zfs")
+        let output = crate::process::command("zfs")
             .args(["list", "-H", "-o", "name,used", "-t", "snapshot"])
             .output();
         match output {
@@ -689,7 +687,6 @@ mod linux {
 mod windows {
     use super::{SnapshotProbe, parse_vssadmin_used_shadow_storage, parse_wmi_shadow_storage_json};
     use std::path::PathBuf;
-    use std::process::Command;
 
     pub(super) fn snapshots(_mount: &str) -> SnapshotProbe {
         SnapshotProbe {
@@ -765,17 +762,13 @@ mod windows {
     }
 
     fn wmi_shadow_storage_bytes() -> Option<u64> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let mut command = Command::new("powershell.exe");
+        let mut command = crate::process::command("powershell.exe");
         command.args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
             "Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue | Select-Object UsedSpace,AllocatedSpace | ConvertTo-Json -Compress",
         ]);
-        command.creation_flags(CREATE_NO_WINDOW);
         let output = command.output().ok()?;
         if !output.status.success() {
             return None;
@@ -784,17 +777,13 @@ mod windows {
     }
 
     fn vssadmin_shadow_storage_bytes() -> Option<u64> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
         let root = std::env::var_os("SystemRoot").map(PathBuf::from);
         let program = root
             .map(|root| root.join("System32").join("vssadmin.exe"))
             .filter(|path| path.is_file())
             .unwrap_or_else(|| PathBuf::from("vssadmin"));
-        let mut command = Command::new(program);
+        let mut command = crate::process::command(program);
         command.args(["list", "shadowstorage"]);
-        command.creation_flags(CREATE_NO_WINDOW);
         let output = command.output().ok()?;
         if !output.status.success() {
             return None;

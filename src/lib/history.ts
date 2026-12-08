@@ -15,7 +15,15 @@ function byNewest(a: LocatedScan, b: LocatedScan): number {
 
 /** A path as it reads in a location key, with a trailing separator dropped. */
 export function pathKey(path: string): string {
-  return path.replace(TRAILING_SEPARATORS, "");
+  return stripVerbatim(path).replace(TRAILING_SEPARATORS, "");
+}
+
+/** `\\?\C:\x` reads as `C:\x` and `\\?\UNC\host\share` as `\\host\share`. */
+function stripVerbatim(path: string): string {
+  if (!path.startsWith("\\\\?\\")) return path;
+  const rest = path.slice(4);
+  if (/^UNC\\/i.test(rest)) return `\\\\${rest.slice(4)}`;
+  return /^[A-Za-z]:[\\/]/.test(rest) ? rest : path;
 }
 
 /**

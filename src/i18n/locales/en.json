@@ -39,6 +39,12 @@
     "debloat": "System Optimization",
     "runtimes": "Dev & AI"
   },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close"
+  },
   "common": {
     "loading": "Loading…",
     "retry": "Try again",

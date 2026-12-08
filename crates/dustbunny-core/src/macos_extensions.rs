@@ -431,7 +431,7 @@ pub fn list_system_extensions() -> Vec<SystemExtensionItem> {
         );
         collect_library_plugins(sys_lib, "system", &mut items);
 
-        if let Ok(out) = std::process::Command::new("/usr/bin/pluginkit")
+        if let Ok(out) = crate::process::command("/usr/bin/pluginkit")
             .args(["-m", "-v", "-D"])
             .output()
             && out.status.success()
@@ -440,7 +440,7 @@ pub fn list_system_extensions() -> Vec<SystemExtensionItem> {
                 &out.stdout,
             )));
         }
-        if let Ok(out) = std::process::Command::new("/usr/bin/sfltool")
+        if let Ok(out) = crate::process::command("/usr/bin/sfltool")
             .arg("dumpbtm")
             .output()
             && out.status.success()
@@ -474,7 +474,7 @@ fn read_disabled_launchd_labels(domain: &str) -> HashMap<String, bool> {
     } else {
         "system".to_owned()
     };
-    let Ok(out) = std::process::Command::new("/bin/launchctl")
+    let Ok(out) = crate::process::command("/bin/launchctl")
         .args(["print-disabled", &target])
         .output()
     else {
@@ -810,7 +810,7 @@ pub fn toggle_system_extension(id: &str, enabled: bool) -> Result<()> {
                 return Err(Error::safety("invalid extension identifier"));
             }
             let action = if enabled { "use" } else { "ignore" };
-            let out = std::process::Command::new("/usr/bin/pluginkit")
+            let out = crate::process::command("/usr/bin/pluginkit")
                 .args(["-e", action, "-i", plugin_id])
                 .output()?;
             if !out.status.success() {
@@ -832,7 +832,7 @@ pub fn toggle_system_extension(id: &str, enabled: bool) -> Result<()> {
             let uid = unsafe { libc::geteuid() };
             let target = format!("gui/{uid}/{label}");
             let verb = if enabled { "enable" } else { "disable" };
-            let out = std::process::Command::new("/bin/launchctl")
+            let out = crate::process::command("/bin/launchctl")
                 .args([verb, &target])
                 .output()?;
             if !out.status.success() {
@@ -884,7 +884,7 @@ pub fn remove_system_extension(
         && target.extension().and_then(OsStr::to_str) == Some("plist")
     {
         let uid = unsafe { libc::geteuid() };
-        let _ = std::process::Command::new("/bin/launchctl")
+        let _ = crate::process::command("/bin/launchctl")
             .args(["bootout", &format!("gui/{uid}")])
             .arg(&target)
             .status();

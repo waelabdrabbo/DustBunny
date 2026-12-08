@@ -7,7 +7,6 @@
 use crate::{Error, Result};
 #[cfg(test)]
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -51,14 +50,8 @@ pub struct SystemRunner;
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput> {
-        let mut command = Command::new(program);
+        let mut command = crate::process::command(program);
         command.args(args);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
         let output = command.output().map_err(|err| {
             Error::Io(std::io::Error::new(
                 err.kind(),

@@ -425,6 +425,7 @@ mod portable {
             .inner_size(WIDTH, INITIAL_HEIGHT)
             .decorations(false)
             .shadow(true)
+            .scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay)
             .resizable(false)
             .minimizable(false)
             .maximizable(false)

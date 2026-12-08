@@ -48,7 +48,9 @@ function PageFrame({ className, header, mode = "scroll", children }: Props) {
   const appFeedback = useAppFeedback();
   const pageFeedback = useFeedback();
   const location = useLocation();
-  const macos = useAppStore((state) => state.platform === "macos");
+  const titleRow = useAppStore(
+    (state) => state.platform === "macos" || state.platform === "windows",
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -102,7 +104,7 @@ function PageFrame({ className, header, mode = "scroll", children }: Props) {
       data-scrolled={scrolled}
       data-has-more={hasMore}
     >
-      {macos && header ? (
+      {titleRow && header ? (
         <div className="page-toolbar" data-tauri-drag-region="deep">
           {header}
         </div>

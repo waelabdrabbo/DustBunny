@@ -1,13 +1,14 @@
 import { useAppStore } from "@/lib/store";
 
 /**
- * The macOS overlay title bar needs a dedicated drag region. Keeping it as an
- * empty 38px strip means it never covers an interactive control, and Tauri's
- * injected script turns double-clicks into the native zoom action.
+ * The overlay title bar (macOS) and the undecorated window (Windows) need a
+ * dedicated drag region. Keeping it empty means it never covers an
+ * interactive control, and Tauri's injected script turns double-clicks into
+ * the native zoom or maximize action.
  */
 export default function WindowDragStrip() {
   const platform = useAppStore((state) => state.platform);
-  if (platform !== "macos") return null;
+  if (platform !== "macos" && platform !== "windows") return null;
   return (
     <div
       className="window-drag-strip"

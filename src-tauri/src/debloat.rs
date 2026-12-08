@@ -385,17 +385,17 @@ pub async fn debloat_relaunch_shell() -> ApiResult<bool> {
     off_thread("debloat relaunch shell", move || {
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("/usr/bin/killall")
+            let _ = dustbunny_core::process::command("/usr/bin/killall")
                 .args(["Finder", "Dock"])
                 .status();
             Ok(true)
         }
         #[cfg(windows)]
         {
-            let _ = std::process::Command::new("taskkill")
+            let _ = dustbunny_core::process::command("taskkill")
                 .args(["/F", "/IM", "explorer.exe"])
                 .status();
-            let _ = std::process::Command::new("cmd")
+            let _ = dustbunny_core::process::command("cmd")
                 .args(["/C", "start", "", "explorer.exe"])
                 .spawn();
             Ok(true)

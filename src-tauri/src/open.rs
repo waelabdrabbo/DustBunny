@@ -1,6 +1,5 @@
 use dustbunny_core::{Error, Result};
 use std::path::Path;
-use std::process::Command;
 
 pub fn open_path(path: &Path) -> Result<()> {
     if !path.exists() {
@@ -8,19 +7,19 @@ pub fn open_path(path: &Path) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     let mut command = {
-        let mut command = Command::new("open");
+        let mut command = dustbunny_core::process::command("open");
         command.arg(path);
         command
     };
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut command = Command::new("explorer");
+        let mut command = dustbunny_core::process::command("explorer");
         command.arg(path);
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = {
-        let mut command = Command::new("xdg-open");
+        let mut command = dustbunny_core::process::command("xdg-open");
         command.arg(path);
         command
     };
@@ -36,19 +35,19 @@ pub fn reveal_path(path: &Path) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     let mut command = {
-        let mut command = Command::new("open");
+        let mut command = dustbunny_core::process::command("open");
         command.arg("-R").arg(path);
         command
     };
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut command = Command::new("explorer");
+        let mut command = dustbunny_core::process::command("explorer");
         command.arg(format!("/select,{}", path.display()));
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = {
-        let mut command = Command::new("xdg-open");
+        let mut command = dustbunny_core::process::command("xdg-open");
         command.arg(path.parent().unwrap_or(path));
         command
     };
@@ -67,7 +66,7 @@ pub fn quick_look(path: &Path) -> Result<()> {
     if !path.exists() {
         return Err(Error::NotFound(path.display().to_string()));
     }
-    let mut child = Command::new("qlmanage")
+    let mut child = dustbunny_core::process::command("qlmanage")
         .arg("-p")
         .arg(path)
         .stdout(std::process::Stdio::null())
@@ -88,7 +87,7 @@ pub fn open_trash() -> Result<()> {
     // Finder is the app allowed to open it, and the channel cleanup already
     // trashes through; it has to be activated too, or its window opens behind
     // the caller.
-    let opened = Command::new("osascript")
+    let opened = dustbunny_core::process::command("osascript")
         .arg("-e")
         .arg("tell application \"Finder\"\nactivate\nopen trash\nend tell")
         .output()
@@ -102,7 +101,7 @@ pub fn open_trash() -> Result<()> {
 
 #[cfg(target_os = "windows")]
 pub fn open_trash() -> Result<()> {
-    Command::new("explorer")
+    dustbunny_core::process::command("explorer")
         .arg("shell:RecycleBinFolder")
         .spawn()
         .map(|_| ())
@@ -137,19 +136,19 @@ fn trash_dir() -> Result<std::path::PathBuf> {
 pub fn open_url(url: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = {
-        let mut command = Command::new("open");
+        let mut command = dustbunny_core::process::command("open");
         command.arg(url);
         command
     };
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut command = Command::new("explorer");
+        let mut command = dustbunny_core::process::command("explorer");
         command.arg(url);
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = {
-        let mut command = Command::new("xdg-open");
+        let mut command = dustbunny_core::process::command("xdg-open");
         command.arg(url);
         command
     };

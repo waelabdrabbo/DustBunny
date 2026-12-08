@@ -30,6 +30,26 @@ pub struct RootCoverage {
     pub read_only_mount: bool,
 }
 
+/// Records saved before scan roots were stored in the ordinary form carry
+/// Windows' `\\?\` prefix on every path; this brings one path to the form new
+/// scans use.
+fn strip_verbatim_encoded(path_b64: &mut String, display_path: &mut String) {
+    let Ok(path) = crate::store::decode_path(path_b64) else {
+        return;
+    };
+    let stripped = crate::paths::strip_verbatim(&path);
+    if stripped != path {
+        *path_b64 = crate::store::encode_path(&stripped);
+        *display_path = crate::volumes::display_path(&stripped);
+    }
+}
+
+impl RootCoverage {
+    pub fn strip_verbatim(&mut self) {
+        strip_verbatim_encoded(&mut self.path_b64, &mut self.display_path);
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CoverageCounts {
     pub dirs_visited: u64,
@@ -182,6 +202,16 @@ pub struct CoverageReport {
 }
 
 impl CoverageReport {
+    /// Brings every root and issue path of an older record to the ordinary form.
+    pub fn strip_verbatim(&mut self) {
+        for root in &mut self.scope.roots {
+            root.strip_verbatim();
+        }
+        for issue in &mut self.issues {
+            strip_verbatim_encoded(&mut issue.path_b64, &mut issue.display_path);
+        }
+    }
+
     pub fn confidence_label(&self) -> &'static str {
         match self.confidence {
             Confidence::High => "high",
@@ -316,6 +346,40 @@ pub fn scope_completeness(visited: u64, denied: u64, errored: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn an_older_windows_root_reads_in_the_ordinary_form() {
+        let verbatim = Path::new(r"\\?\D:\");
+        let mut root = RootCoverage {
+            display_path: verbatim.display().to_string(),
+            path_b64: crate::store::encode_path(verbatim),
+            volume_id: None,
+            is_volume_root: true,
+            source: RootSource::default(),
+            read_only: false,
+            read_only_mount: false,
+        };
+        root.strip_verbatim();
+        assert_eq!(root.display_path, r"D:\");
+        assert_eq!(
+            crate::store::decode_path(&root.path_b64).unwrap(),
+            Path::new(r"D:\")
+        );
+
+        let ordinary = root.clone();
+        root.strip_verbatim();
+        assert_eq!(root.path_b64, ordinary.path_b64);
+    }
+
+    #[test]
+    fn an_older_windows_issue_path_reads_in_the_ordinary_form() {
+        let verbatim = Path::new(r"\\?\C:\Windows\CSC");
+        let mut path_b64 = crate::store::encode_path(verbatim);
+        let mut display_path = verbatim.display().to_string();
+        strip_verbatim_encoded(&mut path_b64, &mut display_path);
+        assert_eq!(display_path, r"C:\Windows\CSC");
+    }
 
     #[test]
     fn confidence_boundaries() {

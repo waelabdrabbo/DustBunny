@@ -134,6 +134,7 @@
   --z-dialog: 51;
   --z-drop: 60;
   --z-popover: 70;
+  --z-window-caption: 80;
   color-scheme: dark;
 }
 
@@ -347,6 +348,11 @@ html[data-platform="macos"] {
   --traffic-lights-clearance: 88px;
 }
 
+html[data-platform="macos"],
+html[data-platform="macos"] * {
+  scrollbar-width: thin;
+}
+
 .window-drag-strip {
   position: fixed;
   inset-block-start: 0;
@@ -415,6 +421,88 @@ html[data-platform="macos"] .rail-collapsed :is(.page-head, .scan-head) {
     calc(24px + var(--control-sm) + var(--space-3)),
     calc((100% - var(--content-max)) / 2 + var(--page-pad))
   );
+}
+
+html[data-platform="windows"] {
+  --titlebar-height: 48px;
+  --caption-button-width: 46px;
+}
+
+html[data-platform="windows"] .app-main {
+  padding-block-start: 0;
+}
+
+html[data-platform="windows"] .rail {
+  padding-block-start: calc((var(--titlebar-height) - var(--control-lg)) / 2);
+}
+
+html[data-platform="windows"] .rail-toggle {
+  inset-block-start: calc((var(--titlebar-height) - var(--control-sm)) / 2);
+}
+
+html[data-platform="windows"] :is(.page-head, .scan-head) {
+  display: flex;
+  align-items: center;
+  block-size: var(--titlebar-height);
+  padding-block: 0;
+  padding-inline-end: max(
+    calc(3 * var(--caption-button-width) + var(--space-3)),
+    calc((100% - var(--content-max)) / 2 + var(--page-pad))
+  );
+}
+
+html[data-platform="windows"] .scan-head-top {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+html[data-platform="windows"] :is(.page-head, .scan-head) .display-title {
+  font-size: var(--fs-heading);
+  letter-spacing: -0.01em;
+}
+
+html[data-platform="windows"] .page-body {
+  padding-block-start: var(--space-2);
+}
+
+.window-caption {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: var(--z-window-caption);
+  display: flex;
+}
+
+.window-caption-button {
+  inline-size: var(--caption-button-width);
+  block-size: var(--titlebar-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif;
+  font-size: 10px;
+  cursor: default;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.window-caption-button:hover {
+  background: var(--hover-overlay);
+}
+
+.window-caption-button.is-close:hover {
+  background: var(--negative);
+  color: var(--negative-ink);
+}
+
+.window-caption[data-focused="false"] .window-caption-button:not(:hover) {
+  color: var(--muted);
 }
 
 html[data-material="vibrancy"] body {

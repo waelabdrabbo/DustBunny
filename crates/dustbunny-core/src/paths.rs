@@ -101,6 +101,11 @@ pub fn path_key_from_bytes(raw: &[u8]) -> Vec<u8> {
     }
 }
 
+/// [`std::fs::canonicalize`] in the ordinary form, through [`strip_verbatim`].
+pub fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(|canonical| strip_verbatim(&canonical))
+}
+
 /// Windows `canonicalize` returns verbatim paths (`\\?\C:\…`). The prefix
 /// defeats byte-prefix comparisons against ordinary paths and globs, so it is
 /// removed: `\\?\C:\…` becomes `C:\…` and `\\?\UNC\server\share` becomes

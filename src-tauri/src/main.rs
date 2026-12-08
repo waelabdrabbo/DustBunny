@@ -88,6 +88,10 @@ fn main() {
     {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
+    #[cfg(windows)]
+    {
+        builder = builder.plugin(tauri_plugin_decorum::init());
+    }
 
     builder
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {

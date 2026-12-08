@@ -94,6 +94,18 @@ describe("runsForPath", () => {
     ]);
     expect(runsForPath(mixed, "/Volumes/Backup")).toBeUndefined();
   });
+  it("matches a Windows drive whose run recorded the verbatim path", () => {
+    const windows = runsByLocation([
+      scan("drive", "2026-10-22T09:00:00+00:00", "\\\\?\\C:\\"),
+      scan("share", "2026-10-23T09:00:00+00:00", "\\\\?\\UNC\\nas\\media"),
+    ]);
+    expect(runsForPath(windows, "C:\\")?.map((run) => run.id)).toEqual([
+      "drive",
+    ]);
+    expect(
+      runsForPath(windows, "\\\\nas\\media")?.map((run) => run.id),
+    ).toEqual(["share"]);
+  });
 });
 
 describe("volumeLocationKeys", () => {

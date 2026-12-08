@@ -1971,7 +1971,7 @@ fn decode_image_via_platform_tool(
     let temp = std::env::temp_dir().join(format!("dustbunny-img-{}.png", uuid::Uuid::now_v7()));
 
     #[cfg(target_os = "macos")]
-    let converted = std::process::Command::new("/usr/bin/sips")
+    let converted = crate::process::command("/usr/bin/sips")
         .args(["-s", "format", "png", "-Z", "512"])
         .arg(path)
         .arg("--out")
@@ -1982,7 +1982,7 @@ fn decode_image_via_platform_tool(
         .is_ok_and(|status| status.success());
 
     #[cfg(not(target_os = "macos"))]
-    let converted = std::process::Command::new("ffmpeg")
+    let converted = crate::process::command("ffmpeg")
         .args(["-y", "-v", "error", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-vf", "scale='min(512,iw)':-1"])
@@ -1991,7 +1991,7 @@ fn decode_image_via_platform_tool(
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
-        || std::process::Command::new("magick")
+        || crate::process::command("magick")
             .arg(path)
             .args(["-thumbnail", "512x512>"])
             .arg(&temp)
@@ -2020,7 +2020,7 @@ fn video_keyframe_hash(
     algorithm: PerceptualHashAlgorithm,
 ) -> std::io::Result<(u64, Option<(u32, u32)>)> {
     let temp = std::env::temp_dir().join(format!("dustbunny-vid-{}.png", uuid::Uuid::now_v7()));
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = crate::process::command("ffmpeg")
         .args(["-y", "-v", "error", "-ss", "00:00:01", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-vf", "scale='min(320,iw)':-1"])
@@ -2038,7 +2038,7 @@ fn video_keyframe_hash(
         {
             let dir = std::env::temp_dir().join(format!("dustbunny-ql-{}", uuid::Uuid::now_v7()));
             if std::fs::create_dir_all(&dir).is_ok() {
-                let status = std::process::Command::new("qlmanage")
+                let status = crate::process::command("qlmanage")
                     .args(["-t", "-s", "256", "-o"])
                     .arg(&dir)
                     .arg(path)
@@ -2103,7 +2103,7 @@ pub fn audio_envelope_hash(path: &Path) -> std::io::Result<u64> {
     {
         return Ok(energy_envelope_dhash(&samples));
     }
-    let output = std::process::Command::new("ffmpeg")
+    let output = crate::process::command("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-t", "60", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])

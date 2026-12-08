@@ -353,7 +353,7 @@ fn prepare_scan_with_volumes(
     }
     let mut canonical = Vec::new();
     for root in &request.roots {
-        let path = fs::canonicalize(root).map_err(|err| {
+        let path = crate::paths::canonicalize(root).map_err(|err| {
             crate::Error::Io(std::io::Error::new(
                 err.kind(),
                 format!("cannot open scan root {}: {err}", root.display()),

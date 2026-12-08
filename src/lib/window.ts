@@ -9,6 +9,15 @@ export function appReady(): Promise<void> {
     : Promise.resolve();
 }
 
+/** Opens the Windows 11 Snap Layouts flyout for the focused window. */
+export async function showSnapLayouts(): Promise<void> {
+  if (!isTauri()) return;
+  await getCurrentWindow()
+    .setFocus()
+    .then(() => invoke("plugin:decorum|show_snap_overlay"))
+    .catch(() => {});
+}
+
 export function setWindowTheme(theme: Theme): Promise<void> {
   return isTauri()
     ? invoke("set_window_theme", { theme }).then(() => undefined)

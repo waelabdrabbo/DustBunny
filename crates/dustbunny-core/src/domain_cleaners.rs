@@ -1538,7 +1538,7 @@ pub fn execute_domain_clean_in(
 
 pub fn vacuum_sqlite_database(path: &Path) -> Result<u64> {
     let before = std::fs::metadata(path)?.len();
-    let output = std::process::Command::new("sqlite3")
+    let output = crate::process::command("sqlite3")
         .arg(path)
         .arg("VACUUM;")
         .output()
@@ -1571,7 +1571,7 @@ fn run_elevated_system_cleanup(paths: &[PathBuf], journal_vacuum: bool) -> Resul
         }
         let script = commands.join(" ; ");
         let apple_escaped = script.replace('\\', "\\\\").replace('"', "\\\"");
-        let output = std::process::Command::new("osascript")
+        let output = crate::process::command("osascript")
             .args([
                 "-e",
                 &format!("do shell script \"{apple_escaped}\" with administrator privileges"),
@@ -1604,7 +1604,7 @@ fn run_elevated_system_cleanup(paths: &[PathBuf], journal_vacuum: bool) -> Resul
             return Ok(());
         }
         let joined = commands.join(" && ");
-        let output = std::process::Command::new("pkexec")
+        let output = crate::process::command("pkexec")
             .args(["sh", "-c", &joined])
             .output()
             .map_err(|err| Error::internal(format!("pkexec unavailable: {err}")))?;
@@ -1637,7 +1637,7 @@ fn run_elevated_system_cleanup(paths: &[PathBuf], journal_vacuum: bool) -> Resul
             "Start-Process powershell -Verb RunAs -Wait -ArgumentList @('-NoProfile','-NonInteractive','-Command',\"{}\")",
             script.replace('"', "`\"")
         );
-        let output = std::process::Command::new("powershell")
+        let output = crate::process::command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
             .output()
             .map_err(|err| Error::internal(format!("elevated cleanup failed: {err}")))?;
