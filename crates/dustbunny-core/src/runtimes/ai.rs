@@ -169,12 +169,25 @@ fn blob_sizes(models_dir: &Path, models: &[OllamaModel]) -> HashMap<String, u64>
             continue;
         }
         let size = blob_file_name(digest)
-            .and_then(|name| std::fs::symlink_metadata(blobs.join(name)).ok())
-            .map(|metadata| crate::platform::sized_meta(&metadata, &blobs).allocated)
+            .map(|name| blobs.join(name))
+            .and_then(|path| {
+                let metadata = std::fs::symlink_metadata(&path).ok()?;
+                Some(crate::platform::sized_meta(&metadata, &path).allocated)
+            })
             .unwrap_or(0);
         sizes.insert(digest.clone(), size);
     }
     sizes
+}
+
+fn blob_bytes(paths: &[PathBuf]) -> u64 {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let metadata = std::fs::symlink_metadata(path).ok()?;
+            Some(crate::platform::sized_meta(&metadata, path).allocated)
+        })
+        .fold(0u64, u64::saturating_add)
 }
 
 fn refcounts(models: &[OllamaModel]) -> HashMap<&str, usize> {
@@ -228,8 +241,8 @@ fn find_orphaned_ollama_blobs(
             && name[7..].bytes().all(|b| b.is_ascii_hexdigit())
             && !referenced_files.contains(&name);
         if is_partial || is_orphan_blob {
-            total_bytes = total_bytes
-                .saturating_add(crate::platform::sized_meta(&meta, &blobs_dir).allocated);
+            total_bytes =
+                total_bytes.saturating_add(crate::platform::sized_meta(&meta, &path).allocated);
             paths.push(path);
         }
     }
@@ -406,23 +419,11 @@ pub(crate) fn remove_ollama_model(
         .map(|blob| blobs.join(blob))
         .filter(|path| path.exists())
         .collect();
-    let unique_bytes = unique
-        .iter()
-        .filter_map(|path| std::fs::symlink_metadata(path).ok())
-        .fold(0u64, |total, metadata| {
-            total.saturating_add(crate::platform::sized_meta(&metadata, &blobs).allocated)
-        });
+    let unique_bytes = blob_bytes(&unique);
     if let Some(outcome) = environment.run(Tool::Ollama, &["rm", name], OLLAMA_RM_TIMEOUT) {
         match outcome {
             Ok(output) if output.success => {
-                let remaining: u64 = unique
-                    .iter()
-                    .filter_map(|path| std::fs::symlink_metadata(path).ok())
-                    .fold(0u64, |total, metadata| {
-                        total.saturating_add(
-                            crate::platform::sized_meta(&metadata, &blobs).allocated,
-                        )
-                    });
+                let remaining = blob_bytes(&unique);
                 let combined = output.combined();
                 return Ok(RuntimeStepResult {
                     id: step.id.clone(),
@@ -773,11 +774,7 @@ pub(crate) fn probe_huggingface(environment: &RuntimeEnvironment) -> ProbeOutput
                     .into_iter()
                     .filter(|b| blob_refcounts.get(b).copied() == Some(1))
                     .collect();
-                let unique_bytes: u64 = unique_blobs
-                    .iter()
-                    .filter_map(|p| std::fs::symlink_metadata(p).ok())
-                    .map(|m| crate::platform::sized_meta(&m, &blobs).allocated)
-                    .sum();
+                let unique_bytes = blob_bytes(&unique_blobs);
                 let short_rev = &rev[..rev.len().min(8)];
                 let rev_id = format!("hf_rev:{}:{rev}", file_name(&repo));
                 let mut trash_paths = vec![snap_dir.clone()];
