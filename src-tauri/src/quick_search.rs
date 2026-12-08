@@ -420,12 +420,14 @@ mod portable {
         if window(app).is_some() {
             return Ok(());
         }
-        let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(URL.into()))
+        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(URL.into()))
             .title(TITLE)
             .inner_size(WIDTH, INITIAL_HEIGHT)
             .decorations(false)
-            .shadow(true)
-            .scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay)
+            .shadow(true);
+        #[cfg(windows)]
+        let builder = builder.scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay);
+        let window = builder
             .resizable(false)
             .minimizable(false)
             .maximizable(false)
