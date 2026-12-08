@@ -346,6 +346,7 @@ pre {
 html[data-platform="macos"] {
   --titlebar-height: 52px;
   --traffic-lights-clearance: 88px;
+  --rail-toggle-start: 84px;
 }
 
 html[data-platform="macos"],
@@ -416,9 +417,11 @@ html[data-platform="macos"][dir="rtl"] :is(.page-head, .scan-head) {
   );
 }
 
-html[data-platform="macos"] .rail-collapsed :is(.page-head, .scan-head) {
+html:is([data-platform="macos"], [data-platform="windows"])
+  .rail-collapsed
+  :is(.page-head, .scan-head) {
   padding-inline-start: max(
-    calc(24px + var(--control-sm) + var(--space-3)),
+    calc(var(--rail-toggle-start) + var(--control-sm) + var(--space-3) - 64px),
     calc((100% - var(--content-max)) / 2 + var(--page-pad))
   );
 }
@@ -426,6 +429,7 @@ html[data-platform="macos"] .rail-collapsed :is(.page-head, .scan-head) {
 html[data-platform="windows"] {
   --titlebar-height: 48px;
   --caption-button-width: 46px;
+  --rail-toggle-start: calc((64px - var(--control-sm)) / 2);
 }
 
 html[data-platform="windows"] .app-main {
@@ -433,7 +437,7 @@ html[data-platform="windows"] .app-main {
 }
 
 html[data-platform="windows"] .rail {
-  padding-block-start: calc((var(--titlebar-height) - var(--control-lg)) / 2);
+  padding-block-start: var(--titlebar-height);
 }
 
 html[data-platform="windows"] .rail-toggle {
@@ -532,15 +536,19 @@ html[data-material="vibrancy"] .app-main {
   transition: inset-inline-start var(--motion-layout) var(--ease-out);
 }
 
-.app-shell.rail-collapsed .rail-toggle {
-  inset-inline-start: calc(64px + 24px);
+html:is([data-platform="macos"], [data-platform="windows"]) .rail-toggle {
+  inset-inline-start: var(--rail-toggle-start);
 }
 
-html:not([data-platform="macos"]) .app-shell.rail-collapsed .rail-toggle {
+html:not(:is([data-platform="macos"], [data-platform="windows"]))
+  .app-shell.rail-collapsed
+  .rail-toggle {
   inset-inline-start: 28px;
 }
 
-html:not([data-platform="macos"]) .rail.is-collapsed .rail-brand {
+html:not(:is([data-platform="macos"], [data-platform="windows"]))
+  .rail.is-collapsed
+  .rail-brand {
   margin-block-start: 30px;
 }
 

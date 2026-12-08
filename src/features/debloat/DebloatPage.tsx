@@ -81,7 +81,6 @@ import DebloatTweakRow from "./DebloatTweakRow";
 import PlatformMark from "./PlatformMark";
 import StartupItemsView from "./StartupItemsView";
 import "./debloat.css";
-import { useDelayedBusy } from "@/lib/useDelayedBusy";
 import Rail, { RailFooter, RailHead } from "@/components/Rail";
 import SegmentedControl from "@/components/SegmentedControl";
 import Toolbar from "@/components/Toolbar";
@@ -214,7 +213,7 @@ export default function DebloatPage() {
     enabled: desktop,
   });
   const data = overviewQuery.data;
-  const showSkeleton = useDelayedBusy(desktop && overviewQuery.isPending);
+  const showSkeleton = desktop && overviewQuery.isPending;
   const tweaks = useMemo(() => data?.tweaks ?? [], [data?.tweaks]);
   const tweaksById = useMemo(
     () => new Map(tweaks.map((tweak) => [tweak.id, tweak])),

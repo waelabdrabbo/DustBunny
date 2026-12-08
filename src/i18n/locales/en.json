@@ -1817,6 +1817,7 @@
         "windows_run_key": "Run Key",
         "windows_startup_folder": "Startup Folder",
         "windows_scheduled_task": "Scheduled Task",
+        "windows_packaged_app": "Store App",
         "linux_autostart": "XDG Autostart",
         "linux_user_systemd": "User systemd"
       }

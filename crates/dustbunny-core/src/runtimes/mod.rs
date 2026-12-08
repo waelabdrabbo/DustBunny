@@ -613,9 +613,12 @@ impl RuntimeEnvironment {
             lmstudio_models.extend(ai::lmstudio_custom_dirs(home));
             lmstudio_models.push(home.join(".lmstudio").join("models"));
             lmstudio_models.push(home.join(".cache").join("lm-studio").join("models"));
-            comfyui_models.push(home.join("ComfyUI").join("models"));
-            comfyui_models.push(home.join("Documents").join("ComfyUI").join("models"));
         }
+        comfyui_models.extend(ai::comfyui_model_dirs(
+            home.as_deref(),
+            known.config.as_deref(),
+            &comfyui_search_roots(platform, home.as_deref()),
+        ));
         let cargo_home =
             env_path("CARGO_HOME").or_else(|| home.as_ref().map(|home| home.join(".cargo")));
         let conda_pkgs_dirs: Vec<PathBuf> = std::env::var_os("CONDA_PKGS_DIRS")
@@ -786,6 +789,26 @@ pub(crate) fn map_bounded<T: Sync, R: Send + Default>(
 
 fn cached_size(sizes: Option<&SharedSizeCache>, path: &Path) -> Option<u64> {
     sizes.and_then(|sizes| sizes.lock().ok().and_then(|sizes| sizes.get(path)))
+}
+
+fn comfyui_search_roots(platform: PlatformKind, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = home {
+        for folder in ["", "Desktop", "Downloads", "Documents"] {
+            roots.push(if folder.is_empty() {
+                home.to_path_buf()
+            } else {
+                home.join(folder)
+            });
+        }
+    }
+    #[cfg(windows)]
+    if platform == PlatformKind::Windows {
+        roots.extend(ai::fixed_drive_roots());
+    }
+    #[cfg(not(windows))]
+    let _ = platform;
+    roots
 }
 
 fn dedupe(paths: Vec<PathBuf>) -> Vec<PathBuf> {

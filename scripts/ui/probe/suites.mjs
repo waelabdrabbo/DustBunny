@@ -3433,12 +3433,13 @@ export async function densitySuite(page) {
           (r) =>
             inRow(r.expanded) &&
             inRow(r.collapsed) &&
+            Math.abs(r.collapsed.toggle.left - r.expanded.toggle.left) <= 1 &&
             r.collapsed.title.left >= r.collapsed.toggle.right + 8,
         ),
       {
         phase: 5,
         expected:
-          "the page title sits in the title bar row, level with the sidebar toggle and clear of it when the rail collapses; the row drags the window and its controls stay clickable",
+          "the page title sits in the title bar row, level with the sidebar toggle, which stays put while the rail collapses, and clear of it; the row drags the window and its controls stay clickable",
         actual: toolbarResults,
         selector: ".page-toolbar",
         target: "src/styles/app.css",

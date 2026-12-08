@@ -29,6 +29,7 @@ pub enum StartupKind {
     WindowsRunKey,
     WindowsStartupFolder,
     WindowsScheduledTask,
+    WindowsPackagedApp,
     LinuxAutostart,
     LinuxUserSystemd,
 }
@@ -210,7 +211,8 @@ fn synthetic_startup_tweak(step: &StartupPlanItem) -> Tweak {
         }
         StartupKind::WindowsRunKey
         | StartupKind::WindowsStartupFolder
-        | StartupKind::WindowsScheduledTask => Operation::Windows(
+        | StartupKind::WindowsScheduledTask
+        | StartupKind::WindowsPackagedApp => Operation::Windows(
             crate::debloat::types::WindowsOperation::Startup(crate::debloat::types::StartupOp {
                 hive: if step.scope == StartupScope::User {
                     crate::debloat::types::RegistryHive::CurrentUser
@@ -817,8 +819,105 @@ pub fn parse_linux_user_systemd_service(
     })
 }
 
-/// Parse a Windows `StartupApproved\Run` binary value: first byte `0x02` or `0x06`
-/// means enabled; odd or `0x03`/`0x07` means disabled.
+const WIN_RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const WIN_RUN32_KEY: &str = "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run";
+const WIN_APPROVED_ROOT: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved";
+const WIN_APPX_STATE_ROOT: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData";
+
+fn windows_hive_name(scope: StartupScope) -> &'static str {
+    match scope {
+        StartupScope::User => "HKCU",
+        StartupScope::System => "HKLM",
+    }
+}
+
+/// Environment lookups and file checks a Windows startup parser needs.
+pub struct WindowsEnv<'a> {
+    pub lookup: &'a dyn Fn(&str) -> Option<String>,
+    pub exists: &'a dyn Fn(&str) -> bool,
+}
+
+impl WindowsEnv<'_> {
+    fn program(&self, command_line: &str) -> Option<String> {
+        windows_command_program(command_line, self.lookup)
+    }
+
+    fn missing(&self, program: Option<&str>) -> bool {
+        program
+            .filter(|path| windows_path_is_absolute(path))
+            .is_some_and(|path| !(self.exists)(path))
+    }
+}
+
+/// Expands `%NAME%` references, leaving unknown ones as written.
+pub fn expand_windows_env(raw: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                match lookup(name) {
+                    Some(value) => out.push_str(&value),
+                    None => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The program a Windows command line starts: quotes removed, variables
+/// expanded, and an unquoted path with spaces kept whole up to its extension.
+pub fn windows_command_program(
+    command_line: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let expanded = expand_windows_env(command_line.trim(), lookup);
+    let text = expanded.trim();
+    let program = if let Some(rest) = text.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        let lower = text.to_ascii_lowercase();
+        let end = text
+            .char_indices()
+            .map(|(index, ch)| (index, ch.is_whitespace()))
+            .chain(std::iter::once((text.len(), true)))
+            .find(|&(index, boundary)| {
+                boundary
+                    && [".exe", ".com", ".bat", ".cmd"]
+                        .iter()
+                        .any(|ext| lower[..index].ends_with(ext))
+            })
+            .map(|(index, _)| index)
+            .unwrap_or_else(|| text.find(char::is_whitespace).unwrap_or(text.len()));
+        &text[..end]
+    };
+    let program = program.trim().replace('/', "\\");
+    (!program.is_empty()).then_some(program)
+}
+
+pub fn windows_path_is_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\')
+        || path.starts_with("\\\\")
+}
+
+/// Parse a Windows `StartupApproved` binary value: an even first byte means
+/// enabled, an odd one (`0x03`, `0x07`) disabled.
 pub fn windows_startup_approved_enabled(bytes: &[u8]) -> bool {
     match bytes.first().copied() {
         None => true,
@@ -826,28 +925,29 @@ pub fn windows_startup_approved_enabled(bytes: &[u8]) -> bool {
     }
 }
 
-/// Parse a Windows Run registry entry with its optional `StartupApproved` bytes.
+/// Parse a Windows Run registry value with its optional `StartupApproved`
+/// bytes. `wow64` marks the 32-bit view (`WOW6432Node`, approved under `Run32`).
 pub fn parse_windows_run_entry(
     scope: StartupScope,
+    wow64: bool,
     value_name: &str,
     command_line: &str,
     approved_bytes: Option<&[u8]>,
-    exists_fn: impl Fn(&str) -> bool,
+    env: &WindowsEnv<'_>,
 ) -> StartupItem {
     let enabled = approved_bytes
         .map(windows_startup_approved_enabled)
         .unwrap_or(true);
-    let executable_path = first_command_token(command_line);
-    let orphaned = executable_path
-        .as_deref()
-        .filter(|p| p.contains('\\') || p.contains('/'))
-        .is_some_and(|p| !exists_fn(p));
-    let hive = match scope {
-        StartupScope::User => "HKCU",
-        StartupScope::System => "HKLM",
+    let executable_path = env.program(command_line);
+    let orphaned = env.missing(executable_path.as_deref());
+    let hive = windows_hive_name(scope);
+    let (tag, key) = if wow64 {
+        ("run32", WIN_RUN32_KEY)
+    } else {
+        ("run", WIN_RUN_KEY)
     };
     StartupItem {
-        id: format!("win:run:{hive}:{value_name}"),
+        id: format!("win:{tag}:{hive}:{value_name}"),
         label: value_name.to_owned(),
         app_name: Some(value_name.to_owned()),
         kind: StartupKind::WindowsRunKey,
@@ -855,20 +955,50 @@ pub fn parse_windows_run_entry(
         enabled,
         orphaned,
         requires_admin: scope == StartupScope::System,
-        definition_path: format!(
-            "{hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\{value_name}"
-        ),
+        definition_path: format!("{hive}\\{key}\\{value_name}"),
         executable_path,
         run_at_load: true,
         keep_alive: false,
     }
 }
 
-/// Parse non-Microsoft Windows Scheduled Tasks from PowerShell JSON output.
-pub fn parse_windows_scheduled_tasks_json(
-    raw: &str,
-    exists_fn: impl Fn(&str) -> bool,
-) -> Vec<StartupItem> {
+/// Parse one file of a Startup folder with its `StartupApproved\StartupFolder`
+/// bytes, which are keyed by file name.
+pub fn parse_windows_startup_folder_entry(
+    scope: StartupScope,
+    path: &Path,
+    approved_bytes: Option<&[u8]>,
+) -> Option<StartupItem> {
+    let file_name = path.file_name()?.to_string_lossy().into_owned();
+    if file_name.eq_ignore_ascii_case("desktop.ini") {
+        return None;
+    }
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())?;
+    let hive = windows_hive_name(scope);
+    Some(StartupItem {
+        id: format!("win:startup-folder:{hive}:{file_name}"),
+        label: name.clone(),
+        app_name: Some(name),
+        kind: StartupKind::WindowsStartupFolder,
+        scope,
+        enabled: approved_bytes
+            .map(windows_startup_approved_enabled)
+            .unwrap_or(true),
+        orphaned: false,
+        requires_admin: scope == StartupScope::System,
+        definition_path: path.display().to_string(),
+        executable_path: None,
+        run_at_load: true,
+        keep_alive: false,
+    })
+}
+
+/// Parse Windows Scheduled Tasks from PowerShell JSON output, keeping the
+/// non-Microsoft ones that run at logon or boot.
+pub fn parse_windows_scheduled_tasks_json(raw: &str, env: &WindowsEnv<'_>) -> Vec<StartupItem> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
         return Vec::new();
     };
@@ -892,6 +1022,7 @@ pub fn parse_windows_scheduled_tasks_json(
             || task_path
                 .to_ascii_lowercase()
                 .starts_with("\\microsoft\\windows\\")
+            || entry.get("AtStartup").and_then(serde_json::Value::as_bool) == Some(false)
         {
             continue;
         }
@@ -903,13 +1034,8 @@ pub fn parse_windows_scheduled_tasks_json(
         let exec = entry
             .get("Execute")
             .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let orphaned = exec
-            .as_deref()
-            .filter(|p| p.contains('\\') || p.contains('/'))
-            .is_some_and(|p| !exists_fn(p));
+            .and_then(|raw| env.program(raw));
+        let orphaned = env.missing(exec.as_deref());
         let full = format!("{task_path}{task_name}");
         out.push(StartupItem {
             id: format!("win:task:{full}"),
@@ -927,6 +1053,198 @@ pub fn parse_windows_scheduled_tasks_json(
         });
     }
     out
+}
+
+/// A `StartupTask` extension declared in a packaged app's manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppxStartupTask {
+    pub task_id: String,
+    pub enabled: bool,
+    pub display_name: Option<String>,
+    pub executable: Option<String>,
+}
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let mut search = 0;
+    while let Some(rel) = tag[search..].find(name) {
+        let at = search + rel;
+        search = at + name.len();
+        let preceded = tag[..at].ends_with(char::is_whitespace);
+        let rest = tag[search..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let quote = rest.chars().next()?;
+        if !preceded || (quote != '"' && quote != '\'') {
+            continue;
+        }
+        let body = &rest[1..];
+        let end = body.find(quote)?;
+        return Some(
+            body[..end]
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&"),
+        );
+    }
+    None
+}
+
+pub fn parse_appx_startup_tasks(manifest: &str) -> Vec<AppxStartupTask> {
+    let mut out = Vec::new();
+    let mut search = 0;
+    while let Some(rel) = manifest[search..].find(":StartupTask") {
+        let at = search + rel;
+        search = at + ":StartupTask".len();
+        let Some(tag_start) = manifest[..at].rfind('<') else {
+            continue;
+        };
+        let prefix = &manifest[tag_start + 1..at];
+        if prefix.is_empty() || !prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let Some(tag_len) = manifest[at..].find('>') else {
+            break;
+        };
+        let tag = &manifest[tag_start..at + tag_len];
+        let Some(task_id) = xml_attr(tag, "TaskId") else {
+            continue;
+        };
+        let executable = manifest[..tag_start]
+            .rmatch_indices("Executable=")
+            .find_map(|(pos, _)| {
+                let start = manifest[..pos].char_indices().next_back()?.0;
+                xml_attr(&manifest[start..tag_start], "Executable")
+            });
+        out.push(AppxStartupTask {
+            task_id,
+            enabled: xml_attr(tag, "Enabled").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            display_name: xml_attr(tag, "DisplayName").filter(|v| !v.trim().is_empty()),
+            executable,
+        });
+    }
+    out
+}
+
+/// Splits a package full name (`Name_Version_Arch_Resource_Publisher`) into
+/// its name and family name (`Name_Publisher`).
+pub fn appx_package_names(full_name: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = full_name.split('_').collect();
+    if parts.len() < 5 || parts[0].is_empty() {
+        return None;
+    }
+    let name = parts[0].to_owned();
+    let family = format!("{name}_{}", parts[parts.len() - 1]);
+    Some((name, family))
+}
+
+/// The `@{FullName?ms-resource://…}` form of a manifest `ms-resource:` string.
+pub fn appx_indirect_resource(full_name: &str, package_name: &str, value: &str) -> Option<String> {
+    let rest = value.strip_prefix("ms-resource:")?;
+    let uri = if let Some(path) = rest.strip_prefix("///") {
+        format!("ms-resource://{package_name}/{path}")
+    } else if rest.starts_with("//") {
+        format!("ms-resource:{rest}")
+    } else if let Some(path) = rest.strip_prefix('/') {
+        format!("ms-resource://{package_name}/{path}")
+    } else if rest.contains('/') {
+        format!("ms-resource://{package_name}/{rest}")
+    } else {
+        format!("ms-resource://{package_name}/Resources/{rest}")
+    };
+    Some(format!("@{{{full_name}?{uri}}}"))
+}
+
+/// A packaged app's startup task state (`SystemAppData\…\State`): 2 enabled,
+/// 4 enabled by policy, anything else disabled; absent means the manifest default.
+pub fn appx_startup_task_enabled(state: Option<u32>, manifest_default: bool) -> bool {
+    match state {
+        Some(2 | 4) => true,
+        Some(_) => false,
+        None => manifest_default,
+    }
+}
+
+pub fn windows_packaged_startup_item(
+    family: &str,
+    app_name: &str,
+    task_name: Option<&str>,
+    root: &str,
+    task: &AppxStartupTask,
+    state: Option<u32>,
+) -> StartupItem {
+    StartupItem {
+        id: format!("win:appx:{family}:{}", task.task_id),
+        label: task_name.unwrap_or(&task.task_id).to_owned(),
+        app_name: Some(app_name.to_owned()),
+        kind: StartupKind::WindowsPackagedApp,
+        scope: StartupScope::User,
+        enabled: appx_startup_task_enabled(state, task.enabled),
+        orphaned: false,
+        requires_admin: false,
+        definition_path: format!("HKCU\\{WIN_APPX_STATE_ROOT}\\{family}\\{}", task.task_id),
+        executable_path: task
+            .executable
+            .as_deref()
+            .map(|exe| format!("{}\\{}", root.trim_end_matches('\\'), exe)),
+        run_at_load: true,
+        keep_alive: false,
+    }
+}
+
+/// The registry value that turns a Windows startup item on or off, the same
+/// one Task Manager writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsStartupToggle {
+    pub scope: StartupScope,
+    pub key: String,
+    pub value_name: String,
+    pub value: WindowsToggleValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowsToggleValue {
+    Binary(Vec<u8>),
+    Dword(u32),
+}
+
+pub fn windows_startup_toggle(item: &StartupItem, enabled: bool) -> Option<WindowsStartupToggle> {
+    let mut parts = item.id.splitn(4, ':');
+    if parts.next()? != "win" {
+        return None;
+    }
+    let tag = parts.next()?;
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let approved = |folder: &str| {
+        let mut bytes = vec![0u8; 12];
+        bytes[0] = if enabled { 2 } else { 3 };
+        let scope = match first {
+            "HKLM" => StartupScope::System,
+            _ => StartupScope::User,
+        };
+        WindowsStartupToggle {
+            scope,
+            key: format!("{WIN_APPROVED_ROOT}\\{folder}"),
+            value_name: second.to_owned(),
+            value: WindowsToggleValue::Binary(bytes),
+        }
+    };
+    match tag {
+        "run" => Some(approved("Run")),
+        "run32" => Some(approved("Run32")),
+        "startup-folder" => Some(approved("StartupFolder")),
+        "appx" => Some(WindowsStartupToggle {
+            scope: StartupScope::User,
+            key: format!("{WIN_APPX_STATE_ROOT}\\{first}\\{second}"),
+            value_name: "State".to_owned(),
+            value: WindowsToggleValue::Dword(if enabled { 2 } else { 1 }),
+        }),
+        _ => None,
+    }
 }
 
 fn first_command_token(raw: &str) -> Option<String> {
@@ -1054,132 +1372,203 @@ fn discover_macos_startup_items() -> Vec<StartupItem> {
 }
 
 #[cfg(target_os = "windows")]
+fn with_windows_env<T>(run: impl FnOnce(&WindowsEnv<'_>) -> T) -> T {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let exists = |path: &str| Path::new(path).exists();
+    run(&WindowsEnv {
+        lookup: &lookup,
+        exists: &exists,
+    })
+}
+
+#[cfg(target_os = "windows")]
 fn discover_windows_startup_items() -> Vec<StartupItem> {
     std::thread::scope(|scope| {
         let h_run = scope.spawn(probe_windows_run_keys);
-        let h_folder = scope.spawn(probe_windows_startup_folder);
+        let h_folder = scope.spawn(probe_windows_startup_folders);
+        let h_appx = scope.spawn(probe_windows_packaged_apps);
         let h_tasks = scope.spawn(probe_windows_scheduled_tasks);
         let mut all = Vec::new();
-        if let Ok(mut items) = h_run.join() {
-            all.append(&mut items);
-        }
-        if let Ok(mut items) = h_folder.join() {
-            all.append(&mut items);
-        }
-        if let Ok(mut items) = h_tasks.join() {
-            all.append(&mut items);
+        for handle in [h_run, h_folder, h_appx, h_tasks] {
+            if let Ok(mut items) = handle.join() {
+                all.append(&mut items);
+            }
         }
         all
     })
 }
 
 #[cfg(target_os = "windows")]
-fn probe_windows_run_keys() -> Vec<StartupItem> {
-    let script = r#"
-$out = @()
-foreach ($entry in @(
-  @{ Scope = 'user'; Run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; App = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' },
-  @{ Scope = 'system'; Run = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'; App = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
-)) {
-  if (-not (Test-Path $entry.Run)) { continue }
-  $props = Get-ItemProperty -Path $entry.Run -ErrorAction SilentlyContinue
-  $appProps = if (Test-Path $entry.App) { Get-ItemProperty -Path $entry.App -ErrorAction SilentlyContinue } else { $null }
-  foreach ($p in $props.PSObject.Properties) {
-    if ($p.Name -like 'PS*') { continue }
-    $approved = $null
-    if ($appProps -and $appProps.PSObject.Properties[$p.Name]) {
-      $approved = [byte[]]$appProps.($p.Name)
-    }
-    $out += [PSCustomObject]@{ Scope = $entry.Scope; Name = $p.Name; Command = [string]$p.Value; Approved = $approved }
-  }
-}
-$out | ConvertTo-Json -Compress
-"#;
-    let Ok(output) = crate::process::command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
-        return Vec::new();
-    };
-    let rows = match value {
-        serde_json::Value::Array(arr) => arr,
-        serde_json::Value::Object(_) => vec![value],
-        _ => return Vec::new(),
-    };
-    rows.into_iter()
-        .filter_map(|row| {
-            let scope = match row.get("Scope")?.as_str()? {
-                "system" => StartupScope::System,
-                _ => StartupScope::User,
-            };
-            let name = row.get("Name")?.as_str()?;
-            let cmd = row.get("Command")?.as_str()?;
-            let approved: Option<Vec<u8>> =
-                row.get("Approved").and_then(|v| v.as_array()).map(|arr| {
-                    arr.iter()
-                        .filter_map(|n| n.as_u64().map(|u| u as u8))
-                        .collect()
-                });
-            Some(parse_windows_run_entry(
-                scope,
-                name,
-                cmd,
-                approved.as_deref(),
-                |p| Path::new(p).exists(),
-            ))
-        })
-        .collect()
+fn windows_approved_map(hive: crate::win_registry::Hive, folder: &str) -> HashMap<String, Vec<u8>> {
+    use crate::win_registry::{Key, Value, View};
+    Key::open(
+        hive,
+        &format!("{WIN_APPROVED_ROOT}\\{folder}"),
+        View::Native,
+    )
+    .map(|key| {
+        key.values()
+            .into_iter()
+            .filter_map(|(name, value)| match value {
+                Value::Binary(bytes) => Some((name.to_lowercase(), bytes)),
+                _ => None,
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(target_os = "windows")]
-fn probe_windows_startup_folder() -> Vec<StartupItem> {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
-        return Vec::new();
-    };
-    let dir = PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs\\Startup");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
+fn probe_windows_run_keys() -> Vec<StartupItem> {
+    use crate::win_registry::{Hive, Key, Value, View};
+    with_windows_env(|env| {
+        let mut out = Vec::new();
+        for (scope, hive, wow64) in [
+            (StartupScope::User, Hive::CurrentUser, false),
+            (StartupScope::System, Hive::LocalMachine, false),
+            (StartupScope::System, Hive::LocalMachine, true),
+        ] {
+            let (view, folder) = if wow64 {
+                (View::Wow32, "Run32")
+            } else {
+                (View::Native, "Run")
+            };
+            let Some(run) = Key::open(hive, WIN_RUN_KEY, view) else {
+                continue;
+            };
+            let approved = windows_approved_map(hive, folder);
+            for (name, value) in run.values() {
+                let Value::String(command) = value else {
+                    continue;
+                };
+                if name.is_empty() || command.trim().is_empty() {
+                    continue;
+                }
+                out.push(parse_windows_run_entry(
+                    scope,
+                    wow64,
+                    &name,
+                    &command,
+                    approved.get(&name.to_lowercase()).map(Vec::as_slice),
+                    env,
+                ));
+            }
+        }
+        out
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_startup_folders() -> Vec<StartupItem> {
+    use crate::win_registry::Hive;
+    const STARTUP: &str = "Microsoft\\Windows\\Start Menu\\Programs\\Startup";
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+    for (scope, hive, base) in [
+        (StartupScope::User, Hive::CurrentUser, "APPDATA"),
+        (StartupScope::System, Hive::LocalMachine, "ProgramData"),
+    ] {
+        let Some(base) = std::env::var_os(base) else {
+            continue;
+        };
+        let Ok(entries) = std::fs::read_dir(PathBuf::from(base).join(STARTUP)) else {
+            continue;
+        };
+        let approved = windows_approved_map(hive, "StartupFolder");
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let key = entry.file_name().to_string_lossy().to_lowercase();
+            if let Some(item) = parse_windows_startup_folder_entry(
+                scope,
+                &path,
+                approved.get(&key).map(Vec::as_slice),
+            ) {
+                out.push(item);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_packaged_apps() -> Vec<StartupItem> {
+    use crate::win_registry::{Hive, Key, Value, View, load_indirect_string};
+    const REPOSITORY: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+    let Some(repository) = Key::open(Hive::CurrentUser, REPOSITORY, View::Native) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for full_name in repository.subkeys() {
+        let Some((package_name, family)) = appx_package_names(&full_name) else {
+            continue;
+        };
+        let Some(package) = Key::open(
+            Hive::CurrentUser,
+            &format!("{REPOSITORY}\\{full_name}"),
+            View::Native,
+        ) else {
+            continue;
+        };
+        let Some(root) = package.string("PackageRootFolder") else {
+            continue;
+        };
+        let Ok(manifest) = std::fs::read_to_string(Path::new(&root).join("AppxManifest.xml"))
+        else {
+            continue;
+        };
+        if !manifest.contains("StartupTask") {
             continue;
         }
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if name.is_empty() || name.eq_ignore_ascii_case("desktop") {
-            continue;
+        let resolve = |text: &str| {
+            if text.starts_with("ms-resource:") {
+                appx_indirect_resource(&full_name, &package_name, text)
+                    .and_then(|source| load_indirect_string(&source))
+            } else if text.starts_with('@') {
+                load_indirect_string(text)
+            } else {
+                Some(text.to_owned())
+            }
+        };
+        let package_display = package
+            .string("DisplayName")
+            .and_then(|text| resolve(&text));
+        for task in parse_appx_startup_tasks(&manifest) {
+            let task_name = task.display_name.as_deref().and_then(resolve);
+            let app_name = package_display
+                .clone()
+                .or_else(|| task_name.clone())
+                .unwrap_or_else(|| package_name.clone());
+            let state = Key::open(
+                Hive::CurrentUser,
+                &format!("{WIN_APPX_STATE_ROOT}\\{family}\\{}", task.task_id),
+                View::Native,
+            )
+            .and_then(|key| match key.value("State") {
+                Some(Value::Dword(state)) => Some(state),
+                _ => None,
+            });
+            let item = windows_packaged_startup_item(
+                &family,
+                &app_name,
+                task_name.as_deref(),
+                &root,
+                &task,
+                state,
+            );
+            if seen.insert(item.id.clone()) {
+                out.push(item);
+            }
         }
-        out.push(StartupItem {
-            id: format!("win:startup-folder:{name}"),
-            label: name.clone(),
-            app_name: Some(name),
-            kind: StartupKind::WindowsStartupFolder,
-            scope: StartupScope::User,
-            enabled: true,
-            orphaned: false,
-            requires_admin: false,
-            definition_path: path.display().to_string(),
-            executable_path: None,
-            run_at_load: true,
-            keep_alive: false,
-        });
     }
     out
 }
 
 #[cfg(target_os = "windows")]
 fn probe_windows_scheduled_tasks() -> Vec<StartupItem> {
-    let script = "Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\Windows\\*' } | ForEach-Object { $a = $_.Actions | Select-Object -First 1; [PSCustomObject]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = [string]$_.State; Execute = if ($a) { [string]$a.Execute } else { '' } } } | ConvertTo-Json -Compress";
+    let script = "Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\Windows\\*' } | ForEach-Object { $a = $_.Actions | Select-Object -First 1; $startup = @($_.Triggers | Where-Object { $_.CimClass.CimClassName -in @('MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger') }).Count -gt 0; [PSCustomObject]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = [string]$_.State; Execute = if ($a) { [string]$a.Execute } else { '' }; AtStartup = $startup } } | ConvertTo-Json -Compress";
     let Ok(output) = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
@@ -1189,8 +1578,8 @@ fn probe_windows_scheduled_tasks() -> Vec<StartupItem> {
     if !output.status.success() {
         return Vec::new();
     }
-    parse_windows_scheduled_tasks_json(&String::from_utf8_lossy(&output.stdout), |p| {
-        Path::new(p).exists()
+    with_windows_env(|env| {
+        parse_windows_scheduled_tasks_json(&String::from_utf8_lossy(&output.stdout), env)
     })
 }
 
@@ -1356,39 +1745,34 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
             }
             Ok(())
         }
-        StartupKind::WindowsRunKey => {
+        StartupKind::WindowsRunKey
+        | StartupKind::WindowsStartupFolder
+        | StartupKind::WindowsPackagedApp => {
+            let Some(toggle) = windows_startup_toggle(item, enabled) else {
+                return Err(Error::internal(format!(
+                    "Unrecognised Windows startup item: {}",
+                    item.id
+                )));
+            };
             #[cfg(target_os = "windows")]
             {
-                let hive = match item.scope {
-                    StartupScope::User => "HKCU:",
-                    StartupScope::System => "HKLM:",
+                use crate::win_registry::{Hive, Key, Value};
+                let hive = match toggle.scope {
+                    StartupScope::User => Hive::CurrentUser,
+                    StartupScope::System => Hive::LocalMachine,
                 };
-                let bytes = if enabled {
-                    "2,0,0,0,0,0,0,0,0,0,0,0"
-                } else {
-                    "3,0,0,0,0,0,0,0,0,0,0,0"
+                let value = match toggle.value {
+                    WindowsToggleValue::Binary(bytes) => Value::Binary(bytes),
+                    WindowsToggleValue::Dword(number) => Value::Dword(number),
                 };
-                let escaped = item.label.replace('\'', "''");
-                let script = format!(
-                    "$p = '{hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; \
-                     if (-not (Test-Path $p)) {{ New-Item -Path $p -Force | Out-Null }}; \
-                     Set-ItemProperty -Path $p -Name '{escaped}' -Type Binary -Value ([byte[]]({bytes}))"
-                );
-                let out = crate::process::command("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                    .output()?;
-                if !out.status.success() {
-                    return Err(Error::Internal(
-                        String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-                    ));
-                }
+                Key::create_for_write(hive, &toggle.key)?.set(&toggle.value_name, &value)?;
                 Ok(())
             }
             #[cfg(not(target_os = "windows"))]
             {
-                let _ = enabled;
+                let _ = toggle;
                 Err(Error::Internal(
-                    "Windows Run keys are only available on Windows.".to_owned(),
+                    "Windows startup items are only available on Windows.".to_owned(),
                 ))
             }
         }
@@ -1400,13 +1784,19 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                 } else {
                     "Disable-ScheduledTask"
                 };
+                let task_path = item
+                    .definition_path
+                    .strip_suffix(item.label.as_str())
+                    .filter(|path| !path.is_empty())
+                    .unwrap_or("\\")
+                    .replace('\'', "''");
                 let escaped = item.label.replace('\'', "''");
                 let out = crate::process::command("powershell")
                     .args([
                         "-NoProfile",
                         "-NonInteractive",
                         "-Command",
-                        &format!("{cmd} -TaskName '{escaped}'"),
+                        &format!("{cmd} -TaskPath '{task_path}' -TaskName '{escaped}' | Out-Null"),
                     ])
                     .output()?;
                 if !out.status.success() {
@@ -1424,7 +1814,7 @@ fn set_startup_item_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
                 ))
             }
         }
-        StartupKind::MacLoginItem | StartupKind::WindowsStartupFolder => Err(Error::internal(
+        StartupKind::MacLoginItem => Err(Error::internal(
             "Toggle is not supported directly for this startup item kind.",
         )),
     }
@@ -1516,39 +1906,189 @@ mod tests {
         assert!(!reparsed.orphaned);
     }
 
+    fn test_env<'a>(
+        lookup: &'a dyn Fn(&str) -> Option<String>,
+        exists: &'a dyn Fn(&str) -> bool,
+    ) -> WindowsEnv<'a> {
+        WindowsEnv { lookup, exists }
+    }
+
+    fn windir(name: &str) -> Option<String> {
+        name.eq_ignore_ascii_case("windir")
+            .then(|| "C:\\Windows".to_owned())
+    }
+
     #[test]
     fn parses_windows_run_keys_startup_approved_and_tasks() {
+        let present = |_: &str| true;
+        let absent = |_: &str| false;
+        let env = test_env(&windir, &present);
         let enabled = parse_windows_run_entry(
             StartupScope::User,
+            false,
             "Discord",
             "\"C:\\Users\\Me\\AppData\\Local\\Discord\\Update.exe\" --processStart Discord.exe",
             Some(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-            |_| true,
+            &env,
         );
         assert!(enabled.enabled);
         assert!(!enabled.orphaned);
         assert!(!enabled.requires_admin);
+        assert_eq!(
+            enabled.executable_path.as_deref(),
+            Some("C:\\Users\\Me\\AppData\\Local\\Discord\\Update.exe")
+        );
+        assert!(!is_protected_startup_item(&enabled));
 
+        let gone = test_env(&windir, &absent);
         let disabled_orphan = parse_windows_run_entry(
             StartupScope::System,
+            true,
             "OldUpdater",
-            "C:\\Program Files\\OldApp\\updater.exe",
+            "C:\\Program Files\\OldApp\\updater.exe /silent",
             Some(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-            |_| false,
+            &gone,
         );
         assert!(!disabled_orphan.enabled);
         assert!(disabled_orphan.orphaned);
         assert!(disabled_orphan.requires_admin);
+        assert_eq!(disabled_orphan.id, "win:run32:HKLM:OldUpdater");
+        assert_eq!(
+            disabled_orphan.executable_path.as_deref(),
+            Some("C:\\Program Files\\OldApp\\updater.exe")
+        );
 
         let tasks_json = r#"[
             {"TaskPath":"\\Microsoft\\Windows\\Defrag\\","TaskName":"ScheduledDefrag","State":"Ready","Execute":"defrag.exe"},
-            {"TaskPath":"\\","TaskName":"AdobeGCInvoker","State":"Disabled","Execute":"C:\\Program Files\\Adobe\\GC.exe"}
+            {"TaskPath":"\\","TaskName":"AdobeGCInvoker","State":"Disabled","Execute":"C:\\Program Files\\Adobe\\GC.exe","AtStartup":true},
+            {"TaskPath":"\\","TaskName":"DailyReport","State":"Ready","Execute":"C:\\Tools\\report.exe","AtStartup":false}
         ]"#;
-        let tasks = parse_windows_scheduled_tasks_json(tasks_json, |_| false);
+        let tasks = parse_windows_scheduled_tasks_json(tasks_json, &gone);
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].label, "AdobeGCInvoker");
         assert!(!tasks[0].enabled);
         assert!(tasks[0].orphaned);
+    }
+
+    #[test]
+    fn windows_task_programs_resolve_quotes_variables_and_slashes() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let exists = |path: &str| {
+            seen.borrow_mut().push(path.to_owned());
+            true
+        };
+        let env = test_env(&windir, &exists);
+        let json = r#"[
+            {"TaskPath":"\\","TaskName":"NvTask","State":"Ready","Execute":"\"C:\\Program Files\\NVIDIA Corporation\\nvtm.exe\""},
+            {"TaskPath":"\\","TaskName":"XblGameSaveTask","State":"Ready","Execute":"%windir%\\System32\\XblGameSaveTask.exe"},
+            {"TaskPath":"\\","TaskName":"Helper","State":"Ready","Execute":"C:/Program Files/App/platform_experience_helper.exe"},
+            {"TaskPath":"\\","TaskName":"Bare","State":"Ready","Execute":"rundll32.exe"}
+        ]"#;
+        let tasks = parse_windows_scheduled_tasks_json(json, &env);
+        assert!(tasks.iter().all(|task| !task.orphaned));
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                "C:\\Program Files\\NVIDIA Corporation\\nvtm.exe".to_owned(),
+                "C:\\Windows\\System32\\XblGameSaveTask.exe".to_owned(),
+                "C:\\Program Files\\App\\platform_experience_helper.exe".to_owned(),
+            ]
+        );
+        assert_eq!(
+            expand_windows_env("%UNKNOWN%\\a %% b", &windir),
+            "%UNKNOWN%\\a %% b"
+        );
+    }
+
+    #[test]
+    fn windows_startup_folder_entries_follow_startup_approved() {
+        let path = PathBuf::from("Startup").join("Riot.lnk");
+        let item = parse_windows_startup_folder_entry(
+            StartupScope::User,
+            &path,
+            Some(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        )
+        .unwrap();
+        assert!(!item.enabled);
+        assert_eq!(item.id, "win:startup-folder:HKCU:Riot.lnk");
+        assert!(!is_protected_startup_item(&item));
+        assert!(
+            parse_windows_startup_folder_entry(StartupScope::User, Path::new("desktop.ini"), None)
+                .is_none()
+        );
+
+        let toggle = windows_startup_toggle(&item, true).unwrap();
+        assert_eq!(toggle.scope, StartupScope::User);
+        assert!(toggle.key.ends_with("StartupApproved\\StartupFolder"));
+        assert_eq!(toggle.value_name, "Riot.lnk");
+        assert_eq!(
+            toggle.value,
+            WindowsToggleValue::Binary(vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        );
+    }
+
+    #[test]
+    fn packaged_app_startup_tasks_parse_from_manifests() {
+        let manifest = r#"<Package>
+  <Applications>
+    <Application Id="App" Executable="WhatsApp.exe" EntryPoint="Windows.FullTrustApplication">
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="WhatsApp.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="WhatsAppStartupTask" Enabled="false" DisplayName="ms-resource:StartupName" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>"#;
+        let tasks = parse_appx_startup_tasks(manifest);
+        assert_eq!(
+            tasks,
+            vec![AppxStartupTask {
+                task_id: "WhatsAppStartupTask".to_owned(),
+                enabled: false,
+                display_name: Some("ms-resource:StartupName".to_owned()),
+                executable: Some("WhatsApp.exe".to_owned()),
+            }]
+        );
+
+        let full = "5319275A.WhatsAppDesktop_2.2450.6.0_x64__cv1g1gvanyjgm";
+        let (name, family) = appx_package_names(full).unwrap();
+        assert_eq!(name, "5319275A.WhatsAppDesktop");
+        assert_eq!(family, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm");
+        assert_eq!(
+            appx_indirect_resource(full, &name, "ms-resource:StartupName").unwrap(),
+            format!("@{{{full}?ms-resource://{name}/Resources/StartupName}}")
+        );
+        assert_eq!(
+            appx_indirect_resource(full, &name, "ms-resource:///Resources/AppName").unwrap(),
+            format!("@{{{full}?ms-resource://{name}/Resources/AppName}}")
+        );
+
+        let item = windows_packaged_startup_item(
+            &family,
+            "WhatsApp",
+            None,
+            "C:\\Program Files\\WindowsApps\\pkg\\",
+            &tasks[0],
+            Some(2),
+        );
+        assert!(item.enabled);
+        assert_eq!(item.kind, StartupKind::WindowsPackagedApp);
+        assert_eq!(
+            item.executable_path.as_deref(),
+            Some("C:\\Program Files\\WindowsApps\\pkg\\WhatsApp.exe")
+        );
+        assert!(!appx_startup_task_enabled(Some(1), true));
+        assert!(appx_startup_task_enabled(None, true));
+
+        let toggle = windows_startup_toggle(&item, false).unwrap();
+        assert_eq!(toggle.value_name, "State");
+        assert_eq!(toggle.value, WindowsToggleValue::Dword(1));
+        assert!(
+            toggle
+                .key
+                .ends_with(&format!("{family}\\WhatsAppStartupTask"))
+        );
     }
 
     #[test]

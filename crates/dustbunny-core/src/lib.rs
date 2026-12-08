@@ -42,6 +42,8 @@ pub mod store;
 pub mod trash_ops;
 pub mod tree;
 pub mod volumes;
+#[cfg(windows)]
+pub mod win_registry;
 
 pub use error::{Error, ErrorKind, Result};
 

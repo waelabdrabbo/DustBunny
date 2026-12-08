@@ -332,11 +332,7 @@ describe("DebloatPage", () => {
     }) as unknown as DebloatOverview;
     const { container } = renderPage();
 
-    expect(container.querySelector(".debloat-skeleton")).toBeNull();
-    await waitFor(
-      () => expect(container.querySelector(".debloat-skeleton")).not.toBeNull(),
-      { timeout: 1000 },
-    );
+    expect(container.querySelector(".debloat-skeleton")).not.toBeNull();
     expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
 

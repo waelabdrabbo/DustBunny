@@ -1024,6 +1024,128 @@ pub(crate) fn probe_local_ai_ecosystem(environment: &RuntimeEnvironment) -> Prob
     output
 }
 
+/// Where ComfyUI keeps models: the default folders, the desktop app's install
+/// folder (`basePath` in its `config.json`), every `base_path` of an extra
+/// model paths file, and installs or portable builds found under `search_roots`
+/// (drive roots and a few home folders) or one folder below them.
+pub(crate) fn comfyui_model_dirs(
+    home: Option<&Path>,
+    config_dir: Option<&Path>,
+    search_roots: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut installs: Vec<PathBuf> = Vec::new();
+    let mut extra_files: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        installs.push(home.join("ComfyUI"));
+        installs.push(home.join("Documents").join("ComfyUI"));
+    }
+    if let Some(desktop) = config_dir.map(|dir| dir.join("ComfyUI")) {
+        #[derive(Deserialize)]
+        struct DesktopConfig {
+            #[serde(default, rename = "basePath")]
+            base_path: Option<String>,
+        }
+        if let Some(base) = std::fs::read(desktop.join("config.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<DesktopConfig>(&bytes).ok())
+            .and_then(|config| config.base_path)
+            .filter(|base| !base.trim().is_empty())
+        {
+            installs.push(PathBuf::from(base.trim()));
+        }
+        extra_files.push(desktop.join("extra_models_config.yaml"));
+    }
+    for root in search_roots {
+        installs.extend(comfyui_installs_in(root));
+        for child in child_dirs(root) {
+            installs.extend(comfyui_installs_in(&child));
+        }
+    }
+
+    let mut out = Vec::new();
+    for install in &installs {
+        let models = install.join("models");
+        if models.is_dir() {
+            out.push(models);
+        }
+        extra_files.push(install.join("extra_model_paths.yaml"));
+    }
+    for file in extra_files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for base in extra_model_base_paths(&text) {
+            let base = match file.parent() {
+                Some(parent) if base.is_relative() => parent.join(base),
+                _ => base,
+            };
+            let models = base.join("models");
+            if models.is_dir() {
+                out.push(models);
+            } else if base.is_dir() && !looks_like_comfyui_install(&base) {
+                out.push(base);
+            }
+        }
+    }
+    out
+}
+
+fn looks_like_comfyui_install(dir: &Path) -> bool {
+    dir.join("main.py").is_file() || dir.join("custom_nodes").is_dir()
+}
+
+/// ComfyUI installs directly inside `dir`: a `ComfyUI*` folder that holds
+/// `models`, or a portable build's `ComfyUI` subfolder.
+fn comfyui_installs_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for candidate in [dir.join("ComfyUI"), dir.join("ComfyUI_windows_portable")] {
+        for install in [candidate.clone(), candidate.join("ComfyUI")] {
+            if install.join("models").is_dir() {
+                out.push(install);
+            }
+        }
+    }
+    out
+}
+
+/// The `base_path` values of a ComfyUI `extra_model_paths.yaml`.
+pub(crate) fn extra_model_base_paths(yaml: &str) -> Vec<PathBuf> {
+    yaml.lines()
+        .filter_map(|line| {
+            let line = line.split(" #").next().unwrap_or(line).trim();
+            let value = line.strip_prefix("base_path:")?.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                .unwrap_or(value)
+                .trim();
+            (!value.is_empty()).then(|| PathBuf::from(value))
+        })
+        .collect()
+}
+
+/// Fixed drives on Windows, where portable ComfyUI builds are usually unpacked.
+#[cfg(windows)]
+pub(crate) fn fixed_drive_roots() -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    const DRIVE_FIXED: u32 = 3;
+    let mask = unsafe { GetLogicalDrives() };
+    (0u8..26)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| format!("{}:\\", (b'A' + bit) as char))
+        .filter(|root| {
+            let wide: Vec<u16> = std::ffi::OsStr::new(root)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_FIXED }
+        })
+        .map(PathBuf::from)
+        .collect()
+}
+
 pub(crate) fn probe_comfyui(environment: &RuntimeEnvironment) -> ProbeOutput {
     let mut output = ProbeOutput::default();
     for root in &environment.comfyui_models {
@@ -1362,6 +1484,43 @@ mod tests {
             .expect("comfy");
         assert_eq!(comfy.items.len(), 1);
         assert_eq!(comfy.items[0].detail.as_deref(), Some("checkpoints"));
+    }
+
+    #[test]
+    fn comfyui_models_are_found_in_desktop_portable_and_extra_paths() {
+        let dir = TempDir::new("comfy-dirs");
+        let home = dir.path().join("home");
+        let config = dir.path().join("config");
+        let desktop_base = dir.path().join("D").join("ComfyStuff");
+        let portable = dir
+            .path()
+            .join("E")
+            .join("AI")
+            .join("ComfyUI_windows_portable");
+        let extra = dir.path().join("F").join("models-shared");
+        write_file(&desktop_base.join("models/checkpoints/a.safetensors"), 16);
+        write_file(&portable.join("ComfyUI/models/loras/b.safetensors"), 16);
+        write_file(&extra.join("checkpoints/c.safetensors"), 16);
+        write_text(
+            &config.join("ComfyUI/config.json"),
+            &serde_json::json!({ "basePath": desktop_base }).to_string(),
+        );
+        write_text(
+            &portable.join("ComfyUI/extra_model_paths.yaml"),
+            &format!(
+                "shared:\n  base_path: \"{}\"  # shared\n  checkpoints: checkpoints/\n",
+                extra.display()
+            ),
+        );
+
+        let found = comfyui_model_dirs(Some(&home), Some(&config), &[dir.path().join("E")]);
+        assert!(found.contains(&desktop_base.join("models")));
+        assert!(found.contains(&portable.join("ComfyUI").join("models")));
+        assert!(found.contains(&extra));
+        assert_eq!(
+            extra_model_base_paths("a1111:\n    base_path: 'C:/sd/webui/'\n"),
+            vec![PathBuf::from("C:/sd/webui/")]
+        );
     }
 
     #[test]

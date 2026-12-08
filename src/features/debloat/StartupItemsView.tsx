@@ -104,6 +104,8 @@ function kindLabelKey(kind: StartupKind): string {
       return "debloat.startup.kind.windows_startup_folder";
     case "windows_scheduled_task":
       return "debloat.startup.kind.windows_scheduled_task";
+    case "windows_packaged_app":
+      return "debloat.startup.kind.windows_packaged_app";
     case "linux_autostart":
       return "debloat.startup.kind.linux_autostart";
     case "linux_user_systemd":

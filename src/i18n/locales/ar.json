@@ -2033,6 +2033,7 @@
         "windows_run_key": "مفتاح Run",
         "windows_startup_folder": "مجلد بدء التشغيل",
         "windows_scheduled_task": "مهمة مجدولة",
+        "windows_packaged_app": "تطبيق من المتجر",
         "linux_autostart": "بدء تلقائي XDG",
         "linux_user_systemd": "خدمة systemd للمستخدم"
       }

@@ -1522,6 +1522,7 @@ export type StartupKind =
   | "windows_run_key"
   | "windows_startup_folder"
   | "windows_scheduled_task"
+  | "windows_packaged_app"
   | "linux_autostart"
   | "linux_user_systemd";
 

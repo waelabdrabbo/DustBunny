@@ -35,7 +35,34 @@ fn tauri_theme(theme: SettingsTheme) -> Option<Theme> {
 pub fn apply_theme<R: Runtime>(window: &WebviewWindow<R>, theme: SettingsTheme) {
     // Linux has no window theme API; the GTK frame follows the desktop theme.
     let _ = window.set_theme(tauri_theme(theme));
+    let resolved = tauri_theme(theme).or_else(|| window.theme().ok());
+    paint_background(window, resolved.unwrap_or(Theme::Dark));
 }
+
+/// Repaints the background after the system theme flips, when the app follows it.
+pub fn follow_system_theme<R: Runtime>(app: &AppHandle<R>, system: Theme) {
+    let follows = app
+        .try_state::<AppState>()
+        .is_none_or(|state| state.settings().theme == SettingsTheme::System);
+    if let (true, Some(window)) = (follows, app.get_webview_window("main")) {
+        paint_background(&window, system);
+    }
+}
+
+/// WebView2 fills the area a resize uncovers with white until the page
+/// repaints; the theme's `--bg` keeps that strip invisible.
+#[cfg(windows)]
+fn paint_background<R: Runtime>(window: &WebviewWindow<R>, theme: Theme) {
+    use tauri::window::Color;
+    let color = match theme {
+        Theme::Light => Color(0xf2, 0xf5, 0xfa, 0xff),
+        _ => Color(0x07, 0x0e, 0x1c, 0xff),
+    };
+    let _ = window.set_background_color(Some(color));
+}
+
+#[cfg(not(windows))]
+fn paint_background<R: Runtime>(_window: &WebviewWindow<R>, _theme: Theme) {}
 
 #[cfg(target_os = "macos")]
 fn apply_material<R: Runtime>(window: &WebviewWindow<R>) -> &'static str {

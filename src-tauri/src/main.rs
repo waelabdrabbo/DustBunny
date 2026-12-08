@@ -180,6 +180,9 @@ fn main() {
             if window.label() != "main" {
                 return;
             }
+            if let WindowEvent::ThemeChanged(theme) = event {
+                window_chrome::follow_system_theme(window.app_handle(), *theme);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 window_chrome::save_window(window);
                 if is_quitting() {

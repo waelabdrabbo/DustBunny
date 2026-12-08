@@ -727,7 +727,8 @@ pub fn is_protected_startup_item(item: &crate::startup::StartupItem) -> bool {
     if label_lower.starts_with("com.apple.")
         || path_lower.starts_with("/system/library/")
         || path_lower.starts_with("/system/cryptexes/")
-        || path_lower.contains("\\microsoft\\windows\\")
+        || (item.kind == crate::startup::StartupKind::WindowsScheduledTask
+            && path_lower.starts_with("\\microsoft\\windows\\"))
     {
         return true;
     }
