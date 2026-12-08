@@ -502,7 +502,7 @@ mod tests {
         assert!(is_disallowed_rule_root(Path::new(
             r"C:\Windows\System32\.."
         )));
-        assert!(!is_disallowed_rule_root(Path::new("/usr/./bin")));
+        assert!(!is_disallowed_rule_root(Path::new("/usr/./share")));
         assert!(!is_disallowed_rule_root(Path::new("/usrlocal")));
         let folder = temp_dir("not-system");
         assert!(!is_disallowed_rule_root(&folder));
