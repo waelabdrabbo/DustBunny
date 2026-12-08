@@ -296,7 +296,7 @@ pub fn parse_tmutil_names(output: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn merge_snapshots(
     mut snapshots: Vec<LocalSnapshotInfo>,
     names: &[String],
