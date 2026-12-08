@@ -1022,7 +1022,8 @@ pub(crate) fn probe_local_ai_ecosystem(environment: &RuntimeEnvironment) -> Prob
 }
 
 /// Where ComfyUI keeps models: the default folders, the desktop app's install
-/// folder (`basePath` in its `config.json`), every `base_path` of an extra
+/// folder (`basePath` in its `config.json`), Comfy Desktop's installations and
+/// shared `modelsDirs`, every `base_path` of an extra
 /// model paths file, and installs or portable builds found under `search_roots`
 /// (drive roots and a few home folders) or one folder below them.
 pub(crate) fn comfyui_model_dirs(
@@ -1052,6 +1053,43 @@ pub(crate) fn comfyui_model_dirs(
         }
         extra_files.push(desktop.join("extra_models_config.yaml"));
     }
+    let mut out = Vec::new();
+    if let Some(desktop) = config_dir.map(|dir| dir.join("Comfy Desktop")) {
+        #[derive(Deserialize)]
+        struct Installation {
+            #[serde(default, rename = "installPath")]
+            install_path: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Settings {
+            #[serde(default, rename = "modelsDirs")]
+            models_dirs: Vec<String>,
+        }
+        let installations = std::fs::read(desktop.join("installations.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Installation>>(&bytes).ok())
+            .unwrap_or_default();
+        for path in installations
+            .into_iter()
+            .filter_map(|installation| installation.install_path)
+            .filter(|path| !path.trim().is_empty())
+        {
+            let install = PathBuf::from(path.trim());
+            installs.push(install.join("ComfyUI"));
+            installs.push(install);
+        }
+        let shared = std::fs::read(desktop.join("settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
+            .map(|settings| settings.models_dirs)
+            .unwrap_or_default();
+        out.extend(
+            shared
+                .iter()
+                .map(|dir| PathBuf::from(dir.trim()))
+                .filter(|dir| !dir.as_os_str().is_empty() && dir.is_dir()),
+        );
+    }
     for root in search_roots {
         installs.extend(comfyui_installs_in(root));
         for child in child_dirs(root) {
@@ -1059,7 +1097,6 @@ pub(crate) fn comfyui_model_dirs(
         }
     }
 
-    let mut out = Vec::new();
     for install in &installs {
         let models = install.join("models");
         if models.is_dir() {
@@ -1518,6 +1555,40 @@ mod tests {
             extra_model_base_paths("a1111:\n    base_path: 'C:/sd/webui/'\n"),
             vec![PathBuf::from("C:/sd/webui/")]
         );
+    }
+
+    #[test]
+    fn comfyui_models_are_found_through_comfy_desktop_installations() {
+        let dir = TempDir::new("comfy-desktop2");
+        let config = dir.path().join("config");
+        let app = config.join("Comfy Desktop");
+        let install = dir.path().join("D").join("Comfy").join("ComfyLocal");
+        let shared = dir
+            .path()
+            .join("local")
+            .join("ComfyUI-Shared")
+            .join("models");
+        write_file(
+            &install.join("ComfyUI/models/checkpoints/a.safetensors"),
+            16,
+        );
+        write_file(&shared.join("loras/b.safetensors"), 16);
+        write_text(
+            &app.join("installations.json"),
+            &serde_json::json!([
+                { "id": "inst-1", "installPath": install },
+                { "id": "inst-2", "sourceId": "cloud", "remoteUrl": "https://example.invalid/" }
+            ])
+            .to_string(),
+        );
+        write_text(
+            &app.join("settings.json"),
+            &serde_json::json!({ "modelsDirs": [shared] }).to_string(),
+        );
+
+        let found = comfyui_model_dirs(None, Some(&config), &[]);
+        assert!(found.contains(&install.join("ComfyUI").join("models")));
+        assert!(found.contains(&shared));
     }
 
     #[test]
