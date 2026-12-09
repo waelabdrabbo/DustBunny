@@ -68,7 +68,7 @@ CI runs every Rust test on macOS, Linux and Windows; a test that only passes on 
 - Gate platform-only code with `#[cfg(...)]`, or `cfg_attr(not(target_os = "…"), allow(dead_code))` scoped to the platforms that do not use it; clippy runs with `-D warnings` everywhere.
 - Platform-specific Tauri builder options (such as `scroll_bar_style`) need the same `cfg` as the API they call.
 
-`release.yml` runs only on a tag, so `release-dry-run.yml` builds the same unsigned bundles weekly, on demand, and on PRs that touch the release workflow or Tauri config.
+`release.yml` runs only on a tag, so `release-dry-run.yml` builds the same unsigned bundles monthly, on demand, and on PRs that touch the release workflow or Tauri config.
 
 ## Profiling
 

@@ -3,7 +3,7 @@ name: Release dry run
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "0 6 1 * *"
   pull_request:
     paths:
       - ".github/workflows/release.yml"
