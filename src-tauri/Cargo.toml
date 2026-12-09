@@ -27,7 +27,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-playwright = { version = "=0.4.1", optional = true }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = "2.14"
-notify = "8"
+notify = "9"
 globset = "0.4"
 crossbeam-channel = "0.5"
 base64.workspace = true
